@@ -250,16 +250,18 @@ function inline(nodes: PhrasingContent[], markdown: string, styles: Record<strin
         out.push(...joinTo(out, inline(node.children, markdown, { ...styles, strike: true }, links)));
         break;
       case "inlineCode":
-        text(unmask(node.value), { ...styles, code: true });
+        // Code keeps no other style: the editor refuses a whole page whose code is also bold, italic or struck through.
+        text(unmask(node.value), { code: true });
         break;
       case "break":
         text("\n", styles);
         break;
       case "link": {
-        // A link to a website holds text only, so brackets inside it stay text.
-        const content = inline(node.children, markdown, styles, false).flatMap((each) =>
-          each.type === "text" ? [each] : each.type === "link" ? each.content : [],
-        );
+        // A link to a website holds text only, so brackets inside it stay text. Code inside it becomes plain link
+        // text, as the editor refuses a page with code inside a link.
+        const content = inline(node.children, markdown, styles, false)
+          .flatMap((each) => (each.type === "text" ? [each] : each.type === "link" ? each.content : []))
+          .map(withoutCode);
         out.push({ type: "link", href: unmask(node.url), content });
         break;
       }
@@ -643,6 +645,31 @@ export function mapInline(blocks: PageBlock[], change: (run: InlineContent) => I
     }
     const children = block.children ? mapInline(block.children, change) : undefined;
     return { ...block, ...(content !== undefined && { content }), ...(children && { children }) };
+  });
+}
+
+// ---- What the editor accepts -------------------------------------------------------------------------------
+
+/** A run of text that is not code, with its other styles. */
+function withoutCode(run: StyledText): StyledText {
+  if (run.styles?.code !== true) return run;
+  const { code: _code, ...styles } = run.styles;
+  return { ...run, styles };
+}
+
+/**
+ * Blocks the editor accepts. The editor allows no other style on code, so it refuses a whole page that holds a run of
+ * code that is also bold, italic, struck through or coloured, or that sits inside a link, and shows "This page could
+ * not be shown". Such a run keeps only being code, and code inside a link becomes plain link text. Pages written
+ * from Markdown before 3 December 2026 can hold such runs; `PageStore.repairCodeStyles` repairs them once.
+ */
+export function editorSafe(blocks: PageBlock[]): PageBlock[] {
+  return mapInline(blocks, (run) => {
+    if (run.type === "text" && run.styles?.code === true && Object.entries(run.styles).some(([key, value]) => key !== "code" && value !== false && value != null)) {
+      return [{ ...run, styles: { code: true } }];
+    }
+    if (run.type === "link" && Array.isArray(run.content) && run.content.some((each) => each.styles?.code === true)) return [{ ...run, content: run.content.map(withoutCode) }];
+    return [run];
   });
 }
 

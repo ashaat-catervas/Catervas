@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import zlib from "node:zlib";
 import type { SqlDatabase } from "./sql.js";
-import { innerPageBlock, markdownToBlocks, newBlockId, pageLinksIn, unfoundLinksAsText, type PageBlock } from "./page-markdown.js";
+import { editorSafe, innerPageBlock, markdownToBlocks, newBlockId, pageLinksIn, unfoundLinksAsText, type PageBlock } from "./page-markdown.js";
 
 /*
  * Pages stored as blocks, with every version kept the way Git keeps files (connected pages, stage 1,
@@ -927,6 +927,41 @@ export class PageStore {
     } else if (!gather) {
       this.db.prepare(`DELETE FROM page_version_people WHERE page_id = ? AND number = ?`).run(pageId, number);
     }
+  }
+
+  // ---- Code the editor refuses -----------------------------------------------------------------------
+
+  /**
+   * Repair every stored page that holds a run of code the editor refuses (see `editorSafe`), such as code inside bold
+   * text, which Catervas wrote from an agent's Markdown before 3 December 2026. Each repaired page gets a version of
+   * its own, by Catervas. A person who had seen the page as it was is counted as having seen the repair too, as
+   * nothing they read changed. Gives back the names of the pages repaired. `Store` runs it once, at the start after
+   * the step of the database's layout that asks for it.
+   */
+  repairCodeStyles(now = Date.now()): string[] {
+    const pages = this.db
+      .prepare(`SELECT p.id, i.name FROM pages p JOIN workspace_items i ON i.id = p.id ORDER BY i.name`)
+      .all() as { id: string; name: string }[];
+    const repaired: string[] = [];
+    for (const page of pages) {
+      // Each page on its own, so that a page that cannot be repaired leaves the others repaired. The editor still shows
+      // it, built from its Markdown.
+      try {
+        this.db.transaction(() => {
+          const blocks = this.blocks(page.id);
+          const safe = editorSafe(blocks);
+          if (JSON.stringify(safe) === JSON.stringify(blocks)) return;
+          const before = this.info(page.id)?.version ?? 0;
+          this.save(page.id, safe, page.name, "Catervas", now, true);
+          const after = this.info(page.id)?.version ?? before;
+          this.db.prepare(`UPDATE page_seen SET version = ? WHERE page_id = ? AND version = ?`).run(after, page.id, before);
+          repaired.push(page.name);
+        });
+      } catch (error) {
+        console.error(`Catervas could not repair the page ${page.name} (${page.id}): ${(error as Error).message}`);
+      }
+    }
+    return repaired;
   }
 
   // ---- The changeover ------------------------------------------------------------------------------

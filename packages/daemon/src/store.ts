@@ -988,7 +988,17 @@ const MIGRATIONS: string[] = [
           ORDER BY events.seq DESC LIMIT 1) AS ts
        FROM sessions)
      WHERE ts IS NOT NULL;`,
+  // Pages that hold code the editor refuses, such as code inside bold text, are repaired once, by the store, at the
+  // first start after this step (see CODE_STYLES_STEP). The step itself changes nothing in the layout.
+  `-- Repair pages with code the editor refuses.
+   SELECT 1;`,
 ];
+
+/** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
+export const SESSION_ACTIVITY_STEP = MIGRATIONS.findIndex((step) => step.includes("CREATE TABLE IF NOT EXISTS session_activity ("));
+
+/** The number of the step after which the store repairs, once, the pages that hold code the editor refuses. */
+export const CODE_STYLES_STEP = MIGRATIONS.findIndex((step) => step.includes("-- Repair pages with code the editor refuses."));
 
 /** The number of the step of the database's layout that made the people tables, for the tests of a home from before it. */
 export const PEOPLE_STEP = MIGRATIONS.findIndex((step) => step.includes("CREATE TABLE IF NOT EXISTS people ("));
@@ -1871,6 +1881,16 @@ export class Store {
         `Catervas turned ${changeover.converted} documents into pages${changeover.copy ? `, after copying the database to ${changeover.copy}` : ""}.` +
           (changeover.asPlainLines.length > 0 ? ` These could not be read and were kept as plain lines: ${changeover.asPlainLines.join(", ")}.` : ""),
       );
+    }
+    // Pages with code the editor refuses, written before 3 December 2026, are repaired once. A page the repair cannot
+    // reach is still shown, as the editor then builds it from its Markdown.
+    if (version <= CODE_STYLES_STEP) {
+      try {
+        const repaired = this.pages.repairCodeStyles();
+        if (repaired.length > 0) console.log(`Catervas repaired ${repaired.length === 1 ? "1 page" : `${repaired.length} pages`} that could not be shown: ${repaired.join(", ")}.`);
+      } catch (error) {
+        console.error(`Catervas could not repair the pages that cannot be shown: ${(error as Error).message}`);
+      }
     }
     // Workflows kept the old way, on whiteboards, are turned into jobs of their own, once, with the database copied first.
     const jobs = this.workspaces.convertWorkflows(file);
