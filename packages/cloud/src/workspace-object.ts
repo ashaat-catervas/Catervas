@@ -1,0 +1,1051 @@
+import type { CardPack, CardsReceived, Mover } from "../../daemon/src/kanban-moves.js";
+import { DurableObject } from "cloudflare:workers";
+import type { GroupSpec } from "@catervas/core";
+import { MAX_FILE_BYTES, tooLarge } from "../../daemon/src/files.js";
+import type { KanbanPerson } from "../../daemon/src/kanban.js";
+import type { GroupView } from "../../daemon/src/manager-shared.js";
+import { answerFetch } from "../../daemon/src/routes-fetch.js";
+import { RouteTable } from "../../daemon/src/routes.js";
+import { overviewSources, registerWorkspaceMcp } from "../../daemon/src/workspace-mcp.js";
+import { workspaceNote } from "../../daemon/src/workspace-context.js";
+import { registerWhiteboardMcp, type WhiteboardHost } from "../../daemon/src/whiteboard-mcp.js";
+import { registerJobsMcp } from "../../daemon/src/jobs-mcp.js";
+import { JOB_QUESTION, type JobStatus } from "../../daemon/src/job-runs.js";
+import { UnreachableProjectFolder, type ProjectFolder } from "../../daemon/src/project-folder.js";
+import type { HarnessOption, StoredEvent, ToolKind } from "@catervas/core";
+import { BoardDoc, EMPTY_BOARD, MAX_ATTACHMENT_BYTES } from "@catervas/core";
+import { CatervasError } from "../../daemon/src/errors.js";
+import type { Usage, Verdict } from "../../daemon/src/sockets.js";
+import type { GoalView, TurnNews } from "../../daemon/src/notices.js";
+import { refuseSecondAgent } from "../../daemon/src/one-agent.js";
+import { Accounts, type PlaceKind } from "./accounts.js";
+import { agentsFromMirror, mirrorSpec, type AgentMirror, type AgentsDoor } from "./agents-door.js";
+import type { AgentObject, Answer, CloudAgentView } from "./agent-object.js";
+import { withFirstReaders } from "./inbox.js";
+import type { ContainerCountObject } from "./container-count.js";
+import { AlarmWakeups } from "./alarm-wakeups.js";
+import { cloudJobHost, jobClock, type LentConnector } from "./job-host.js";
+import { cloudJobConnector, cloudJobShelf } from "./ecosystems.js";
+import { isModelOption } from "./model-choices.js";
+import { R2FileBytes } from "./file-bytes.js";
+import { LoggedUsageLine, type CloudLimits } from "./sockets.js";
+import { costOf, dollars, freshSpending, mayCall, monthOf, WARN_SHARE, type ModelUse, type PriceTable, type SpendingState } from "./spending.js";
+import { objectSql } from "./sql-object.js";
+import { ObjectVault, type VaultEntry } from "./vault.js";
+import { Workspace, type WorkspaceNews } from "./workspace.js";
+import { workspaceRoutes } from "./workspace-routes.js";
+import { WELCOME_PAGE_EMOJI, WELCOME_PAGE_NAME, welcomePageMarkdown } from "../../daemon/src/welcome-page.js";
+import { createKnowledgeBase } from "../../daemon/src/knowledge-base.js";
+import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
+
+/** What the cloud host's Worker and objects are given by Cloudflare, under these names. */
+export interface CloudEnv {
+  /** The account database, on D1. */
+  ACCOUNTS: D1Database;
+  /** Workspaces' pictures, and later agents' saved files, in R2. */
+  FILES: R2Bucket;
+  /** One object for each workspace. */
+  WORKSPACES: DurableObjectNamespace<WorkspaceObject>;
+  /** One object for each agent, with its container. A deployment without agents leaves it out. */
+  AGENTS?: DurableObjectNamespace<AgentObject>;
+  /** The one count of awake containers for the whole deployment, and the most that may be awake at once. */
+  CONTAINER_COUNT?: DurableObjectNamespace<ContainerCountObject>;
+  CONTAINER_CEILING?: string;
+  /** The key that locks every object's vault: 32 random bytes in base64, as a secret of the deployment. */
+  VAULT_KEY?: string | { get(): Promise<string> };
+  /**
+   * Catervas's own app on GitHub, for an agent's GitHub sign-in: its public client ID, and its secret, a secret of the
+   * deployment, which renews a sign-in when GitHub ends it after some hours. GitHub's addresses, which the tests change.
+   */
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string | { get(): Promise<string> };
+  GITHUB_WEB_URL?: string;
+  GITHUB_API_URL?: string;
+  /** "on" where a person may use their own Claude subscription, signed in inside an agent's container. */
+  CLAUDE_SUBSCRIPTIONS?: string;
+  /**
+   * "on" where the workspace's model key may be a Claude subscription token, made with `claude setup-token`, in place
+   * of an API key. Staging only, for the owner's own internal testing, by the owner's decision of 2026-11-21.
+   */
+  CLAUDE_SUBSCRIPTION_TOKENS?: string;
+  /**
+   * The model and effort every Claude Code agent of the deployment starts on, unless a person chooses another for
+   * the agent. The test copies set the cheapest, "haiku" and "low", by the owner's rule of 2026-11-21 that every
+   * test on the cloud runs on the cheapest model at the lowest effort.
+   */
+  AGENT_MODEL?: string;
+  AGENT_EFFORT?: string;
+}
+
+/** The pieces a deployment plugs into a workspace's object. Each has a built-in piece. */
+export interface WorkspacePieces {
+  limits: CloudLimits;
+  usage: Usage;
+  /** The workspace's agents, as Catervas's notices reach them. */
+  agents: AgentsDoor;
+  /** The prices of the models, which turn the tokens a call used into money. The deployment gives them. */
+  prices: PriceTable;
+}
+
+/** A notice for one person, shown in their Inbox, such as the warning that most of the spending limit is used. */
+export interface Notice {
+  id: string;
+  personId: string;
+  kind: "spending.warning" | "spending.reached";
+  text: string;
+  at: number;
+}
+
+/** The workspace's spending as the dashboard is told it. Money is in US dollars. */
+export interface SpendingView {
+  month: string;
+  limitUsd: number | null;
+  usedUsd: number;
+  calls: number;
+  tokens: SpendingState["tokens"];
+  /** True once the month's spending has reached the limit, so that model calls are refused. */
+  reached: boolean;
+  /** Whether the deployment has prices to count in money. */
+  priced: boolean;
+}
+
+/** The two kinds of model key: an API key from the Claude Console, or a Claude subscription token from `claude setup-token`. */
+export type ModelKeyKind = "api-key" | "subscription-token";
+
+/** Which kind a model key is, from how Anthropic begins each kind. */
+export function modelKeyKind(key: string): ModelKeyKind {
+  return key.startsWith("sk-ant-oat") ? "subscription-token" : "api-key";
+}
+
+export const MODEL_KEY_WORDS = {
+  tokensOff: "That is a Claude subscription token, and this Catervas takes only an API key. Paste an API key from console.anthropic.com instead.",
+  neither: "That is neither an API key (it begins with sk-ant-api) nor a Claude subscription token made with claude setup-token (it begins with sk-ant-oat). Paste one of the two, whole.",
+} as const;
+
+/**
+ * A model key as a person pasted it, checked. The Worker checks it before passing it on, because a refusal thrown
+ * inside an object reaches the Worker only as a failure, without its words. Where the deployment takes subscription
+ * tokens, the key must be one of Anthropic's two kinds, so that the proxy knows how to send it.
+ */
+export function modelKeyFrom(key: unknown, tokens = false): string {
+  const clean = typeof key === "string" ? key.trim() : "";
+  if (clean.length < 20 || clean.length > 400 || /\s/.test(clean)) throw new CatervasError(400, "That does not look like a model key. Paste the whole key, with no spaces.");
+  const kind = modelKeyKind(clean);
+  if (kind === "subscription-token" && !tokens) throw new CatervasError(400, MODEL_KEY_WORDS.tokensOff);
+  if (tokens && kind === "api-key" && !clean.startsWith("sk-ant-api")) throw new CatervasError(400, MODEL_KEY_WORDS.neither);
+  return clean;
+}
+
+/** The name in the vault of the workspace's one model key. */
+const MODEL_KEY = "model-key";
+/** Where among the object's own values the kind of the kept model key is, so that it is told without unsealing it. */
+const MODEL_KEY_KIND = "catervas.model-key-kind";
+
+/** The headers the Worker passes a call on with, once it has found the person and checked the call. */
+export const PERSON_HEADER = "x-catervas-person";
+export const PEOPLE_HEADER = "x-catervas-people";
+
+/** Where among the object's own values the people of the workspace, and the containers running, are kept. */
+const PEOPLE_KEY = "catervas.people";
+const RUNNING_KEY = "catervas.containers-running";
+const AGENTS_KEY = "catervas.agents";
+const PLACE_KEY = (id: string) => `catervas.place.${id}`;
+/** Why a workspace's notices are held when its spending limit is reached, so that raising the limit lets only that hold go. Kept as it was worded before, so that a hold made then is still known. */
+const LIMIT_HOLD = "The workspace has used its spending limit for the month. An Owner can raise it.";
+const SPENDING_KEY = "catervas.spending";
+/** The notices each agent accepted. The name is the one these were kept under before workspaces held one agent. */
+const ACCEPTED_KEY = "catervas.team-accepted";
+/** The agents being made in this workspace that have not told it how they stand yet; see `claimAgent`. */
+const CLAIMS_KEY = "catervas.agent-claims";
+/** How long a claim to make an agent holds without the agent telling the workspace about itself. */
+const CLAIM_MS = 60_000;
+const NOTICES_KEY = "catervas.notices";
+/** The choices each agent program of this workspace last listed, by the program's id; see `harnessChoices`. */
+const CHOICES_KEY = "catervas.harness-choices";
+
+/** Where in the workspace's vault a job keeps one key of one of its connectors. */
+const jobKey = (jobId: string, connector: string, key: string) => `job/${jobId}/${connector}/${key}`;
+
+/** The choices an agent program listed, with the value of each that no agent had chosen: the program's own. */
+export interface HarnessChoices {
+  options: HarnessOption[];
+  defaults: Record<string, string>;
+}
+/** How the id of an approval request begins when Catervas itself asks it, and not the harness, as on the daemon. */
+export const OWNER_QUESTION = "catervas-ask-";
+/** Catervas's own tools for agents, by the last part of their address at `http://catervas.internal`. */
+export const AGENT_TOOLS = ["workspace", "whiteboard", "jobs"] as const;
+
+/** An agent being made, kept until it has told the workspace how it stands. */
+interface AgentClaim {
+  name: string;
+  jobsOnly: boolean;
+  at: number;
+}
+
+/**
+ * One workspace's Durable Object: a small program with its own SQLite database, which costs nothing while it is
+ * put away. It keeps the workspace part of the store, and over it the daemon's own board of cards, pages,
+ * spreadsheets, designs, whiteboards, pictures, notices and goal (see `Workspace`). The Worker passes it the calls
+ * for its workspace, already checked, with the person who made each one.
+ *
+ * - Its one alarm serves every wake-up the notices and the job scheduler ask for.
+ * - Each open dashboard has one WebSocket to it, accepted so that Cloudflare can put the object away while the
+ *   connection is idle and wake it for the next message: an idle connection is not charged. A "ping" is answered
+ *   "pong" by Cloudflare itself, without waking the object.
+ * - It counts its workspace's running containers, and asks the limits socket, with that count, before one wakes.
+ *
+ * A deployment gives the pieces of its own by extending this class and overriding `pieces`.
+ */
+export class WorkspaceObject extends DurableObject<CloudEnv> {
+  private readonly workspace: Workspace;
+  private readonly wakeups: AlarmWakeups;
+  private readonly routes: RouteTable;
+  private readonly accounts: Accounts;
+  private readonly limits: CloudLimits;
+  private readonly prices: PriceTable;
+  /** The workspace's secrets, sealed under the deployment's vault key. */
+  private readonly vault: ObjectVault;
+  /** The routes of Catervas's own tools for agents, made the first time an agent calls one. */
+  private agentTools: RouteTable | null = null;
+  /** Notes to the account database not yet written, waited for before a call is answered. */
+  private readonly notes: Promise<unknown>[] = [];
+  /**
+   * Questions Catervas put to a person for an agent, such as whether to delete a spreadsheet, waiting for the
+   * answer. Kept while the object is awake only: a question whose object was put away meanwhile is answered "no".
+   */
+  private readonly ownerQuestions = new Map<string, (allowed: boolean) => void>();
+
+  constructor(ctx: DurableObjectState, env: CloudEnv) {
+    super(ctx, env);
+    const pieces = this.pieces();
+    this.limits = pieces.limits;
+    this.prices = pieces.prices;
+    this.vault = new ObjectVault(ctx.storage.kv, () => env.VAULT_KEY);
+    this.accounts = new Accounts(env.ACCOUNTS);
+    this.wakeups = new AlarmWakeups(() => this.workspace.store, {
+      set: (at) => void ctx.storage.setAlarm(at),
+      clear: () => void ctx.storage.deleteAlarm(),
+    });
+    const clock = jobClock(this.wakeups.wakeupsFor, () => this.workspace.store);
+    this.workspace = new Workspace({
+      db: objectSql(ctx.storage),
+      bytes: new R2FileBytes(env.FILES),
+      limits: pieces.limits,
+      usage: pieces.usage,
+      agents: pieces.agents,
+      jobHost: cloudJobHost(() => this.mirrors(), env.AGENTS, (work) => ctx.waitUntil(work), (jobId, names) => this.lendJobConnectors(jobId, names)),
+      wakeups: clock.wakeupsFor,
+      jobsChanged: () => clock.again(),
+      jobExtras: {
+        models: (agentId) => this.modelsOf(agentId),
+        heldKeys: (jobId, connector) => this.vault.names(jobKey(jobId, connector, "")).map((name) => name.slice(jobKey(jobId, connector, "").length)),
+        setKey: async (jobId, connector, key, value) => {
+          if (value === "") this.vault.remove(jobKey(jobId, connector, key));
+          else await this.vault.set(jobKey(jobId, connector, key), value, null);
+        },
+        forget: (jobId) => {
+          for (const name of this.vault.names(`job/${jobId}/`)) this.vault.remove(name);
+        },
+      },
+      people: () => ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? [],
+      tell: (news) => this.tell(news),
+      made: (places) => this.note(places),
+      keepAlive: (work) => ctx.waitUntil(work),
+    });
+    this.routes = workspaceRoutes(this.workspace);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    // An object woken for any reason carries on with what its notices and jobs were doing.
+    if (this.workspace.specOrNull()) this.workspace.boot();
+  }
+
+  /** The pieces plugged in. The built-in ones allow everything, write usage to the log and reach no agent. */
+  protected pieces(): WorkspacePieces {
+    return {
+      limits: { check: async () => ({ allowed: true }) },
+      usage: new LoggedUsageLine(),
+      agents: agentsFromMirror(
+        () => this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {},
+        () => this.workspace?.specOrNull() ?? null,
+        this.env.AGENTS && {
+          agents: this.env.AGENTS,
+          accepted: (agentId) => this.ctx.storage.kv.get<Record<string, [number, string][]>>(ACCEPTED_KEY)?.[agentId] ?? [],
+          keepAccepted: (agentId, accepted) => void this.noticesAccepted(agentId, accepted),
+          waitUntil: (work) => this.ctx.waitUntil(work),
+        },
+      ),
+      prices: {},
+    };
+  }
+
+  // Called by the Worker.
+
+  /** Make the workspace in this object. */
+  async setUp(spec: GroupSpec, people: KanbanPerson[]): Promise<GroupView> {
+    this.ctx.storage.kv.put(PEOPLE_KEY, people);
+    const view = this.workspace.setUp(spec);
+    this.workspace.boot();
+    this.workspace.changed();
+    await this.settle();
+    return view;
+  }
+
+  /**
+   * Give the new workspace its page called Welcome, as Catervas on a person's computer does, naming its first agent
+   * when it has one. The account database is told where the page is, as for any page.
+   */
+  async addWelcomePage(agentName: string | null): Promise<GroupView> {
+    const spec = this.workspace.spec();
+    this.workspace.items.createPage(spec.id, WELCOME_PAGE_NAME, null, welcomePageMarkdown(spec.name, agentName), null, WELCOME_PAGE_EMOJI);
+    // And its knowledge base, which the Welcome page explains and its agents add to, as on a person's own computer.
+    createKnowledgeBase(this.workspace.items, spec.id, spec.name);
+    this.workspace.changed();
+    await this.settle();
+    return this.workspace.view();
+  }
+
+  async spec(): Promise<GroupSpec> {
+    return this.workspace.spec();
+  }
+
+  async view(): Promise<GroupView> {
+    return this.workspace.view();
+  }
+
+  /** How each of the workspace's jobs stands, for the Jobs screen. */
+  async jobStatuses(): Promise<JobStatus[]> {
+    return this.workspace.specOrNull() ? this.workspace.jobs.statuses() : [];
+  }
+
+  /** The workspace's goal and how it stands, for the list of every workspace's goal. */
+  async goalView(): Promise<GoalView> {
+    return this.workspace.notices.goal(this.workspace.spec().id);
+  }
+
+  /**
+   * May one more agent be made in this workspace, or may this agent stop only running jobs? A workspace holds one
+   * agent that the person talks to, beside any number that only run jobs (`refuseSecondAgent`). The Worker asks
+   * before it makes an agent, and an agent's object before it stops only running jobs. When the answer is yes, the
+   * agent is noted as being made, so that a second agent asked for at the same moment is counted against it, until
+   * the agent tells the workspace how it stands or a minute has passed. Only making an agent, or letting one that
+   * only runs jobs talk again, is asked about. An agent's object telling the workspace how it stands
+   * (`agentChanged`) is never refused, so the agents of a workspace made before the rule all keep working.
+   */
+  async claimAgent(agentId: string, name: string, jobsOnly: boolean): Promise<Answer<null>> {
+    try {
+      const spec = this.workspace.spec();
+      const now = Date.now();
+      const mirrors = this.mirrors();
+      const claims = Object.fromEntries(Object.entries(this.claims()).filter(([, claim]) => now - claim.at < CLAIM_MS));
+      // An agent noted as about to stop only running jobs counts as one the person talks to already.
+      const members = [
+        ...Object.values(mirrors).map((mirror) => mirrorSpec({ ...mirror, jobsOnly: mirror.jobsOnly === true && claims[mirror.id]?.jobsOnly !== false }, spec)),
+        ...Object.entries(claims)
+          .filter(([id]) => !(id in mirrors))
+          .map(([id, claim]) => mirrorSpec({ id, name: claim.name, jobsOnly: claim.jobsOnly } as AgentMirror, spec)),
+      ];
+      refuseSecondAgent(spec.name, members, jobsOnly, agentId);
+      this.ctx.storage.kv.put(CLAIMS_KEY, { ...claims, [agentId]: { name, jobsOnly, at: now } });
+      return { value: null };
+    } catch (error) {
+      return { refused: { status: error instanceof CatervasError ? error.status : 500, message: (error as Error).message } };
+    }
+  }
+
+  /** The agent noted as being made was not made after all. */
+  async releaseAgentClaim(agentId: string): Promise<void> {
+    const claims = { ...this.claims() };
+    if (!(agentId in claims)) return;
+    delete claims[agentId];
+    this.ctx.storage.kv.put(CLAIMS_KEY, claims);
+  }
+
+  /**
+   * The people of the workspace changed. Open dashboards of anyone no longer in it are closed at once. A person
+   * removed has their cards given back to nobody, each with a comment, as on Node.
+   */
+  async setPeople(people: KanbanPerson[], removed?: { personId: string; name: string; by: string }): Promise<void> {
+    this.keepPeople(people);
+    if (removed) this.workspace.kanban.forgetPerson(this.workspace.spec().id, removed.personId, removed.name, removed.by);
+  }
+
+  /*
+   * Moving board cards to another workspace, in three steps the Worker runs once it has checked that the person is
+   * an Owner of both: this workspace packs the cards, the other receives them, and this one removes the originals
+   * once the other holds every card. Running the steps again after they stopped halfway makes no second copy.
+   */
+
+  /** Pack cards of this workspace's board, with everything kept about them, to move them. */
+  async packCardsForMove(cardIds: string[], wholeBoard: boolean): Promise<Answer<CardPack>> {
+    try {
+      const spec = this.workspace.spec();
+      return { value: this.workspace.cardMoves.pack(spec.id, spec.name, cardIds, wholeBoard) };
+    } catch (error) {
+      return { refused: { status: error instanceof CatervasError ? error.status : 500, message: (error as Error).message } };
+    }
+  }
+
+  /** Receive cards moved here from another workspace. Cards already here are skipped. */
+  async receiveMovedCards(pack: CardPack, mover: Mover): Promise<Answer<CardsReceived>> {
+    try {
+      const spec = this.workspace.spec();
+      const received = await this.workspace.cardMoves.receive(spec.id, spec.name, pack, mover);
+      await this.settle();
+      return { value: received };
+    } catch (error) {
+      return { refused: { status: error instanceof CatervasError ? error.status : 500, message: (error as Error).message } };
+    }
+  }
+
+  /** Remove the originals of cards moved away, once the other workspace holds every one. */
+  async removeMovedCards(pack: CardPack, received: CardsReceived, toGroupId: string, toName: string, mover: Mover): Promise<Answer<null>> {
+    try {
+      this.workspace.cardMoves.remove(this.workspace.spec().id, pack, received, toGroupId, toName, mover);
+      await this.settle();
+      return { value: null };
+    } catch (error) {
+      return { refused: { status: error instanceof CatervasError ? error.status : 500, message: (error as Error).message } };
+    }
+  }
+
+  /** Forget the workspace: its rows, its pictures, its alarm and its open dashboards. */
+  async forget(): Promise<void> {
+    const spec = this.workspace.specOrNull();
+    this.workspace.close();
+    for (const socket of this.ctx.getWebSockets()) socket.close(1000, "This workspace was deleted.");
+    if (spec) await this.workspace.bytes.removeGroup(spec.id);
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
+  /**
+   * Called by an agent's object whenever how it stands changes, so that the workspace can answer at once what its
+   * notices and its lists ask of its agents. Null when the agent was deleted. This only keeps a copy of an agent
+   * that exists already, so it is never refused, even where a workspace made before the one-agent rule holds
+   * several agents the person talks to.
+   */
+  async agentChanged(agentId: string, mirror: AgentMirror | null, view?: CloudAgentView): Promise<void> {
+    const all = { ...(this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {}) };
+    if (mirror === null) delete all[agentId];
+    else all[agentId] = mirror;
+    this.ctx.storage.kv.put(AGENTS_KEY, all);
+    // The agent has told the workspace about itself as it was claimed, so it no longer needs to be noted.
+    if (mirror === null || this.claims()[agentId]?.jobsOnly === (mirror.jobsOnly === true)) await this.releaseAgentClaim(agentId);
+    // The notices' own rows name the agent, so the workspace's database keeps a row for each agent too:
+    // its id and name only. Everything else of the agent is kept in its own object.
+    const there = this.workspace.store.getAgent(agentId);
+    if (mirror === null && there) {
+      // Saved calendar events for a deleted agent are for nobody from then on.
+      this.workspace.store.clearCalendarFor(agentId);
+      this.workspace.store.deleteAgent(agentId);
+    }
+    if (mirror !== null && !there) this.workspace.store.insertAgent(mirrorSpec(mirror, this.workspace.specOrNull()), "stopped");
+    // A renamed agent is named anew in the notices' rows.
+    if (mirror !== null && there && there.spec.name !== mirror.name) this.workspace.store.updateSpec({ ...there.spec, name: mirror.name });
+    if (this.workspace.specOrNull()) this.workspace.changed();
+    // Open dashboards see the agent change at once: awake or asleep, and what it waits on, for the Inbox.
+    if (view) this.tell({ type: "agent", agent: withFirstReaders(view, this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? []) });
+  }
+
+  /**
+   * The model, effort and mode an agent program of this workspace last listed, for an agent of the same program
+   * that has not woken yet: its program lists them only while it runs, and every agent of a program in the cloud
+   * runs the same image, so the list is the same. Null until one agent of the program has opened a conversation.
+   */
+  async harnessChoices(harnessId: string): Promise<HarnessChoices | null> {
+    return this.ctx.storage.kv.get<Record<string, HarnessChoices>>(CHOICES_KEY)?.[harnessId] ?? null;
+  }
+
+  /** Called by an agent's object when its program lists its choices; the program's own values are added to those known. */
+  async keepHarnessChoices(harnessId: string, options: HarnessOption[], defaults: Record<string, string>): Promise<void> {
+    const all = { ...(this.ctx.storage.kv.get<Record<string, HarnessChoices>>(CHOICES_KEY) ?? {}) };
+    all[harnessId] = { options, defaults: { ...all[harnessId]?.defaults, ...defaults } };
+    this.ctx.storage.kv.put(CHOICES_KEY, all);
+  }
+
+  /** Whether another agent of this workspace already has this name. */
+  async agentNameTaken(agentId: string, name: string): Promise<boolean> {
+    const all = this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {};
+    return Object.values(all).some((each) => each.id !== agentId && each.name === name);
+  }
+
+  /**
+   * Called by an agent's object before it gives the agent the first message of a conversation: what is going on in
+   * the workspace now, for the note at the end of that message, as on a person's own computer. Empty for a run of a
+   * job or a loop, whose steps say what to do, and when there is nothing to tell. A fault gives an empty note: the agent can
+   * still read the same with read_workspace_overview, and the message must go either way.
+   */
+  async workspaceNoteFor(agentId: string, sessionId: string): Promise<string> {
+    try {
+      // A run of a job or a loop is left as it is (owner, 29 November 2026): its steps say what to do.
+      if (this.workspace.jobs.owns(agentId, sessionId)) return "";
+      const reader = { groupId: this.workspace.spec().id, agentId };
+      const sources = overviewSources(this.workspace.items, reader.groupId, this.workspace.kanban, this.workspace.jobBook, () => this.workspace.notices.readGoal(reader));
+      return workspaceNote(sources, reader);
+    } catch (error) {
+      console.error(`Could not write the workspace note for ${agentId}: ${(error as Error).message}`);
+      return "";
+    }
+  }
+
+  /** Called by an agent's object: a reply began or ended, or the agent waits for a person. */
+  async agentTurnNews(agentId: string, news: TurnNews): Promise<void> {
+    this.workspace.notices.onEvent(agentId, news);
+  }
+
+  /**
+   * May this agent's container wake? The limits socket is asked with the number of the workspace's containers
+   * running now; when it allows, the container is counted as running until `containerSlept`.
+   */
+  async mayWake(agentId: string): Promise<Verdict> {
+    const running = this.running();
+    if (running.includes(agentId)) return { allowed: true };
+    const verdict = await this.limits.check({ kind: "container.wake", agentId, groupId: this.workspace.spec().id, running: running.length });
+    if (!verdict.allowed) return verdict;
+    const count = this.count();
+    if (count) {
+      const most = Number(this.env.CONTAINER_CEILING);
+      const taken = await count.take(agentId, Number.isFinite(most) && most > 0 ? most : Number.POSITIVE_INFINITY);
+      if (!taken.allowed) {
+        return { allowed: false, reason: "Catervas in the cloud has as many agents awake as it may have at once just now. Your message is kept; try again in a few minutes." };
+      }
+    }
+    // Asked again after the wait, so that two wakings at once are both counted.
+    this.ctx.storage.kv.put(RUNNING_KEY, [...new Set([...this.running(), agentId])]);
+    return verdict;
+  }
+
+  /** An agent's container went to sleep, stopped or died. */
+  async containerSlept(agentId: string): Promise<void> {
+    this.ctx.storage.kv.put(RUNNING_KEY, this.running().filter((id) => id !== agentId));
+    await this.count()?.give(agentId);
+  }
+
+  /** The agents whose containers are counted as running. */
+  async containersRunning(): Promise<string[]> {
+    return this.running();
+  }
+
+  // The model key: entered by an Owner, kept sealed, and never given back to the dashboard.
+
+  /** Whether a model key is kept, when it was saved and by whom. Never the key. */
+  async modelKeyStatus(): Promise<{ saved: boolean; kind?: ModelKeyKind; tokensOffered: boolean } & Partial<VaultEntry>> {
+    const entry = this.vault.entry(MODEL_KEY);
+    const tokensOffered = this.env.CLAUDE_SUBSCRIPTION_TOKENS === "on";
+    return entry ? { saved: true, kind: await this.keptKind(), tokensOffered, ...entry } : { saved: false, tokensOffered };
+  }
+
+  async saveModelKey(key: string, personId: string): Promise<{ saved: boolean; kind?: ModelKeyKind; tokensOffered: boolean } & Partial<VaultEntry>> {
+    const tokensOffered = this.env.CLAUDE_SUBSCRIPTION_TOKENS === "on";
+    const clean = modelKeyFrom(key, tokensOffered);
+    const entry = await this.vault.set(MODEL_KEY, clean, personId);
+    this.ctx.storage.kv.put(MODEL_KEY_KIND, modelKeyKind(clean));
+    return { saved: true, kind: modelKeyKind(clean), tokensOffered, ...entry };
+  }
+
+  async forgetModelKey(): Promise<{ saved: boolean; tokensOffered: boolean }> {
+    this.vault.remove(MODEL_KEY);
+    this.ctx.storage.kv.delete(MODEL_KEY_KIND);
+    return { saved: false, tokensOffered: this.env.CLAUDE_SUBSCRIPTION_TOKENS === "on" };
+  }
+
+  /**
+   * The kind of the kept key. A key kept before kinds were told apart has no kind written down, so it is read from
+   * the key itself, once, and written down: a subscription token pasted in those days is a token all the same, and
+   * the proxy already sends it as one.
+   */
+  private async keptKind(): Promise<ModelKeyKind> {
+    const written = this.ctx.storage.kv.get<ModelKeyKind>(MODEL_KEY_KIND);
+    if (written) return written;
+    const key = await this.vault.get(MODEL_KEY);
+    if (!key) return "api-key";
+    const kind = modelKeyKind(key);
+    this.ctx.storage.kv.put(MODEL_KEY_KIND, kind);
+    return kind;
+  }
+
+  /**
+   * The model key, for the code outside an agent's container that adds it to the agent's call on its way out.
+   * Only for an agent of this workspace. This is a call between Cloudflare's objects, which no route reaches.
+   */
+  async modelKeyFor(agentId: string): Promise<string | null> {
+    return (await this.modelCredentialFor(agentId))?.key ?? null;
+  }
+
+  /** The model key with its kind, which says how the proxy sends it. */
+  async modelCredentialFor(agentId: string): Promise<{ key: string; kind: ModelKeyKind } | null> {
+    if (!this.isAgent(agentId)) return null;
+    const key = await this.vault.get(MODEL_KEY);
+    return key ? { key, kind: modelKeyKind(key) } : null;
+  }
+
+  /** The kind of the kept key, for an agent about to start, so that Claude Code starts on the matching way in. */
+  async modelKeyKindFor(agentId: string): Promise<ModelKeyKind | null> {
+    if (!this.isAgent(agentId) || !this.vault.entry(MODEL_KEY)) return null;
+    return await this.keptKind();
+  }
+
+  // The spending limit.
+  //
+  // At the limit the workspace's notices are held back too, so that a card or the goal does not wake an agent whose
+  // every call to the model would be refused. Raising the limit lets them go.
+
+  async spending(): Promise<SpendingView> {
+    return this.spendingView(this.month());
+  }
+
+  /** An Owner sets or takes away the monthly limit. Model calls are let through again when it is raised above what is used. */
+  async setSpendingLimit(limit: number | null, personId: string): Promise<SpendingView> {
+    const state: SpendingState = { ...this.month(), limit, setBy: personId, setAt: Date.now() };
+    if (state.limit === null || state.used < state.limit) {
+      state.reached = false;
+      if (state.limit === null || state.used < state.limit * WARN_SHARE) state.warned = false;
+    }
+    this.ctx.storage.kv.put(SPENDING_KEY, state);
+    const spec = this.workspace.specOrNull();
+    if (spec && !state.reached) this.workspace.notices.release(spec.id, LIMIT_HOLD);
+    return this.spendingView(state);
+  }
+
+  /** Asked by the proxy before each model call: may this agent's call be made? */
+  async mayCallModel(agentId: string): Promise<Verdict> {
+    if (!this.isAgent(agentId)) return { allowed: false, reason: "This agent is no longer in the workspace." };
+    // A subscription is limited by Anthropic, not by Catervas, which does not count what it uses.
+    if (this.vault.entry(MODEL_KEY) && (await this.keptKind()) === "subscription-token") return { allowed: true };
+    return mayCall(this.month());
+  }
+
+  /**
+   * Told by the proxy what a model call used. It is counted in money with the deployment's prices. At four fifths
+   * of the limit each Owner gets a notice in their Inbox; at the limit each Owner is told, and model calls are refused.
+   */
+  async countModelUse(agentId: string, use: ModelUse): Promise<SpendingView> {
+    const state = this.month();
+    state.calls += 1;
+    state.used += costOf(this.prices, use);
+    state.tokens = {
+      input: state.tokens.input + use.input,
+      output: state.tokens.output + use.output,
+      cacheWrite: state.tokens.cacheWrite + use.cacheWrite,
+      cacheRead: state.tokens.cacheRead + use.cacheRead,
+    };
+    const name = this.workspace.specOrNull()?.name ?? "this workspace";
+    if (state.limit !== null && !state.warned && state.used >= state.limit * WARN_SHARE && state.used < state.limit) {
+      state.warned = true;
+      this.noticeOwners(
+        "spending.warning",
+        `${name} has used ${dollars(state.used)} of its ${dollars(state.limit)} spending limit this month, which is four fifths of it. When it is all used, Catervas refuses the agents' calls to the model until an Owner raises the limit or the month ends.`,
+      );
+    }
+    if (state.limit !== null && !state.reached && state.used >= state.limit) {
+      state.reached = true;
+      state.warned = true;
+      this.noticeOwners(
+        "spending.reached",
+        `${name} has used all of its ${dollars(state.limit)} spending limit this month, so Catervas now refuses the agents' calls to the model, and holds back what it would tell them about cards and the goal. Raise the limit to let them carry on.`,
+      );
+      const spec = this.workspace.specOrNull();
+      if (spec) this.workspace.notices.hold(spec.id, LIMIT_HOLD);
+    }
+    this.ctx.storage.kv.put(SPENDING_KEY, state);
+    void agentId;
+    return this.spendingView(state);
+  }
+
+  /** The notices for one person, newest first. */
+  async notices(personId: string): Promise<Notice[]> {
+    return this.allNotices().filter((notice) => notice.personId === personId).reverse();
+  }
+
+  /** A person has read a notice, which takes it out of their Inbox. */
+  async dismissNotice(personId: string, noticeId: string): Promise<boolean> {
+    const all = this.allNotices();
+    const kept = all.filter((notice) => !(notice.id === noticeId && notice.personId === personId));
+    this.ctx.storage.kv.put(NOTICES_KEY, kept);
+    return kept.length < all.length;
+  }
+
+  // Catervas's own tools for agents, reached through the proxy.
+
+  /**
+   * A call from an agent's container to one of Catervas's own tools for agents, passed on by the proxy, which
+   * knows the agent from the container the call came from: the workspace's pages, spreadsheets, designs, board of
+   * cards, jobs and goal, its whiteboards, and the report of a job's step.
+   */
+  async agentTool(agentId: string, tool: string, method: string, headers: Record<string, string>, body: string | null): Promise<Response> {
+    if (!this.isAgent(agentId)) return Response.json({ error: "This agent is not in this workspace." }, { status: 403 });
+    if (!(AGENT_TOOLS as readonly string[]).includes(tool)) return Response.json({ error: `Catervas in the cloud does not offer the tools "${tool}" yet.` }, { status: 404 });
+    this.agentTools ??= await this.toolRoutes();
+    const answer = await answerFetch(this.agentTools, new Request(`https://workspace/agent/${encodeURIComponent(agentId)}/${tool}`, { method, headers, body }), { tooLarge });
+    return answer;
+  }
+
+  /**
+   * Told by an agent's object of the events a job run follows: a reply beginning and ending, and its error lines.
+   * The job runner sends the next step when the reply to the last one has ended.
+   */
+  async jobNews(agentId: string, stored: StoredEvent): Promise<void> {
+    if (!this.isAgent(agentId) || !this.workspace.specOrNull()) return;
+    this.workspace.jobs.onEvent(agentId, stored);
+  }
+
+  /** Told by an agent's object that a person answered a question Catervas asked for it, in the chat or the Inbox. */
+  async questionAnswered(agentId: string, questionId: string, optionId: string | null): Promise<{ known: boolean }> {
+    if (questionId.startsWith(JOB_QUESTION)) {
+      try {
+        this.workspace.jobs.answer(agentId, questionId, optionId);
+        return { known: true };
+      } catch {
+        return { known: false };
+      }
+    }
+    const waiting = this.ownerQuestions.get(questionId);
+    if (!waiting) return { known: false };
+    this.ownerQuestions.delete(questionId);
+    waiting(optionId === "allow");
+    return { known: true };
+  }
+
+  /** What an agent's notices are recorded as accepted, as its object answered the hand-over. */
+  async noticesAccepted(agentId: string, accepted: [number, string][]): Promise<void> {
+    if (accepted.length === 0) return;
+    const all = { ...(this.ctx.storage.kv.get<Record<string, [number, string][]>>(ACCEPTED_KEY) ?? {}) };
+    all[agentId] = [...(all[agentId] ?? []), ...accepted].slice(-500);
+    this.ctx.storage.kv.put(ACCEPTED_KEY, all);
+  }
+
+  // Called by Cloudflare.
+
+  async fetch(request: Request): Promise<Response> {
+    const person = JSON.parse(request.headers.get(PERSON_HEADER) ?? "null") as { id: string; email?: string | null; name?: string | null } | null;
+    if (!person) return Response.json({ error: "Not signed in." }, { status: 401 });
+    const people = request.headers.get(PEOPLE_HEADER);
+    if (people !== null) this.keepPeople(JSON.parse(people) as KanbanPerson[]);
+    const url = new URL(request.url);
+    if (/^\/api\/groups\/[^/]+\/stream$/.test(url.pathname)) return this.openStream(request, person.id);
+    const answer = await answerFetch(this.routes, request, {
+      tooLarge,
+      // Pictures, and the files people attach to board cards, which come as plain bytes.
+      bodyLimits: [
+        { type: /^image\//, bytes: MAX_FILE_BYTES },
+        { type: /^application\/octet-stream/, bytes: MAX_ATTACHMENT_BYTES + 1024 },
+      ],
+      before: async (call) => {
+        call.person = person;
+        return undefined;
+      },
+    });
+    await this.settle();
+    return answer;
+  }
+
+  async alarm(): Promise<void> {
+    this.wakeups.ring();
+    await this.settle();
+  }
+
+  async webSocketMessage(): Promise<void> {
+    // A dashboard sends nothing but "ping", which Cloudflare answers itself.
+  }
+
+  async webSocketClose(socket: WebSocket, code: number): Promise<void> {
+    try {
+      socket.close(code === 1005 ? 1000 : code, "Closed.");
+    } catch {
+      // Already closed.
+    }
+  }
+
+  // Inside.
+
+  private async toolRoutes(): Promise<RouteTable> {
+    const table = new RouteTable();
+    // The proxy knows the agent from the container its call came from, so the call carries no secret to check.
+    const mirror = (agentId: string) => {
+      const found = this.mirrors()[agentId];
+      if (!found) throw new CatervasError(401, "This request did not come from an agent of this workspace.");
+      return found;
+    };
+    const groupId = () => this.workspace.spec().id;
+    // An agent in the cloud names a file in its own container, which its object reads through the box program.
+    const agents = this.env.AGENTS;
+    const folderOf = (agentId: string): ProjectFolder =>
+      agents
+        ? {
+            read: async (file, { most, tooLarge: over, what }) => {
+              const answer = await agents.get(agents.idFromName(agentId)).projectFile(file, most, what);
+              if ("refused" in answer) throw new CatervasError(answer.refused.status, answer.refused.message);
+              if ("tooLarge" in answer.value) throw over();
+              return { name: answer.value.name, bytes: answer.value.bytes };
+            },
+          }
+        : new UnreachableProjectFolder(() => "This deployment has no agents' containers, so no file can be read from one.");
+    // The workspace connector also carries the goal's tools, and hands over with each answer what Catervas told the
+    // agent while it was in the middle of a reply.
+    await registerWorkspaceMcp(table, this.workspace.items, this.workspace.files, this.workspace.kanban, (agentId, _secret, conversation) => {
+      const found = mirror(agentId);
+      // The card goes in the conversation the call came from, which the runner names. It is never guessed.
+      const known = conversation !== undefined && (found.sessions ?? []).includes(conversation);
+      return {
+        groupId: groupId(),
+        agentId,
+        agentName: found.name,
+        folder: folderOf(agentId),
+        handOver:
+          known && agents
+            ? (file, note) => {
+                this.ctx.waitUntil(
+                  agents
+                    .get(agents.idFromName(agentId))
+                    .fileGiven(conversation, { groupId: file.groupId, fileId: file.id, name: file.name, bytes: file.bytes, fileType: file.type, note })
+                    .catch(() => undefined),
+                );
+              }
+            : "Catervas cannot tell which conversation this call came from, so it cannot show the file to the person. Tell the person in your reply where the file is in your project folder, and ask them to put you to sleep and wake you again so that you can give files.",
+        book: this.workspace.jobBook,
+        fullAccess: found.approvals === "auto-all",
+        ask: (question, kind) => this.askOwner(agentId, question, kind),
+        conversation: known ? conversation : null,
+        inRun: known && this.workspace.jobs.owns(agentId, conversation),
+        // Questions as a card in the chat the call came from, as on a person's own computer. Nobody reads a run of a
+        // job as it goes, so a card there would only make the run wait.
+        askInChat: !known || !agents
+          ? "Catervas cannot tell which conversation this call came from, so it cannot show the questions in the chat. Ask them with ask_the_person instead."
+          : this.workspace.jobs.owns(agentId, conversation)
+            ? "This conversation is a run of a job, which nobody reads as it goes. Ask with ask_the_person instead, or go on without asking."
+            : (questions) => {
+                const id = `chatq-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+                this.ctx.waitUntil(
+                  agents
+                    .get(agents.idFromName(agentId))
+                    .questionsAsked(conversation, id, questions)
+                    .catch(() => undefined),
+                );
+                return id;
+              },
+        // A question put on Waiting on you with ask_the_person shows as its card in the chat it was asked from too, and
+        // a page, spreadsheet, slides or creative the agent made or changed shows as a card that opens it.
+        ...(known &&
+          agents && {
+            showAskedCard: (groupId: string, cardId: string) => {
+              this.ctx.waitUntil(agents.get(agents.idFromName(agentId)).cardAsked(conversation, groupId, cardId).catch(() => undefined));
+            },
+            showItemChanged: (change: ItemChange) => {
+              this.ctx.waitUntil(agents.get(agents.idFromName(agentId)).itemChanged(conversation, change).catch(() => undefined));
+            },
+          }),
+      };
+    }, this.workspace.notices);
+    await registerWhiteboardMcp(table, this.whiteboardHost(), (agentId) => {
+      const found = mirror(agentId);
+      return { agentId, agentName: found.name, groupId: groupId(), fullAccess: found.approvals === "auto-all", ask: (question, kind) => this.askOwner(agentId, question, kind) };
+    });
+    await registerJobsMcp(table, this.workspace.jobs, (agentId) => mirror(agentId).id, this.workspace.loops);
+    return table;
+  }
+
+  /** The workspace's whiteboards as the whiteboard tools reach them. A change is made to the newest version and saved in one step. */
+  private whiteboardHost(): WhiteboardHost {
+    const workspace = this.workspace;
+    return {
+      boards: () => workspace.store.listBoards(workspace.spec().id).map((entry) => ({ scope: { kind: "board" as const, id: entry.id }, name: entry.name })),
+      doc: (scope) => workspace.store.getBoard(scope)?.doc ?? EMPTY_BOARD,
+      change: (scope, change) => {
+        const saved = workspace.store.getBoard(scope);
+        const parsed = BoardDoc.safeParse(change(saved?.doc ?? EMPTY_BOARD));
+        if (!parsed.success) {
+          throw new CatervasError(400, `The whiteboard could not take this change: ${parsed.error.issues.map((issue) => issue.message).join(" ")}`);
+        }
+        workspace.saveBoard(scope, parsed.data, saved?.version ?? 0);
+        workspace.jobs.refresh();
+      },
+      createBoard: (groupId, name) => {
+        const made = workspace.createBoard(groupId, { name });
+        return { scope: made.scope, name: made.title };
+      },
+      renameBoard: (boardId, name) => {
+        const view = workspace.renameBoard(boardId, { name });
+        return { scope: view.scope, name: view.title };
+      },
+    };
+  }
+
+  /**
+   * Ask a person to approve something an agent wants Catervas itself to do, such as deleting a spreadsheet. The
+   * question is put in the agent's chat and the Inbox like any approval request, by the agent's own object, which
+   * tells this object the answer. Resolves true when the person allows it.
+   */
+  private askOwner(agentId: string, question: string, kind: ToolKind): Promise<boolean> {
+    const id = `${OWNER_QUESTION}${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const answer = new Promise<boolean>((resolve) => this.ownerQuestions.set(id, resolve));
+    const agents = this.env.AGENTS;
+    if (!agents) {
+      this.ownerQuestions.delete(id);
+      return Promise.resolve(false);
+    }
+    const options = [
+      { id: "allow", label: "Allow", kind: "allow_once" as const },
+      { id: "reject", label: "Refuse", kind: "reject_once" as const },
+    ];
+    this.ctx.waitUntil(
+      agents
+        .get(agents.idFromName(agentId))
+        .askPerson({ id, sessionId: undefined, question, kind, options })
+        .catch(() => this.questionAnswered(agentId, id, null)),
+    );
+    return answer;
+  }
+
+  /** The models an agent's program offers, as the workspace last heard from an agent of that program, or null. */
+  private modelsOf(agentId: string): { value: string; label: string }[] | null {
+    const harness = this.mirrors()[agentId]?.harness.id;
+    if (!harness) return null;
+    const option = this.ctx.storage.kv.get<Record<string, HarnessChoices>>(CHOICES_KEY)?.[harness]?.options.find(isModelOption);
+    if (!option || option.choices.length === 0) return null;
+    return option.choices.map((choice) => ({ value: choice.value, label: choice.name || choice.value }));
+  }
+
+  /** A job's connectors, with the keys it holds, as one conversation of its run is lent them. */
+  private async lendJobConnectors(jobId: string, names: string[]): Promise<LentConnector[]> {
+    const shelf = cloudJobShelf().connectors;
+    const lent: LentConnector[] = [];
+    for (const name of names) {
+      const keys: Record<string, string> = {};
+      for (const key of shelf.find((each) => each.name === name)?.secrets ?? []) keys[key] = (await this.vault.get(jobKey(jobId, name, key))) ?? "";
+      const made = cloudJobConnector(name, keys);
+      if (made) lent.push(made);
+    }
+    return lent;
+  }
+
+  /** Whether one of the agent's runs is going, and, with a conversation, whether that conversation is a going run's. */
+  async runGoing(agentId: string, sessionId?: string): Promise<boolean> {
+    if (sessionId !== undefined) return this.workspace.jobs.owns(agentId, sessionId);
+    return this.workspace.jobs.runsFor(agentId);
+  }
+
+  private mirrors(): Record<string, AgentMirror> {
+    return this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {};
+  }
+
+  private isAgent(agentId: string): boolean {
+    return agentId in this.mirrors();
+  }
+
+  /** This month's spending, started afresh when the month has changed since the last call. */
+  private month(): SpendingState {
+    const now = Date.now();
+    const kept = this.ctx.storage.kv.get<SpendingState>(SPENDING_KEY);
+    if (kept && kept.month === monthOf(now)) return kept;
+    const fresh = freshSpending(now, kept);
+    this.ctx.storage.kv.put(SPENDING_KEY, fresh);
+    // A new month lets go what the last month's limit held back.
+    const spec = this.workspace.specOrNull();
+    if (kept?.reached && spec) this.workspace.notices.release(spec.id, LIMIT_HOLD);
+    return fresh;
+  }
+
+  private spendingView(state: SpendingState): SpendingView {
+    return {
+      month: state.month,
+      limitUsd: state.limit === null ? null : state.limit / 1e6,
+      usedUsd: state.used / 1e6,
+      calls: state.calls,
+      tokens: state.tokens,
+      reached: state.limit !== null && state.used >= state.limit,
+      priced: Object.keys(this.prices).length > 0,
+    };
+  }
+
+  private claims(): Record<string, AgentClaim> {
+    return this.ctx.storage.kv.get<Record<string, AgentClaim>>(CLAIMS_KEY) ?? {};
+  }
+
+  private allNotices(): Notice[] {
+    return this.ctx.storage.kv.get<Notice[]>(NOTICES_KEY) ?? [];
+  }
+
+  /** A notice in the Inbox of each Owner of the workspace. The newest 100 are kept. */
+  private noticeOwners(kind: Notice["kind"], text: string): void {
+    const people = this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? [];
+    const owners = people.filter((person) => person.role === "owner");
+    const at = Date.now();
+    const fresh = owners.map((owner) => ({ id: `ntc_${crypto.randomUUID().slice(0, 12)}`, personId: owner.id, kind, text, at }));
+    this.ctx.storage.kv.put(NOTICES_KEY, [...this.allNotices(), ...fresh].slice(-100));
+    // Each notice goes only to its own person's open dashboards.
+    for (const notice of fresh) {
+      for (const socket of this.ctx.getWebSockets(notice.personId)) {
+        try {
+          socket.send(JSON.stringify({ type: "notice", notice } satisfies WorkspaceNews));
+        } catch {
+          // That dashboard went away.
+        }
+      }
+    }
+  }
+
+  private count() {
+    const namespace = this.env.CONTAINER_COUNT;
+    return namespace ? namespace.get(namespace.idFromName("all")) : null;
+  }
+
+  private running(): string[] {
+    return this.ctx.storage.kv.get<string[]>(RUNNING_KEY) ?? [];
+  }
+
+  private keepPeople(people: KanbanPerson[]): void {
+    const before = JSON.stringify(this.ctx.storage.kv.get(PEOPLE_KEY) ?? []);
+    if (before === JSON.stringify(people)) return;
+    this.ctx.storage.kv.put(PEOPLE_KEY, people);
+    const still = new Set(people.map((each) => each.id));
+    for (const socket of this.ctx.getWebSockets()) {
+      const { personId } = (socket.deserializeAttachment() ?? {}) as { personId?: string };
+      if (personId === undefined || !still.has(personId)) socket.close(4003, "You are no longer in this workspace.");
+    }
+    // Everyone still here is told, so that the Members tab and what each person may do follow at once.
+    const spec = this.workspace.specOrNull();
+    if (spec) this.tell({ type: "people", groupId: spec.id });
+  }
+
+  /** One open dashboard's live connection: everything that changes in the workspace from now on. */
+  private openStream(request: Request, personId: string): Response {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+      return Response.json({ error: "This address takes a WebSocket." }, { status: 426 });
+    }
+    const pair = new WebSocketPair();
+    const [client, server] = [pair[0], pair[1]];
+    // Accepted by Cloudflare's hibernation API, so that the object can be put away while the connection waits.
+    this.ctx.acceptWebSocket(server, [personId]);
+    server.serializeAttachment({ personId });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private tell(news: WorkspaceNews): void {
+    const words = JSON.stringify(news);
+    for (const socket of this.ctx.getWebSockets()) {
+      try {
+        socket.send(words);
+      } catch {
+        // That dashboard went away; Cloudflare closes its connection.
+      }
+    }
+  }
+
+  /** Keep in the account database the workspace of what was made here, once each. */
+  private note(places: { id: string; kind: PlaceKind }[]): void {
+    const spec = this.workspace.specOrNull();
+    if (!spec) return;
+    const fresh = places.filter((place) => this.ctx.storage.kv.get(PLACE_KEY(place.id)) === undefined);
+    if (fresh.length === 0) return;
+    this.notes.push(
+      this.accounts.notePlaces(spec.id, fresh).then(() => {
+        for (const place of fresh) this.ctx.storage.kv.put(PLACE_KEY(place.id), place.kind);
+      }),
+    );
+  }
+
+  /** Wait for the notes to the account database, so that a call's answer never names what the Worker cannot find. */
+  private async settle(): Promise<void> {
+    while (this.notes.length > 0) await Promise.all(this.notes.splice(0));
+  }
+}

@@ -1,0 +1,1518 @@
+import { choicesNotYet, conversationNote, plainRefusal, repeatsRefusal, subscriptionRefusal } from "./cloudWords";
+
+/** The cloud's sentence for a message kept until a person signs the agent in to their Claude subscription again. */
+const KEPT_FOR_SIGN_IN = /Claude subscription, and that sign-in ends each time/;
+import { ArrowUp, Check, Plus, ChevronRight, CircleAlert, LoaderCircle, Mic, Pencil, Square, X, ArrowDown } from "lucide-react";
+import { isJobQuestion, jobAnswerWords, jobQuestionParts } from "./jobAnswers";
+import { JobQuestion } from "./JobQuestion";
+import { ChatQuestions } from "./ChatQuestions";
+import { ChatAskedCard } from "./ChatAskedCard";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { acceptedExtensions, acceptedKinds, attachmentKind, attachmentSize, type NotedAttachment, type SlashCommand, type StoredEvent } from "@catervas/core";
+import { allUploaded, chooseFiles, dragHoldsFiles, droppedFiles, takeBack, uploadChosen, type Attached } from "./attach";
+import { FileChip, GivenFileCard } from "./FileChip";
+import { ChangedItemCard, OutsideLinkCard } from "./ChangedItemCard";
+import { ChatPanel, panelHasContent, useConversationOverview } from "./ChatPanel";
+import { choosePanel, panelAvailable, usePanelChoice } from "./chatPanelChoice";
+import type { AgentView, SessionView } from "@catervas/daemon";
+import {
+  afterFailedSend,
+  answeredMessage,
+  buildTranscript,
+  refusedMessage,
+  type ChatItem,
+} from "./chat";
+import { Chooser } from "./Chooser";
+import { Markdown } from "./Markdown";
+import { commandQuery, commandText, isComplete, matchCommands } from "./slashCommands";
+import { useVoiceInput, type VoiceInput } from "./speech";
+import { historyKey } from "./history";
+import { takeSuggestion } from "./firstUse";
+import { boxTextFor, chatDraftKey, keepChatDraft, readChatDraft, type BoxText } from "./chatDrafts";
+import { store, useCatervas } from "./store";
+import { canWrite, sleepNotice } from "./wake";
+import { clock, HOLD_MS, insertSpoken, isShortcut, SHORTCUT } from "./voice";
+import { Button, Cato, orderedAnswers, Seal, StatusPill, type Status } from "./ui";
+import { PersonMark } from "./PersonMark";
+import { answeredWords, firstReaderWords, isShared, mayManagePeople } from "./people";
+import { missingKeyNotice } from "./workspaceKeys";
+
+/** How close to the top of the messages held the reader must come for earlier ones to be fetched. */
+const EARLIER_WITHIN_PX = 240;
+
+export function Chat({
+  agent,
+  sessions,
+  sessionId,
+  events,
+  onOpenSettings,
+  embedded = false,
+}: {
+  agent: AgentView;
+  sessions: SessionView[];
+  sessionId: string | null;
+  events: StoredEvent[];
+  /**
+   * Shown inside another page, as New job on the Schedule page does: without the panel beside the chat, which that
+   * page's own column takes the place of, and without the choices of the agent's conversations.
+   */
+  embedded?: boolean;
+  /** Opens this agent's Settings tab. */
+  /** Opens this agent's Settings, on the section that holds the fix. */
+  onOpenSettings: (section: "access" | "harness") => void;
+}) {
+  const transcript = useMemo(
+    () => (sessionId ? buildTranscript(events, sessionId) : { items: [], busy: false }),
+    [events, sessionId],
+  );
+  const session = sessions.find((candidate) => candidate.id === sessionId);
+  // The panel beside the chat: what the conversation made and used, and the steps of the latest reply.
+  const overview = useConversationOverview(agent.id, sessionId, transcript.busy, events);
+  const showPanel = !embedded && sessionId !== null && panelHasContent(transcript.items, overview);
+  const panel = usePanelChoice();
+  const panelShown = showPanel && panel.open;
+  // The bar above the chat shows a Progress button that opens the panel again, once there is something for it.
+  useEffect(() => {
+    if (embedded) return;
+    panelAvailable(showPanel);
+    return () => panelAvailable(false);
+  }, [showPanel, embedded]);
+  const running = agent.state === "running";
+  // Documents the person is attaching to the message they are writing, and a sentence about one refused.
+  const [attached, setAttached] = useState<Attached[]>([]);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // How many dragged things are over the chat: leaving a child element counts as leaving once more.
+  const [overChat, setOverChat] = useState(0);
+  useEffect(() => {
+    setAttached([]);
+    setRefusal(null);
+    setOverChat(0);
+  }, [agent.id]);
+  // Each file goes to Catervas on its own as soon as it is attached, and Catervas checks it then. A file it
+  // refuses leaves the box, and the sentence says why.
+  // The files themselves stay in the browser while the page is open, so that a message the agent refuses can
+  // take its files back and upload them again.
+  const fileOf = useRef(new Map<string, File>());
+  const upload = (chosen: { attached: Attached; file: File }[]) => {
+    const forAgent = agent.id;
+    return uploadChosen(chosen, (file) => store.uploadAttachment(forAgent, file), {
+      done: (key, id) => setAttached((current) => current.map((each) => (each.key === key ? { ...each, id } : each))),
+      failed: (key, sentence) => {
+        setAttached((current) => current.filter((each) => each.key !== key));
+        setRefusal((current) => (current ? `${current} ${sentence}` : sentence));
+      },
+    });
+  };
+  const takeChosen = async (files: File[]) => {
+    const { chosen, refused } = chooseFiles(files, attached);
+    for (const each of chosen) fileOf.current.set(each.attached.key, each.file);
+    setAttached((current) => [...current, ...chosen.map((each) => each.attached)]);
+    setRefusal(refused.length > 0 ? refused.join(" ") : null);
+    await upload(chosen);
+  };
+  // A message the agent refused, such as one not signed in, gives its files back to the box.
+  const giveBack = (sent: Attached[]) => {
+    const { attached: next, again } = takeBack(sent, attached, (key) => fileOf.current.get(key));
+    setAttached(next);
+    void upload(again);
+  };
+  const dropping = overChat > 0 && running;
+  const waitingForAnswer = transcript.items.some(
+    (item) => item.kind === "permission" && item.choice === undefined,
+  );
+  // A conversation is read a few turns at a time: the latest when it is
+  // opened, and earlier ones only when the reader goes up in it.
+  const held = useCatervas().history[sessionId ? historyKey(agent.id, sessionId) : ""];
+  const firstPartComing = sessionId !== null && (!held || (held.loading && held.oldest === null));
+  useEffect(() => {
+    if (sessionId) void store.loadHistory(agent.id, sessionId);
+  }, [agent.id, sessionId]);
+  const loadEarlier = () => {
+    if (sessionId && held?.more && !held.loading) void store.loadEarlier(agent.id, sessionId);
+  };
+
+  // In a workspace of several people every message carries its author's name; with one person nothing changes.
+  const { people, me } = useCatervas();
+  const workspace = agent.group ? people[agent.group.id] : undefined;
+  const shared = isShared(workspace);
+  const youId = workspace?.you.personId ?? me?.personId ?? null;
+  const scroller = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  /** Whether the reader has scrolled up from the newest message, which shows the Newest button. */
+  const [away, setAway] = useState(false);
+  const toNewest = () => {
+    const element = scroller.current;
+    if (!element) return;
+    pinned.current = true;
+    setAway(false);
+    element.scrollTop = element.scrollHeight;
+  };
+  // When the area changes height without a new message, such as when the message box grows,
+  // the waiting list appears, or a phone draws the page a second time, the newest message
+  // used to slip out of sight. While the reader is at the bottom, it is kept there.
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const keep = new ResizeObserver(() => {
+      if (pinned.current) element.scrollTop = element.scrollHeight;
+    });
+    keep.observe(element);
+    if (element.firstElementChild) keep.observe(element.firstElementChild);
+    for (const child of element.children) keep.observe(child);
+    return () => keep.disconnect();
+  }, [sessionId]);
+  /** What the list looked like after it was last drawn, to tell what a new drawing added and where. */
+  const drawn = useRef<{ sessionId: string | null; first: number | undefined; height: number; top: number; lastUser?: number }>({
+    sessionId: null,
+    first: undefined,
+    height: 0,
+    top: 0,
+  });
+
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const before = drawn.current;
+    const first = transcript.items[0]?.key;
+    // A conversation that has just been opened starts at its newest message, and so does
+    // the person's own message: what they send is always shown, even if they had scrolled up.
+    const last = transcript.items[transcript.items.length - 1];
+    const sentNow = last?.kind === "user" && before.sessionId === sessionId && drawn.current.lastUser !== last.key;
+    if (before.sessionId !== sessionId || sentNow) {
+      pinned.current = true;
+      setAway(false);
+    }
+    if (pinned.current) {
+      // Follow new output only while the reader is already at the bottom.
+      element.scrollTop = element.scrollHeight;
+    } else if (before.sessionId === sessionId && before.first !== undefined && first !== before.first) {
+      // Earlier turns were put above. Keep the message the reader was looking at where it was.
+      element.scrollTop += element.scrollHeight - before.height;
+    }
+    drawn.current = {
+      sessionId,
+      first,
+      height: element.scrollHeight,
+      top: element.scrollTop,
+      lastUser: last?.kind === "user" ? last.key : drawn.current.lastUser,
+    };
+  }, [transcript, sessionId]);
+
+  return (
+    <div className="relative flex min-h-0 flex-1">
+    <div
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col px-4 pt-2 pb-4 md:px-6"
+      onDragEnter={(event) => {
+        if (!dragHoldsFiles(event.dataTransfer?.types)) return;
+        event.preventDefault();
+        setOverChat((count) => count + 1);
+      }}
+      onDragOver={(event) => {
+        if (!dragHoldsFiles(event.dataTransfer?.types)) return;
+        // Without this the browser would open the file instead of letting it be dropped.
+        event.preventDefault();
+        event.dataTransfer.dropEffect = running ? "copy" : "none";
+      }}
+      onDragLeave={(event) => {
+        if (!dragHoldsFiles(event.dataTransfer?.types)) return;
+        setOverChat((count) => Math.max(0, count - 1));
+      }}
+      onDrop={(event) => {
+        if (!dragHoldsFiles(event.dataTransfer?.types)) return;
+        event.preventDefault();
+        setOverChat(0);
+        if (!running) return;
+        void takeChosen(droppedFiles(event.dataTransfer));
+      }}
+    >
+      {dropping && (
+        <div
+          role="status"
+          className="pointer-events-none absolute inset-2 z-30 flex items-center justify-center rounded-xl border-2 border-dashed border-focus bg-surface/90 text-[15px] font-medium text-ink"
+        >
+          Drop files here to attach them: {acceptedKinds()}
+        </div>
+      )}
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+        <div
+          ref={scroller}
+          // The place is kept by the code above, so the browser must not also move it.
+          className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+          onScroll={(event) => {
+            const element = event.currentTarget;
+            pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
+            if (away === pinned.current) setAway(!pinned.current);
+            // Going up, near the top of what is held, brings in the turns before it.
+            if (element.scrollTop < drawn.current.top && element.scrollTop < EARLIER_WITHIN_PX) loadEarlier();
+            drawn.current.top = element.scrollTop;
+          }}
+        >
+          {held?.more && (
+            // One height for both, so the messages below do not move when one replaces the other.
+            <div className="mx-auto flex h-10 max-w-3xl items-center justify-center">
+              {held.loading ? (
+                <p className="text-[13px] text-ink-2" role="status">
+                  Loading earlier messages…
+                </p>
+              ) : (
+                <Button dense onClick={loadEarlier}>
+                  Show earlier messages
+                </Button>
+              )}
+            </div>
+          )}
+          {/* Each message rises into place as it arrives (styles.css). */}
+          {/* A live log: a screen reader reads out what is added, such as a reply or a question. */}
+          <div role="log" aria-label={`Conversation with ${agent.name}`} className="stream mx-auto flex max-w-3xl flex-col gap-3 py-1">
+            {transcript.items.length === 0 && !firstPartComing && <Empty agent={agent} />}
+            {transcript.items.filter((item, at) => !(item.kind === "error" && repeatsRefusal(agent, item.message, lastReplyBefore(transcript.items, at)))).map((item) => (
+              <Item key={item.key} item={item} agent={agent} sessionId={sessionId} onOpenSettings={onOpenSettings} shared={shared} youId={youId} />
+            ))}
+            {transcript.busy && !waitingForAnswer && (
+              <p className="flex items-center gap-2 text-[13px] text-ink-2" aria-live="polite">
+                <span className="pulse inline-block size-2 rounded-full bg-work" />
+                Working…
+              </p>
+            )}
+            {!transcript.busy && session?.waitingForResult && (
+              // The reply has ended, but the agent waits here on a result it asked for and carries on by itself.
+              <p className="flex items-center gap-2 text-[13px] text-ink-2" aria-live="polite">
+                <span className="pulse inline-block size-2 rounded-full bg-work" />
+                <span className="min-w-0 flex-1">Working: waiting for a result. {agent.name} carries on here by itself when it comes.</span>
+                <Button dense title="Stop waiting in this conversation" onClick={() => void store.cancel(agent.id, session.id)}>
+                  Stop
+                </Button>
+              </p>
+            )}
+            {session && !session.live && transcript.items.length > 0 && (
+              <p className="border-t border-line pt-3 text-[13px] text-ink-2">{conversationNote(agent, session)}</p>
+            )}
+          </div>
+        </div>
+        <div className="relative mx-auto w-full max-w-3xl space-y-3">
+          {away && (
+            // Floats over the bottom of the conversation while the reader is scrolled up.
+            <Button className="pop-in absolute -top-11 left-1/2 z-10 -translate-x-1/2 shadow-pop" dense icon={<ArrowDown size={14} aria-hidden />} onClick={toNewest}>
+              Newest
+            </Button>
+          )}
+          <MissingKeyNotice agent={agent} />
+          <ConnectorNotices agent={agent} onOpenSettings={onOpenSettings} />
+          {!(agent.jobsOnly && sessionId === null) && <Composer
+            agent={agent}
+            sessionId={sessionId}
+            busy={transcript.busy}
+            items={transcript.items}
+            attached={attached}
+            setAttached={setAttached}
+            refusal={refusal}
+            onChosen={(files) => void takeChosen(files)}
+            onRefusal={setRefusal}
+            onGiveBack={giveBack}
+          />}
+          {shared && me && (
+            <p className="-mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 text-[12px] text-ink-3">
+              <PersonMark personId={me.personId} name={me.name} size={18} />
+              <span>Sending as {me.name}</span>
+              <span className="max-sm:hidden">· everyone in {agent.group!.name} sees this conversation</span>
+            </p>
+          )}
+          {!embedded && <ConversationChoices agent={agent} />}
+        </div>
+      </section>
+    </div>
+      {panelShown && (
+        // Beside the chat on a wide screen; over it, from the right, on a narrower one.
+        <div className="absolute inset-y-0 right-0 z-20 shadow-pop xl:static xl:shadow-none">
+          <ChatPanel agent={agent} items={transcript.items} events={events} sessionId={sessionId!} overview={overview} onClose={() => choosePanel(false)} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Says so above the message box when the agent's workspace has no model key, in the cloud, where each workspace
+ * brings its own. Without it, a person who has just made an agent learns only from a refused reply that it cannot
+ * answer, and not where the key goes.
+ */
+function MissingKeyNotice({ agent }: { agent: AgentView }) {
+  const { offers, keys, people } = useCatervas();
+  const groupId = agent.group?.id;
+  useEffect(() => {
+    if (offers.workspaceKeys && groupId) void store.loadKeys(groupId);
+  }, [offers.workspaceKeys, groupId]);
+  // Until the workspace's people are read, whether the reader is an Owner is not known, so nothing is said yet.
+  if (!offers.workspaceKeys || !agent.group || !groupId || !people[groupId]) return null;
+  // An agent on a person's own Claude subscription needs no workspace key.
+  if (agent.modelAccount?.uses === "subscription") return null;
+  const notice = missingKeyNotice(keys[groupId]?.key, agent.name, agent.group.name, mayManagePeople(people[groupId]));
+  if (!notice) return null;
+  return (
+    <div role="status" className="notice flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-[13px]">
+      <span className="min-w-0 flex-1">{notice.text}</span>
+      {notice.action === "add" && (
+        <Button dense onClick={() => store.showGroup(groupId, "keys")}>
+          Add the model key
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Says so above the message box when a connector cannot work yet, and where to fix it. */
+function ConnectorNotices({
+  agent,
+  onOpenSettings,
+}: {
+  agent: AgentView;
+  /** Opens this agent's Settings, on the section that holds the fix. */
+  onOpenSettings: (section: "access" | "harness") => void;
+}) {
+  const problems = agent.connectors.flatMap((connector) => {
+    if (connector.signedIn === false) {
+      return [
+        {
+          name: connector.name,
+          text: connector.signInLapsed
+            ? `Google ended ${connector.name}'s sign-in after seven days, as it does while a Google app is in its test state. Connect it again in Settings.`
+            : `${connector.name} is not signed in, so this agent cannot use it. Connect it in Settings.`,
+        },
+      ];
+    }
+    if (connector.missing.length > 0) {
+      return [
+        {
+          name: connector.name,
+          text: `${connector.name} is missing a key, so this agent cannot use it. Add the key in Settings.`,
+        },
+      ];
+    }
+    return [];
+  });
+  if (problems.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      {problems.map((problem) => (
+        <div
+          key={problem.name}
+          role="status"
+          className="notice flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-[13px]"
+        >
+          <span className="min-w-0 flex-1">{problem.text}</span>
+          <Button onClick={() => onOpenSettings("access")}>Open Settings</Button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Empty({ agent }: { agent: AgentView }) {
+  // A wake asked for on this page is read out by the line under the agent's name, so it is not read out twice.
+  const toldAbove = useCatervas().wakes[agent.id] !== undefined;
+  if (agent.jobsOnly) {
+    // An agent that only runs jobs has no chat of its own; a run's conversation opens from the list while it goes.
+    return (
+      <div className="fade-in flex flex-col items-center px-4 pt-[12vh] pb-6 text-center">
+        <Seal agent={agent} size={64} alive={agent.state === "running"} />
+        <p className="mt-3 text-[15px] font-medium">{agent.name} only runs jobs</p>
+        <p className="mt-1 max-w-sm text-[13px] text-ink-2">
+          It has no chat of its own. When one of its jobs runs, the run's conversation shows in the list beside this, so that you can approve or deny what
+          it asks. Past runs are on its Schedule tab.
+        </p>
+      </div>
+    );
+  }
+  if (agent.state === "error") {
+    return (
+      <div className="panel flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4 text-[13px]">
+        <p className="min-w-0 flex-1 text-ink-2 [overflow-wrap:anywhere]">
+          {agent.name} stopped with a problem{agent.error ? `: ${agent.error}` : "."}
+        </p>
+        <Button onClick={() => void store.lifecycle(agent.id, "start")}>Start it again</Button>
+      </div>
+    );
+  }
+  const sleeping = sleepNotice(agent);
+  if (sleeping !== null) {
+    // Where agents sleep, a message wakes them, so no button is needed; waking is told as it happens, not as a fault.
+    return (
+      <div className="fade-in flex flex-col items-center px-4 pt-[12vh] pb-6 text-center" role={toldAbove ? undefined : "status"}>
+        <Seal agent={agent} size={64} />
+        <p className="mt-3 text-[15px] font-medium">{sleeping}</p>
+      </div>
+    );
+  }
+  if (agent.state !== "running") {
+    return (
+      <div className="panel flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4 text-[13px]">
+        <p className="min-w-0 flex-1 text-ink-2">{agent.name} is stopped. Start it to begin a conversation.</p>
+        <Button onClick={() => void store.lifecycle(agent.id, "start")}>Start</Button>
+      </div>
+    );
+  }
+  return (
+    <div className="fade-in flex flex-col items-center px-4 pt-[12vh] pb-6 text-center">
+      <Seal agent={agent} size={64} alive />
+      <p className="mt-3 text-[15px] font-medium">Start a conversation with {agent.name}</p>
+      <p className="mt-1 max-w-sm text-[13px] text-ink-2">
+        Type a message below. Press Enter to send it, and Shift and Enter for a new line.
+      </p>
+    </div>
+  );
+}
+
+function Item({
+  item,
+  agent,
+  sessionId,
+  onOpenSettings,
+  shared = false,
+  youId = null,
+}: {
+  item: ChatItem;
+  agent: AgentView;
+  /** The conversation the item is in. */
+  sessionId: string | null;
+  /** Whether the agent's workspace has several people, so that each message shows who wrote it. */
+  shared?: boolean;
+  /** The id of the person reading, whose own messages stay on the right. */
+  youId?: string | null;
+  /** Opens this agent's Settings, on the section that holds the fix. */
+  onOpenSettings: (section: "access" | "harness") => void;
+}) {
+  switch (item.kind) {
+    case "user":
+      // What Catervas wrote for the agent is set apart from what the person typed: it sits on the other side, under
+      // a line that says it is from Catervas. A message one agent sent another, in a chat saved before a workspace
+      // held one agent, keeps the line that names its sender.
+      if (item.fromCatervas) {
+        return (
+          <div className="max-w-[85%] rounded-lg border border-line-mid px-3 py-2">
+            <p className="mb-1 flex items-center gap-1.5 text-[12px] font-medium text-ink-3">
+              <Cato program="brand" size={13} />
+              <span className="min-w-0 [overflow-wrap:anywhere]">{item.fromCatervas.label}</span>
+            </p>
+            <div className="whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{item.fromCatervas.body}</div>
+            {/* What Catervas added for the agent, such as how to answer. The person need not read it. */}
+            {item.fromCatervas.note !== "" && (
+              <details className="mt-1.5 text-[12px] text-ink-3">
+                <summary className="cursor-pointer select-none hover:text-ink">What Catervas added for the agent</summary>
+                <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.fromCatervas.note}</p>
+              </details>
+            )}
+          </div>
+        );
+      }
+      // In a shared workspace a message says who wrote it: the reader's own stay on the right, others' sit on the
+      // left. A message with no author was written while the workspace had one person, and is shown as before.
+      if (shared && item.author) {
+        const own = item.author.personId === youId;
+        return (
+          <div className={`flex max-w-[85%] flex-col gap-1 ${own ? "ml-auto items-end" : "items-start"}`}>
+            <p className="flex items-center gap-1.5 text-[12px] font-medium text-ink-2">
+              <PersonMark personId={item.author.personId} name={item.author.name} size={20} />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {item.author.name}
+                {own && <span className="font-normal text-ink-3"> (you)</span>}
+              </span>
+            </p>
+            {item.text !== "" && (
+              <div className="rounded-lg bg-active px-3 py-2 whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{item.text}</div>
+            )}
+            <SentFiles files={item.files} />
+          </div>
+        );
+      }
+      if (item.files) {
+        return (
+          <div className="ml-auto flex max-w-[85%] flex-col items-end gap-1.5">
+            {item.text !== "" && (
+              <div className="rounded-lg bg-active px-3 py-2 whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{item.text}</div>
+            )}
+            <SentFiles files={item.files} />
+          </div>
+        );
+      }
+      if (item.jobSettings !== undefined) {
+        return (
+          <div className="ml-auto max-w-[85%] rounded-lg bg-active px-3 py-2 text-ink">
+            <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.text}</div>
+            {/* The settings chosen beside New job's message box, which Catervas wrote above it for the agent. */}
+            <details className="mt-1.5 text-[12px] text-ink-3">
+              <summary className="cursor-pointer select-none hover:text-ink">The job's settings, sent with it</summary>
+              <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.jobSettings}</p>
+            </details>
+          </div>
+        );
+      }
+      return (
+        <div className="ml-auto max-w-[85%] rounded-lg bg-active px-3 py-2 whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
+          {item.text}
+        </div>
+      );
+    case "assistant":
+      return <Markdown text={plainRefusal(agent, item.text)} />;
+    case "thought":
+      return (
+        <details className="text-[13px] text-ink-2">
+          <summary className="cursor-pointer select-none hover:text-ink">Thinking</summary>
+          <p className="mt-1 border-l border-line-strong pl-3 whitespace-pre-wrap">{item.text}</p>
+        </details>
+      );
+    case "tool":
+      return <Tool item={item} />;
+    case "permission":
+      return <Permission item={item} agent={agent} shared={shared} youId={youId} />;
+    case "plan":
+      return (
+        <ol className="space-y-1 text-[13px]">
+          {item.steps.map((step, index) => (
+            <li key={index} className="flex items-start gap-2">
+              <span
+                className={`mt-[3px] flex size-3.5 shrink-0 items-center justify-center rounded-full border ${
+                  step.status === "done"
+                    ? "border-run bg-run text-white"
+                    : step.status === "in_progress"
+                      ? "border-ink-2"
+                      : "border-line-strong"
+                }`}
+              >
+                {step.status === "done" && <Check size={10} strokeWidth={3} aria-hidden />}
+              </span>
+              <span className={step.status === "done" ? "text-ink-3 line-through" : ""}>{step.text}</span>
+            </li>
+          ))}
+        </ol>
+      );
+    case "error":
+      // Once the agent has replied since, the error is history: a quiet line, not a warning.
+      if (item.resolved) {
+        return (
+          <p className="flex items-start gap-1.5 text-[13px] text-ink-3">
+            <Check size={14} aria-hidden className="mt-0.5 shrink-0" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {item.signIn
+                ? "Sign-in was needed here. The agent has been signed in since."
+                : `Something went wrong here (${plainRefusal(agent, item.message)}). The agent has replied since.`}
+            </span>
+          </p>
+        );
+      }
+      // On a person's own Claude subscription: an ended sign-in, the subscription's own limit, or a message kept
+      // until the person signs in again, each said plainly, with the way to the sign-in.
+      const subscription = subscriptionRefusal(agent, item.message);
+      if (subscription || (agent.modelAccount?.uses === "subscription" && KEPT_FOR_SIGN_IN.test(item.message))) {
+        return (
+          <p role="alert" className="flex items-start gap-2 rounded-md bg-fail-soft px-3 py-2 text-[13px] text-fail-ink">
+            <CircleAlert size={15} aria-hidden className="mt-0.5 shrink-0" />
+            <span>
+              {subscription?.text ?? item.message}
+              <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <Button dense onClick={() => onOpenSettings("harness")}>
+                  {subscription?.kind === "limit" ? "Open Agent program" : "Sign in to Claude"}
+                </Button>
+              </span>
+            </span>
+          </p>
+        );
+      }
+      // A key or a saved account has been given since, but nothing has been sent to try it yet.
+      if (item.signIn && (agent.account.hasKey || agent.account.saved !== null)) {
+        return (
+          <p className="flex items-start gap-1.5 text-[13px] text-ink-2">
+            <Check size={14} aria-hidden className="mt-0.5 shrink-0" />
+            <span className="min-w-0">
+              Sign-in was needed here, and a sign-in has been added since. Send a message to check that it works.
+            </span>
+          </p>
+        );
+      }
+      return (
+        <p role="alert" className="flex items-start gap-2 rounded-md bg-fail-soft px-3 py-2 text-[13px] text-fail-ink">
+          <CircleAlert size={15} aria-hidden className="mt-0.5 shrink-0" />
+          <span>
+            {/* The program's own words, such as "Authentication required", mean nothing to a newcomer, so a sign-in refusal is said plainly. */}
+            {item.signIn ? "Not signed in yet" : plainRefusal(agent, item.message)}
+            {item.signIn ? (
+              <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-ink-2">
+                {agent.name} has no AI account to think with yet, so it cannot answer. Sign it in once, then send
+                your message again.
+                <Button dense onClick={() => onOpenSettings("harness")}>
+                  Sign it in
+                </Button>
+              </span>
+            ) : (
+              // A harness that is set up in a terminal, as Hermes is, does not say that
+              // it has no account or model yet. It answers only "Internal error".
+              /internal error/i.test(item.message) &&
+              agent.account.methods.some((method) => method.terminal) && (
+                <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-ink-2">
+                  This is what the agent program answers when it has not been set up yet. If that is the
+                  case, set it up under Settings.
+                  <Button dense onClick={() => onOpenSettings("harness")}>
+                    Open Settings
+                  </Button>
+                </span>
+              )
+            )}
+          </span>
+        </p>
+      );
+    case "notice":
+      return <p className="text-[13px] text-ink-2">{item.text}</p>;
+    case "questions":
+      return sessionId === null ? null : <ChatQuestions item={item} agent={agent} sessionId={sessionId} shared={shared} />;
+    case "asked-card":
+      return <ChatAskedCard agent={agent} groupId={item.groupId} cardId={item.cardId} shared={shared} />;
+    case "item":
+      return <ChangedItemCard groupId={item.groupId} itemId={item.itemId} name={item.name} kind={item.itemKind} made={item.made} />;
+    case "outside":
+      return <OutsideLinkCard link={item.link} />;
+    case "file":
+      return (
+        <GivenFileCard
+          name={item.name}
+          bytes={item.bytes}
+          note={item.note}
+          href={`${store.fileUrl(item.groupId, item.fileId)}?download`}
+          picture={item.picture ? store.fileUrl(item.groupId, item.fileId) : null}
+        />
+      );
+  }
+}
+
+const TOOL_STATUS: Record<Extract<ChatItem, { kind: "tool" }>["status"], Status & { label: string }> = {
+  waiting: { label: "Waiting", tone: "idle", pulse: false },
+  running: { label: "Running", tone: "work", pulse: false },
+  ok: { label: "Done", tone: "run", pulse: false },
+  failed: { label: "Did not succeed", tone: "fail", pulse: false },
+  unfinished: { label: "Did not finish", tone: "idle", pulse: false },
+};
+
+function show(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
+}
+
+/** A tool the agent used, as one dense line. Opening it shows what went in and what came out. */
+function Tool({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
+  const status = TOOL_STATUS[item.status];
+  const hasDetail = item.input !== undefined || item.output !== undefined;
+  return (
+    <details className="group -my-1 text-[13px]">
+      <summary className="flex h-8 cursor-pointer list-none items-center gap-2 rounded-md px-1 transition-colors select-none hover:bg-hover [&::-webkit-details-marker]:hidden">
+        <ChevronRight size={14} aria-hidden className="shrink-0 text-ink-3 transition-transform group-open:rotate-90" />
+        <StatusPill status={status} />
+        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-2">{item.name}</span>
+      </summary>
+      {hasDetail && (
+        <div className="mt-1 mb-2 ml-6 space-y-2 rounded-md bg-sunken px-3 py-2">
+          {item.input !== undefined && (
+            <pre className="overflow-x-auto font-mono text-[12px] text-ink-2">{show(item.input)}</pre>
+          )}
+          {item.output !== undefined && (
+            <pre className="max-h-64 overflow-auto font-mono text-[12px] text-ink-2">{show(item.output)}</pre>
+          )}
+        </div>
+      )}
+    </details>
+  );
+}
+
+function Permission({
+  item,
+  agent,
+  shared = false,
+  youId = null,
+}: {
+  item: Extract<ChatItem, { kind: "permission" }>;
+  agent: AgentView;
+  shared?: boolean;
+  youId?: string | null;
+}) {
+  if (isJobQuestion(item.id)) {
+    // A question from a job's Ask a person step: approve, reject or send back, not allow or refuse a tool.
+    if (item.choice !== undefined) {
+      const parts = jobQuestionParts(item.tool);
+      return (
+        <p className="flex items-center gap-1.5 text-[13px] text-ink-2">
+          {item.choice === "approve" ? <Check size={14} aria-hidden /> : <X size={14} aria-hidden />}
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {jobAnswerWords(item.choice, parts.loop === true)}: {parts.question}
+          </span>
+        </p>
+      );
+    }
+    return (
+      <div role="group" aria-label={`Question from ${agent.name}`} data-question={item.id} className="notice pop-in px-3.5 py-3">
+        <JobQuestion agent={agent} question={item} />
+      </div>
+    );
+  }
+  if (item.choice !== undefined) {
+    const chosen = item.options.find((option) => option.id === item.choice);
+    const allowed = chosen?.kind.startsWith("allow") ?? false;
+    return (
+      <p className="flex items-center gap-1.5 text-[13px] text-ink-2">
+        {allowed ? <Check size={14} aria-hidden /> : <X size={14} aria-hidden />}
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          {item.choice === null ? "Request withdrawn" : answeredWords(allowed, shared ? item.answeredBy : undefined, youId)}:{" "}
+          <span className="font-mono text-[12px]">{item.tool}</span>
+        </span>
+      </p>
+    );
+  }
+  // In a shared workspace the request names the person it is put to first; anyone may still answer it.
+  const askFirst = shared ? agent.pendingPermissions.find((each) => each.id === item.id)?.askFirst : undefined;
+  return (
+    <div role="group" aria-label={`Question from ${agent.name}`} data-question={item.id} className="notice pop-in px-3.5 py-3">
+      {askFirst && agent.group && (
+        <p className="mb-2 flex items-start gap-2 text-[12px] font-medium text-wait-ink">
+          {askFirst.kind === "person" ? (
+            <PersonMark personId={askFirst.personId} name={askFirst.name} size={18} className="mt-px" />
+          ) : null}
+          <span className="min-w-0 flex-1">{firstReaderWords(askFirst, youId, agent.group.name)}</span>
+        </p>
+      )}
+      <p className="text-[13px]">
+        <span className="font-medium">{agent.name}</span> is asking to{" "}
+        <span className="font-mono text-[12px] [overflow-wrap:anywhere]">{item.tool}</span>
+      </p>
+      {item.detail && (
+        <div className="mt-2 max-h-80 overflow-auto rounded-md bg-sunken px-3 py-2 text-[13px]">
+          <Markdown text={item.detail} />
+        </div>
+      )}
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        {orderedAnswers(item.options).map(({ option, variant }) => (
+          <Button
+            key={option.id}
+            variant={variant}
+            className="max-w-full min-w-0"
+            title={option.label}
+            onClick={() => void store.answer(agent.id, item.id, option.id)}
+          >
+            <span className="truncate">{option.label}</span>
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The mode, the model and the effort, chosen from the chat. They are the
+ * harness's own choices, so each harness offers its own modes (Claude Code has
+ * Manual, Accept edits, Plan and more; Codex has Read-only, Full access and
+ * more), and a harness that offers none of them shows nothing here. A change
+ * applies at once, from the next message, and to new conversations too.
+ */
+function ConversationChoices({ agent }: { agent: AgentView }) {
+  const pick = (category: string, id: string) =>
+    agent.options.find((option) => option.category === category) ??
+    agent.options.find((option) => option.id === id);
+  const shown = [pick("mode", "mode"), pick("model", "model"), pick("thought_level", "effort")].filter(
+    (option): option is AgentView["options"][number] => option !== undefined,
+  );
+  if (shown.length === 0) {
+    // In the cloud the agent program lists its choices only once it has woken, so the place says when they come.
+    const later = choicesNotYet(agent);
+    return later ? <p className="-mt-1.5 px-2.5 text-[12px] text-ink-3">{later}</p> : null;
+  }
+  const mode = shown.find((option) => option.category === "mode" || option.id === "mode");
+  const modeChoice = mode?.choices.find((choice) => choice.value === mode.value);
+  return (
+    <div className="-mt-1.5 px-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {/* The name and the choice are one control: the whole of it lights up on hover and focus. */}
+        {shown.map((option) => (
+          <Chooser
+            key={option.id}
+            label={option.name}
+            value={option.value}
+            choices={option.choices}
+            onChange={(value) => void store.setOption(agent.id, option.id, value)}
+          />
+        ))}
+      </div>
+      {modeChoice?.neverAsks && (
+        <p role="note" className="mt-1 px-1.5 text-[12px] text-wait-ink">
+          In this mode the agent acts without asking you first. Its approval setting no longer applies.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The files a sent message carried, as chips under it. */
+function SentFiles({ files }: { files?: NotedAttachment[] }) {
+  if (!files || files.length === 0) return null;
+  return (
+    <ul aria-label="Attached files" className="flex flex-wrap justify-end gap-1.5">
+      {files.map((file, index) => (
+        <FileChip key={`${file.path}-${index}`} name={file.name} size={file.size} group={attachmentKind(file.name)?.group ?? null} />
+      ))}
+    </ul>
+  );
+}
+
+function Composer({
+  agent,
+  sessionId,
+  busy,
+  items,
+  attached,
+  setAttached,
+  refusal,
+  onChosen,
+  onRefusal,
+  onGiveBack,
+}: {
+  agent: AgentView;
+  sessionId: string | null;
+  busy: boolean;
+  items: ChatItem[];
+  attached: Attached[];
+  setAttached: (next: Attached[] | ((current: Attached[]) => Attached[])) => void;
+  refusal: string | null;
+  onChosen: (files: File[]) => void;
+  /** Put the files of a refused message back in the box. */
+  onGiveBack: (files: Attached[]) => void;
+  onRefusal: (sentence: string | null) => void;
+}) {
+  const chooser = useRef<HTMLInputElement>(null);
+  // What is typed and not sent yet is kept for each conversation (chatDrafts.ts), so leaving the chat
+  // and coming back, or reloading, finds it again. A request the first-use checklist suggested starts
+  // the box instead, for the person to finish and send.
+  const draftKey = chatDraftKey(agent.id, sessionId);
+  const [held, setHeld] = useState<BoxText>(() => ({ key: draftKey, text: takeSuggestion(agent.id) ?? readChatDraft(draftKey) ?? "" }));
+  // Shown for another conversation, the box takes that conversation's draft.
+  const shown = boxTextFor(held, draftKey, readChatDraft);
+  if (shown !== held) setHeld(shown);
+  const text = shown.text;
+  const setText = useCallback((next: string | ((current: string) => string)) => {
+    setHeld((current) => ({ key: current.key, text: typeof next === "function" ? next(current.text) : next }));
+  }, []);
+  useEffect(() => keepChatDraft(shown.key, shown.text), [shown.key, shown.text]);
+  // The message last sent from this box, until it is known whether the harness took it.
+  const pending = useRef<string | null>(null);
+  // The files that went with it.
+  const pendingFiles = useRef<Attached[]>([]);
+
+  // A harness that is not signed in refuses a message after Catervas has accepted it.
+  // The refused message goes back in the box, with its files, so it need not be written again.
+  useEffect(() => {
+    if (pending.current === null) return;
+    // Once the agent works on the message, it got through and is forgotten here.
+    if (answeredMessage(items) === pending.current) {
+      pending.current = null;
+      pendingFiles.current = [];
+      return;
+    }
+    const refused = refusedMessage(items);
+    if (refused !== pending.current) return;
+    pending.current = null;
+    setText((current) => afterFailedSend(refused, current));
+    if (pendingFiles.current.length > 0) onGiveBack(pendingFiles.current);
+    pendingFiles.current = [];
+  }, [items]);
+  const running = canWrite(agent);
+  // While the agent is busy, a message waits here and is sent once it is free.
+  const later = busy && sessionId !== null;
+  // A message waits for its files to reach Catervas before it can go.
+  const canSend = running && (text.trim() !== "" || attached.length > 0) && allUploaded(attached);
+  const waiting = useCatervas().waiting[`${agent.id} ${sessionId}`] ?? [];
+  const box = useRef<HTMLTextAreaElement>(null);
+  // Opening an agent puts the keyboard in its message box, when there is a mouse. On a touch
+  // screen it is left alone, so that the on-screen keyboard does not cover the page.
+  useEffect(() => {
+    if (window.matchMedia("(pointer: fine)").matches && box.current && !box.current.disabled) box.current.focus({ preventScroll: true });
+  }, [agent.id]);
+  // Where the cursor was, so spoken words land there even if the box lost focus.
+  const selection = useRef<[number, number] | null>(null);
+
+  // The harness's slash commands, offered while a slash and the start of a name are typed.
+  const [picked, setPicked] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const query = running ? commandQuery(text) : null;
+  const matches = useMemo(
+    () => (query === null ? [] : matchCommands(agent.commands ?? [], query)),
+    [agent.commands, query],
+  );
+  const menuOpen = query !== null && dismissed !== text && matches.length > 0;
+  const pick = Math.min(picked, Math.max(0, matches.length - 1));
+
+  function choose(command: SlashCommand) {
+    const next = `${commandText(command)} `;
+    setText(next);
+    selection.current = [next.length, next.length];
+    requestAnimationFrame(() => {
+      box.current?.focus();
+      box.current?.setSelectionRange(next.length, next.length);
+    });
+  }
+
+  function send() {
+    if (!canSend) return;
+    const message = text.trim();
+    const files = attached;
+    setText("");
+    setAttached([]);
+    onRefusal(null);
+    if (later) {
+      store.wait(agent.id, sessionId, message, files);
+      return;
+    }
+    pending.current = message;
+    pendingFiles.current = files;
+    // A message that did not reach the agent goes back in the box, so it need not be typed again.
+    // Into the conversation shown, which is the agent's chosen one on its own page and New job's on the Schedule page.
+    void store.send(agent.id, message, sessionId ?? undefined, files).then((sent) => {
+      if (sent || pending.current !== message) return;
+      pending.current = null;
+      pendingFiles.current = [];
+      setText((current) => afterFailedSend(message, current));
+      setAttached((current) => (current.length > 0 ? current : files));
+    });
+  }
+
+  /** Put what was said into the message box, at the cursor, for the person to read before sending. */
+  /** Where the words go: the message as it was when listening began, and the cursor or selection in it. */
+  const base = useRef<{ text: string; start: number; end: number } | null>(null);
+
+  function place(spoken: string) {
+    const element = box.current;
+    // Words heard live replace what was shown while speaking; a recording goes in at the cursor now.
+    const from = base.current ?? {
+      text,
+      start: selection.current?.[0] ?? text.length,
+      end: selection.current?.[1] ?? text.length,
+    };
+    base.current = null;
+    const next = insertSpoken(from.text, from.start, from.end, spoken);
+    setText(next.text);
+    selection.current = [next.cursor, next.cursor];
+    requestAnimationFrame(() => {
+      if (!element) return;
+      element.focus();
+      element.setSelectionRange(next.cursor, next.cursor);
+    });
+  }
+
+  const unset = !(useCatervas().voice?.ready ?? false);
+  // Pressing the microphone before voice typing is set up says how to set it up.
+  const [ask, setAsk] = useState(false);
+  const recorder = useVoiceInput({
+    onStart: () => {
+      base.current = {
+        text,
+        start: selection.current?.[0] ?? text.length,
+        end: selection.current?.[1] ?? text.length,
+      };
+    },
+    onLive: (heard) => {
+      const from = base.current;
+      if (from) setText(insertSpoken(from.text, from.start, from.end, heard).text);
+    },
+    onText: place,
+    onCancel: () => {
+      if (base.current) setText(base.current.text);
+      base.current = null;
+    },
+  });
+
+  const remember = () => {
+    const element = box.current;
+    if (element) selection.current = [element.selectionStart, element.selectionEnd];
+  };
+
+  return (
+    <div>
+      {/* Above the box, not below it: the box sits at the bottom of the window, so a
+          line below it would push the microphone out from under the pointer. */}
+      <VoiceLine
+        recorder={recorder}
+        ask={ask && unset}
+        onCloseAsk={() => setAsk(false)}
+        onSetUp={() => store.showPage("voice")}
+      />
+      {waiting.length > 0 && sessionId && (
+        <WaitingList
+          agentName={agent.name}
+          messages={waiting}
+          onRemove={(id) => store.unwait(agent.id, sessionId, id)}
+          onEdit={(id) => {
+            const taken = store.unwait(agent.id, sessionId, id);
+            if (taken === null) return;
+            setText((current) => afterFailedSend(taken.text, current));
+            if (taken.attachments) setAttached((current) => (current.length > 0 ? current : taken.attachments!));
+            requestAnimationFrame(() => box.current?.focus());
+          }}
+        />
+      )}
+      <div className="relative">
+      {menuOpen && (
+        <CommandMenu
+          agentId={agent.id}
+          commands={matches}
+          pick={pick}
+          onHover={setPicked}
+          onChoose={choose}
+        />
+      )}
+      {refusal && (
+        <p role="alert" className="mb-1.5 px-1.5 text-[13px] text-wait-ink">
+          {refusal}
+        </p>
+      )}
+      {attached.length > 0 && (
+        <ul aria-label="Attached files" className="mb-2 flex flex-wrap gap-1.5">
+          {attached.map((file) => (
+            <FileChip
+              key={file.key}
+              name={file.name}
+              size={attachmentSize(file.bytes)}
+              group={file.group}
+              sending={file.id === null}
+              after={
+                <button
+                  type="button"
+                  className="shrink-0 rounded-md p-0.5 text-ink-3 hover:text-ink"
+                  aria-label={`Remove ${file.name}`}
+                  title="Remove it, so it is not sent"
+                  onClick={() => {
+                    setAttached((current) => current.filter((each) => each.key !== file.key));
+                    onRefusal(null);
+                  }}
+                >
+                  <X size={13} aria-hidden />
+                </button>
+              }
+            />
+          ))}
+        </ul>
+      )}
+      <div className="panel flex items-end gap-2 px-3 py-2 focus-within:border-focus focus-within:outline-2 focus-within:outline-focus">
+        <input
+          ref={chooser}
+          type="file"
+          multiple
+          hidden
+          aria-label="Choose files to attach"
+          accept={acceptedExtensions()}
+          onChange={(event) => {
+            onChosen(Array.from(event.target.files ?? []));
+            // So that choosing the same file again, after removing it, is noticed.
+            event.target.value = "";
+          }}
+        />
+        <Button
+          iconOnly
+          variant="quiet"
+          aria-label="Attach a file"
+          title={`Attach a file: ${acceptedKinds()}. You can also drag one onto the chat.`}
+          disabled={!running}
+          onClick={() => chooser.current?.click()}
+        >
+          <Plus size={16} aria-hidden />
+        </Button>
+        <label htmlFor="message" className="sr-only">
+          Message to {agent.name}
+        </label>
+        <textarea
+          id="message"
+          ref={box}
+          rows={1}
+          value={text}
+          disabled={!running}
+          placeholder={
+            running
+              ? agent.state !== "running"
+                ? `Message ${agent.name}. A message wakes it up…`
+                : later
+                ? `Write your next message. It is sent when ${agent.name} has finished…`
+                : (agent.commands ?? []).length > 0
+                ? `Message ${agent.name}, or type / for commands…`
+                : `Message ${agent.name}…`
+              : `Start ${agent.name} to send a message`
+          }
+          role={menuOpen ? "combobox" : undefined}
+          aria-expanded={menuOpen ? true : undefined}
+          aria-controls={menuOpen ? `commands-${agent.id}` : undefined}
+          aria-activedescendant={menuOpen ? `command-${agent.id}-${pick}` : undefined}
+          aria-autocomplete={menuOpen ? "list" : undefined}
+          className="bare my-1 max-h-48 min-h-6 flex-1 resize-none bg-transparent text-[14px] outline-none placeholder:text-ink-3 [field-sizing:content]"
+          onChange={(event) => {
+            setText(event.target.value);
+            setPicked(0);
+            selection.current = [event.target.selectionStart, event.target.selectionEnd];
+          }}
+          onSelect={remember}
+          onKeyDown={(event) => {
+            if (menuOpen && !event.nativeEvent.isComposing) {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                setPicked((pick + step + matches.length) % matches.length);
+                return;
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setDismissed(text);
+                return;
+              }
+              // Enter sends a command that is already typed in full and takes nothing after it.
+              const typedInFull = matches.find((each) => isComplete(text, each));
+              if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !typedInFull)) {
+                event.preventDefault();
+                choose(matches[pick]!);
+                return;
+              }
+            }
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              send();
+            }
+          }}
+        />
+        <VoiceButton
+          recorder={recorder}
+          disabled={!running}
+          unset={unset}
+          onUnset={() => setAsk(true)}
+        />
+        {later && (
+        <Button
+          iconOnly
+          aria-label="Stop"
+          title="Stop writing the reply"
+          onClick={() => void store.cancel(agent.id, sessionId)}
+        >
+          <Square size={13} fill="currentColor" aria-hidden />
+        </Button>
+      )}
+        {/* While the agent is busy, the Send button appears only once there is something to send. */}
+        {(!later || canSend) && (
+        <Button
+          variant="primary"
+          iconOnly
+          aria-label={later ? "Send when free" : "Send"}
+          title={later ? `Send the message when ${agent.name} has finished` : "Send the message"}
+          disabled={!canSend}
+          onClick={send}
+        >
+          <ArrowUp size={16} aria-hidden />
+        </Button>
+      )}
+      </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Messages written while the agent was busy, above the message box. They are
+ * sent in this order, each once the agent has finished with the one before.
+ * Each can be taken back into the box to change it, or removed.
+ */
+function WaitingList({
+  agentName,
+  messages,
+  onRemove,
+  onEdit,
+}: {
+  agentName: string;
+  messages: { id: number; text: string }[];
+  onRemove: (id: number) => void;
+  onEdit: (id: number) => void;
+}) {
+  return (
+    <section aria-label="Messages waiting to be sent" className="mb-2 space-y-1">
+      <p className="px-1.5 text-[12px] text-ink-3">
+        {messages.length === 1 ? "This message is" : "These messages are"} sent when {agentName} has finished:
+      </p>
+      <ul className="space-y-1">
+        {messages.map((message) => (
+          <li
+            key={message.id}
+            className="panel flex items-start gap-2 px-3 py-1.5 text-[13px] text-ink-2"
+          >
+            <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-words">{message.text}</span>
+            <button
+              type="button"
+              className="shrink-0 rounded-md p-0.5 text-ink-3 hover:text-ink"
+              aria-label="Change this message"
+              title="Put it back in the message box to change it"
+              onClick={() => onEdit(message.id)}
+            >
+              <Pencil size={13} aria-hidden />
+            </button>
+            <button
+              type="button"
+              className="shrink-0 rounded-md p-0.5 text-ink-3 hover:text-ink"
+              aria-label="Remove this message"
+              title="Remove it, so it is not sent"
+              onClick={() => onRemove(message.id)}
+            >
+              <X size={13} aria-hidden />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * The harness's slash commands that match what is typed, shown above the
+ * message box. Choosing one writes it into the box; it is sent like any other
+ * message, and the harness reads it.
+ */
+function CommandMenu({
+  agentId,
+  commands,
+  pick,
+  onHover,
+  onChoose,
+}: {
+  agentId: string;
+  commands: SlashCommand[];
+  pick: number;
+  onHover: (index: number) => void;
+  onChoose: (command: SlashCommand) => void;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    list.current
+      ?.querySelector(`#command-${CSS.escape(agentId)}-${pick}`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [agentId, pick]);
+  return (
+    <ul
+      ref={list}
+      id={`commands-${agentId}`}
+      role="listbox"
+      aria-label="Commands"
+      className="pop absolute right-0 bottom-full left-0 z-20 mb-1.5 max-h-[min(320px,45vh)] overflow-x-hidden overflow-y-auto p-1.5"
+    >
+      {commands.map((command, index) => (
+        <li
+          key={`${index}-${command.name}`}
+          id={`command-${agentId}-${index}`}
+          role="option"
+          aria-selected={index === pick}
+          className={`flex cursor-pointer items-baseline gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] ${
+            index === pick ? "bg-active text-ink" : "text-ink-2"
+          }`}
+          // Keeps the cursor in the message box.
+          onMouseDown={(event) => event.preventDefault()}
+          onMouseMove={() => index !== pick && onHover(index)}
+          onClick={() => onChoose(command)}
+        >
+          <span className="shrink-0 font-mono text-[12.5px] font-medium text-ink">{commandText(command)}</span>
+          {command.hint && (
+            <span title={command.hint} className="max-w-[40%] shrink-0 truncate font-mono text-[12px] text-ink-3">
+              {command.hint}
+            </span>
+          )}
+          <span className="min-w-0 truncate text-[12px] text-ink-3">{command.description}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type Recorder = VoiceInput;
+
+/**
+ * The microphone beside Send. A short press starts recording and a second
+ * press finishes it; holding it records while held and finishes on letting go.
+ * The keyboard shortcut works the same way, from anywhere on the agent's page.
+ */
+function VoiceButton({
+  recorder,
+  disabled,
+  unset,
+  onUnset,
+}: {
+  recorder: Recorder;
+  disabled: boolean;
+  /** Voice typing has no speech service yet. */
+  unset: boolean;
+  onUnset: () => void;
+}) {
+  const pressedAt = useRef<number | null>(null);
+  const { phase, start, finish, cancel } = recorder;
+  const active = phase === "recording" || phase === "starting";
+
+  const press = useCallback(() => {
+    if (unset) return onUnset();
+    if (active) {
+      pressedAt.current = null;
+      return finish();
+    }
+    if (phase !== "idle" || disabled) return;
+    pressedAt.current = Date.now();
+    void start();
+  }, [active, disabled, finish, onUnset, phase, start, unset]);
+
+  const letGo = useCallback(() => {
+    const at = pressedAt.current;
+    pressedAt.current = null;
+    if (at !== null && Date.now() - at >= HOLD_MS) finish();
+  }, [finish]);
+
+  // The shortcut, and Escape to throw a recording away.
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      if (active && event.key === "Escape") {
+        event.preventDefault();
+        pressedAt.current = null;
+        return cancel();
+      }
+      if (!isShortcut(event)) return;
+      event.preventDefault();
+      if (!event.repeat) press();
+    };
+    const up = (event: KeyboardEvent) => {
+      if (event.code === "Space") letGo();
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  }, [active, cancel, letGo, press]);
+
+  const label = active ? "Finish speaking" : "Speak your message";
+  return (
+    <Button
+      iconOnly
+      variant={active ? "primary" : "quiet"}
+      aria-label={label}
+      aria-pressed={active}
+      title={active ? `Finish and turn it into text (${SHORTCUT}). Escape throws it away.` : `Speak instead of typing (${SHORTCUT})`}
+      disabled={(disabled && !active) || phase === "transcribing"}
+      aria-busy={phase === "transcribing"}
+      // The pointer handles pressing and holding; a click from the keyboard has no pointer.
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        // Keep the pointer, so letting go is noticed even if it has moved off the button.
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        press();
+      }}
+      onPointerUp={letGo}
+      onPointerLeave={() => pressedAt.current !== null && letGo()}
+      onClick={(event) => {
+        if (event.detail === 0) press();
+      }}
+    >
+      {phase === "transcribing" ? (
+        <LoaderCircle size={16} aria-hidden className="pulse" />
+      ) : active ? (
+        <Check size={16} aria-hidden />
+      ) : (
+        <Mic size={16} aria-hidden />
+      )}
+    </Button>
+  );
+}
+
+/** Under the message box: the recording as it happens, or why voice typing could not work. */
+function VoiceLine({
+  recorder,
+  ask,
+  onCloseAsk,
+  onSetUp,
+}: {
+  recorder: Recorder;
+  /** The microphone was pressed before voice typing was set up. */
+  ask: boolean;
+  onCloseAsk: () => void;
+  onSetUp: () => void;
+}) {
+  const { phase, level, metered, live, elapsedMs, problem, cancel, dismiss } = recorder;
+  if (ask) {
+    return (
+      <div role="status" className="notice mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-[13px]">
+        <span className="min-w-0 flex-1">
+          To speak instead of typing, choose a speech service once. It then works in every agent&rsquo;s chat.
+        </span>
+        <Button onClick={onSetUp}>Set up voice typing</Button>
+        <Button variant="quiet" iconOnly aria-label="Dismiss" title="Dismiss" onClick={onCloseAsk}>
+          <X size={14} aria-hidden />
+        </Button>
+      </div>
+    );
+  }
+  if (problem) {
+    return (
+      <p role="alert" className="mb-2 flex items-start gap-2 px-1 text-[13px] text-fail-ink">
+        <CircleAlert size={15} aria-hidden className="mt-0.5 shrink-0" />
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{problem}</span>
+        {/Voice (typing )?page|not set up/.test(problem) && (
+          <Button dense onClick={onSetUp}>
+            Open voice typing
+          </Button>
+        )}
+        <Button dense variant="quiet" iconOnly aria-label="Dismiss" title="Dismiss" onClick={dismiss}>
+          <X size={14} aria-hidden />
+        </Button>
+      </p>
+    );
+  }
+  if (phase === "recording" || phase === "starting") {
+    return (
+      <p role="status" className="mb-2 flex items-center gap-2.5 px-1 text-[13px] text-ink-2">
+        <span className="pulse inline-block size-2 rounded-full bg-fail" aria-hidden />
+        <span className="font-mono text-[12px] tabular-nums">{clock(elapsedMs)}</span>
+        {metered && <Meter level={level} />}
+        <span className="min-w-0 flex-1 truncate">
+          {phase === "starting"
+            ? "Opening the microphone…"
+            : live
+              ? "Listening. The words appear as you speak; press again, or let go, to finish."
+              : "Listening. Press again, or let go, to finish."}
+        </span>
+        <Button dense variant="quiet" onClick={cancel}>
+          Throw away
+        </Button>
+      </p>
+    );
+  }
+  if (phase === "transcribing") {
+    return (
+      <p role="status" className="mb-2 px-1 text-[13px] text-ink-2">
+        Turning what you said into text…
+      </p>
+    );
+  }
+  return null;
+}
+
+/** Five bars that rise with the voice, so the person can see they are heard. */
+function Meter({ level }: { level: number }) {
+  return (
+    <span aria-hidden className="flex h-3.5 items-center gap-[3px]">
+      {[0.15, 0.35, 0.55, 0.35, 0.15].map((threshold, index) => (
+        <span
+          key={index}
+          className="w-[3px] rounded-full bg-ink-2 transition-[height] duration-75"
+          style={{ height: `${Math.max(3, Math.min(14, 3 + (level - threshold * 0.5) * 22))}px` }}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** The text of the agent's last reply before an item of the conversation, or null when there is none. */
+function lastReplyBefore(items: ChatItem[], at: number): string | null {
+  for (let index = at - 1; index >= 0; index--) {
+    const item = items[index]!;
+    if (item.kind === "assistant") return item.text;
+    if (item.kind === "user") return null;
+  }
+  return null;
+}

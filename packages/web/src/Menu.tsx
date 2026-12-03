@@ -1,0 +1,384 @@
+import { isChanging, wakeButtons } from "./wake";
+import {
+  ArrowUpRight,
+  BookOpen,
+  Copy,
+  Info,
+  MessageSquare,
+  MoreHorizontal,
+  Play,
+  Plug,
+  RotateCw,
+  Settings2,
+  Square,
+  SquareTerminal,
+  Trash2,
+  CalendarClock,
+  SlidersHorizontal,
+  Repeat,
+} from "lucide-react";
+import { createPortal } from "react-dom";
+import { AGENT_TAB_LABELS, agentTabsFor, wantAgentTab, type AgentTab } from "./agentTabs";
+import { menuMove, rememberOpener } from "./menuKeys";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { AgentView } from "@catervas/daemon";
+import { store, useCatervas } from "./store";
+import { oneAgentRefusal } from "./goal";
+
+/** Where a menu opened from a button sits: just below it, kept inside the window. */
+export function anchorBelow(element: HTMLElement | null, width: number): { top: number; left: number } {
+  const box = element?.getBoundingClientRect();
+  if (!box) return { top: 0, left: 0 };
+  const left = Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8));
+  return { top: box.bottom + 4, left: box.left + width <= window.innerWidth - 8 ? box.left : left };
+}
+
+/** Where a menu opened by a right-click sits: at the pointer, kept inside the window. */
+function anchorAt(x: number, y: number, width: number): { top: number; left: number } {
+  return {
+    top: Math.min(y, window.innerHeight - 280),
+    left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+  };
+}
+
+/** Whether a menu's button has moved on the screen, by more than a pixel, between two readings of its place. */
+export function anchorMoved(before: { top: number; left: number }, after: { top: number; left: number }): boolean {
+  return Math.abs(after.top - before.top) > 1 || Math.abs(after.left - before.left) > 1;
+}
+
+/**
+ * Closes a menu on Escape, a click outside it and its button, or a scroll elsewhere that moves its button. `parts` is
+ * the menu first and then its button, when it has one.
+ */
+export function useDismiss(
+  open: boolean,
+  close: (refocus: boolean) => void,
+  parts: React.RefObject<HTMLElement | null>[],
+) {
+  useEffect(() => {
+    if (!open) return;
+    const inside = (target: EventTarget | null) => parts.some((part) => part.current?.contains(target as Node));
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close(true);
+    };
+    const onPointer = (event: PointerEvent) => {
+      if (!inside(event.target)) close(false);
+    };
+    // A scroll would leave a menu placed against the window behind its button. A page also announces a scroll that
+    // moves nothing, as the workspace's Home did when the New agent menu grew into its "Where should this agent run?"
+    // question, which closed the menu before it could be answered (27 November 2026). So a menu with a button closes
+    // only when the button really moved; one without a button closes on any scroll, as before.
+    const anchor = parts.length > 1 ? parts[parts.length - 1]! : null;
+    const placed = anchor?.current?.getBoundingClientRect() ?? null;
+    const onScroll = (event: Event) => {
+      if (inside(event.target)) return;
+      const now = anchor?.current?.getBoundingClientRect();
+      if (placed && now && !anchorMoved(placed, now)) return;
+      close(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+}
+
+export const MENU_ITEM =
+  "flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] text-ink transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:opacity-50 disabled:hover:bg-transparent";
+
+export function MenuItem({
+  icon,
+  children,
+  onSelect,
+  danger = false,
+  disabled = false,
+  shortcut,
+  title,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+  onSelect: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  shortcut?: string;
+  /** Said when the pointer rests on it, such as why it cannot be chosen. */
+  title?: string;
+}) {
+  return (
+    <button
+      role="menuitem"
+      tabIndex={-1}
+      disabled={disabled}
+      title={title}
+      className={`${MENU_ITEM} ${danger ? "!text-fail-ink" : ""}`}
+      onClick={onSelect}
+    >
+      <span aria-hidden className={`flex size-4 items-center justify-center ${danger ? "" : "text-ink-3"}`}>
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+      {shortcut && <kbd className="font-sans text-[11px] text-ink-3">{shortcut}</kbd>}
+    </button>
+  );
+}
+
+export function MenuSeparator() {
+  return <div role="separator" className="mx-1 my-1 border-t border-line" />;
+}
+
+/**
+ * A menu floating over the page. It takes the keyboard when it opens, moves
+ * between its items with the arrow keys, and closes on Escape or a click outside.
+ */
+export function FloatingMenu({
+  at,
+  label,
+  width = 224,
+  onClose,
+  opener,
+  children,
+}: {
+  at: { top: number; left: number };
+  label: string;
+  width?: number;
+  onClose: (refocus: boolean) => void;
+  opener?: React.RefObject<HTMLElement | null>;
+  children: ReactNode;
+}) {
+  const menu = useRef<HTMLDivElement>(null);
+  useDismiss(true, onClose, opener ? [menu, opener] : [menu]);
+  // A menu near the bottom of the window opens upward, above what opened it, so that every entry
+  // can be reached; until 2026-11-17 the lower entries, often "Delete…", were cut off.
+  const [place, setPlace] = useState(at);
+  useLayoutEffect(() => {
+    const element = menu.current;
+    if (!element) return;
+    const box = element.getBoundingClientRect();
+    if (box.bottom <= window.innerHeight - 8) return;
+    const above = opener?.current?.getBoundingClientRect();
+    const top = above ? above.top - 4 - box.height : window.innerHeight - 8 - box.height;
+    setPlace({ ...at, top: Math.max(8, top) });
+  }, [at, opener]);
+  useEffect(() => {
+    // What had the keyboard before the menu opened is remembered, so a panel opened from it can give it back.
+    rememberOpener(opener?.current ?? (document.activeElement as HTMLElement | null));
+    menu.current?.querySelector<HTMLElement>("[role=menuitem]:not(:disabled), input, button")?.focus();
+  }, []);
+  // Drawn at the end of the page, not inside the row that opened it. A row hides its buttons
+  // when the pointer leaves it, and a menu inside it vanished with them, along with a delete
+  // question it was showing.
+  return createPortal(
+    <div
+      ref={menu}
+      role="menu"
+      aria-label={label}
+      className="pop fixed z-50 max-h-[calc(100vh-16px)] overflow-y-auto p-1"
+      style={{ ...place, width }}
+      // The menu sits inside the row that opened it, so its clicks must not open the row.
+      onClick={(event) => event.stopPropagation()}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onKeyDown={(event) => {
+        // Tab leaves the menu, which closes, and the keyboard goes on to the next thing on the page.
+        if (event.key === "Tab") {
+          onClose(false);
+          return;
+        }
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        // Only entries that are shown: some are only shown on a phone.
+        const items = [...(menu.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)") ?? [])].filter(
+          (item) => item.offsetParent !== null,
+        );
+        const target = event.target as HTMLElement;
+        // Typing into a box inside the menu is typing, not moving.
+        if (target.tagName === "INPUT" && event.key.length === 1) return;
+        const next = menuMove(event.key, items.indexOf(document.activeElement as HTMLElement), items.map((item) => item.textContent ?? ""));
+        if (next === null) return;
+        event.preventDefault();
+        items[next]!.focus();
+      }}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * The menu shared by every place an agent appears: its row in the sidebar, its
+ * row on Home or a workspace, and its own header.
+ */
+const TAB_ICONS: Record<AgentTab, ReactNode> = {
+  chat: <MessageSquare size={14} />,
+  connectors: <Plug size={14} />,
+  skills: <BookOpen size={14} />,
+  loops: <Repeat size={14} />,
+  terminal: <SquareTerminal size={14} />,
+  customize: <SlidersHorizontal size={14} />,
+  jobs: <CalendarClock size={14} />,
+};
+
+function AgentMenuItems({ agent, close, withOpen }: { agent: AgentView; close: () => void; withOpen: boolean }) {
+  const running = agent.state === "running";
+  const changing = isChanging(agent);
+  // An agent that sleeps is put to sleep and woken, not stopped and started, and has no restart.
+  const words = wakeButtons(agent);
+  // A copy is made as an agent the person talks to, and a workspace holds one of those.
+  const copyRefused = agent.jobsOnly ? null : oneAgentRefusal(agent.group?.id ?? null, useCatervas().agents);
+  const act = (action: () => void) => () => {
+    close();
+    action();
+  };
+  return (
+    <>
+      {withOpen && (
+        <MenuItem icon={<ArrowUpRight size={14} />} onSelect={act(() => void store.selectAgent(agent.id))}>
+          Open
+        </MenuItem>
+      )}
+      {running ? (
+        <>
+          <MenuItem
+            icon={<Square size={12} fill="currentColor" />}
+            disabled={changing}
+            onSelect={act(() => void store.lifecycle(agent.id, "stop"))}
+          >
+            {words?.sleep ?? "Stop"}
+          </MenuItem>
+          {!words && (
+            <MenuItem
+              icon={<RotateCw size={14} />}
+              disabled={changing}
+              onSelect={act(() => void store.lifecycle(agent.id, "restart"))}
+            >
+              Restart
+            </MenuItem>
+          )}
+        </>
+      ) : (
+        <MenuItem
+          icon={<Play size={13} fill="currentColor" />}
+          disabled={changing}
+          onSelect={act(() => void store.lifecycle(agent.id, "start"))}
+        >
+          {words?.wake ?? "Start"}
+        </MenuItem>
+      )}
+      {/* On a phone the agent page has no room for its tab row, so its views are offered here. */}
+      <div className="contents sm:hidden">
+        <MenuSeparator />
+        {agentTabsFor(agent, store.snapshot().offers).map((tab) => (
+          <MenuItem
+            key={tab}
+            icon={TAB_ICONS[tab]}
+            onSelect={act(() => {
+              wantAgentTab(tab);
+              void store.selectAgent(agent.id, tab);
+            })}
+          >
+            {AGENT_TAB_LABELS[tab]}
+          </MenuItem>
+        ))}
+      </div>
+      <MenuSeparator />
+      <MenuItem icon={<Info size={14} />} onSelect={act(() => store.openSettings(agent.id, "details"))}>
+        Details
+      </MenuItem>
+      <MenuItem icon={<Settings2 size={14} />} onSelect={act(() => store.openSettings(agent.id, "general"))}>
+        Settings
+      </MenuItem>
+      <MenuItem icon={<Copy size={14} />} disabled={copyRefused !== null} title={copyRefused ?? undefined} onSelect={act(() => void store.duplicate(agent.id))}>
+        Duplicate
+      </MenuItem>
+      <MenuSeparator />
+      {/* Opens Manage with the delete question already showing: one choice, not three clicks on two screens. */}
+      <MenuItem danger icon={<Trash2 size={14} />} onSelect={act(() => store.openSettings(agent.id, "manage", { confirmDelete: true }))}>
+        Delete…
+      </MenuItem>
+    </>
+  );
+}
+
+/** Opens a menu at the pointer on right-click, and closes it again. */
+export function useContextMenu(width = 224) {
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null);
+  return {
+    at,
+    close: () => setAt(null),
+    onContextMenu: (event: React.MouseEvent) => {
+      event.preventDefault();
+      setAt(anchorAt(event.clientX, event.clientY, width));
+    },
+  };
+}
+
+/** The agent menu opened by right-clicking an agent's row. */
+export function AgentContextMenu({
+  agent,
+  at,
+  onClose,
+}: {
+  agent: AgentView;
+  at: { top: number; left: number };
+  onClose: () => void;
+}) {
+  return (
+    <FloatingMenu at={at} label={`More for ${agent.name}`} onClose={onClose}>
+      <AgentMenuItems agent={agent} close={onClose} withOpen />
+    </FloatingMenu>
+  );
+}
+
+/** The "⋯" button that opens an agent's menu. */
+export function AgentMenuButton({
+  agent,
+  withOpen = true,
+  size = "row",
+  className = "",
+}: {
+  agent: AgentView;
+  withOpen?: boolean;
+  /** "row" is the small button on a list row; "header" matches the buttons in the agent's header. */
+  size?: "row" | "header";
+  className?: string;
+}) {
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const close = (refocus: boolean) => {
+    setAt(null);
+    if (refocus) opener.current?.focus();
+  };
+  return (
+    <>
+      <button
+        ref={opener}
+        aria-label={`More for ${agent.name}`}
+        title="More"
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        className={`flex shrink-0 items-center justify-center rounded-md text-ink-3 transition-colors hover:bg-hover hover:text-ink ${
+          size === "header" ? "size-8 max-sm:size-11 pointer-coarse:size-11" : "size-6 max-sm:size-9 pointer-coarse:size-11"
+        } ${className}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (at) return close(false);
+          setAt(anchorBelow(opener.current, 224));
+        }}
+      >
+        <MoreHorizontal size={size === "header" ? 16 : 15} aria-hidden />
+      </button>
+      {at && (
+        <FloatingMenu at={at} label={`More for ${agent.name}`} onClose={close} opener={opener}>
+          <AgentMenuItems agent={agent} close={() => close(false)} withOpen={withOpen} />
+        </FloatingMenu>
+      )}
+    </>
+  );
+}

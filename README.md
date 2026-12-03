@@ -1,0 +1,62 @@
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup.svg">
+    <img src="docs/brand/lockup-light.svg" alt="Catervas" height="96">
+  </picture>
+</h1>
+
+<h3 align="center">Every project gets its own agent.</h3>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-303840?labelColor=161A1E"></a>
+  <a href="package.json"><img alt="Node.js 22+" src="https://img.shields.io/badge/node-%3E%3D22-303840?labelColor=161A1E"></a>
+  <a href="https://docs.catervas.com/guide/status"><img alt="Status: pre-release" src="https://img.shields.io/badge/status-pre--release-697C70?labelColor=161A1E"></a>
+</p>
+
+<p align="center">
+  <a href="https://docs.catervas.com"><strong>Docs</strong></a> ·
+  <a href="https://docs.catervas.com/guide/getting-started">Get started</a> ·
+  <a href="https://catervas.com">Website</a> ·
+  <a href="https://github.com/ashaat-catervas/Catervas/issues">Issues</a>
+</p>
+
+---
+
+Catervas gives each of your projects its own workspace, with its own AI agent, on your own computer. Each workspace has its own GitHub account, connections, skills and files. Nothing crosses from one workspace to another.
+
+Catervas provides no AI model. You bring your own Claude Code, Codex or other agent program, sign it in with your own account or key, and pay its maker directly.
+
+## What you get
+
+- **A workspace for each project**, with its own sign-ins, files and agent.
+- **One dashboard** in your browser for every workspace's chat, tool calls and approvals.
+- **Pages, spreadsheets, a board and whiteboards** that you and the agent share.
+- **Jobs** that wake the agent on a schedule.
+- **Connectors and skills**, such as Notion, for one agent or a whole workspace.
+- **Local or Docker**: run an agent on your computer, or in a container for stronger separation.
+
+## Get started
+
+You need Node.js 22 or newer and Git, on macOS, Linux or Windows (through WSL).
+
+```bash
+git clone https://github.com/ashaat-catervas/Catervas.git
+cd Catervas
+scripts/start.sh
+```
+
+Catervas opens the dashboard in your browser. Keep its link private, because anyone with the link can use your dashboard. To stop Catervas, run `scripts/stop.sh`.
+
+New to the terminal? The [step-by-step guide](https://docs.catervas.com/guide/getting-started) starts from zero.
+
+## Is it safe?
+
+A local agent runs as your user account, so it can read your files. A container agent is kept apart from your files and from other agents. [Where agents run](https://docs.catervas.com/guide/where-agents-run) explains the difference. To report a security problem, follow [`SECURITY.md`](SECURITY.md).
+
+## Contributing
+
+Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md). Every change goes through a pull request.
+
+## License
+
+[MIT](LICENSE). The ready-made skills that ship with Catervas keep their own licences, listed in [`NOTICE`](NOTICE).

@@ -1,0 +1,432 @@
+import { CatervasError } from "./errors.js";
+import { KANBAN_LIMITS, priorityName, type Kanban, type KanbanAssignee, type KanbanCardDetail, type KanbanCardView, type KanbanPriority } from "./kanban.js";
+
+/*
+ * The tools an agent uses on its workspace's board of cards. They are part of
+ * the catervas-workspace connection that every agent in a workspace already
+ * has. Each description is written for an agent that knows nothing else about
+ * the board, so it says what the board is and how the words it takes are read.
+ */
+
+/**
+ * What the connection's instructions say about the board and about questions for the person: one line for each kind
+ * of request, naming its tools. The instructions are cut at 4,096 characters by Claude Code, so everything else about
+ * the board is in the descriptions of its tools, which an agent reads when it looks a tool up.
+ */
+export const KANBAN_INSTRUCTIONS = [
+  '- Work to track, a task or something to do: a card on the board, with create_board_card. Move a card given to you with move_board_card, to "Doing" when you start and to "Done" when you finish, and say what you did on it with comment_on_board_card. read_task_board shows the board.',
+  "- Questions for the person go on Waiting on you, never inside a page. A decision, a question, or something only they can do: ask_the_person, one question per call, then end your reply. A quick question while they are talking with you in this chat: ask_in_chat.",
+].join("\n");
+
+const card = { type: "string", description: "The card's id, such as kcard_1a2b3c4d5e, or its exact title when only one card has it." };
+const column = { type: "string", description: 'The column\'s name, such as "Doing", or its id.' };
+const givenTo = {
+  type: "string",
+  description:
+    'Who the card is given to: "the person" for the person you work for (in a workspace of several people, its Owners), the name of one of the workspace\'s people, "me" for yourself, or "nobody". Only the person gives cards to agents.',
+};
+const due = { type: "string", description: 'The day it is due, as year-month-day, such as "2026-12-31". Empty for no due day.' };
+const start = { type: "string", description: 'The day work on it starts, as year-month-day, such as "2026-12-01". Empty for no start day.' };
+const priority = { type: "string", enum: ["urgent", "high", "normal", "low", "none"], description: 'How urgent it is: "urgent", "high", "normal" or "low", or "none".' };
+const labels = {
+  type: "array",
+  items: { type: "string" },
+  description: 'Short labels, such as ["Bug", "Website"]. At most 10, each at most 32 characters.',
+};
+
+export const KANBAN_TOOLS = [
+  {
+    name: "ask_the_person",
+    description:
+      'Ask the person you work for a question, a decision, or something they must do, on Waiting on you. It becomes a card given to the person, which they answer in place: in their own words ("text"), by picking one or more of a few choices ("choice"), by yes or no ("yes-no"), or by pressing a button once they have done what you asked ("action", such as making a Discord app). The question also shows in the chat you asked it from, answerable there too. Use it whenever you need the person to decide something, answer a question, choose, say yes or no, or do something only they can do, such as making a Discord app, signing in somewhere or paying for something. Their answer is written on the card and comes back to you in this conversation, so end your reply after asking, and go on when it arrives. Ask one question per call, written so it can be answered without reading anything else; put what they need to know in "details", with links to pages as [[Page name]]. Never write "open questions" into a page, a report or a plan instead, where nobody is told they wait: when a page needs the answer, name the page in "details" and write the answer into the page once it comes. A quick question while the person is talking with you in a chat may instead go on a card in that chat, with ask_in_chat.',
+    inputSchema: {
+      type: "object",
+      properties: {
+        question: { type: "string", description: "The question, in one plain sentence of at most 200 characters, such as \"Should the free plan include the voice feature?\"" },
+        kind: {
+          type: "string",
+          enum: ["text", "choice", "yes-no", "action"],
+          description:
+            '"text" for an answer in their own words, "choice" to pick from "choices", "yes-no" for yes or no, and "action" for something they must do and then report done.',
+        },
+        details: {
+          type: "string",
+          description: "What the person needs to know to answer: the background, what each choice would mean, and your recommendation. Markdown; name pages as [[Page name]].",
+        },
+        choices: { type: "array", items: { type: "string" }, description: 'For "choice": two to ten short choices, each at most 120 characters.' },
+        multiple: { type: "boolean", description: 'For "choice": true when several choices may be picked. Left out, one.' },
+        button: {
+          type: "string",
+          description: 'For "action": the words on the button they press when it is done, such as "I made the Discord app". Left out, "Done".',
+        },
+        ask: {
+          type: "string",
+          description: 'Whom to ask: "the person" (in a workspace of several people, its Owners), or the name of one of its people. Left out, the person.',
+        },
+        column: { ...column, description: `${column.description} Left out, the board's first column. Where the board has a column for the person's own tasks, put it there.` },
+        due,
+        labels,
+      },
+      required: ["question", "kind"],
+    },
+  },
+  {
+    name: "read_task_board",
+    description:
+      "Read the workspace's board of cards: its columns from left to right, and in each column its cards from top to bottom, with each card's id, title, who it is given to, due day, priority, labels and number of comments. A card that holds sub-cards lists them under it, with how many are done. A new board has the columns To do, Doing and Done. The board is not a whiteboard; whiteboards are in the catervas-whiteboard connection. When the person gives you a card, Catervas tells you in a message that opens a new conversation named after the card, and what others write on the card later comes to that conversation. Only the person can delete a card or a column.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "read_board_card",
+    description:
+      "Read one card of the board in full: its column, title, description, who it is given to, start and due days, priority, labels, the card it sits inside if it is a sub-card, its sub-cards, its files, and its comments and history, oldest first.",
+    inputSchema: { type: "object", properties: { card }, required: ["card"] },
+  },
+  {
+    name: "create_board_card",
+    description:
+      `Make a card on the board, for a piece of work to track. It goes at the bottom of the column you name, or of the first column (usually To do). Use it when the person asks you to track work, add a task or note something to do, rather than a list on a page. With "inside", it is a sub-card of that card instead: a smaller piece of its work, one level deep, listed at the end of its sub-cards and not in the board's columns. Only the title is needed. Answers with the card as it was saved, including its id. Example: {"title": "Send the December invoices", "column": "To do", "given_to": "me", "due": "2026-12-05"}.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "What the work is, in a few words." },
+        column,
+        description: { type: "string", description: "More detail, in plain words. Markdown is kept as written." },
+        given_to: givenTo,
+        due,
+        start,
+        priority,
+        labels,
+        inside: { ...card, description: `The card this one is a sub-card of: ${card.description} A sub-card cannot hold sub-cards of its own. Left out, a card of the board.` },
+      },
+      required: ["title"],
+    },
+  },
+  {
+    name: "change_board_card",
+    description:
+      "Change a card's title, description, who it is given to, start or due day, priority or labels, or the card it sits inside. Give only what changes; the rest stays as it is. To move a card to another column, use move_board_card.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        card,
+        title: { type: "string" },
+        description: { type: "string", description: "The whole new description; it replaces the old one." },
+        given_to: givenTo,
+        due,
+        start,
+        priority,
+        labels: { ...labels, description: `${labels.description} The list replaces the card's labels.` },
+        inside: {
+          type: "string",
+          description:
+            'The card to put it inside, by id or exact title, which makes it a sub-card; or "the board" to take a sub-card out and make it a card of the board again. A card that holds sub-cards cannot go inside another.',
+        },
+      },
+      required: ["card"],
+    },
+  },
+  {
+    name: "move_board_card",
+    description:
+      'Move a card to another column, or to another place in its own column. For example, move a card to "Doing" when you start its work and to "Done" when it is finished. It goes to the bottom of the column unless you give a position. Keep the cards given to you up to date this way, and write what you did or what you need on the card with comment_on_board_card. Example: {"card": "Send the December invoices", "column": "Doing"}.',
+    inputSchema: {
+      type: "object",
+      properties: {
+        card,
+        column,
+        position: { type: "number", description: "Where in the column it goes, counted from 1 at the top. Left out, it goes to the bottom." },
+      },
+      required: ["card", "column"],
+    },
+  },
+  {
+    name: "comment_on_board_card",
+    description:
+      `Write a comment on a card, which the person and the other people of the workspace read on the card. Use it to say what you did, what you found or what you need, in plain words and in a few lines: at most ${KANBAN_LIMITS.agentComment} characters. Put longer detail in a page of the workspace or a pull request, and name it in the comment.`,
+    inputSchema: {
+      type: "object",
+      properties: { card, text: { type: "string", description: `The comment, at most ${KANBAN_LIMITS.agentComment} characters.` } },
+      required: ["card", "text"],
+    },
+  },
+] as const;
+
+export const KANBAN_TOOL_NAMES = new Set<string>(KANBAN_TOOLS.map((tool) => tool.name));
+
+/** The agent asking, which is also who a card can be given to as "me". */
+export interface KanbanCaller {
+  groupId: string;
+  agentId: string;
+  agentName: string;
+  /** The conversation the call came from, when Catervas knows it, so that answers to a question go back there. */
+  conversation?: string | null;
+  /** Shows a question asked with ask_the_person in that conversation too, as a card answerable there. */
+  showAskedCard?: (groupId: string, cardId: string) => void;
+}
+
+type Args = Record<string, unknown>;
+
+function text(args: Args, name: string, optional = false): string | undefined {
+  const value = args[name];
+  if (value === undefined && optional) return undefined;
+  if (typeof value !== "string") throw new CatervasError(400, `"${name}" must be text.`);
+  return value;
+}
+
+function textList(args: Args, name: string): string[] | undefined {
+  const value = args[name];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((each) => typeof each !== "string")) throw new CatervasError(400, `"${name}" must be a list of text.`);
+  return value as string[];
+}
+
+/** Who a card is given to, in the words the agents use. */
+function givenToWords(assignee: KanbanAssignee | null, self: string): string | null {
+  if (assignee === null) return null;
+  if (assignee.kind === "owner") return "the person";
+  if (assignee.kind === "person") return assignee.name;
+  return assignee.id === self ? "you" : assignee.name;
+}
+
+function cardSummary(card: KanbanCardView, self: string) {
+  return {
+    id: card.id,
+    title: card.title,
+    givenTo: givenToWords(card.assignee, self),
+    due: card.dueDate,
+    ...(card.startDate && { start: card.startDate }),
+    ...(card.priority && { priority: priorityName(card.priority) }),
+    labels: card.labels,
+    comments: card.commentCount,
+    ...(card.ask && card.ask.kind !== "none" && { question: card.ask.answer ? "answered" : "waiting for the person's answer" }),
+  };
+}
+
+/** A sub-card in a list under its card: enough to name it and see where it stands. */
+function subCardSummary(card: KanbanCardView, self: string, columnName: (id: string) => string | null) {
+  return { id: card.id, title: card.title, column: columnName(card.columnId), givenTo: givenToWords(card.assignee, self), due: card.dueDate, ...(card.priority && { priority: priorityName(card.priority) }) };
+}
+
+/** A priority from an agent's words; "none" or empty for none. */
+function priorityWords(args: Args): KanbanPriority | null | undefined {
+  const value = args.priority;
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new CatervasError(400, '"priority" is "urgent", "high", "normal", "low" or "none".');
+  const clean = value.trim().toLowerCase();
+  if (clean === "" || clean === "none") return null;
+  if (!["urgent", "high", "normal", "low"].includes(clean)) throw new CatervasError(400, '"priority" is "urgent", "high", "normal", "low" or "none".');
+  return clean as KanbanPriority;
+}
+
+/** A card's question and answer, in the words an agent reads. */
+function askWords(card: KanbanCardView) {
+  const ask = card.ask;
+  if (!ask) return {};
+  const answer = ask.answer
+    ? {
+        ...(ask.answer.choices.length > 0 && { picked: ask.answer.choices }),
+        ...(ask.answer.text !== "" && { [ask.kind === "text" ? "text" : "note"]: ask.answer.text }),
+        by: ask.answer.person?.name ?? "the person",
+        at: new Date(ask.answer.at).toISOString(),
+      }
+    : null;
+  if (ask.kind === "none") return { markedDone: answer };
+  return {
+    question: {
+      kind: ask.kind,
+      ...(ask.kind === "choice" && { choices: ask.choices, multiple: ask.multiple }),
+      ...(ask.kind === "action" && { button: ask.button }),
+      askedBy: ask.askedBy?.name ?? null,
+      answer: answer ?? "not answered yet",
+    },
+  };
+}
+
+function cardInFull(kanban: Kanban, caller: KanbanCaller, detail: KanbanCardDetail) {
+  const columns = kanban.board(caller.groupId).columns;
+  const columnName = (id: string) => columns.find((each) => each.id === id)?.name ?? null;
+  return {
+    id: detail.id,
+    column: columnName(detail.columnId),
+    position: detail.position + 1,
+    title: detail.title,
+    description: detail.description,
+    givenTo: givenToWords(detail.assignee, caller.agentId),
+    due: detail.dueDate,
+    start: detail.startDate,
+    priority: detail.priority ? priorityName(detail.priority) : null,
+    labels: detail.labels,
+    ...(detail.parent && { insideCard: { id: detail.parent.id, title: detail.parent.title } }),
+    ...(detail.subCardList.length > 0 && {
+      subCards: {
+        done: `${detail.subCards?.done ?? 0} of ${detail.subCardList.length}`,
+        cards: detail.subCardList.map((sub) => subCardSummary(sub, caller.agentId, columnName)),
+      },
+    }),
+    ...(detail.files.length > 0 && { files: detail.files.map((file) => ({ id: file.id, name: file.name, type: file.type, bytes: file.bytes })) }),
+    ...askWords(detail),
+    comments: detail.comments.map((comment) => ({
+      by: comment.author === null ? (comment.person?.name ?? "the person") : comment.author.id === caller.agentId ? "you" : comment.author.name,
+      text: comment.body,
+      at: new Date(comment.createdAt).toISOString(),
+    })),
+    ...(detail.history.length > 0 && {
+      history: detail.history.map((line) => ({
+        what: line.what,
+        by: line.by === null ? "the person" : line.by.kind === "agent" ? (line.by.name === caller.agentName ? "you" : line.by.name) : line.by.name,
+        at: new Date(line.at).toISOString(),
+      })),
+    }),
+  };
+}
+
+export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: string, args: Args): unknown {
+  const { groupId, agentId, agentName } = caller;
+  const self = { id: agentId, name: agentName };
+  const assignee = () => {
+    const words = text(args, "given_to", true);
+    return words === undefined ? undefined : kanban.assigneeFromWords(groupId, words, self);
+  };
+  const earlier = () => {
+    const words = text(args, "continues", true);
+    return words === undefined || words.trim() === "" ? null : kanban.findCard(groupId, words).id;
+  };
+  const dueDay = (name = "due") => {
+    const value = text(args, name, true);
+    return value === undefined ? undefined : value.trim() === "" ? null : value;
+  };
+  /** The card named in "inside": its id, null for "the board", or undefined when left out. */
+  const inside = () => {
+    const words = text(args, "inside", true);
+    if (words === undefined) return undefined;
+    if (["", "the board", "board", "none", "nobody", "nothing"].includes(words.trim().toLowerCase())) return null;
+    return kanban.findCard(groupId, words).id;
+  };
+  switch (name) {
+    case "read_task_board": {
+      const board = kanban.board(groupId);
+      const columnName = (id: string) => board.columns.find((each) => each.id === id)?.name ?? null;
+      const subsOf = (id: string) => board.cards.filter((card) => card.parentId === id);
+      return {
+        whoGivesOutCards: kanban.handOutWords(groupId),
+        // In a workspace of several people, who they are, so that a card can be given to one by name.
+        ...(board.people.length > 1 && {
+          people: board.people.map((person) => `${person.name} (${person.role === "owner" ? "Owner" : "Member"})`),
+        }),
+        columns: board.columns.map((each) => ({
+          id: each.id,
+          name: each.name,
+          cards: board.cards
+            .filter((card) => card.columnId === each.id && card.parentId === null)
+            .map((card) => ({
+              ...cardSummary(card, agentId),
+              ...(card.subCards && {
+                subCards: { done: `${card.subCards.done} of ${card.subCards.total}`, cards: subsOf(card.id).map((sub) => subCardSummary(sub, agentId, columnName)) },
+              }),
+            })),
+        })),
+      };
+    }
+    case "read_board_card": {
+      const found = kanban.findCard(groupId, text(args, "card")!);
+      return cardInFull(kanban, caller, kanban.card(groupId, found.id));
+    }
+    case "create_board_card": {
+      const columnWords = text(args, "column", true);
+      const made = kanban.addCard(
+        groupId,
+        {
+          title: text(args, "title")!,
+          columnId: columnWords === undefined || columnWords.trim() === "" ? undefined : kanban.findColumn(groupId, columnWords).id,
+          description: text(args, "description", true),
+          assignee: assignee() ?? null,
+          dueDate: dueDay() ?? null,
+          startDate: dueDay("start") ?? null,
+          priority: priorityWords(args) ?? null,
+          labels: textList(args, "labels"),
+          parentId: inside() ?? null,
+        },
+        agentName,
+        earlier(),
+      );
+      // A card given to a person: what they write on it comes back to this conversation.
+      if (made.assignee?.kind === "owner" || made.assignee?.kind === "person") kanban.follow(agentId, made.id, caller.conversation ?? null);
+      return cardInFull(kanban, caller, made);
+    }
+    case "ask_the_person": {
+      const kind = text(args, "kind")!;
+      if (!["text", "choice", "yes-no", "action"].includes(kind)) throw new CatervasError(400, '"kind" is "text", "choice", "yes-no" or "action".');
+      const multiple = args.multiple;
+      if (multiple !== undefined && typeof multiple !== "boolean") throw new CatervasError(400, '"multiple" is true or false.');
+      const whom = text(args, "ask", true);
+      const target = whom === undefined || whom.trim() === "" ? "owner" : kanban.assigneeFromWords(groupId, whom, self);
+      if (target === null || (target !== "owner" && !target.startsWith("person:"))) {
+        throw new CatervasError(400, '"ask" names the person, or one of the workspace\'s people. Only a person can be asked.');
+      }
+      const asked = kanban.ask(
+        groupId,
+        {
+          question: text(args, "question")!,
+          details: text(args, "details", true),
+          kind: kind as "text" | "choice" | "yes-no" | "action",
+          choices: textList(args, "choices"),
+          multiple: multiple === true,
+          button: text(args, "button", true) ?? null,
+          assignee: target,
+          columnId: (() => {
+            const words = text(args, "column", true);
+            return words === undefined || words.trim() === "" ? undefined : kanban.findColumn(groupId, words).id;
+          })(),
+          dueDate: dueDay() ?? null,
+          labels: textList(args, "labels"),
+        },
+        self,
+        caller.conversation ?? null,
+      );
+      caller.showAskedCard?.(groupId, asked.id);
+      const where = caller.showAskedCard ? "on Waiting on you, and in this chat too" : "on Waiting on you";
+      return {
+        ...cardInFull(kanban, caller, asked),
+        next: `The person sees this ${where}. Their answer comes to you in this conversation as a new message, so end your reply now rather than wait for it.`,
+      };
+    }
+    case "change_board_card": {
+      const found = kanban.findCard(groupId, text(args, "card")!);
+      const changed = kanban.changeCard(
+        groupId,
+        found.id,
+        {
+          title: text(args, "title", true),
+          description: text(args, "description", true),
+          assignee: assignee(),
+          dueDate: dueDay(),
+          startDate: dueDay("start"),
+          priority: priorityWords(args),
+          labels: textList(args, "labels"),
+          parentId: inside(),
+        },
+        agentName,
+        undefined,
+        earlier(),
+      );
+      return cardInFull(kanban, caller, changed);
+    }
+    case "move_board_card": {
+      const found = kanban.findCard(groupId, text(args, "card")!);
+      const target = kanban.findColumn(groupId, text(args, "column")!);
+      const position = args.position;
+      if (position !== undefined && (typeof position !== "number" || !Number.isFinite(position) || position < 1)) {
+        throw new CatervasError(400, '"position" is a number counted from 1 at the top of the column.');
+      }
+      const moved = kanban.moveCard(groupId, found.id, target.id, position === undefined ? null : Math.floor(position) - 1, agentName);
+      return cardInFull(kanban, caller, moved);
+    }
+    case "comment_on_board_card": {
+      const found = kanban.findCard(groupId, text(args, "card")!);
+      return cardInFull(kanban, caller, kanban.comment(groupId, found.id, text(args, "text")!, self));
+    }
+    default:
+      throw new CatervasError(400, `There is no board tool called "${name}".`);
+  }
+}

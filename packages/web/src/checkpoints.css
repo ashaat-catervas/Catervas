@@ -1,0 +1,186 @@
+/*
+ * Motion for Checkpoints.tsx. Everything moves only when the person has not asked their computer for less motion;
+ * with "reduce motion" on, the timeline simply appears in its final state.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  /* A row slides in from the left as it arrives. */
+  .cp-row {
+    animation: cp-row-in 340ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+    animation-delay: var(--cp-delay, 0ms);
+  }
+
+  /* A line draws itself from the step before to this one. Paths carry pathLength="1". */
+  .cp-draw {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: cp-draw var(--cp-dur, 260ms) ease-out both;
+    animation-delay: var(--cp-delay, 0ms);
+  }
+
+  /* A dot pops in once its line reaches it. */
+  .cp-pop {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: cp-pop 380ms cubic-bezier(0.3, 1.6, 0.5, 1) both;
+    animation-delay: var(--cp-delay, 0ms);
+  }
+
+  /* Lines, dots and rows change colour smoothly, such as when an attempt is thrown away. */
+  .cp-ease {
+    transition:
+      stroke 450ms ease,
+      fill 450ms ease,
+      color 450ms ease,
+      opacity 450ms ease,
+      transform 200ms cubic-bezier(0.3, 1.4, 0.5, 1),
+      scale 200ms cubic-bezier(0.3, 1.4, 0.5, 1);
+  }
+
+  .cp-chip {
+    animation: cp-chip 320ms cubic-bezier(0.3, 1.6, 0.5, 1) both;
+    animation-delay: var(--cp-delay, 0ms);
+  }
+
+  /* "Failed" gives one short shake when it appears. */
+  .cp-shake {
+    animation:
+      cp-chip 320ms cubic-bezier(0.3, 1.6, 0.5, 1) both,
+      cp-shake 420ms ease-in-out 320ms;
+    animation-delay: var(--cp-delay, 0ms), calc(var(--cp-delay, 0ms) + 320ms);
+  }
+
+  /* The summary in the heading fades in again whenever its numbers change. */
+  .cp-fade {
+    animation: cp-fade 300ms ease both;
+  }
+
+  /* The dotted line to the step being worked on flows downwards. */
+  .cp-flow {
+    stroke-dasharray: 2 4;
+    animation: cp-flow 700ms linear infinite;
+  }
+
+  /* The ring around the step being worked on breathes. */
+  .cp-breathe {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: cp-breathe 1.6s ease-in-out infinite;
+  }
+
+  /* A soft wave of light runs across the words of the step being worked on. */
+  .cp-shimmer {
+    background: linear-gradient(
+      90deg,
+      var(--color-ink-3) 0%,
+      var(--color-ink-3) 35%,
+      var(--color-ink) 50%,
+      var(--color-ink-3) 65%,
+      var(--color-ink-3) 100%
+    );
+    background-size: 250% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: cp-shimmer 2s linear infinite;
+  }
+}
+
+@keyframes cp-row-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Hidden until it starts, because a round line end still shows as a dot when nothing of the line is drawn yet. */
+@keyframes cp-draw {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  1% {
+    opacity: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes cp-pop {
+  from {
+    transform: scale(0);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@keyframes cp-chip {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes cp-shake {
+  0%,
+  100% {
+    transform: none;
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  50% {
+    transform: translateX(3px);
+  }
+  75% {
+    transform: translateX(-2px);
+  }
+}
+
+@keyframes cp-fade {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes cp-flow {
+  to {
+    stroke-dashoffset: -6;
+  }
+}
+
+@keyframes cp-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.35);
+    opacity: 0.55;
+  }
+}
+
+@keyframes cp-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -150% 0;
+  }
+}

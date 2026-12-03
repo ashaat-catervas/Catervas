@@ -1,0 +1,611 @@
+import {
+  AgentSpec,
+  withoutRecommendedTwin,
+  type AgentEvent,
+  type AgentState,
+  type HarnessOption,
+  type StoredEvent,
+} from "@catervas/core";
+import type { SqlDatabase } from "./sql.js";
+import type { SessionRemote } from "./remote.js";
+import type {
+  AgentRecord,
+  AgentRow,
+  EventRow,
+  InterruptSource,
+  InterruptedTurn,
+  SessionRecord,
+  SessionRow,
+} from "./store.js";
+
+/** Each agent with who last stopped it, which is kept in a table of its own. */
+const AGENTS_WITH_STOPS = `SELECT agents.*, agent_stops.stopped_by AS stopped_by, agent_counters.jobs_epoch AS jobs_epoch
+  FROM agents LEFT JOIN agent_stops ON agent_stops.agent_id = agents.id
+  LEFT JOIN agent_counters ON agent_counters.agent_id = agents.id`;
+
+function toAgent(row: AgentRow): AgentRecord {
+  return {
+    spec: AgentSpec.parse(JSON.parse(row.spec)),
+    state: row.state as AgentState,
+    error: row.error,
+    epoch: row.epoch,
+    // Lists saved before the recommended twin was dropped are cleaned as they are read.
+    options: row.options ? (JSON.parse(row.options) as HarnessOption[]).map(withoutRecommendedTwin) : [],
+    modeChosenAt: row.mode_chosen_at ?? null,
+    stoppedBy: row.stopped_by === "person" || row.stopped_by === "catervas" ? row.stopped_by : null,
+    jobsEpoch: row.jobs_epoch ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** The events that say a conversation was used: a message, or the end of a reply. */
+const LAST_ACTIVE_TYPES: ReadonlySet<string> = new Set(["message.delta", "turn.end"]);
+
+function toSession(row: SessionRow): SessionRecord {
+  return {
+    id: row.id,
+    agentId: row.agent_id,
+    harnessSessionId: row.harness_session_id,
+    title: row.title,
+    epoch: row.epoch,
+    createdAt: row.created_at,
+    ...(row.last_active_at !== undefined && { lastActiveAt: row.last_active_at ?? row.created_at }),
+    remote: row.remote ? (JSON.parse(row.remote) as SessionRemote) : null,
+  };
+}
+
+function toEvent(row: EventRow): StoredEvent {
+  return {
+    seq: row.seq,
+    sessionId: row.session_id,
+    ts: row.ts,
+    event: JSON.parse(row.payload) as AgentEvent,
+  };
+}
+
+/**
+ * Agent data: what belongs to one agent. These are its record and state, its conversations and their events, why
+ * it was last stopped and what was cut short, its Discord channel, and which of its conversations is kept for
+ * each teammate and each design. On one machine it is kept in `catervas.db` with the rest; in the cloud each
+ * agent keeps its own in its own object. See "Where the data lives" in section 16 of the page "Plan" in the Catervas workspace.
+ */
+export class AgentData {
+  constructor(private readonly db: SqlDatabase) {}
+
+  insertAgent(spec: AgentSpec, state: AgentState): AgentRecord {
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO agents (id, owner_id, name, spec, state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(spec.id, spec.ownerId, spec.name, JSON.stringify(spec), state, now, now);
+    return this.getAgent(spec.id)!;
+  }
+
+  updateSpec(spec: AgentSpec): void {
+    this.db
+      .prepare(`UPDATE agents SET name = ?, spec = ?, updated_at = ? WHERE id = ?`)
+      .run(spec.name, JSON.stringify(spec), Date.now(), spec.id);
+  }
+
+  setState(id: string, state: AgentState, error: string | null = null): void {
+    this.db
+      .prepare(`UPDATE agents SET state = ?, error = ?, updated_at = ? WHERE id = ?`)
+      .run(state, error, Date.now(), id);
+  }
+
+  setStoppedBy(id: string, by: InterruptSource | null): void {
+    if (by === null) this.db.prepare(`DELETE FROM agent_stops WHERE agent_id = ?`).run(id);
+    else this.db.prepare(`INSERT OR REPLACE INTO agent_stops (agent_id, stopped_by) VALUES (?, ?)`).run(id, by);
+  }
+
+  /**
+   * Write down that a turn was cut short, and by whom. The person's word wins:
+   * a turn the person stopped is not marked as Catervas's afterwards, and the first
+   * message Catervas owes a turn is kept.
+   */
+  noteInterrupted(agentId: string, sessionId: string, source: InterruptSource, message: string | null): void {
+    this.db
+      .prepare(
+        `INSERT OR ${source === "person" ? "REPLACE" : "IGNORE"} INTO interrupted_turns
+           (agent_id, session_id, source, message) VALUES (?, ?, ?, ?)`,
+      )
+      .run(agentId, sessionId, source, message);
+  }
+
+  interruptedTurns(agentId: string, source: InterruptSource): InterruptedTurn[] {
+    return this.db
+      .prepare(
+        `SELECT session_id AS sessionId, source, message FROM interrupted_turns
+         WHERE agent_id = ? AND source = ? ORDER BY rowid`,
+      )
+      .all(agentId, source) as InterruptedTurn[];
+  }
+
+  /** Forget turns that were cut short: one conversation's, one source's, or all of an agent's. */
+  clearInterrupted(agentId: string, only: { sessionId?: string; source?: InterruptSource } = {}): void {
+    // Asked at every turn, and nearly always there is nothing to forget: look before writing.
+    const any = this.db.prepare(`SELECT 1 FROM interrupted_turns WHERE agent_id = ? LIMIT 1`).get(agentId);
+    if (!any) return;
+    this.db
+      .prepare(
+        `DELETE FROM interrupted_turns
+         WHERE agent_id = ? AND (? IS NULL OR session_id = ?) AND (? IS NULL OR source = ?)`,
+      )
+      .run(agentId, only.sessionId ?? null, only.sessionId ?? null, only.source ?? null, only.source ?? null);
+  }
+
+  setOptions(id: string, options: HarnessOption[]): void {
+    this.db.prepare(`UPDATE agents SET options = ? WHERE id = ?`).run(JSON.stringify(options), id);
+  }
+
+  setModeChosenAt(id: string, at: number): void {
+    this.db.prepare(`UPDATE agents SET mode_chosen_at = ? WHERE id = ?`).run(at, id);
+  }
+
+  bumpEpoch(id: string): number {
+    this.db.prepare(`UPDATE agents SET epoch = epoch + 1 WHERE id = ?`).run(id);
+    return (this.db.prepare(`SELECT epoch FROM agents WHERE id = ?`).get(id) as { epoch: number })
+      .epoch;
+  }
+
+  getAgent(id: string): AgentRecord | null {
+    const row = this.db.prepare(`${AGENTS_WITH_STOPS} WHERE id = ?`).get(id) as
+      | AgentRow
+      | undefined;
+    return row ? toAgent(row) : null;
+  }
+
+  listAgents(): AgentRecord[] {
+    return (this.db.prepare(`${AGENTS_WITH_STOPS} ORDER BY created_at`).all() as AgentRow[]).map(
+      toAgent,
+    );
+  }
+
+  deleteAgent(id: string): void {
+    this.db.prepare(`DELETE FROM agents WHERE id = ?`).run(id);
+  }
+
+  /** How many events Catervas itself has added to the agent's history since the agent was last started. */
+  seqOffset(agentId: string): number {
+    const row = this.db.prepare(`SELECT seq_offset FROM agent_counters WHERE agent_id = ?`).get(agentId) as { seq_offset: number } | undefined;
+    return row?.seq_offset ?? 0;
+  }
+
+  setSeqOffset(agentId: string, offset: number): void {
+    this.db
+      .prepare(`INSERT INTO agent_counters (agent_id, seq_offset) VALUES (?, ?) ON CONFLICT(agent_id) DO UPDATE SET seq_offset = excluded.seq_offset`)
+      .run(agentId, offset);
+  }
+
+  /** Note that this start of the agent was given the tool a job's run reports through. */
+  setJobsEpoch(agentId: string, epoch: number): void {
+    this.db
+      .prepare(`INSERT INTO agent_counters (agent_id, jobs_epoch) VALUES (?, ?) ON CONFLICT(agent_id) DO UPDATE SET jobs_epoch = excluded.jobs_epoch`)
+      .run(agentId, epoch);
+  }
+
+  /** The conversation in which one agent is asked about one design, if there is one yet. */
+  designConversation(itemId: string, agentId: string): string | null {
+    const row = this.db
+      .prepare(`SELECT session_id FROM design_conversations WHERE item_id = ? AND agent_id = ?`)
+      .get(itemId, agentId) as { session_id: string } | undefined;
+    return row?.session_id ?? null;
+  }
+
+  setDesignConversation(itemId: string, agentId: string, sessionId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO design_conversations (item_id, agent_id, session_id) VALUES (?, ?, ?)
+         ON CONFLICT(item_id, agent_id) DO UPDATE SET session_id = excluded.session_id`,
+      )
+      .run(itemId, agentId, sessionId);
+  }
+
+  /** The Discord channel that belongs to each agent. */
+  discordChannels(): Map<string, string> {
+    const rows = this.db.prepare(`SELECT agent_id, channel_id FROM discord_channels`).all() as {
+      agent_id: string;
+      channel_id: string;
+    }[];
+    return new Map(rows.map((row) => [row.agent_id, row.channel_id]));
+  }
+
+  setDiscordChannel(agentId: string, channelId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO discord_channels (agent_id, channel_id) VALUES (?, ?)
+         ON CONFLICT(agent_id) DO UPDATE SET channel_id = excluded.channel_id`,
+      )
+      .run(agentId, channelId);
+  }
+
+  deleteDiscordChannel(agentId: string): void {
+    this.db.prepare(`DELETE FROM discord_channels WHERE agent_id = ?`).run(agentId);
+  }
+
+  insertSession(session: SessionRecord, ownerId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO sessions (agent_id, id, owner_id, harness_session_id, title, epoch, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        session.agentId,
+        session.id,
+        ownerId,
+        session.harnessSessionId,
+        session.title,
+        session.epoch,
+        session.createdAt,
+      );
+  }
+
+  getSession(agentId: string, id: string): SessionRecord | null {
+    const row = this.db
+      .prepare(`SELECT * FROM sessions WHERE agent_id = ? AND id = ?`)
+      .get(agentId, id) as SessionRow | undefined;
+    return row ? toSession(row) : null;
+  }
+
+  /** Find Catervas's session for the id a harness used during one run of the agent. */
+  findSessionByHarnessId(
+    agentId: string,
+    epoch: number,
+    harnessSessionId: string,
+  ): SessionRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM sessions WHERE agent_id = ? AND epoch = ? AND harness_session_id = ?`,
+      )
+      .get(agentId, epoch, harnessSessionId) as SessionRow | undefined;
+    return row ? toSession(row) : null;
+  }
+
+  listSessions(agentId: string): SessionRecord[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT sessions.*, session_activity.last_active_at FROM sessions
+             LEFT JOIN session_activity ON session_activity.agent_id = sessions.agent_id AND session_activity.session_id = sessions.id
+           WHERE sessions.agent_id = ? ORDER BY sessions.created_at DESC`,
+        )
+        .all(agentId) as SessionRow[]
+    ).map(toSession);
+  }
+
+  setSessionTitle(agentId: string, id: string, title: string): void {
+    this.db
+      .prepare(`UPDATE sessions SET title = ? WHERE agent_id = ? AND id = ?`)
+      .run(title, agentId, id);
+  }
+
+  setSessionRemote(agentId: string, id: string, remote: SessionRemote): void {
+    this.db
+      .prepare(`UPDATE sessions SET remote = ? WHERE agent_id = ? AND id = ?`)
+      .run(JSON.stringify(remote), agentId, id);
+  }
+
+  /** Delete a conversation and every event recorded in it. */
+  deleteSession(agentId: string, id: string): void {
+    this.db.transaction(() => {
+      // Keep the highest number used, so that new events never reuse a deleted one's.
+      this.db.prepare(`UPDATE agents SET seq_floor = ? WHERE id = ?`).run(this.maxSeq(agentId), agentId);
+      this.db.prepare(`DELETE FROM events WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
+      this.db.prepare(`DELETE FROM sessions WHERE agent_id = ? AND id = ?`).run(agentId, id);
+      this.db.prepare(`DELETE FROM interrupted_turns WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
+      this.db.prepare(`DELETE FROM session_activity WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
+    });
+  }
+
+  /** Mark a conversation as belonging to the agent's current run, once it has been picked up again. */
+  setSessionEpoch(agentId: string, id: string, epoch: number): void {
+    this.db
+      .prepare(`UPDATE sessions SET epoch = ? WHERE agent_id = ? AND id = ?`)
+      .run(epoch, agentId, id);
+  }
+
+  /** A conversation opened afresh in the harness, under the same id of Catervas's own, in this run of the agent. */
+  setSessionHarness(agentId: string, id: string, harnessSessionId: string, epoch: number): void {
+    this.db
+      .prepare(`UPDATE sessions SET harness_session_id = ?, epoch = ? WHERE agent_id = ? AND id = ?`)
+      .run(harnessSessionId, epoch, agentId, id);
+  }
+
+  /** Returns false when an event with this number is already stored. */
+  insertEvent(agentId: string, stored: StoredEvent): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO events (agent_id, seq, session_id, ts, type, payload)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        agentId,
+        stored.seq,
+        stored.sessionId,
+        stored.ts,
+        stored.event.type,
+        JSON.stringify(stored.event),
+      );
+    // A message or a finished reply marks the conversation as used then. Other events, such as a harness reporting
+    // its options when the agent restarts, do not, so a conversation nobody used does not seem used.
+    if (result.changes > 0 && stored.sessionId !== null && LAST_ACTIVE_TYPES.has(stored.event.type)) {
+      this.db
+        .prepare(
+          `INSERT INTO session_activity (agent_id, session_id, last_active_at) VALUES (?, ?, ?)
+           ON CONFLICT (agent_id, session_id) DO UPDATE SET last_active_at = MAX(last_active_at, excluded.last_active_at)`,
+        )
+        .run(agentId, stored.sessionId, stored.ts);
+    }
+    return result.changes > 0;
+  }
+
+  /** The highest event number the agent has used, including those of deleted conversations. */
+  maxSeq(agentId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT MAX(COALESCE((SELECT MAX(seq) FROM events WHERE agent_id = ?), 0),
+                    COALESCE((SELECT seq_floor FROM agents WHERE id = ?), 0)) AS seq`,
+      )
+      .get(agentId, agentId) as { seq: number | null };
+    return row.seq ?? 0;
+  }
+
+  eventsAfter(
+    agentId: string,
+    after: number,
+    limit: number,
+    sessionId?: string,
+  ): StoredEvent[] {
+    const rows =
+      sessionId === undefined
+        ? this.db
+            .prepare(
+              `SELECT seq, session_id, ts, payload FROM events
+               WHERE agent_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
+            )
+            .all(agentId, after, limit)
+        : this.db
+            .prepare(
+              `SELECT seq, session_id, ts, payload FROM events
+               WHERE agent_id = ? AND session_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
+            )
+            .all(agentId, sessionId, after, limit);
+    return (rows as EventRow[]).map(toEvent);
+  }
+
+  /**
+   * The latest part of one conversation that ends before event number `before`
+   * (or at its end, when `before` is null): up to `turns` whole turns, fewer
+   * when they hold more than `budget` events, but always at least one. A turn
+   * is never cut, so what is returned starts with a message from the person and
+   * says truthfully whether the agent is still working. `more` says whether
+   * the conversation has anything earlier.
+   */
+  historyBefore(
+    agentId: string,
+    sessionId: string,
+    before: number | null,
+    turns: number,
+    budget: number,
+  ): { events: StoredEvent[]; more: boolean } {
+    const end = before ?? Number.MAX_SAFE_INTEGER;
+    const starts = (
+      this.db
+        .prepare(
+          `SELECT seq FROM events
+           WHERE agent_id = ? AND session_id = ? AND seq < ? AND type = 'turn.start'
+           ORDER BY seq DESC LIMIT ?`,
+        )
+        .all(agentId, sessionId, end, turns) as { seq: number }[]
+    ).map((row) => row.seq);
+    const count = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM events WHERE agent_id = ? AND session_id = ? AND seq >= ? AND seq < ?`,
+    );
+    // Go back one turn at a time for as long as the events still fit.
+    let from = 0;
+    let taken = 0;
+    for (const start of starts) {
+      const size = (count.get(agentId, sessionId, start, end) as { n: number }).n;
+      if (taken > 0 && size > budget) break;
+      from = start;
+      taken += 1;
+    }
+    if (taken === starts.length && starts.length < turns) {
+      // The conversation has no earlier turn, so what came before its first one comes too.
+      from = 0;
+    } else {
+      // The person's message is recorded just before the turn it starts.
+      const earlier = this.db
+        .prepare(
+          `SELECT seq, type, payload FROM events
+           WHERE agent_id = ? AND session_id = ? AND seq < ? ORDER BY seq DESC LIMIT 20`,
+        )
+        .all(agentId, sessionId, from) as { seq: number; type: string; payload: string }[];
+      for (const row of earlier) {
+        if (row.type !== "message.delta" || (JSON.parse(row.payload) as { role?: string }).role !== "user") break;
+        from = row.seq;
+      }
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT seq, session_id, ts, payload FROM events
+         WHERE agent_id = ? AND session_id = ? AND seq >= ? AND seq < ? ORDER BY seq`,
+      )
+      .all(agentId, sessionId, from, end) as EventRow[];
+    const older = this.db
+      .prepare(`SELECT 1 FROM events WHERE agent_id = ? AND session_id = ? AND seq < ? LIMIT 1`)
+      .get(agentId, sessionId, from);
+    return { events: rows.map(toEvent), more: older !== undefined };
+  }
+
+  /** Sessions whose latest turn started but never ended. */
+  openTurns(agentId: string): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT session_id,
+                MAX(CASE WHEN type = 'turn.start' THEN seq ELSE 0 END) AS started,
+                MAX(CASE WHEN type = 'turn.end' THEN seq ELSE 0 END) AS ended
+         FROM events
+         WHERE agent_id = ? AND session_id IS NOT NULL AND type IN ('turn.start', 'turn.end')
+         GROUP BY session_id
+         HAVING started > ended`,
+      )
+      .all(agentId) as { session_id: string }[];
+    return rows.map((row) => row.session_id);
+  }
+
+  /**
+   * The events of one conversation that say what it made and used, for its overview: tool calls and their updates,
+   * items changed, files given and the person's messages. A tool's input and answer can be long, such as a whole file
+   * written or read, so they are kept only for the calls `keepWhole` picks by the name each call ended with.
+   */
+  overviewEvents(agentId: string, sessionId: string, keepWhole: (name: string) => boolean): StoredEvent[] {
+    const rows = this.db
+      .prepare(
+        `SELECT seq, session_id, ts, type,
+                CASE WHEN type IN ('tool.call', 'tool.update') THEN json_remove(payload, '$.output', '$.input') ELSE payload END AS payload
+         FROM events INDEXED BY events_session
+         WHERE agent_id = ? AND session_id = ?
+           AND (type IN ('tool.call', 'tool.update', 'item.changed', 'file.given')
+                OR (type = 'message.delta' AND json_extract(payload, '$.role') = 'user'))
+         ORDER BY seq`,
+      )
+      .all(agentId, sessionId) as (EventRow & { type: string })[];
+    const names = new Map<string, string>();
+    const callOf = new Map<number, string>();
+    for (const row of rows) {
+      if (row.type !== "tool.call" && row.type !== "tool.update") continue;
+      const event = JSON.parse(row.payload) as { id: string; name?: string };
+      if (event.name !== undefined) names.set(event.id, event.name);
+      callOf.set(row.seq, event.id);
+    }
+    const read = this.db.prepare(`SELECT payload FROM events WHERE agent_id = ? AND seq = ?`);
+    return rows.map((row) => {
+      const id = callOf.get(row.seq);
+      const whole = id !== undefined && keepWhole(names.get(id) ?? "");
+      return toEvent(whole ? { ...row, payload: (read.get(agentId, row.seq) as { payload: string }).payload } : row);
+    });
+  }
+
+  /** The most recent events of one type, newest first. */
+  recentEventsOfType(agentId: string, type: AgentEvent["type"], limit: number): StoredEvent[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT seq, session_id, ts, payload FROM events
+           WHERE agent_id = ? AND type = ? ORDER BY seq DESC LIMIT ?`,
+        )
+        .all(agentId, type, limit) as EventRow[]
+    ).map(toEvent);
+  }
+
+
+  /** The conversation in which an agent talks to one teammate, or to the team in general when the peer is empty. */
+  teamConversation(agentId: string, peerId: string): string | null {
+    const row = this.db
+      .prepare(`SELECT session_id FROM team_conversations WHERE agent_id = ? AND peer_id = ?`)
+      .get(agentId, peerId) as { session_id: string } | undefined;
+    return row?.session_id ?? null;
+  }
+
+  setTeamConversation(agentId: string, peerId: string, sessionId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO team_conversations (agent_id, peer_id, session_id) VALUES (?, ?, ?)
+         ON CONFLICT(agent_id, peer_id) DO UPDATE SET session_id = excluded.session_id`,
+      )
+      .run(agentId, peerId, sessionId);
+  }
+
+  /** Forget a conversation that can no longer be written in. */
+  dropTeamConversation(agentId: string, sessionId: string): void {
+    this.db.prepare(`DELETE FROM team_conversations WHERE agent_id = ? AND session_id = ?`).run(agentId, sessionId);
+  }
+
+  /** The conversations of an agent that the team's messages are delivered into. */
+  teamConversations(agentId: string): Set<string> {
+    const rows = this.db.prepare(`SELECT session_id FROM team_conversations WHERE agent_id = ?`).all(agentId) as { session_id: string }[];
+    return new Set(rows.map((row) => row.session_id));
+  }
+
+  /** Who owns an agent, or `undefined` when there is none by that id. */
+  /**
+   * The person who wrote the last message in a conversation, when Catervas noted one just before it: the id in
+   * the `message.author` event that comes after the message before it. Null when the last message had no
+   * author noted, such as a teammate's message, a job's step, or any message in a workspace of one person.
+   */
+  lastPromptAuthor(agentId: string, sessionId: string): string | null {
+    const users = this.db
+      .prepare(
+        `SELECT seq FROM events WHERE agent_id = ? AND session_id = ? AND type = 'message.delta' AND json_extract(payload, '$.role') = 'user'
+         ORDER BY seq DESC LIMIT 2`,
+      )
+      .all(agentId, sessionId) as { seq: number }[];
+    const last = users[0]?.seq;
+    if (last === undefined) return null;
+    const before = users[1]?.seq ?? 0;
+    const author = this.db
+      .prepare(
+        `SELECT payload FROM events WHERE agent_id = ? AND session_id = ? AND type = 'message.author' AND seq > ? AND seq < ?
+         ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(agentId, sessionId, before, last) as { payload: string } | undefined;
+    return author ? (JSON.parse(author.payload) as { personId: string }).personId : null;
+  }
+
+  /** Whether the person, or anyone, wrote to the agent in a conversation after the event with this number. */
+  userMessageAfter(agentId: string, sessionId: string, seq: number): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM events WHERE agent_id = ? AND session_id = ? AND seq > ? AND type = 'message.delta' AND json_extract(payload, '$.role') = 'user' LIMIT 1`,
+        )
+        .get(agentId, sessionId, seq) !== undefined
+    );
+  }
+
+  /** Whether anything has yet been said to the agent in a conversation. */
+  hasUserMessage(agentId: string, sessionId: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM events WHERE agent_id = ? AND session_id = ? AND type = 'message.delta' AND json_extract(payload, '$.role') = 'user' LIMIT 1`,
+        )
+        .get(agentId, sessionId) !== undefined
+    );
+  }
+
+  ownerOfAgent(agentId: string): string | undefined {
+    return (this.db.prepare(`SELECT owner_id FROM agents WHERE id = ?`).get(agentId) as { owner_id: string } | undefined)?.owner_id;
+  }
+
+
+  // ---- team messages the agent accepted ----------------------------------
+
+  /** Of these team messages, the ones the agent has already accepted, each with the conversation it went into. */
+  acceptedTeamMessages(agentId: string, messageIds: number[]): Map<number, string> {
+    const found = new Map<number, string>();
+    const read = this.db.prepare(`SELECT session_id FROM team_accepted WHERE agent_id = ? AND message_id = ?`);
+    for (const id of messageIds) {
+      const row = read.get(agentId, id) as { session_id: string } | undefined;
+      if (row) found.set(id, row.session_id);
+    }
+    return found;
+  }
+
+  /** Note that the agent accepted these team messages into a conversation. Only the newest few hundred are kept. */
+  acceptTeamMessages(agentId: string, messageIds: number[], sessionId: string, at: number, keep = 500): void {
+    const insert = this.db.prepare(`INSERT OR IGNORE INTO team_accepted (agent_id, message_id, session_id, at) VALUES (?, ?, ?, ?)`);
+    for (const id of messageIds) insert.run(agentId, id, sessionId, at);
+    this.db
+      .prepare(
+        `DELETE FROM team_accepted WHERE agent_id = ? AND message_id NOT IN (
+           SELECT message_id FROM team_accepted WHERE agent_id = ? ORDER BY message_id DESC LIMIT ?
+         )`,
+      )
+      .run(agentId, agentId, keep);
+  }
+}

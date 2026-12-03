@@ -1,0 +1,320 @@
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { agentPaths } from "@catervas/core";
+import { startDaemon, type AgentView, type GitHubAccount, type GroupView, type SignInAttempt } from "../src/index.js";
+import type { WorkspaceRepositories } from "../src/manager-shared.js";
+import { repositoryFromPath } from "../src/manager.js";
+import { FakeGitHub } from "./fakes.js";
+import { Client, sleep, tempHome } from "./helpers.js";
+
+// The person chooses which of the workspace's GitHub repositories its agents work on. Each is checked with GitHub
+// when it is connected, and from then on git and gh inside the agents get the sign-in only for those.
+
+let home: string;
+let client: Client;
+let github: FakeGitHub;
+
+const newGroup = (name: string) => client.call<GroupView>("POST", "/api/groups", { name });
+const groupView = async (id: string) =>
+  (await client.call<GroupView[]>("GET", "/api/groups")).find((each) => each.id === id)!;
+const repositoriesOf = (groupId: string) => client.call<WorkspaceRepositories>("GET", `/api/groups/${groupId}/repositories`);
+const connect = (groupId: string, repositories: string[] | null) =>
+  client.call<WorkspaceRepositories>("PUT", `/api/groups/${groupId}/repositories`, { repositories });
+
+async function signInAs(login: string): Promise<GitHubAccount> {
+  const attempt = await client.call<SignInAttempt>("POST", "/api/github/sign-in");
+  github.confirm(attempt.userCode, login);
+  for (let tries = 0; tries < 100; tries++) {
+    const now = await client.call<SignInAttempt>("GET", `/api/github/sign-in/${attempt.id}`);
+    if (now.status === "done") return now.account!;
+    if (now.status === "failed") throw new Error(now.error);
+    await sleep(20);
+  }
+  throw new Error("The sign-in never finished.");
+}
+
+/** A workspace acting as `login`, with one agent in it. */
+async function workspaceAs(login: string): Promise<{ space: GroupView; agent: AgentView }> {
+  const account = await signInAs(login);
+  const space = await newGroup(`${login} work`);
+  const agent = await client.createAgent({ start: true, groupId: space.id });
+  await client.call("PATCH", `/api/groups/${space.id}`, { githubAccountId: account.id });
+  return { space, agent };
+}
+
+/** Ask git, inside the agent's own environment, for the sign-in to one repository on "GitHub". */
+async function gitSignInFor(agent: AgentView, repo: string): Promise<string> {
+  const secret = await client.secretOf(agent.id);
+  // Git calls back into the daemon in this same process, so it is not waited for in a blocking way.
+  return new Promise((resolve, reject) => {
+    const git = spawn("git", ["credential", "fill"], {
+      env: {
+        PATH: process.env.PATH,
+        HOME: agentPaths(agent.id, home).home,
+        CATERVAS_DAEMON_URL: client.daemon.url,
+        CATERVAS_AGENT_ID: agent.id,
+        CATERVAS_AGENT_SECRET: secret,
+        GIT_TERMINAL_PROMPT: "0",
+      },
+    });
+    let output = "";
+    git.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    git.on("error", reject);
+    git.on("exit", () => resolve(output));
+    git.stdin.end(`url=${github.origin}/${repo}.git\n\n`);
+  });
+}
+
+/**
+ * Run the agent's `gh` in a folder of its own. A stand-in for the real gh, later on the path, prints the sign-in it was
+ * handed. Only git, sed and that stand-in are on the path, so that a real gh on this machine is never found.
+ */
+async function ghSignInIn(agent: AgentView, folder: string, args = ["pr", "create"]): Promise<string> {
+  return (await runGh(agent, folder, args)).output;
+}
+
+/** Run the agent's `gh` as `ghSignInIn` does, and give what it printed and what it said went wrong. */
+async function runGh(agent: AgentView, folder: string, args: string[]): Promise<{ output: string; errors: string }> {
+  const fakeDir = fs.mkdtempSync(path.join(home, "fake-gh-"));
+  for (const tool of ["sed", "git", "grep"]) {
+    fs.symlinkSync(execFileSync("sh", ["-c", `command -v ${tool}`]).toString().trim(), path.join(fakeDir, tool));
+  }
+  // gh takes the sign-in for an address other than github.com, as the stand-in's is, from GH_ENTERPRISE_TOKEN.
+  fs.writeFileSync(path.join(fakeDir, "gh"), '#!/bin/sh\necho "token=$GH_TOKEN$GH_ENTERPRISE_TOKEN"\n', { mode: 0o755 });
+  const secret = await client.secretOf(agent.id);
+  const ownBin = path.join(agentPaths(agent.id, home).home, ".catervas", "bin");
+  return new Promise((resolve, reject) => {
+    const gh = spawn("gh", args, {
+      cwd: folder,
+      env: {
+        PATH: [ownBin, fakeDir].join(":"),
+        HOME: agentPaths(agent.id, home).home,
+        CATERVAS_DAEMON_URL: client.daemon.url,
+        CATERVAS_AGENT_ID: agent.id,
+        CATERVAS_AGENT_SECRET: secret,
+      },
+    });
+    let output = "";
+    let errors = "";
+    gh.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    gh.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
+    gh.on("error", reject);
+    gh.on("exit", () => resolve({ output: output.trim(), errors: errors.trim() }));
+  });
+}
+
+/** A git repository in the agent's project folder whose remote "origin" is `repo` on "GitHub". */
+function checkoutOf(agent: AgentView, repo: string): string {
+  const folder = path.join(agentPaths(agent.id, home).workspace, repo.replace("/", "-"));
+  fs.mkdirSync(folder, { recursive: true });
+  execFileSync("git", ["init", "--quiet"], { cwd: folder });
+  execFileSync("git", ["remote", "add", "origin", `${github.origin}/${repo}.git`], { cwd: folder });
+  return folder;
+}
+
+beforeAll(async () => {
+  github = new FakeGitHub();
+  await github.start();
+  home = tempHome();
+  client = new Client(
+    await startDaemon({
+      home,
+      port: 0,
+      github: { clientId: "test-client", webUrl: github.origin, apiUrl: github.origin, cloneUrl: github.origin },
+    }),
+  );
+});
+
+afterAll(async () => {
+  await client.destroyAll();
+  await client.daemon.close();
+  await github.stop();
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+describe("choosing a workspace's repositories", () => {
+  it("lets every repository be used until the person chooses", async () => {
+    const { space, agent } = await workspaceAs("open-space");
+    expect(await repositoriesOf(space.id)).toMatchObject({ account: { login: "open-space" }, chosen: false, repositories: [] });
+    expect((await groupView(space.id)).connectedRepositories).toBeNull();
+    expect(await gitSignInFor(agent, "open-space/billing")).toContain("username=open-space");
+    expect(await gitSignInFor(agent, "someone/else")).toContain("username=open-space");
+  });
+
+  it("connects the repositories GitHub accepts, and says why each other one cannot be connected", async () => {
+    github.setRepositories("picky", [
+      { fullName: "picky/billing", private: true },
+      { fullName: "picky/Website", private: false },
+      { fullName: "picky/handbook", private: false, push: false },
+      { fullName: "picky/old", private: false, archived: true },
+    ]);
+    const { space } = await workspaceAs("picky");
+    const answer = await connect(space.id, ["picky/billing", "picky/website", "picky/handbook", "picky/old", "picky/missing"]);
+
+    expect(answer.chosen).toBe(true);
+    expect(answer.repositories).toEqual([
+      { fullName: "picky/billing", status: "connected", private: true },
+      // GitHub's own way of writing the name is kept.
+      { fullName: "picky/Website", status: "connected", private: false },
+      { fullName: "picky/handbook", status: "failed", reason: "picky can read it but not change it on GitHub." },
+      { fullName: "picky/old", status: "failed", reason: "It is archived on GitHub, so nothing can be pushed to it." },
+      {
+        fullName: "picky/missing",
+        status: "failed",
+        reason: "GitHub does not show it to picky. It may not exist, or picky has no access to it.",
+      },
+    ]);
+    // Only the ones that could be connected are kept.
+    expect((await groupView(space.id)).connectedRepositories).toEqual([
+      "picky/billing",
+      "picky/Website",
+    ]);
+    expect((await repositoriesOf(space.id)).repositories.map((each) => each.status)).toEqual(["connected", "connected"]);
+  });
+
+  it("hands git the sign-in only for a connected repository", async () => {
+    const { space, agent } = await workspaceAs("guarded-space");
+    await connect(space.id, ["guarded-space/billing"]);
+
+    expect(await gitSignInFor(agent, "guarded-space/billing")).toContain("username=guarded-space");
+    // GitHub does not mind the capitals in a name, and neither does Catervas.
+    expect(await gitSignInFor(agent, "Guarded-Space/Billing")).toContain("username=guarded-space");
+    expect(await gitSignInFor(agent, "guarded-space/docs")).not.toContain("password=");
+
+    // A request that names no repository is refused too, with the reason.
+    const secret = await client.secretOf(agent.id);
+    const response = await fetch(
+      `${client.daemon.url}/agent/${agent.id}/git-credential?host=${new URL(github.origin).host}`,
+      { headers: { authorization: `Bearer ${secret}` } },
+    );
+    expect(response.status).toBe(403);
+    const other = await fetch(
+      `${client.daemon.url}/agent/${agent.id}/git-credential?host=${new URL(github.origin).host}&path=guarded-space/docs.git`,
+      { headers: { authorization: `Bearer ${secret}` } },
+    );
+    expect(other.status).toBe(403);
+    expect((await other.json()).error).toContain("guarded-space/docs is not one of the repositories connected to this workspace");
+
+    // With no repository chosen, none gets a sign-in; letting all be used again gives it back.
+    await connect(space.id, []);
+    expect(await gitSignInFor(agent, "guarded-space/billing")).not.toContain("password=");
+    await connect(space.id, null);
+    expect(await gitSignInFor(agent, "guarded-space/docs")).toContain("username=guarded-space");
+  });
+
+  it("writes again the git setup of an agent set up by an older Catervas, once repositories are chosen", async () => {
+    const { space, agent } = await workspaceAs("older-space");
+    // An older Catervas wrote the setup without asking git to say which repository it is for.
+    const config = path.join(agentPaths(agent.id, home).home, ".gitconfig");
+    fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace("\tuseHttpPath = true\n", ""));
+    expect(fs.readFileSync(config, "utf8")).not.toContain("useHttpPath");
+    await connect(space.id, ["older-space/billing"]);
+    expect(fs.readFileSync(config, "utf8")).toContain("useHttpPath = true");
+    expect(await gitSignInFor(agent, "older-space/billing")).toContain("username=older-space");
+  });
+
+  it("tells the agent which repositories it works on, from its next start", async () => {
+    const { space, agent } = await workspaceAs("told-space");
+    await connect(space.id, ["told-space/billing", "told-space/docs"]);
+    await client.call("POST", `/api/agents/${agent.id}/restart`);
+    const prompt = await client.ask(agent.id, (await client.newSession(agent.id)).id, "system-prompt");
+    expect(prompt).toContain("The person connected these repositories for you to work on: told-space/billing, told-space/docs.");
+  });
+
+  it("signs in gh only inside a connected repository", async () => {
+    const { space, agent } = await workspaceAs("gh-space");
+    await connect(space.id, ["gh-space/billing"]);
+
+    expect(await ghSignInIn(agent, checkoutOf(agent, "gh-space/billing"))).toBe("token=gho_gh-space");
+    expect(await ghSignInIn(agent, checkoutOf(agent, "gh-space/docs"))).toBe("token=");
+    expect(await ghSignInIn(agent, agentPaths(agent.id, home).workspace)).toBe("token=");
+  });
+
+  it("signs in gh for the repository named in the command, inside a checkout or not", async () => {
+    const { space, agent } = await workspaceAs("gh-named");
+    await connect(space.id, ["gh-named/billing"]);
+    const project = agentPaths(agent.id, home).workspace;
+    // An agent's first move is often to clone with gh, in its project folder, which is no checkout.
+    expect(await ghSignInIn(agent, project, ["repo", "clone", "gh-named/billing"])).toBe("token=gho_gh-named");
+    expect(await ghSignInIn(agent, project, ["repo", "clone", "gh-named/docs"])).toBe("token=");
+    expect(await ghSignInIn(agent, project, ["issue", "list", "-R", "gh-named/billing"])).toBe("token=gho_gh-named");
+    expect(await ghSignInIn(agent, project, ["issue", "list", "--repo=https://github.com/gh-named/billing"])).toBe("token=gho_gh-named");
+    expect(await ghSignInIn(agent, project, ["pr", "list", "--repo", "github.com/gh-named/billing"])).toBe("token=gho_gh-named");
+    // The repository named wins over the checkout gh runs in.
+    expect(await ghSignInIn(agent, checkoutOf(agent, "gh-named/billing"), ["pr", "list", "-R", "gh-named/docs"])).toBe("token=");
+    expect(await ghSignInIn(agent, checkoutOf(agent, "gh-named/docs"), ["pr", "list", "-R", "gh-named/billing"])).toBe("token=gho_gh-named");
+    // With no repository named and no checkout, gh has no sign-in.
+    expect(await ghSignInIn(agent, project, ["api", "user"])).toBe("token=");
+    // Refused, gh says why, rather than only gh's own "run gh auth login".
+    expect(await runGh(agent, project, ["repo", "clone", "gh-named/docs"])).toEqual({
+      output: "token=",
+      errors: "Catervas: gh-named/docs is not one of the repositories connected to this workspace. Ask the person to connect it in Catervas.",
+    });
+  });
+
+  it("keeps an agent's own GitHub account free of the workspace's choice", async () => {
+    // An agent with an account of its own only runs jobs here, because the workspace's agent is made after it.
+    const account = await signInAs("chooser");
+    const own = await signInAs("own-account");
+    const space = await newGroup("chooser work");
+    const agent = await client.jobsAgent({ groupId: space.id });
+    await client.call("PATCH", `/api/groups/${space.id}`, { githubAccountId: account.id });
+    await client.call("PATCH", `/api/agents/${agent.id}`, { githubAccountId: own.id });
+    await connect(space.id, ["chooser/billing"]);
+    expect(await gitSignInFor(agent, "own-account/anything")).toContain("username=own-account");
+  });
+
+  it("refuses to connect repositories before the workspace has a GitHub account", async () => {
+    const space = await newGroup("no account");
+    await expect(connect(space.id, ["acme/billing"])).rejects.toMatchObject({ status: 409 });
+    await expect(connect(space.id, ["not a name"])).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("says where to give Catervas's GitHub app more repositories, for a sign-in through it", async () => {
+    github.signInThroughApp("app-user");
+    const { space } = await workspaceAs("app-user");
+    const answer = await connect(space.id, ["app-user/hidden"]);
+    expect(answer.appSettingsUrl).toBe(`${github.origin}/apps/catervas/installations/new`);
+    expect(answer.repositories[0]).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("through Catervas's app"),
+    });
+    // A sign-in through an OAuth app reaches every repository, so there is nowhere to send the person.
+    const { space: plain } = await workspaceAs("oauth-user");
+    expect((await repositoriesOf(plain.id)).appSettingsUrl).toBeNull();
+  });
+
+  it("lists more than a hundred repositories to choose from", async () => {
+    github.setRepositories(
+      "busy",
+      Array.from({ length: 130 }, (_, n) => ({ fullName: `busy/repo-${n}`, private: false })),
+    );
+    const account = await signInAs("busy");
+    const list = await client.call<{ fullName: string }[]>("GET", `/api/github/accounts/${account.id}/repositories`);
+    expect(list).toHaveLength(130);
+    expect(list.at(-1)!.fullName).toBe("busy/repo-129");
+  });
+});
+
+describe("reading the repository from what git gives its helper", () => {
+  it("finds owner and name, with or without .git", () => {
+    expect(repositoryFromPath("acme/billing.git")).toBe("acme/billing");
+    expect(repositoryFromPath("acme/billing")).toBe("acme/billing");
+    expect(repositoryFromPath("/acme/billing.git/info/refs")).toBe("acme/billing");
+    expect(repositoryFromPath("acme/my.site.git")).toBe("acme/my.site");
+    expect(repositoryFromPath("")).toBeNull();
+    expect(repositoryFromPath("acme")).toBeNull();
+  });
+});
+
+describe("copying a repository into an agent's folder", () => {
+  it("is refused for a repository the workspace did not connect", async () => {
+    const { space, agent } = await workspaceAs("copier");
+    await connect(space.id, ["copier/billing"]);
+    await expect(
+      client.call("POST", `/api/agents/${agent.id}/repositories`, { fullName: "copier/docs" }),
+    ).rejects.toMatchObject({ status: 409 });
+  });
+});

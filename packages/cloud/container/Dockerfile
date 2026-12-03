@@ -1,0 +1,57 @@
+# The one image every agent on Cloudflare starts from: Node, git, the GitHub command line, Docker, uv, Python with the office
+# skills' packages, LibreOffice, the runner's bundle,
+# the program that holds the container, Claude Code at a pinned version with its ACP helper, and every ready-made
+# skill. Build it with `node container/prepare.mjs`, which copies the runner's bundle and the skills in beside this
+# file first.
+FROM node:22-slim
+ARG CLAUDE_CODE_VERSION=2.1.329
+ARG CLAUDE_ACP_VERSION=0.102.0
+ARG GH_VERSION=2.104.0
+ARG UV_VERSION=0.13.9
+ARG DOCKER_VERSION=5:29.9.3-1~debian.12~bookworm
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends git zstd ca-certificates curl procps bash lsof \
+ && rm -rf /var/lib/apt/lists/*
+RUN arch="$(dpkg --print-architecture)" \
+ && curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${arch}.tar.gz" | tar -xz -C /tmp \
+ && mv "/tmp/gh_${GH_VERSION}_linux_${arch}/bin/gh" /usr/local/bin/gh && rm -rf /tmp/gh_*
+# Docker, so that an agent can build and run containers inside its own, as Catervas's own tests do, and the
+# compilers that installing packages with native parts needs. The box
+# program starts its daemon with the network rules Cloudflare's containers do not allow turned off.
+RUN install -m 0755 -d /etc/apt/keyrings \
+ && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list \
+ && apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends "docker-ce=${DOCKER_VERSION}" "docker-ce-cli=${DOCKER_VERSION}" containerd.io iptables build-essential \
+ && rm -rf /var/lib/apt/lists/*
+# uv, for the library's connectors that are Python programs started with uvx. It fetches its own Python on first use.
+RUN curl -fsSL "https://astral.sh/uv/${UV_VERSION}/install.sh" | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+# What the four office skills (pdf, docx, xlsx, pptx) use, so that nothing is installed during a conversation:
+# Python with their packages, the PDF tools, and LibreOffice without its windows, which turns the older Office
+# kinds (.doc, .xls, .ppt) into the newer ones, recalculates formulas and makes PDFs.
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends python3 python3-venv poppler-utils qpdf \
+      libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/catervas/python \
+ && /opt/catervas/python/bin/pip install --no-cache-dir --quiet \
+      openpyxl==3.1.5 pandas==2.3.3 "markitdown[pdf,docx,pptx,xlsx,xls]==0.1.3" pypdf==6.1.3 pdfplumber==0.11.7 \
+      pypdfium2==4.30.0 pdf2image==1.17.0 reportlab==4.4.4 pillow==11.3.0 lxml==6.0.2 defusedxml==0.7.1 python-pptx==1.0.2 python-docx==1.2.0
+ENV PATH=/opt/catervas/python/bin:$PATH
+# The Node packages the docx and pptx skills write files with, where a script run by the agent finds them.
+RUN npm install -g --no-audit --no-fund docx@9.5.1 pptxgenjs@4.0.1 && npm cache clean --force
+ENV NODE_PATH=/usr/local/lib/node_modules
+RUN npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" && npm cache clean --force
+# The helper through which Catervas speaks to Claude Code, where the agent object's launch looks for it.
+RUN mkdir -p /opt/catervas/bridges/claude-agent-acp && cd /opt/catervas/bridges/claude-agent-acp \
+ && npm init -y >/dev/null && npm install --no-audit --no-fund "@agentclientprotocol/claude-agent-acp@${CLAUDE_ACP_VERSION}" && npm cache clean --force
+COPY runner.cjs box.mjs /opt/catervas/
+# The box program copies the skills an agent has from here into its own skills folder at each start.
+COPY skills /opt/catervas/skills
+ARG IMAGE_VERSION=dev
+ENV HOME=/home/agent CATERVAS_PROJECT=/workspace CATERVAS_IMAGE=${IMAGE_VERSION} \
+    DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 IS_SANDBOX=1 \
+    NODE_EXTRA_CA_CERTS=/etc/cloudflare/certs/cloudflare-containers-ca.crt
+WORKDIR /workspace
+EXPOSE 8080
+CMD ["node", "/opt/catervas/box.mjs"]

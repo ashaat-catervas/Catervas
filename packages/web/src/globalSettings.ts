@@ -1,0 +1,122 @@
+import type { AgentView, Finding, GroupView } from "@catervas/daemon";
+
+/** The sections of the Settings page for the whole of Catervas. */
+export type GlobalSection = "appearance" | "accounts" | "loops" | "backups" | "check";
+
+/** "Ada", "Ada and Bo", "Ada, Bo and Cy", "Ada, Bo and 3 more". */
+export function namesInWords(names: string[], shown = 3): string {
+  if (names.length === 0) return "";
+  if (names.length === 1) return names[0]!;
+  if (names.length <= shown) return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  const head = names.slice(0, shown - 1);
+  return `${head.join(", ")} and ${names.length - head.length} more`;
+}
+
+/** The agents whose harness signs in with a saved model account. */
+export function modelAccountUsers(accountId: string, agents: AgentView[]): string[] {
+  return agents.filter((agent) => agent.account.saved?.id === accountId).map((agent) => agent.name);
+}
+
+/**
+ * Who acts as a GitHub account: workspaces that have it, and agents that have it
+ * as their own. An agent that only has it from its workspace is counted through
+ * the workspace, so that forgetting the account names each holder once.
+ */
+export function gitHubAccountUsers(
+  accountId: string,
+  agents: AgentView[],
+  groups: GroupView[],
+): { workspaces: string[]; agents: string[] } {
+  return {
+    workspaces: groups.filter((group) => group.github?.id === accountId).map((group) => group.name),
+    agents: agents
+      .filter((agent) => agent.github?.id === accountId && !agent.githubInherited)
+      .map((agent) => agent.name),
+  };
+}
+
+/** One line under an account: who uses it, or that nobody does. */
+export function usedByWords(users: { workspaces?: string[]; agents: string[] }): string {
+  const workspaces = users.workspaces ?? [];
+  const parts: string[] = [];
+  if (workspaces.length > 0) {
+    parts.push(`${workspaces.length === 1 ? "the workspace" : "the workspaces"} ${namesInWords(workspaces)}`);
+  }
+  if (users.agents.length > 0) parts.push(namesInWords(users.agents));
+  if (parts.length === 0) return "Not used by any agent yet.";
+  return `Used by ${parts.join(" and by ")}.`;
+}
+
+/** What forgetting an account will change, said before it is done. */
+export function forgetQuestion(users: { workspaces?: string[]; agents: string[] }, what: "model" | "github"): string {
+  const holders = [...(users.workspaces ?? []).map((name) => `the workspace ${name}`), ...users.agents];
+  if (holders.length === 0) return "Nothing uses it, so nothing else changes.";
+  const named = namesInWords(holders, 3).replace(/ more$/, " others");
+  const who = named.charAt(0).toUpperCase() + named.slice(1);
+  return what === "model"
+    ? `${who} will have no saved sign-in until you choose one.`
+    : `${who} will stop acting as this account until you connect one.`;
+}
+
+/** A size a person can read: "820 KB", "3.4 MB", "1.2 GB". */
+export function sizeWords(bytes: number): string {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit += 1;
+  }
+  if (unit === 0) return `${bytes} ${bytes === 1 ? "byte" : "bytes"}`;
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+}
+
+function sameDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+/** When a backup was made, in the computer's own time: "Today at 14:02", "Yesterday at 09:15", "12 Nov 2026 at 09:15". */
+export function whenWords(time: number, now: Date = new Date(), locale?: string): string {
+  const at = new Date(time);
+  const clock = at.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(at, now)) return `Today at ${clock}`;
+  if (sameDay(at, yesterday)) return `Yesterday at ${clock}`;
+  return `${at.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })} at ${clock}`;
+}
+
+/** The command that puts a backup back, for the person to copy. */
+export function restoreCommand(name: string): string {
+  return `catervas restore ${name}`;
+}
+
+const ORDER: Record<Finding["level"], number> = { problem: 0, note: 1, ok: 2 };
+
+/** Problems first, then things worth knowing, then what is fine, each in the order the check found them. */
+export function sortFindings(findings: Finding[]): Finding[] {
+  return findings
+    .map((finding, index) => ({ finding, index }))
+    .sort((a, b) => ORDER[a.finding.level] - ORDER[b.finding.level] || a.index - b.index)
+    .map(({ finding }) => finding);
+}
+
+/** The one sentence above the check's findings. */
+export function findingSummary(findings: Finding[]): string {
+  const count = (level: Finding["level"]) => findings.filter((finding) => finding.level === level).length;
+  const problems = count("problem");
+  const notes = count("note");
+  const fine = count("ok");
+  if (findings.length === 0) return "The check found nothing to report.";
+  const rest: string[] = [];
+  if (notes > 0) rest.push(`${notes} ${notes === 1 ? "thing is" : "things are"} worth knowing`);
+  if (fine > 0) rest.push(`${fine} ${fine === 1 ? "thing is" : "things are"} fine`);
+  const tail = rest.join(" and ");
+  if (problems === 0) return tail ? `Nothing needs your attention. ${capital(tail)}.` : "Nothing needs your attention.";
+  const lead = `${problems} ${problems === 1 ? "thing needs" : "things need"} your attention`;
+  return tail ? `${lead}. ${capital(tail)}.` : `${lead}.`;
+}
+
+function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

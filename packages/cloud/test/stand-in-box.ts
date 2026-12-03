@@ -1,0 +1,686 @@
+import { withoutWorkspaceNote } from "@catervas/core";
+import type { DaemonFrame, RunnerFrame, RunnerLaunch, StoredEvent, AgentEvent } from "@catervas/core";
+import { CONVERSATION_PLACEHOLDER } from "@catervas/core";
+import type { AgentBox, BoxStart } from "../src/agent-box.js";
+import { AgentSaves, type SaveKind } from "../src/agent-files.js";
+import type { BoxStats } from "../src/cloudflare-driver.js";
+
+/** A disk: the home folder and the project folder, each a set of files by path. */
+interface Disk {
+  home: Map<string, string>;
+  project: Map<string, string>;
+}
+
+const copyDisk = (disk: Disk): Disk => ({ home: new Map(disk.home), project: new Map(disk.project) });
+
+/** Claude Code's instructions file in the home folder, as in the real container. */
+export const INSTRUCTIONS_FILE = ".claude/CLAUDE.md";
+/** Where Claude Code keeps its sign-in in the home folder, as in the real container. */
+const CLAUDE_SIGN_IN = ".claude/.credentials.json";
+/** What the stand-in sign-in writes, which the tests look for everywhere outside the container. */
+export const STAND_IN_SUBSCRIPTION_TOKEN = "sk-ant-oat01-stand-in-subscription-token";
+
+/**
+ * A stand-in for an agent's container, for Cloudflare's local runner, which has no containers. It holds a disk,
+ * speaks the box program's calls (`container/box.mjs`), saves into the same R2 the agent's object reads, and runs
+ * a stand-in runner and harness that speak the runner's real frames over a WebSocket the object accepts.
+ *
+ * Like a real container, it outlives the object that started it: the boxes are kept by the object's id, so a
+ * test can throw an object away while its container runs, as a release of the Worker does.
+ */
+export class StandInBox implements AgentBox {
+  static readonly all = new Map<string, StandInBox>();
+
+  static for(key: string, bucket: R2Bucket): StandInBox {
+    let box = StandInBox.all.get(key);
+    if (!box) {
+      box = new StandInBox(bucket);
+      StandInBox.all.set(key, box);
+    }
+    // Each object started afresh has its own bindings; one object's may not be used by another.
+    box.bucket = bucket;
+    // Nor its wait for the container's end: a real container's watch goes with the object that made it. Kept, the
+    // put-away object's wait went on when the container later stopped, and read that object's storage from inside
+    // the new one, which the Workers runtime refused as I/O "on behalf of a different Durable Object" (card of 22
+    // November; the test "connects to its container again after the object is started afresh" left it behind).
+    box.waiters = [];
+    return box;
+  }
+
+  running = false;
+  disk: Disk = { home: new Map(), project: new Map() };
+  /** Links in the project folder, by their path, to where each leads, as an agent might make with ln -s. */
+  links = new Map<string, string>();
+  size: string | null = null;
+  starts: BoxStart[] = [];
+  oomKills = 0;
+  /** Commands running in the container that are not the harness, as the box program reports them. */
+  commands: { pid: number; cmd: string }[] = [];
+  image = "v1";
+  snapshots = new Map<string, { disk: Disk; image: string }>();
+  runner: StandInRunner | null = null;
+  /** Each start of the runner, with the ready-made skills the box program was told to copy in first. */
+  launches: { skills: string[] | null; launch: RunnerLaunch }[] = [];
+  /** What each save sent, by name, for the tests to read. */
+  saved: string[] = [];
+  /** Whether Claude Code inside is signed in to a Claude subscription. A new container starts signed out. */
+  claudeSignedIn = false;
+  /** The code the stand-in for Anthropic's sign-in page gives, which signs Claude Code in when typed. */
+  static readonly SIGN_IN_CODE = "stand-in-code-from-anthropic";
+  /** The object waiting for the container to end, as `ended()` was asked while it ran. */
+  private waiters: ((value: { exitCode: number | null; error: string | null }) => void)[] = [];
+  /** How the container last ended, for a wait begun after it had stopped. */
+  private lastEnd: { exitCode: number | null; error: string | null } | null = null;
+
+  constructor(public bucket: R2Bucket) {}
+
+  async start(options: BoxStart): Promise<void> {
+    if (this.running) return;
+    this.starts.push(options);
+    this.size = options.size;
+    if (options.snapshot) {
+      const taken = this.snapshots.get(options.snapshot.id);
+      if (!taken) throw new Error("There is no such snapshot.");
+      this.disk = copyDisk(taken.disk);
+    } else this.disk = { home: new Map(), project: new Map() };
+    this.running = true;
+    this.claudeSignedIn = false;
+    // A new container counts its programs that ran out of memory from nought, as a real one does. Kept, the count of
+    // the container before looked like a new running out of memory, and the agent was moved up a size again: the
+    // test "moves up a size … never answers" then found it "stopping" when the computer was busy (27 November).
+    this.oomKills = 0;
+    this.commands = [];
+    this.lastEnd = null;
+  }
+
+  async call(path: string, init?: RequestInit): Promise<Response> {
+    if (!this.running) throw new Error("The container is not running.");
+    const url = new URL(path, "http://box");
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+    switch (url.pathname) {
+      case "/attach": {
+        // As the box program does: the bytes at attachments/<folder>/<name>, never over a file already there.
+        const relative = url.searchParams.get("path") ?? "";
+        if (!/^attachments\/[0-9a-f]{8}\/[^/]+$/.test(relative)) return Response.json({ problem: "bad-path" });
+        if (this.disk.project.has(relative)) return Response.json({ error: "There is a file there already." }, { status: 500 });
+        const bytes = new Uint8Array(init!.body as Uint8Array);
+        this.disk.project.set(relative, Buffer.from(bytes).toString("latin1"));
+        this.markChanged();
+        return Response.json({ relative, bytes: bytes.byteLength });
+      }
+      case "/file": {
+        // As the box program does: a file the agent named, refused when it leads outside the project folder.
+        const most = Number(url.searchParams.get("most"));
+        let asked = (url.searchParams.get("path") ?? "").replace(/^\/workspace\//, "");
+        asked = this.links.get(asked) ?? asked;
+        if (asked.startsWith("/") || asked.split("/").includes("..")) return Response.json({ problem: "outside" });
+        const found = this.disk.project.get(asked);
+        if (found === undefined) return Response.json({ problem: "missing" });
+        const bytes = Buffer.from(found, "latin1");
+        if (bytes.length > most) return Response.json({ problem: "too-large" });
+        return new Response(bytes, { headers: { "content-type": "application/octet-stream", "x-catervas-name": encodeURIComponent(asked.split("/").at(-1)!) } });
+      }
+      case "/health":
+        return Response.json({ ok: true, image: this.image });
+      case "/stats":
+        return Response.json({
+          image: this.image,
+          memory: { usedBytes: 1e9, programsBytes: 5e8, limitBytes: 4 * 2 ** 30 },
+          oomKills: this.oomKills,
+          disk: { usedBytes: 1e9, totalBytes: 8e9 },
+          commands: this.commands,
+          runner: this.runner !== null,
+        } satisfies BoxStats);
+      case "/instructions":
+        // As the box program does: the instructions file in the home folder, read with GET and written with POST.
+        if ((init?.method ?? "GET") === "GET") return Response.json({ content: this.disk.home.get(INSTRUCTIONS_FILE) ?? "" });
+        this.disk.home.set(INSTRUCTIONS_FILE, String(body.content ?? ""));
+        return Response.json({ ok: true });
+      case "/launch":
+        for (const file of (body.files as { path: string; content: string }[] | undefined) ?? []) this.disk.home.set(file.path.replace(/^~\//, ""), file.content);
+        this.launches.push({ skills: (body.skills as string[] | undefined) ?? null, launch: body.launch as RunnerLaunch });
+        this.runner = new StandInRunner(this, body.launch as RunnerLaunch);
+        return Response.json({ pid: 2 });
+      case "/save":
+        return Response.json(await this.save(url.searchParams.get("kind") as SaveKind, url.searchParams.get("ifChanged") === "1"));
+      case "/restore": {
+        const saves = new AgentSaves(this.bucket, this.agentId());
+        for (const name of body.names as string[]) {
+          const found = await saves.get(name);
+          if (!found) return Response.json({ error: `no save ${name}` }, { status: 500 });
+          const files = JSON.parse(await found.text()) as [string, string][];
+          const into = name.startsWith("home-") ? this.disk.home : this.disk.project;
+          for (const [file, text] of files) into.set(file, text);
+        }
+        return Response.json({ restored: body.names });
+      }
+      case "/ports":
+        return Response.json({ ports: [] });
+      case "/claude-sign-in":
+        return Response.json({ loggedIn: this.claudeSignedIn, method: this.claudeSignedIn ? "claude.ai" : "none", email: this.claudeSignedIn ? "ada@claude.test" : null, endsAt: null });
+      case "/claude-sign-out":
+        this.claudeSignedIn = false;
+        this.disk.home.delete(CLAUDE_SIGN_IN);
+        return Response.json({ code: 0, out: "" });
+      case "/stop-runner": {
+        const stopped = this.runner !== null;
+        this.runner?.gone();
+        this.runner = null;
+        return Response.json({ stopped });
+      }
+      case "/run":
+        return Response.json({ code: 0, output: `ran ${body.command}` });
+      case "/turn":
+        // As the box program does: the turn given, for its lines in the container's log.
+        this.turns.push(body.turn);
+        return Response.json({ ok: true });
+    }
+    return Response.json({ error: "There is nothing at this address." }, { status: 404 });
+  }
+
+  /** The turn ids the agent's object gave the box program, in order. */
+  turns: string[] = [];
+  private changedSinceSave = true;
+
+  markChanged(): void {
+    this.changedSinceSave = true;
+  }
+
+  private async save(kind: SaveKind, ifChanged: boolean) {
+    if (kind === "project-light" && ifChanged && !this.changedSinceSave) return { kind, skipped: true };
+    const source = kind === "home" ? this.disk.home : this.disk.project;
+    // As the box program does: the sign-in to Claude never leaves the container.
+    const files = [...source].filter(([file]) => (kind !== "project-light" || !file.startsWith("node_modules/")) && !(kind === "home" && file === CLAUDE_SIGN_IN));
+    // Two saves of one kind in the same millisecond would share a name.
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const name = `${kind}-${Date.now()}`;
+    const bytes = new TextEncoder().encode(JSON.stringify(files));
+    await new AgentSaves(this.bucket, this.agentId()).put(name, new Blob([bytes]).stream());
+    if (kind !== "home") this.changedSinceSave = false;
+    this.saved.push(name);
+    return { kind, name, bytes: bytes.length };
+  }
+
+  async openRunner(): Promise<WebSocket> {
+    if (!this.runner) throw new Error("The runner is not started.");
+    return this.runner.open();
+  }
+
+  /**
+   * A stand-in command line: it says its size, answers each line of input, and ends on "exit". With "claude", a
+   * stand-in for Claude Code's own sign-in: it shows an address and waits for the code; the right code signs it in,
+   * writing a sign-in file in the home folder as Claude Code does, and ends; a wrong code is asked for again.
+   */
+  async openTerminal(cols: number, rows: number, program?: "claude"): Promise<WebSocket> {
+    if (!this.running) throw new Error("The container is not running.");
+    const pair = new WebSocketPair();
+    const [client, server] = [pair[0], pair[1]];
+    server.accept();
+    const send = (message: unknown) => server.send(JSON.stringify(message));
+    this.programs.push(program ?? "bash");
+    if (program === "claude") {
+      send({ type: "output", data: "If the browser didn't open, visit: https://claude.test/oauth/authorize?code=true\r\nPaste code here if prompted > " });
+      server.addEventListener("message", (message) => {
+        const read = JSON.parse(message.data as string) as { type: string; data?: string };
+        if (read.type !== "input") return;
+        if (read.data?.trim() === StandInBox.SIGN_IN_CODE) {
+          this.claudeSignedIn = true;
+          this.disk.home.set(CLAUDE_SIGN_IN, JSON.stringify({ claudeAiOauth: { accessToken: STAND_IN_SUBSCRIPTION_TOKEN } }));
+          send({ type: "output", data: "Login successful.\r\n" });
+          send({ type: "exit" });
+          server.close(1000, "exit");
+          // As Claude Code does with a wrong code: it says so and asks again.
+        } else send({ type: "output", data: "That doesn't look like the full code. Copy all of it, including the # in the middle.\r\nPaste code here if prompted > " });
+      });
+      return client;
+    }
+    send({ type: "output", data: `stand-in terminal ${cols}x${rows}\r\n` });
+    this.terminalsOpen += 1;
+    server.addEventListener("close", () => (this.terminalsOpen -= 1));
+    server.addEventListener("message", (message) => {
+      const read = JSON.parse(message.data as string) as { type: string; data?: string; cols?: number; rows?: number };
+      if (read.type === "resize") send({ type: "output", data: `resized ${read.cols}x${read.rows}\r\n` });
+      else if (read.data?.trim() === "exit") {
+        send({ type: "exit" });
+        server.close(1000, "exit");
+      } else send({ type: "output", data: `ran ${read.data?.trim()}\r\n` });
+    });
+    return client;
+  }
+
+  /** How many stand-in terminals are open. */
+  terminalsOpen = 0;
+  /** What each terminal opened ran: "bash" for a command line, "claude" for Claude Code's sign-in. */
+  programs: string[] = [];
+
+  /**
+   * How the next stops behave, for the tests: "hangs" ends the container but never answers, as Cloudflare's stop
+   * was seen to do after a program inside ran out of memory (23 November); "fails" ends it and throws; "stuck"
+   * neither ends it nor answers.
+   */
+  destroyWay: "normal" | "hangs" | "fails" | "stuck" = "normal";
+
+  async destroy(): Promise<void> {
+    if (this.destroyWay !== "stuck") this.stop(137, null);
+    if (this.destroyWay === "fails") throw new Error("The container could not be stopped.");
+    if (this.destroyWay !== "normal") await new Promise(() => undefined);
+  }
+
+  /** The container dies, as when it is killed with no warning. */
+  die(): void {
+    this.stop(137, "killed");
+  }
+
+  signal(signal: number): void {
+    if (signal === 9) this.die();
+  }
+
+  ended(): Promise<{ exitCode: number | null; error: string | null }> {
+    if (!this.running) return Promise.resolve(this.lastEnd ?? { exitCode: null, error: null });
+    return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  async snapshot(name: string): Promise<{ id: string }> {
+    const id = `snap-${name}`;
+    this.snapshots.set(id, { disk: copyDisk(this.disk), image: this.image });
+    return { id };
+  }
+
+  private stop(exitCode: number, error: string | null): void {
+    if (!this.running) return;
+    this.running = false;
+    this.runner?.gone();
+    this.runner = null;
+    this.disk = { home: new Map(), project: new Map() };
+    this.commands = [];
+    this.lastEnd = { exitCode, error };
+    const waiters = this.waiters.splice(0);
+    for (const resolve of waiters) resolve({ exitCode, error });
+  }
+
+  agentId(): string {
+    return this.runner?.launch.agentId ?? this.lastAgent ?? "unknown";
+  }
+
+  lastAgent: string | null = null;
+  /** The settings each conversation was opened or picked up again with, in order, across every waking. */
+  openedWith: Record<string, string>[] = [];
+  /** The connectors each conversation was given for itself alone, on top of the agent's, in the same order. */
+  extraWith: { name: string; url?: string; command?: string; env?: { name: string; value: string }[] }[][] = [];
+  /** Every message the harness was given, in order. */
+  prompted: string[] = [];
+  /** Each choice the harness was told to make in an open conversation, in order. */
+  optionsSet: { configId: string; value: string }[] = [];
+}
+
+/**
+ * A stand-in runner with a stand-in harness inside it. It speaks the runner's frames, numbers its events from the
+ * launch's `startSeq`, keeps each conversation's history in the home folder, as a real harness does, so that a
+ * conversation is remembered after a sleep only when the home folder came back, and understands a few messages:
+ *
+ * - "remember <word>": it remembers the word, in that conversation's history.
+ * - "what did I ask you to remember?": it answers the word, from the history.
+ * - "write <file> <text>": it writes a file in the project folder.
+ * - "ask <file>", or "ask <file> then <other>": it asks before writing the file, when its conversation was opened
+ *   in its asking mode ("mode": "ask"); otherwise it writes without asking, as a real harness does. Woken and told
+ *   to carry on, it asks again for the same file, or, with "then", for the other one.
+ * - "background <ms>": it leaves a command running for that long, and ends its reply at once.
+ * - "slow <ms>": it answers after that long; "slow manual" answers when the test calls `release`.
+ * - "oom": a program inside runs out of memory during the reply.
+ * - anything else is echoed.
+ */
+export class StandInRunner {
+  /**
+   * How the stand-in harness calls one of Catervas's own tools, as a real harness calls `http://catervas.internal`
+   * from its container: the test passes the call to the proxy with the agent's id. Answers the tool's words.
+   */
+  /**
+   * How a test lets the stand-in call Catervas's own tools. `headers` are those the launch gave the connector, with
+   * the conversation's id put in place of its placeholder, as the runner does.
+   */
+  /** Catervas's own id for each conversation, by the harness's, as the runner is told when it opens or picks one up. */
+  private readonly conversations = new Map<string, string>();
+  static callTool: ((agentId: string, connector: string, tool: string, args: Record<string, unknown>, headers?: Record<string, string>) => Promise<string>) | null = null;
+  private seq: number;
+  private sockets = new Set<WebSocket>();
+  private sessions = 0;
+  private asks = 0;
+  private readonly waiting = new Map<string, (optionId: string | null) => void>();
+  private readonly busy = new Set<string>();
+  private readonly journal: StoredEvent[] = [];
+  /** Each conversation's mode. Like Claude Code, the stand-in decides by itself unless it is told to ask. */
+  private readonly modes = new Map<string, string>();
+  /** Lets a "slow manual" reply go on. */
+  release: (() => void) | null = null;
+
+  /**
+   * Whether the harness has a model account: a key in its environment, or a sign-in to Claude that was there when
+   * it started. Like Claude Code, it reads the sign-in when it starts, so a sign-in made later needs a new start.
+   */
+  private readonly account: boolean;
+
+  constructor(
+    private readonly box: StandInBox,
+    readonly launch: RunnerLaunch,
+  ) {
+    this.seq = launch.startSeq;
+    box.lastAgent = launch.agentId;
+    this.account = "ANTHROPIC_API_KEY" in (launch.env ?? {}) || "CLAUDE_CODE_OAUTH_TOKEN" in (launch.env ?? {}) || box.claudeSignedIn;
+  }
+
+  open(): WebSocket {
+    const pair = new WebSocketPair();
+    const [client, server] = [pair[0], pair[1]];
+    server.accept();
+    let trusted = false;
+    server.addEventListener("message", (message) => {
+      const frame = JSON.parse(message.data as string) as DaemonFrame;
+      if (!trusted) {
+        if (frame.t === "auth" && this.launch.listen.kind === "ws" && frame.token === this.launch.listen.token) {
+          trusted = true;
+          this.send(server, { t: "hello", protocol: 1, agentId: this.launch.agentId, runnerPid: 2, harnessPid: 3, lastSeq: this.seq } as RunnerFrame);
+        } else server.close(1008, "Wrong secret.");
+        return;
+      }
+      if (frame.t === "attach") {
+        for (const stored of this.journal) if (stored.seq > frame.after) this.send(server, { t: "event", ...stored });
+        this.sockets.add(server);
+      } else if (frame.t === "req") {
+        const id = frame.id;
+        this.handle(frame).then(
+          (result) => this.send(server, { t: "res", id, ok: true, result }),
+          (error: Error & { refused?: boolean }) => this.send(server, { t: "res", id, ok: false, error: error.message, ...(error.refused && { refused: true }) }),
+        );
+      }
+    });
+    server.addEventListener("close", () => this.sockets.delete(server));
+    return client;
+  }
+
+  gone(): void {
+    for (const socket of this.sockets) {
+      try {
+        socket.close(1011, "The container stopped.");
+      } catch {
+        // Already closed.
+      }
+    }
+    this.sockets.clear();
+  }
+
+  private send(socket: WebSocket, frame: RunnerFrame): void {
+    try {
+      socket.send(JSON.stringify(frame));
+    } catch {
+      this.sockets.delete(socket);
+    }
+  }
+
+  private emit(sessionId: string | null, event: AgentEvent): void {
+    const stored: StoredEvent = { seq: ++this.seq, sessionId, ts: Date.now(), event };
+    this.journal.push(stored);
+    for (const socket of this.sockets) this.send(socket, { t: "event", ...stored });
+  }
+
+  private history(sessionId: string): string[] {
+    return JSON.parse(this.box.disk.home.get(`.standin/${sessionId}.json`) ?? "[]") as string[];
+  }
+
+  private remember(sessionId: string, line: string): void {
+    this.box.disk.home.set(`.standin/${sessionId}.json`, JSON.stringify([...this.history(sessionId), line]));
+  }
+
+  /** The choices made with session.setOption while this runner lives. */
+  private chosen = new Map<string, string>();
+
+  /** The model, effort and mode a conversation opens with, as Claude Code reports them, with the settings applied. */
+  static optionsWith(settings: Record<string, string>) {
+    const option = (id: string, name: string, category: string, choices: string[], fallback: string) => ({
+      id,
+      name,
+      description: null,
+      category,
+      value: settings[id] ?? fallback,
+      choices: choices.map((value) => ({ value, name: value, description: null })),
+    });
+    return [
+      option("mode", "Mode", "mode", ["default", "acceptEdits", "plan", "auto"], "auto"),
+      option("model", "Model", "model", ["claude-sonnet-5-5", "claude-opus-5-5"], "claude-sonnet-5-5"),
+      option("effort", "Effort", "thought_level", ["low", "medium", "high"], "medium"),
+    ];
+  }
+
+  private async handle(frame: Extract<DaemonFrame, { t: "req" }>): Promise<unknown> {
+    switch (frame.method) {
+      case "status":
+        return { ready: true, harnessPid: 3, lastSeq: this.seq, busySessions: [...this.busy], pendingPermissions: [...this.waiting.keys()], signInMethods: [], canResume: true };
+      case "session.new": {
+        // As Claude Code does: a conversation in which nothing was said is not kept, so it cannot be loaded later.
+        const sessionId = `h-${Date.now()}-${++this.sessions}`;
+        if (frame.params.conversation) this.conversations.set(sessionId, frame.params.conversation);
+        this.modes.set(sessionId, frame.params.settings?.mode ?? "auto");
+        this.box.openedWith.push({ ...(frame.params.settings ?? {}) });
+        this.box.extraWith.push([...(frame.params.extraServers ?? [])] as StandInBox["extraWith"][number]);
+        return { sessionId, options: StandInRunner.optionsWith(frame.params.settings ?? {}) };
+      }
+      case "session.load": {
+        if (!this.box.disk.home.has(`.standin/${frame.params.sessionId}.json`)) throw Object.assign(new Error("There is no such conversation."), { refused: true });
+        if (frame.params.conversation) this.conversations.set(frame.params.sessionId, frame.params.conversation);
+        this.modes.set(frame.params.sessionId, frame.params.settings?.mode ?? "auto");
+        this.box.openedWith.push({ ...(frame.params.settings ?? {}) });
+        this.box.extraWith.push([...(frame.params.extraServers ?? [])] as StandInBox["extraWith"][number]);
+        return { options: StandInRunner.optionsWith(frame.params.settings ?? {}) };
+      }
+      case "session.setOption": {
+        // As Claude Code does: the reply lists every option again, with the new choice in effect.
+        const { sessionId, configId, value } = frame.params;
+        this.chosen.set(configId, value);
+        this.box.optionsSet.push({ configId, value });
+        if (configId === "mode") this.modes.set(sessionId, value);
+        return { options: StandInRunner.optionsWith(Object.fromEntries(this.chosen)) };
+      }
+      case "session.prompt": {
+        const { sessionId, text } = frame.params;
+        if (this.busy.has(sessionId)) throw new Error("This session is still working on its last message.");
+        this.box.prompted.push(text);
+        if (!this.box.disk.home.has(`.standin/${sessionId}.json`)) this.box.disk.home.set(`.standin/${sessionId}.json`, "[]");
+        this.busy.add(sessionId);
+        void this.reply(sessionId, text).finally(() => this.busy.delete(sessionId));
+        return {};
+      }
+      case "session.cancel":
+        for (const resolve of this.waiting.values()) resolve(null);
+        return {};
+      case "permission.resolve": {
+        const resolve = this.waiting.get(frame.params.id);
+        if (resolve) resolve(frame.params.optionId);
+        return { resolved: resolve !== undefined };
+      }
+      default:
+        return {};
+    }
+  }
+
+  private async reply(sessionId: string, sent: string): Promise<void> {
+    this.emit(sessionId, { type: "turn.start" });
+    this.emit(sessionId, { type: "message.delta", role: "user", text: sent });
+    // The note on what is going on in the workspace, which ends the first message of a conversation, is read apart
+    // from the message, as the stand-in on a person's own computer does.
+    const text = withoutWorkspaceNote(sent).body;
+    if (!this.account) {
+      // As Claude Code says with no key and no sign-in.
+      this.emit(sessionId, { type: "error", message: "Not logged in · Please run /login" });
+      this.emit(sessionId, { type: "turn.end", reason: "error" });
+      return;
+    }
+    const say = (words: string) => this.emit(sessionId, { type: "message.delta", role: "assistant", text: words });
+    const words = text.trim().split(/\s+/);
+    let reason: "done" | "cancelled" | "error" = "done";
+    if (words[0] === "remember") {
+      this.remember(sessionId, `remember ${words[1]}`);
+      say(`I will remember ${words[1]}.`);
+    } else if (/^what did I ask you to remember/.test(text)) {
+      const line = this.history(sessionId).findLast((each) => each.startsWith("remember "));
+      say(line ? `You asked me to remember ${line.slice("remember ".length)}.` : "I do not remember anything.");
+    } else if (words[0] === "write") {
+      this.box.disk.project.set(words[1]!, words.slice(2).join(" "));
+      this.box.markChanged();
+      say(`wrote ${words[1]}`);
+    } else if (words[0] === "ask") {
+      this.box.disk.home.set(".standin/asked.json", JSON.stringify({ sessionId, file: words[1], then: words[2] === "then" ? words[3] : null }));
+      reason = await this.askToWrite(sessionId, words[1]!);
+    } else if (/^While you were waiting, the person allowed/.test(text)) {
+      const asked = JSON.parse(this.box.disk.home.get(".standin/asked.json") ?? "null") as { file?: string; then?: string | null; step?: string } | null;
+      // A job's step it was asked about is done again, as Claude Code picks up the work it was on.
+      if (asked?.step) reason = await this.doStep(sessionId, asked.step, say);
+      else if (asked?.file) reason = await this.askToWrite(sessionId, asked.then ?? asked.file);
+      else say("I do not know what I was doing.");
+    } else if (words[0] === "background") {
+      const command = { pid: 100 + this.box.commands.length, cmd: "npm test" };
+      this.box.commands.push(command);
+      setTimeout(() => (this.box.commands = this.box.commands.filter((each) => each !== command)), Number(words[1]));
+      say("started it in the background");
+    } else if (words[0] === "slow") {
+      // "slow manual" waits until the test lets it go, because a timer started by an object goes with that object.
+      await new Promise<void>((resolve) => {
+        if (words[1] === "manual") this.release = resolve;
+        else setTimeout(resolve, Number(words[1]));
+      });
+      say("done slowly");
+    } else if (words[0] === "page") {
+      // "page <name> <words>": make a workspace page with the workspace tools, asking first in the asking mode.
+      const done = await this.useTool(sessionId, "workspace", "create_page", { name: words[1], markdown: words.slice(2).join(" ") });
+      say(done ?? "did not make the page");
+    } else if (/call the finish_step tool/.test(text)) {
+      // A job's step: do it, then report it with the code the step gave, as a real agent does. What it was on is
+      // kept, so that it can pick the step up if it sleeps while asking.
+      this.box.disk.home.set(".standin/asked.json", JSON.stringify({ sessionId, step: text }));
+      reason = await this.doStep(sessionId, text, say);
+    } else if (words[0] === "give" || words[0] === "picture") {
+      // "give <path>" and "picture <path>": hand a file of the project folder to the person, or add it as a picture.
+      const done = await this.useTool(sessionId, "workspace", words[0] === "give" ? "give_file" : "add_picture", { path: words[1] });
+      say(done ?? "was not allowed");
+    } else if (words[0] === "askchat") {
+      // "askchat <question>": ask a yes-or-no question as a card in this chat, with ask_in_chat.
+      const done = await this.useTool(sessionId, "workspace", "ask_in_chat", { questions: [{ question: words.slice(1).join(" "), kind: "yes-no" }] });
+      say(done ?? "was not allowed");
+    } else if (words[0] === "askperson") {
+      // "askperson <question>": put a yes-or-no question on Waiting on you, with ask_the_person.
+      const done = await this.useTool(sessionId, "workspace", "ask_the_person", { question: words.slice(1).join(" "), kind: "yes-no" });
+      say(done ?? "was not allowed");
+    } else if (words[0] === "goal") {
+      // "goal <state> <summary>": report on the workspace's goal, asking first in the asking mode as for any tool.
+      const done = await this.useTool(sessionId, "workspace", "report_goal", { state: words[1], summary: words.slice(2).join(" ") });
+      say(done ?? "was not allowed");
+    } else if (words[0] === "oom") {
+      this.box.oomKills++;
+      say("a program was killed for lack of memory");
+    } else say(`echo: ${text}`);
+    this.emit(sessionId, { type: "turn.end", reason });
+  }
+
+  /**
+   * Call one of Catervas's own tools. Like Claude Code in its asking mode, it asks the person first, giving the
+   * tool's own name as "mcp__<connection>__<tool>". Answers the tool's words, or null when it was refused.
+   */
+  private async useTool(sessionId: string, connector: string, tool: string, args: Record<string, unknown>): Promise<string | null> {
+    const toolName = `mcp__catervas-${connector}__${tool}`;
+    const callId = `call-${++this.asks}`;
+    this.emit(sessionId, { type: "tool.call", id: callId, name: toolName, kind: "other", input: args });
+    if (this.modes.get(sessionId) === "ask") {
+      const id = `perm-${this.asks}`;
+      this.emit(sessionId, {
+        type: "permission.request",
+        id,
+        tool: `${tool} (catervas-${connector})`,
+        toolName,
+        toolKind: "other",
+        toolCallId: callId,
+        options: [
+          { id: "allow", label: "Allow", kind: "allow_once" },
+          { id: "reject", label: "Reject", kind: "reject_once" },
+        ],
+      });
+      const choice = await new Promise<string | null>((resolve) => this.waiting.set(id, resolve));
+      this.waiting.delete(id);
+      this.emit(sessionId, { type: "permission.resolved", id, choice });
+      if (choice !== "allow") return null;
+    }
+    const call = StandInRunner.callTool;
+    const server = this.launch.mcpServers.find((each) => "url" in each && each.name === `catervas-${connector}`);
+    // As the runner does: the placeholder becomes Catervas's id for the conversation, and goes when it is not known.
+    const conversation = this.conversations.get(sessionId);
+    const headers = Object.fromEntries(
+      (server && "headers" in server ? server.headers : []).flatMap((header) =>
+        header.value !== CONVERSATION_PLACEHOLDER ? [[header.name, header.value]] : conversation ? [[header.name, conversation]] : [],
+      ),
+    );
+    const answer = call ? await call(this.launch.agentId, connector, tool, args, headers) : "There is no way to Catervas's tools here.";
+    this.emit(sessionId, { type: "tool.update", id: callId, status: "ok", name: toolName, output: answer });
+    return answer;
+  }
+
+  /** Do a job's step and report it, as the step's message asks. */
+  private async doStep(sessionId: string, text: string, say: (words: string) => void): Promise<"done" | "error"> {
+    // "refused <status> <words>": the model call is refused, and Claude Code ends the reply with its error line.
+    const refused = /^refused (\d{3}) (.*)$/m.exec(text);
+    if (refused) {
+      this.box.disk.home.delete(".standin/asked.json");
+      this.emit(sessionId, { type: "error", message: `Internal error: API Error: ${refused[1]} ${refused[2]}` });
+      return "error";
+    }
+    const code = /with code "([0-9a-f]+)"/.exec(text)?.[1] ?? "";
+    const page = /^page (\S+) (.*)$/m.exec(text);
+    if (page) await this.useTool(sessionId, "workspace", "create_page", { name: page[1], markdown: page[2] });
+    // "learn <lesson>": write it down in the knowledge page "Where things are", and say in the report what Catervas
+    // answered, so that a test can read what a run is told.
+    const learn = /^learn (.*)$/m.exec(text);
+    const learned = learn ? await this.useTool(sessionId, "workspace", "add_knowledge", { lesson: learn[1], page: "Where things are", source: "work" }) : null;
+    // The answer the step asks for: a check's "yes", or a task's "done". A loop's opening words speak of a yes-or-no
+    // question too, so the step's own request is read, not those words.
+    const result = /result "yes"/.test(text) ? "yes" : "done";
+    const done = await this.useTool(sessionId, "jobs", "finish_step", { code, result, summary: learned ? `Learned: ${learned}`.slice(0, 1900) : "The stand-in did the step." });
+    this.box.disk.home.delete(".standin/asked.json");
+    say(done ?? "did not report the step");
+    return "done";
+  }
+
+  private async askToWrite(sessionId: string, file: string): Promise<"done" | "cancelled"> {
+    if (this.modes.get(sessionId) !== "ask") {
+      // Not told to ask, it writes the file without asking anyone, as Claude Code does outside its asking mode.
+      this.box.disk.project.set(file, "written without asking");
+      this.box.markChanged();
+      this.emit(sessionId, { type: "message.delta", role: "assistant", text: `wrote ${file}` });
+      return "done";
+    }
+    const callId = `call-${++this.asks}`;
+    const id = `perm-${this.asks}`;
+    // As Claude Code does: the call opens with an empty input, and the file it will write comes in an update.
+    this.emit(sessionId, { type: "tool.call", id: callId, name: "Preparing file…", kind: "edit", input: {} });
+    this.emit(sessionId, { type: "tool.update", id: callId, status: "running", name: `Write ${file}`, output: { path: file } });
+    this.emit(sessionId, {
+      type: "permission.request",
+      id,
+      tool: `Write ${file}`,
+      toolName: "Write",
+      toolKind: "edit",
+      toolCallId: callId,
+      options: [
+        { id: "allow", label: "Allow", kind: "allow_once" },
+        { id: "reject", label: "Reject", kind: "reject_once" },
+      ],
+    });
+    const choice = await new Promise<string | null>((resolve) => this.waiting.set(id, resolve));
+    this.waiting.delete(id);
+    this.emit(sessionId, { type: "permission.resolved", id, choice });
+    if (choice === "allow") {
+      this.box.disk.project.set(file, "written after asking");
+      this.box.markChanged();
+      this.box.disk.home.delete(".standin/asked.json");
+      this.emit(sessionId, { type: "message.delta", role: "assistant", text: `wrote ${file}` });
+      return "done";
+    }
+    this.emit(sessionId, { type: "message.delta", role: "assistant", text: choice === null ? "stopped" : `did not write ${file}` });
+    return choice === null ? "cancelled" : "done";
+  }
+}

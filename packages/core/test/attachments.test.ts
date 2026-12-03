@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+import {
+  ACCEPTED_ATTACHMENTS,
+  MAX_ATTACHMENT_BYTES,
+  attachmentBytesProblem,
+  attachmentKind,
+  attachmentNoteLine,
+  attachmentProblem,
+  attachmentSize,
+  readAttachmentNote,
+  safeAttachmentName,
+  wrongKindSentence,
+  zipEntryNames,
+} from "../src/attachments.js";
+import { join, samples, zipOf } from "./samples.js";
+
+describe("the kinds of file a message can carry", () => {
+  it("are the seventeen the design names, each in a group", () => {
+    expect(ACCEPTED_ATTACHMENTS.map((each) => each.extension).sort()).toEqual(
+      [".pdf", ".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt", ".csv", ".tsv", ".txt", ".md", ".json", ".png", ".jpg", ".jpeg", ".webp", ".gif"].sort(),
+    );
+    expect(attachmentKind("budget.XLSX")?.group).toBe("table");
+    expect(attachmentKind("deck.ppt")?.group).toBe("slides");
+    expect(attachmentKind("photo.jpeg")?.extension).toBe(".jpeg");
+    expect(attachmentKind("notes.json")?.group).toBe("text");
+    expect(attachmentKind("contract.pdf")?.group).toBe("document");
+    expect(attachmentKind("cat.webp")?.group).toBe("picture");
+  });
+
+  it("refuse any other ending, and a name that is only an ending", () => {
+    expect(attachmentProblem("notes.md", 10)).toBeNull();
+    expect(attachmentProblem("NOTES.MD", 10)).toBeNull();
+    expect(attachmentProblem("setup.exe", 10)).toBe(wrongKindSentence());
+    expect(attachmentProblem("archive.zip", 10)).toBe(wrongKindSentence());
+    expect(attachmentProblem("clip.mp4", 10)).toBe(wrongKindSentence());
+    expect(attachmentProblem(".md", 10)).not.toBeNull();
+  });
+
+  it("refuse the kinds with macros with a sentence that says what to do", () => {
+    for (const [given, instead] of [["report.docm", ".docx"], ["budget.XLSM", ".xlsx"], ["deck.pptm", ".pptx"]] as const) {
+      const problem = attachmentProblem(given, 10);
+      expect(problem).toContain("macros");
+      expect(problem).toContain(`Save it as ${instead} first`);
+    }
+  });
+
+  it("refuse a file over 20 MB, by its size alone", () => {
+    expect(MAX_ATTACHMENT_BYTES).toBe(20 * 1024 * 1024);
+    expect(attachmentProblem("a.pdf", MAX_ATTACHMENT_BYTES)).toBeNull();
+    expect(attachmentProblem("a.pdf", 21 * 1024 * 1024)).toContain("larger than 20 MB");
+  });
+});
+
+describe("a file's bytes", () => {
+  it("are recognised for every accepted kind", () => {
+    const good: [string, Uint8Array][] = [
+      ["a.pdf", samples.pdf()],
+      ["a.docx", samples.docx()],
+      ["a.xlsx", samples.xlsx()],
+      ["a.pptx", samples.pptx()],
+      ["a.doc", samples.olderOffice()],
+      ["a.xls", samples.olderOffice()],
+      ["a.ppt", samples.olderOffice()],
+      ["a.csv", samples.text("name,total\nmilk,2\n")],
+      ["a.tsv", samples.text("name\ttotal\r\nmilk\t2\r\n")],
+      ["a.txt", samples.text("Hello\fworld\u001b[0m")],
+      ["a.md", samples.text("# Plans\n")],
+      ["a.json", samples.text('{"a":1}')],
+      ["a.png", samples.png()],
+      ["a.jpg", samples.jpeg()],
+      ["a.jpeg", samples.jpeg()],
+      ["a.webp", samples.webp()],
+      ["a.gif", samples.gif()],
+    ];
+    for (const [name, bytes] of good) expect([name, attachmentBytesProblem(name, bytes)]).toEqual([name, null]);
+  });
+
+  it("must be the kind the name ends with: a program renamed to .pdf is refused", () => {
+    expect(attachmentBytesProblem("contract.pdf", samples.program())).toBe(
+      "That file's name ends in .pdf, but the file inside is not a PDF file, so it was not attached.",
+    );
+    expect(attachmentBytesProblem("photo.png", samples.jpeg())).toContain("not a PNG picture file");
+    expect(attachmentBytesProblem("a.doc", samples.pdf())).toContain("not an older Word file");
+  });
+
+  it("of a newer Office kind must hold that kind's part, not another's", () => {
+    expect(attachmentBytesProblem("a.docx", samples.xlsx())).toContain("not a Word file");
+    expect(attachmentBytesProblem("a.xlsx", samples.pptx())).toContain("not an Excel file");
+    expect(attachmentBytesProblem("a.pptx", zipOf({ "hello.txt": "hi" }))).toContain("not a PowerPoint file");
+    // Cut short, the archive's list of what it holds is gone.
+    const whole = samples.docx();
+    expect(attachmentBytesProblem("a.docx", whole.subarray(0, whole.length - 30))).toContain("not a Word file");
+  });
+
+  it("of a .docx that holds macros are refused, though the name says it has none", () => {
+    expect(attachmentBytesProblem("a.docx", samples.docx({ "word/vbaProject.bin": "macro" }))).toContain("holds macros");
+    expect(attachmentBytesProblem("a.xlsx", samples.xlsx({ "xl/vbaProject.bin": "macro" }))).toContain("holds macros");
+  });
+
+  it("of a text kind may be in an older way of storing text, but not hold bytes no text holds", () => {
+    // "Café" as Windows stores it, in one byte a letter, is not UTF-8 and is accepted unchanged.
+    expect(attachmentBytesProblem("table.csv", new Uint8Array([0x43, 0x61, 0x66, 0xe9, 0x2c, 0x31, 0x0a]))).toBeNull();
+    // Text in two bytes a character, as Excel saves "Unicode text", opens with a mark that says so.
+    expect(attachmentBytesProblem("table.txt", new Uint8Array([0xff, 0xfe, 0x41, 0x00, 0x0a, 0x00]))).toBeNull();
+    expect(attachmentBytesProblem("notes.md", samples.program())).toContain("not a Markdown file");
+    expect(attachmentBytesProblem("data.json", samples.png())).toContain("not a JSON file");
+  });
+
+  it("are read from a zip archive with a comment after its end", () => {
+    expect(zipEntryNames(zipOf({ "a.txt": "a", "b/c.xml": "c" }, "a comment"))).toEqual(["a.txt", "b/c.xml"]);
+    expect(zipEntryNames(join(samples.pdf()))).toBeNull();
+  });
+});
+
+describe("a file's name", () => {
+  it("is cut down to a safe last part, and keeps its ending", () => {
+    expect(safeAttachmentName("../../etc/passwd.md")).toBe("passwd.md");
+    expect(safeAttachmentName("../../x.docx")).toBe("x.docx");
+    expect(safeAttachmentName("C:\\Users\\me\\plan.md")).toBe("plan.md");
+    expect(safeAttachmentName("..hidden.md")).toBe("hidden.md");
+    expect(safeAttachmentName("a\u0000b|c.md")).toBe("a-b-c.md");
+    expect(safeAttachmentName(".md")).toBe("document.md");
+    expect(safeAttachmentName("Budget 2026 (draft).XLSX")).toBe("Budget 2026 (draft).xlsx");
+    expect(safeAttachmentName("photo.jpeg")).toBe("photo.jpeg");
+    expect(safeAttachmentName(`${"x".repeat(300)}.pptx`).length).toBeLessThanOrEqual(105);
+  });
+});
+
+describe("the note under a message", () => {
+  it("is read back into what the person wrote and the files", () => {
+    const note = [
+      "The person attached these files to the message. Read them before you answer:",
+      attachmentNoteLine({ name: "budget (draft).xlsx", size: "2.4 MB", path: "/work/attachments/1a/budget (draft).xlsx" }),
+      attachmentNoteLine({ name: "notes.md", size: "12 KB", path: "/work/attachments/2b/notes.md" }),
+      "If you change a file, save the result under a new name beside it. Never overwrite the file the person sent.",
+    ].join("\n");
+    expect(readAttachmentNote(`Add a total\n\n${note}`)).toEqual({
+      body: "Add a total",
+      files: [
+        { name: "budget (draft).xlsx", size: "2.4 MB", path: "/work/attachments/1a/budget (draft).xlsx" },
+        { name: "notes.md", size: "12 KB", path: "/work/attachments/2b/notes.md" },
+      ],
+    });
+    expect(readAttachmentNote(note).body).toBe("");
+    expect(readAttachmentNote("Just words")).toEqual({ body: "Just words", files: [] });
+  });
+
+  it("gives sizes in words", () => {
+    expect(attachmentSize(500)).toBe("500 bytes");
+    expect(attachmentSize(12 * 1024)).toBe("12 KB");
+    expect(attachmentSize(2.4 * 1024 * 1024)).toBe("2.4 MB");
+    expect(attachmentSize(15 * 1024 * 1024)).toBe("15 MB");
+  });
+});

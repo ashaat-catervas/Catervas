@@ -1,0 +1,67 @@
+import fs from "node:fs";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FirstUseView } from "../src/index.js";
+import { boot, Client, tempHome } from "./helpers.js";
+
+let home: string;
+let client: Client;
+
+const view = () => client.call<FirstUseView>("GET", "/api/first-use");
+const change = (body: Record<string, unknown>) => client.call<FirstUseView>("PUT", "/api/first-use", body);
+
+beforeAll(async () => {
+  home = tempHome();
+  client = await boot(home);
+});
+
+afterAll(async () => {
+  await client.destroyAll();
+  await client.daemon.close();
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+describe("the first-use question and its checklist", () => {
+  it("has not been asked on a new installation", async () => {
+    expect(await view()).toEqual({ use: null, words: null, asked: false, hidden: false, ticks: {}, replies: {} });
+  });
+
+  it("refuses a use it does not offer", async () => {
+    await expect(change({ use: "gardening" })).rejects.toThrow();
+    await expect(change({ words: "x".repeat(301) })).rejects.toThrow();
+  });
+
+  it("keeps the person's own words until they change or remove them", async () => {
+    expect((await change({ use: "writing", words: "  help me with my thesis  " })).words).toBe("help me with my thesis");
+    expect((await view()).words).toBe("help me with my thesis");
+    expect((await change({ words: "summaries for my thesis" })).words).toBe("summaries for my thesis");
+    expect((await change({ words: "   " })).words).toBeNull();
+    await change({ words: "my thesis" });
+    expect((await change({ words: null })).words).toBeNull();
+  });
+
+  it("keeps the first time a step was seen done, and starts again for a new answer", async () => {
+    await change({ use: "tools", asked: true });
+    const first = await change({ ticked: ["workspace"] });
+    const firstTime = first.ticks.workspace!;
+    expect(firstTime).toBeGreaterThan(0);
+    const again = await change({ ticked: ["workspace", "agent"] });
+    expect(again.ticks.workspace).toBe(firstTime);
+    expect(again.ticks.agent).toBeGreaterThanOrEqual(firstTime);
+    await expect(change({ ticked: ["Not a step!"] })).rejects.toThrow();
+    expect((await change({ use: "schedule" })).ticks).toEqual({});
+  });
+
+  it("records when an agent finishes a reply while there is a checklist, and stops when it is hidden", async () => {
+    await change({ use: "explore", asked: true, hidden: false });
+    const agent = await client.createAgent();
+    const session = await client.newSession(agent.id);
+    await client.ask(agent.id, session.id, "hello");
+    const replied = (await view()).replies[agent.id];
+    expect(replied).toBeGreaterThan(0);
+
+    await change({ hidden: true });
+    await change({ ticked: ["later"] });
+    await client.ask(agent.id, session.id, "hello again");
+    expect((await view()).replies[agent.id]).toBe(replied);
+  });
+});

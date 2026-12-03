@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { readLink, retryDelay, startWith, type Settled } from "../src/connection.js";
+
+describe("waiting before trying to connect again", () => {
+  it("tries quickly at first and never waits more than 5 seconds", () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 20].map(retryDelay)).toEqual([250, 500, 1000, 2000, 4000, 5000, 5000, 5000]);
+  });
+});
+
+describe("the link the dashboard is opened with", () => {
+  it("gives the secret when it is well formed", () => {
+    expect(readLink("#token=0123abcdef")).toEqual({ token: "0123abcdef", clear: true });
+    expect(readLink("#page=home&token=abc123")).toEqual({ token: "abc123", clear: true });
+  });
+
+  it("gives no secret, and still asks for the address to be cleared, when it is malformed", () => {
+    // A secret cut short by a chat program, or with a stray character, is still most of a secret.
+    expect(readLink("#token=0123abcdefXYZ")).toEqual({ token: null, clear: true });
+    expect(readLink("#token=")).toEqual({ token: null, clear: true });
+    expect(readLink("#token=abc%20def")).toEqual({ token: null, clear: true });
+  });
+
+  it("leaves an address without a secret alone", () => {
+    expect(readLink("")).toEqual({ token: null, clear: false });
+    expect(readLink("#section")).toEqual({ token: null, clear: false });
+    expect(readLink("#nottoken=abc")).toEqual({ token: null, clear: false });
+  });
+});
+
+describe("starting the dashboard", () => {
+  type Start = { agents: string[]; harnesses: string[]; groups: string[]; voice: { on: boolean } | null; catalog: string[] };
+  const all: Settled<Start> = {
+    agents: { ok: true, value: ["a"] },
+    harnesses: { ok: true, value: ["fake"] },
+    groups: { ok: true, value: [] },
+    voice: { ok: true, value: { on: true } },
+    catalog: { ok: true, value: ["notion"] },
+  };
+  const defaults = { voice: null, catalog: [] };
+
+  it("starts with everything when everything was read", () => {
+    expect(startWith(all, defaults)).toEqual({
+      values: { agents: ["a"], harnesses: ["fake"], groups: [], voice: { on: true }, catalog: ["notion"] },
+      missing: [],
+    });
+  });
+
+  it("starts without an optional part that could not be read, and names it", () => {
+    const result = startWith({ ...all, voice: { ok: false, error: new Error("no voice") }, catalog: { ok: false, error: new Error("no list") } }, defaults);
+    expect(result).toEqual({
+      values: { agents: ["a"], harnesses: ["fake"], groups: [], voice: null, catalog: [] },
+      missing: ["voice", "catalog"],
+    });
+  });
+
+  it("starts quietly without a part this person may not see", () => {
+    const refused = Object.assign(new Error("Only an Owner can do this."), { status: 403 });
+    const result = startWith({ ...all, voice: { ok: false, error: refused } }, defaults);
+    expect(result).toEqual({
+      values: { agents: ["a"], harnesses: ["fake"], groups: [], voice: null, catalog: ["notion"] },
+      missing: [],
+    });
+  });
+
+  it("does not start without an essential part", () => {
+    const failure = new Error("Catervas is not answering.");
+    expect(startWith({ ...all, agents: { ok: false, error: failure } }, defaults)).toEqual({ failed: failure });
+    expect(startWith({ ...all, groups: { ok: false, error: failure } }, defaults)).toEqual({ failed: failure });
+  });
+
+  it("does not start without a part that has nothing to stand in for it", () => {
+    const failure = new Error("gone");
+    expect(startWith({ ...all, catalog: { ok: false, error: failure } }, { voice: null })).toEqual({ failed: failure });
+  });
+});

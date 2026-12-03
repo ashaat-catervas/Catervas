@@ -1,0 +1,277 @@
+import { useId, type ReactNode } from "react";
+
+/**
+ * The coloured symbols of the places on the dark rail, the owner's choice of 2026-11-27 (the creative "Colourful rail
+ * symbols"). Each place has a colour of its own, drawn as a solid shape whose details, such as the door of the house
+ * or the hands of the clock, are cut out so the surface beneath shows through. Solid shapes still read at the rail's
+ * 20 pixels, where thin drawings inside coloured squares blur, and the cut-outs keep them right on the dark rail, on
+ * a white menu and on the phone's light list alike. Board, Calendar, Email and Schedule, the places kept behind
+ * Apps at first, were coloured the same way on 2026-11-28 at the owner's wish.
+ */
+
+const COLOURS = {
+  yellow: "#ffc23d",
+  amber: "#ff9f1c",
+  pink: "#ff5c8a",
+  pinkLight: "#ffa8c1",
+  blue: "#4d9bff",
+  blueLight: "#b8d6ff",
+  green: "#2ecf9a",
+  greenLight: "#a3f0d2",
+  violet: "#a78bfa",
+  violetLight: "#d2c4ff",
+  violetDeep: "#8a63ff",
+  orange: "#ff8a3d",
+  orangeLight: "#ffc7a0",
+  cyan: "#2ec4e6",
+  red: "#ff5a4e",
+  redLight: "#ffc2bc",
+  indigo: "#7c86ff",
+  indigoLight: "#c4c9ff",
+  lime: "#8fd14f",
+  limeLight: "#d2f0ad",
+} as const;
+
+export interface SymbolProps {
+  size?: number;
+  className?: string;
+}
+
+/**
+ * One symbol on the 24 grid. What `cut` draws in black is cut out of what `body` draws, through a mask. Every symbol on
+ * screen gets a mask of its own: two symbols sharing one would both follow the first, and a symbol in a hidden part of
+ * the page, such as the phone's list on a wide screen, would then blank out the one that shows.
+ */
+function CutSymbol({ size = 20, className, keep, cut, body }: SymbolProps & { keep: ReactNode; cut: ReactNode; body: ReactNode }) {
+  const mask = `place-symbol-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" aria-hidden className={className}>
+      <defs>
+        <mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+          <g fill="#fff">{keep}</g>
+          <g stroke="#000" fill="none" strokeLinecap="round" strokeLinejoin="round">
+            {cut}
+          </g>
+        </mask>
+      </defs>
+      <g mask={`url(#${mask})`}>{body}</g>
+    </svg>
+  );
+}
+
+const HOUSE = "M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
+const PAGE = "M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z";
+
+/** Home: a yellow house with an amber roof and the door cut out. */
+export function HomeSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={<path d={HOUSE} />}
+      cut={<rect x="9.6" y="13.2" width="4.8" height="8.8" rx="1.2" fill="#000" stroke="none" />}
+      body={
+        <>
+          <path d={HOUSE} fill={COLOURS.yellow} />
+          <path d="M1 11.2 12 1.5 23 11.2z" fill={COLOURS.amber} />
+        </>
+      }
+    />
+  );
+}
+
+/** Waiting on you: a pink clock, with its hands cut out. */
+export function WaitingSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={<circle cx="12" cy="12" r="10" />}
+      cut={<path d="M12 6.8v5.4l3.6 2.1" strokeWidth="2.2" />}
+      body={
+        <>
+          <circle cx="12" cy="12" r="10" fill={COLOURS.pink} />
+          <circle cx="12" cy="12" r="7.2" fill={COLOURS.pinkLight} />
+        </>
+      }
+    />
+  );
+}
+
+/** Pages: a blue page with a pale folded corner and two lines of writing cut out. */
+export function PagesSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={<path d={PAGE} />}
+      cut={
+        <>
+          <path d="M14 2v4.2a1.8 1.8 0 0 0 1.8 1.8H20" strokeWidth="1.4" />
+          <path d="M8 13h8M8 17h5" strokeWidth="2" />
+        </>
+      }
+      body={
+        <>
+          <path d={PAGE} fill={COLOURS.blue} />
+          <path d="M14 2v4.2a1.8 1.8 0 0 0 1.8 1.8H20z" fill={COLOURS.blueLight} />
+        </>
+      }
+    />
+  );
+}
+
+/** Sheets and slides: a green sheet with its grid cut out, in front of a pale green slide. */
+export function SheetsAndSlidesSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={
+        <>
+          <rect x="7.5" y="2.5" width="14" height="11" rx="2" />
+          <rect x="2.5" y="9" width="14" height="12.5" rx="2" stroke="#000" strokeWidth="1.6" />
+        </>
+      }
+      cut={<path d="M2.5 14.2h14M8.2 14.2v7.3" strokeWidth="1.6" />}
+      body={
+        <>
+          <rect x="7.5" y="2.5" width="14" height="11" rx="2" fill={COLOURS.greenLight} />
+          <rect x="2" y="8.5" width="15" height="13.5" rx="2.4" fill={COLOURS.green} />
+        </>
+      }
+    />
+  );
+}
+
+/** Library: three violet books, the last one leaning, with a band cut across the first two spines. */
+export function LibrarySymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={
+        <>
+          <rect x="2.5" y="3.5" width="4.6" height="17.5" rx="1.2" />
+          <rect x="8.4" y="6.5" width="4.6" height="14.5" rx="1.2" />
+          <rect x="15" y="4.6" width="4.6" height="16.6" rx="1.2" transform="rotate(-14 17.3 21.2)" />
+        </>
+      }
+      cut={<path d="M3.6 7h2.4M9.5 10h2.4" strokeWidth="1.5" />}
+      body={
+        <>
+          <rect x="2.5" y="3.5" width="4.6" height="17.5" fill={COLOURS.violet} />
+          <rect x="8.4" y="6.5" width="4.6" height="14.5" fill={COLOURS.violetLight} />
+          <rect x="13" y="2" width="11" height="22" fill={COLOURS.violetDeep} />
+        </>
+      }
+    />
+  );
+}
+
+/** Whiteboards: an orange board on two pale legs, with a drawn wave cut out. */
+export function WhiteboardsSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={
+        <>
+          <rect x="2" y="2.5" width="20" height="13.5" rx="2.2" />
+          <path d="M8.2 17.6 6.4 21.8M15.8 17.6l1.8 4.2" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" />
+        </>
+      }
+      cut={<path d="M5.8 11.2c1.3-3.2 2.8-3.2 3.8 0s2.6 3.1 3.8 0 2.4-3 3.8-.6" strokeWidth="1.9" />}
+      body={
+        <>
+          <rect x="2" y="2.5" width="20" height="13.5" fill={COLOURS.orange} />
+          <rect x="2" y="16.5" width="20" height="7" fill={COLOURS.orangeLight} />
+        </>
+      }
+    />
+  );
+}
+
+/** Board: a cyan square with three cards of different lengths cut out, like the columns of the board. */
+export function BoardSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={<rect x="2.5" y="2.5" width="19" height="19" rx="3" />}
+      cut={<path d="M8 7v9M12 7v5M16 7v7" strokeWidth="2.4" />}
+      body={<rect x="2.5" y="2.5" width="19" height="19" fill={COLOURS.cyan} />}
+    />
+  );
+}
+
+/** Calendar: a calendar page with a red top and its two rings, and the days cut out of its pale body. */
+export function CalendarSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={
+        <>
+          <rect x="3" y="4.5" width="18" height="17" rx="2.6" />
+          <path d="M8 2.2v4M16 2.2v4" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
+        </>
+      }
+      cut={
+        <>
+          <path d="M3 10h18" strokeWidth="1.2" />
+          <path d="M7.5 13.5h.01M12 13.5h.01M16.5 13.5h.01M7.5 17.5h.01M12 17.5h.01" strokeWidth="2.4" />
+        </>
+      }
+      body={
+        <>
+          <rect x="2" y="1" width="20" height="9.5" fill={COLOURS.red} />
+          <rect x="2" y="10" width="20" height="13" fill={COLOURS.redLight} />
+        </>
+      }
+    />
+  );
+}
+
+/** Email: an indigo envelope with a pale flap, the fold of the flap cut out. */
+export function EmailSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={<rect x="2" y="4.5" width="20" height="15" rx="2.6" />}
+      cut={<path d="m2.8 6.6 9.2 6.4 9.2-6.4" strokeWidth="1.8" />}
+      body={
+        <>
+          <rect x="2" y="4.5" width="20" height="15" fill={COLOURS.indigo} />
+          <path d="M2 4.5h20L12 12z" fill={COLOURS.indigoLight} />
+        </>
+      }
+    />
+  );
+}
+
+/** Schedule: a lime stopwatch with its button on top, a pale slice of time gone by and the hand cut out. */
+export function ScheduleSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={
+        <>
+          <circle cx="12" cy="13.5" r="8.5" />
+          <rect x="9.5" y="1.5" width="5" height="2.6" rx="1.1" />
+        </>
+      }
+      cut={<path d="M12 13.5V8" strokeWidth="2.2" />}
+      body={
+        <>
+          <rect x="2" y="1" width="20" height="22" fill={COLOURS.lime} />
+          <path d="M12 13.5V5a8.5 8.5 0 0 1 7.36 12.75z" fill={COLOURS.limeLight} />
+        </>
+      }
+    />
+  );
+}
+
+/** Apps: four shapes in the colours of the places it holds, yellow, pink, blue and green. It needs no cut-outs. */
+export function AppsSymbol({ size = 20, className }: SymbolProps) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" aria-hidden className={className}>
+      <rect x="2.5" y="2.5" width="8.5" height="8.5" rx="2.2" fill={COLOURS.yellow} />
+      <rect x="13" y="2.5" width="8.5" height="8.5" rx="4.25" fill={COLOURS.pink} />
+      <rect x="2.5" y="13" width="8.5" height="8.5" rx="2.2" fill={COLOURS.blue} />
+      <rect x="13" y="13" width="8.5" height="8.5" rx="2.2" fill={COLOURS.green} />
+    </svg>
+  );
+}

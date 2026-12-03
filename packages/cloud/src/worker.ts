@@ -1,0 +1,655 @@
+import type { CardPack, CardsReceived } from "../../daemon/src/kanban-moves.js";
+import { z } from "zod";
+import {
+  AgentSpec,
+  CreateAgentInput,
+  CreateGroupInput,
+  DEFAULT_KANBAN_RULES,
+  nextWorkspaceColour,
+  workspaceColourOf,
+  GroupSpec,
+  NO_GOAL,
+  RIGHTS,
+  Role,
+  personName,
+  workspaceAgentName,
+  roleMay,
+  type HostOffers,
+  type Right,
+} from "@catervas/core";
+import { ROUTE_ACCESS, type Access } from "../../daemon/src/access.js";
+import type { HarnessView } from "../../daemon/src/manager-shared.js";
+import { CatervasError } from "../../daemon/src/errors.js";
+import { tooLarge } from "../../daemon/src/files.js";
+import { newId } from "../../daemon/src/names.js";
+import { answerFetch } from "../../daemon/src/routes-fetch.js";
+import { RouteTable, answerError, type RouteRequest } from "../../daemon/src/routes.js";
+import type { Call, Identity, Person } from "../../daemon/src/sockets.js";
+import { Accounts, type PlaceKind } from "./accounts.js";
+import { connectorFrom } from "./agent-connections.js";
+import { CATALOG } from "../../daemon/src/catalog.js";
+import { CLOUD_SKILL_CATALOG, cloudEcosystems, cloudLibraryNotHere } from "./ecosystems.js";
+import { asksYou, firstReader, withFirstReaders } from "./inbox.js";
+import { newTurnId, trace, TURN_HEADER } from "./trace.js";
+import { internetFrom, type Answer, type CloudAgentView } from "./agent-object.js";
+import { limitFrom } from "./spending.js";
+import { modelKeyFrom, PEOPLE_HEADER, PERSON_HEADER, type CloudEnv } from "./workspace-object.js";
+
+/** The pieces a deployment plugs into the Worker. */
+export interface WorkerPieces {
+  /** Who is making each call. The cloud package has no sign-in of its own; a deployment gives one. */
+  identity: Identity;
+}
+
+/**
+ * What the cloud host offers the dashboard, as it stands: the workspaces, with their pages, spreadsheets, designs,
+ * whiteboards, pictures, board of cards, jobs and people; agents where the deployment has agent objects; and the
+ * workspace's model key and spending limit. A workspace's jobs run on its own object and wake its agents as needed.
+ * The Ecosystems section of "Connectors and skills" is offered without the rest of that page. A shelf of connectors
+ * and skills, Discord, voice and the global settings are not offered in the cloud yet. Changes are sent as they
+ * happen on one live connection for each workspace, not on one connection for everything.
+ */
+export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
+  return {
+    agents: Boolean(env.AGENTS),
+    shelf: false,
+    // The ready-made bundles, given to an agent in the cloud as far as it can use each part (src/ecosystems.ts).
+    ecosystems: Boolean(env.AGENTS),
+    github: false,
+    discord: false,
+    voice: false,
+    jobs: true,
+    // Loops are kept and run by each workspace's object, beside its jobs. The limits every loop has unless it has its
+    // own are not offered, as the rest of Settings is not: a loop has 20 rounds or 2 hours unless given its own.
+    loops: Boolean(env.AGENTS),
+    // The export in the cloud is to be made in parts, through Catervas's own file storage; it is not built yet.
+    exports: false,
+    firstUse: false,
+    settings: false,
+    live: false,
+    // Each workspace's object keeps the live connections of its own open dashboards (`workspace-object.ts`).
+    workspaceLive: true,
+    workspaceKeys: true,
+    hostedAgents: true,
+    // A deployment puts a sign-in in front of the host; its sign-out address is the dashboard's `SIGN_OUT_ADDRESS`.
+    signOut: true,
+    // A new workspace comes with its own agent, Claude Code named after it, and a page called Welcome, as on a
+    // person's computer, wherever the deployment has agents.
+    workspaceStarter: Boolean(env.AGENTS),
+    // The cloud keeps Catervas's own apps with each service, as settings of the deployment.
+    ownApps: false,
+  };
+}
+
+/**
+ * The agent programs an agent in the cloud can run, in the form of the daemon's `HarnessView`: Claude Code only, for
+ * now, which the shared image holds, so it is always installed and never installed by a person.
+ */
+export const CLOUD_HARNESSES: HarnessView[] = [
+  {
+    id: "claude-code",
+    name: "Claude Code",
+    installed: true,
+    version: null,
+    supported: true,
+    reason: null,
+    container: true,
+    context: [],
+    install: null,
+    effort: null,
+  },
+];
+
+const SIGNED_OUT = { error: "Not signed in.", signedOut: true };
+const NOT_HERE = "This is not offered by Catervas in the cloud yet.";
+const InviteBody = z.object({ email: z.string().min(3).max(320), role: Role.default("member") });
+const RoleBody = z.object({ role: Role });
+
+/** Every route the daemon serves, by its method and path, to find which one a call is for and the right it needs. */
+const ALL_ROUTES = new RouteTable();
+for (const key of Object.keys(ROUTE_ACCESS)) {
+  const [method, path] = key.split(" ") as [string, string];
+  const add = { GET: ALL_ROUTES.get, POST: ALL_ROUTES.post, PUT: ALL_ROUTES.put, PATCH: ALL_ROUTES.patch, DELETE: ALL_ROUTES.delete }[method];
+  add?.call(ALL_ROUTES, path, () => undefined);
+}
+
+/** The refusal for a person who may not do something, in the daemon's words (`packages/daemon/src/access.ts`). */
+function refusal(right: Right, inWorkspace: boolean): CatervasError {
+  if (!inWorkspace) return new CatervasError(403, "You are not in this workspace.");
+  return new CatervasError(403, `Only an Owner of this workspace can do that: ${RIGHTS[right].toLowerCase()}.`);
+}
+
+/** An agent object's answer, or its refusal with its own status and words. */
+/** Cards to move to another workspace: some cards with their sub-cards, or the whole board. */
+const MoveCardsInput = z
+  .object({ toGroupId: z.string().min(1).max(100), cardIds: z.array(z.string().max(100)).max(10_000).optional(), wholeBoard: z.boolean().optional() })
+  .refine((body) => body.wholeBoard === true || (body.cardIds ?? []).length > 0, "Choose the cards to move, or the whole board.");
+
+function unwrap<T>(answer: Answer<T>): T {
+  if ("refused" in answer) throw new CatervasError(answer.refused.status, answer.refused.message);
+  return answer.value as T;
+}
+
+/** The cookies a browser sent, by name. */
+function cookiesOf(header: string | null): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (const part of (header ?? "").split(";")) {
+    const [key, ...value] = part.trim().split("=");
+    if (!key || key in found) continue;
+    try {
+      found[key] = decodeURIComponent(value.join("="));
+    } catch {
+      // A cookie that is not written properly is not one of Catervas's.
+    }
+  }
+  return found;
+}
+
+/**
+ * The cloud host's Worker: the code Cloudflare runs for each web call, which keeps nothing between calls. It asks
+ * the identity socket who is calling, keeps them in the account database, finds the workspace the call acts in
+ * from the daemon's rights table, `ROUTE_ACCESS`, checks the person's role there, and passes the call to that
+ * workspace's object with the person and the workspace's people. What lists a person's workspaces and who is in
+ * them, it answers itself from the account database.
+ *
+ * A call to a route the daemon serves that the cloud host does not offer yet is answered "not offered yet"; one
+ * to no route at all, "nothing at this address".
+ */
+export function cloudWorker(pieces: WorkerPieces): ExportedHandler<CloudEnv> {
+  return {
+    async fetch(request, env) {
+      return answer(pieces, request, env);
+    },
+  };
+}
+
+async function answer(pieces: WorkerPieces, request: Request, env: CloudEnv): Promise<Response> {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith("/api/")) return Response.json({ error: "There is nothing at this address." }, { status: 404 });
+  if (url.pathname === "/api/health") return Response.json({ ok: true });
+  const accounts = new Accounts(env.ACCOUNTS);
+  // Headers of Catervas's own, which only the Worker writes, are never taken from the caller.
+  const clean = new Headers(request.headers);
+  for (const name of [PERSON_HEADER, PEOPLE_HEADER, TURN_HEADER]) clean.delete(name);
+  const call: Call = { headers: Object.fromEntries(clean), cookies: cookiesOf(clean.get("cookie")) };
+  try {
+    const found = await pieces.identity.who(call);
+    if (!found) return Response.json(SIGNED_OUT, { status: 401 });
+    const person = await accounts.arrive(found);
+    const own = await ownAnswer(person, request, env, accounts);
+    if (own) return own;
+
+    // A command line in an agent's container, over a WebSocket: only an Owner of the agent's workspace opens one.
+    const terminal = url.pathname.match(/^\/api\/agents\/([^/]+)\/terminal$/);
+    if (terminal && env.AGENTS) {
+      const agentId = decodeURIComponent(terminal[1]!);
+      const groupId = await accounts.workspaceOfAgent(agentId);
+      if (!groupId) return Response.json({ error: "There is no such agent." }, { status: 404 });
+      const role = await accounts.roleIn(groupId, person.id);
+      if (role === undefined) throw refusal("terminal", false);
+      if (!roleMay(role, "terminal")) throw refusal("terminal", true);
+      clean.set(PERSON_HEADER, JSON.stringify({ id: person.id, email: person.email, name: person.name }));
+      return env.AGENTS.get(env.AGENTS.idFromName(agentId)).fetch(new Request(request, { headers: clean }));
+    }
+    const stream = url.pathname.match(/^\/api\/groups\/([^/]+)\/stream$/);
+    const route = stream ? null : ALL_ROUTES.match(request.method, url.pathname);
+    if (!stream && !route) return Response.json({ error: "There is nothing at this address." }, { status: 404 });
+    const access: Access | undefined = stream ? { right: "converse", where: "group" } : ROUTE_ACCESS[`${route!.route.method} ${route!.route.path}`];
+    if (!access) return Response.json({ error: "This address does not take that kind of call." }, { status: 405 });
+    const params = stream ? { id: decodeURIComponent(stream[1]!) } : route!.params;
+    const groupId = await workspaceOf(access, params, accounts, env);
+    if (groupId === null) return Response.json({ error: NOT_HERE }, { status: 404 });
+    if (groupId === undefined) return Response.json({ error: "There is nothing at this address." }, { status: 404 });
+
+    const members = await accounts.members(groupId);
+    const me = members.find((member) => member.personId === person.id);
+    if (!me) throw refusal(access.right ?? "converse", false);
+    if (access.right && !roleMay(me.role, access.right)) throw refusal(access.right, true);
+
+    clean.set(PERSON_HEADER, JSON.stringify({ id: person.id, email: person.email, name: person.name }));
+    clean.set(PEOPLE_HEADER, JSON.stringify(members.map((member) => ({ id: member.personId, name: member.name, role: member.role }))));
+    const stub = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+    // An agent's loops are jobs of its workspace, so their calls go to the workspace's object.
+    const loopCall = route?.route.path.startsWith("/api/agents/:id/loop") === true;
+    if (access.where === "agent" && !loopCall) {
+      // A person's message begins a turn of the agent, whose id goes with it everywhere the turn goes.
+      const prompt = route?.route.path === "/api/agents/:id/sessions/:session/prompt";
+      const turn = prompt ? newTurnId() : null;
+      if (turn) clean.set(TURN_HEADER, turn);
+      const began = Date.now();
+      // An agent's calls go to its own object, which keeps its conversations and runs its container.
+      const passed = await env.AGENTS!.get(env.AGENTS!.idFromName(params.id!)).fetch(new Request(request, { headers: clean }));
+      if (turn) trace("worker", "message", { turn, agent: params.id, session: params.session, status: passed.status, ms: Date.now() - began, ray: request.headers.get("cf-ray") });
+      return passed;
+    }
+    const passed = await stub.fetch(new Request(request, { headers: clean }));
+    // A workspace's settings are listed in the account database too.
+    if (route?.route.method === "PATCH" && route.route.path === "/api/groups/:id" && passed.ok) await accounts.saveWorkspace(await stub.spec());
+    return passed;
+  } catch (error) {
+    const { status, body } = answerError(error, url.pathname, tooLarge);
+    return Response.json(body, { status });
+  }
+}
+
+/**
+ * The workspace a call acts in: its id; undefined when what the call names does not exist; null when the call
+ * is one the cloud host does not offer yet, such as this machine's own settings or an agent's routes.
+ */
+async function workspaceOf(access: Access, params: Record<string, string>, accounts: Accounts, env: CloudEnv): Promise<string | null | undefined> {
+  const id = params.id ?? "";
+  const place = async (kind: PlaceKind) => accounts.placeOf(kind, id);
+  switch (access.where) {
+    case "group":
+      return (await accounts.workspace(id)) ? id : undefined;
+    case "item":
+      return place("item");
+    case "folder":
+      return place("folder");
+    case "board-id":
+      return place("board");
+    case "job":
+      return place("job");
+    case "run":
+      return place("run");
+    case "board":
+      return params.kind === "board" ? place("board") : null;
+    case "agent":
+      return env.AGENTS ? accounts.workspaceOfAgent(id) : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * The calls the Worker answers itself from the account database: who the caller is, the list of their
+ * workspaces and their goals, making and deleting a workspace, and the people of a workspace. Undefined for any other.
+ */
+async function ownAnswer(person: Person, request: Request, env: CloudEnv, accounts: Accounts): Promise<Response | undefined> {
+  const table = new RouteTable();
+  const stubOf = (groupId: string) => env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+  const role = async (groupId: string, right: Right) => {
+    if (!(await accounts.workspace(groupId))) throw new CatervasError(404, "There is no such workspace.");
+    const held = await accounts.roleIn(groupId, person.id);
+    if (held === undefined) throw refusal(right, false);
+    if (!roleMay(held, right)) throw refusal(right, true);
+    return held;
+  };
+  const peopleOf = async (groupId: string) =>
+    (await accounts.members(groupId)).map((member) => ({ id: member.personId, name: member.name, role: member.role }));
+  const membersFor = async (groupId: string) => ({
+    members: await accounts.members(groupId),
+    invitations: await accounts.invitations(groupId),
+    you: { personId: person.id, role: (await accounts.roleIn(groupId, person.id)) ?? null },
+  });
+
+  table.get("/api/host", async () => cloudOffers(env));
+  // Lists the dashboard reads at start that a self-hosted Catervas fills from the computer it runs on. In the cloud
+  // every agent runs in a container of its own, and its program uses the workspace's model key, so there are no
+  // toolchains to choose and no saved accounts of an agent program.
+  table.get("/api/runtimes", async () => ["docker"]);
+  table.get("/api/toolchains", async () => []);
+  table.get("/api/harness-accounts", async () => []);
+  table.get("/api/me", async () => ({
+    personId: person.id,
+    email: person.email ?? null,
+    name: personName({ name: person.name ?? null, email: person.email ?? null }),
+    ownsThisCatervas: false,
+    // More than one person can always sign in to the cloud host.
+    severalPeople: true,
+    workspaces: await accounts.workspacesOf(person.id),
+  }));
+  table.get("/api/groups", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).view())));
+  // How every job of the caller's workspaces stands, for the Jobs screen.
+  table.get("/api/jobs", async () => (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).jobStatuses()))).flat());
+  table.get("/api/goals", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).goalView())));
+  /** Make an agent in a workspace, for a caller already checked: Claude Code, in a container of its own. */
+  const makeAgent = env.AGENTS
+    ? async (groupId: string, input: Pick<CreateAgentInput, "name" | "harness" | "settings" | "approvals" | "jobsOnly">): Promise<CloudAgentView> => {
+        const agents = env.AGENTS!;
+        if (input.harness.id !== "claude-code") throw new CatervasError(400, "Agents in the cloud run Claude Code for now.");
+        const taken = new Set((await accounts.agentsOf(groupId)).map((agent) => agent.name.toLowerCase()));
+        let name = input.name ?? "Agent";
+        for (let count = 2; input.name === undefined && taken.has(name.toLowerCase()); count++) name = `Agent ${count}`;
+        if (taken.has(name.toLowerCase())) throw new CatervasError(409, `This workspace already has an agent called ${name}.`);
+        const workspace = stubOf(groupId);
+        const spec = AgentSpec.parse({
+          id: newId("ag"),
+          ownerId: person.id,
+          name,
+          harness: input.harness,
+          runtime: { type: "docker", packages: [] },
+          settings: input.settings ?? {},
+          toolchains: null,
+          approvals: input.approvals ?? "ask",
+          autostart: false,
+          group: { groupId },
+          // An agent that only runs jobs sleeps until one of its jobs wakes it, as every agent here does between messages.
+          jobsOnly: input.jobsOnly ?? false,
+        });
+        // A workspace holds one agent that the person talks to, beside any number that only run jobs. Its object
+        // decides, because only it knows which of its agents only run jobs, and notes the agent as being made.
+        unwrap(await workspace.claimAgent(spec.id, spec.name, spec.jobsOnly));
+        let view: CloudAgentView;
+        try {
+          view = await agents.get(agents.idFromName(spec.id)).create(spec, await workspace.spec());
+        } catch (error) {
+          await workspace.releaseAgentClaim(spec.id).catch(() => undefined);
+          throw error;
+        }
+        await accounts.addAgent(groupId, spec.id, spec.name);
+        return view;
+      }
+    : null;
+  // Moving board cards to another workspace: only someone who is an Owner of both may. The two workspaces keep their
+  // storage apart, so the cards are packed in one, received in the other, and only then removed from the first.
+  table.post("/api/groups/:id/kanban/move-to-workspace", async (call: RouteRequest) => {
+    const body = MoveCardsInput.parse(call.body);
+    const fromId = call.params.id!;
+    if (fromId === body.toGroupId) throw new CatervasError(400, "The cards are already in this workspace.");
+    const owner = async (groupId: string) => {
+      if (!(await accounts.workspace(groupId))) throw new CatervasError(404, "There is no such workspace.");
+      if ((await accounts.roleIn(groupId, person.id)) !== "owner") throw new CatervasError(403, "Only someone who is an Owner of both workspaces can move cards between them.");
+    };
+    await owner(fromId);
+    await owner(body.toGroupId);
+    const to = await accounts.workspace(body.toGroupId);
+    const mover = { personId: person.id, name: person.name ?? null };
+    const pack = unwrap(await stubOf(fromId).packCardsForMove(body.cardIds ?? [], body.wholeBoard === true)) as CardPack;
+    const received = unwrap(await stubOf(body.toGroupId).receiveMovedCards(pack, mover)) as CardsReceived;
+    unwrap(await stubOf(fromId).removeMovedCards(pack, received, body.toGroupId, to!.spec.name, mover));
+    return { moved: received.present.length, toGroupId: body.toGroupId };
+  });
+  table.post("/api/groups", async (call: RouteRequest, reply) => {
+    const input = CreateGroupInput.parse(call.body);
+    // Refused before anything is made, so that no workspace is left without the agent that was asked for.
+    if (input.firstAgent && input.agentHarness !== undefined && input.agentHarness !== "claude-code") {
+      throw new CatervasError(400, "Agents in the cloud run Claude Code for now.");
+    }
+    const spec = GroupSpec.parse({
+      id: newId("grp"),
+      ownerId: person.id,
+      name: input.name,
+      // The colour the fewest of the person's other workspaces have, as on a person's computer.
+      colour: nextWorkspaceColour((await accounts.workspacesFor(person.id)).map((entry) => workspaceColourOf(entry.spec))),
+      connectors: [],
+      skills: [],
+      github: null,
+      goal: NO_GOAL,
+      kanban: DEFAULT_KANBAN_RULES,
+    });
+    await accounts.createWorkspace(spec, person.id);
+    let view = await stubOf(spec.id).setUp(spec, await peopleOf(spec.id));
+    // As on a person's computer: the workspace's first agent, named after it, and its Welcome page. The cloud runs
+    // Claude Code only. An agent that cannot be made is only logged, and the workspace is made all the same.
+    let agentName: string | null = null;
+    if (input.firstAgent && makeAgent) {
+      try {
+        agentName = (await makeAgent(spec.id, { name: workspaceAgentName(spec.name), harness: { id: "claude-code" } })).name;
+      } catch (error) {
+        console.error(JSON.stringify({ workspace: "first-agent-not-made", message: String(error) }));
+      }
+    }
+    if (input.welcomePage) view = await stubOf(spec.id).addWelcomePage(agentName);
+    return reply.code(201).send(agentName ? await stubOf(spec.id).view() : view);
+  });
+  table.delete<{ Params: { id: string } }>("/api/groups/:id", async (call, reply) => {
+    const groupId = call.params.id;
+    await role(groupId, "delete-workspace");
+    const agents = await accounts.agentsOf(groupId);
+    if (agents.length > 0) {
+      throw new CatervasError(409, `This workspace still has agents in it: ${agents.map((agent) => agent.name).join(", ")}. Delete them first.`);
+    }
+    await stubOf(groupId).forget();
+    await accounts.deleteWorkspace(groupId);
+    return reply.code(204).send();
+  });
+  if (env.AGENTS) {
+    const agents = env.AGENTS;
+    const agentStub = (agentId: string) => agents.get(agents.idFromName(agentId));
+    table.get("/api/harnesses", async () => CLOUD_HARNESSES);
+    // The ready-made lists, read by the Ecosystems section for each part's name and description, and the bundles,
+    // with the parts an agent in the cloud cannot be given yet and why.
+    table.get("/api/catalog", async () => CATALOG);
+    table.get("/api/skill-catalog", async () => CLOUD_SKILL_CATALOG);
+    table.get("/api/ecosystems", async () => cloudEcosystems());
+    // The library connectors an agent in the cloud cannot be given yet, each with why.
+    table.get("/api/catalog/not-here", async () => cloudLibraryNotHere());
+    table.get("/api/agents", async () => {
+      const views: CloudAgentView[] = [];
+      for (const entry of await accounts.workspacesFor(person.id)) {
+        const people = await peopleOf(entry.spec.id);
+        for (const agent of await accounts.agentsOf(entry.spec.id)) views.push(withFirstReaders(await agentStub(agent.id).view(), people));
+      }
+      return views;
+    });
+    // The Inbox: what every agent of the caller's workspaces waits on, those put to the caller first at the top,
+    // and what people answered lately, as on the daemon.
+    table.get("/api/approvals", async () => {
+      const waiting = [];
+      const answered = [];
+      for (const entry of await accounts.workspacesFor(person.id)) {
+        const people = await peopleOf(entry.spec.id);
+        for (const agent of await accounts.agentsOf(entry.spec.id)) {
+          const stub = agentStub(agent.id);
+          // For some minutes after a release, a running agent's object still has the code from before, which has
+          // no list of answers: what it waits on is read from its view, and its answers are left out until then.
+          const found = await stub.approvals().catch(async () => ({ waiting: (await stub.view()).pendingPermissions, answered: [] }));
+          for (const { askedOf, ...request } of found.waiting) {
+            const askFirst = firstReader(askedOf, people);
+            waiting.push({ ...request, askFirst, agentId: agent.id, agentName: agent.name, groupId: entry.spec.id, asksYou: asksYou(askFirst, person.id) });
+          }
+          answered.push(...found.answered);
+        }
+      }
+      waiting.sort((a, b) => Number(b.asksYou) - Number(a.asksYou));
+      return { waiting, answered: answered.sort((a, b) => b.at - a.at).slice(0, 50) };
+    });
+    table.post("/api/agents", async (call: RouteRequest, reply) => {
+      const input = CreateAgentInput.parse(call.body);
+      if (!input.groupId) throw new CatervasError(400, "In the cloud every agent is made in a workspace. Say which one.");
+      await role(input.groupId, "manage-agents");
+      return reply.code(201).send(await makeAgent!(input.groupId, input));
+    });
+    /** The workspace of an agent, checking that the caller holds the right there. */
+    const agentIn = async (agentId: string, right: Right) => {
+      const groupId = await accounts.workspaceOfAgent(agentId);
+      if (!groupId) throw new CatervasError(404, "There is no such agent.");
+      await role(groupId, right);
+      return agentStub(agentId);
+    };
+    // The agent's model account: the workspace's key, or the chooser's own Claude subscription. Only someone who
+    // may open the agent's terminal chooses, because the sign-in to the subscription is done there.
+    table.put<{ Params: { id: string } }>("/api/agents/:id/model-account", async (call) => {
+      const stub = await agentIn(call.params.id, "terminal");
+      return unwrap(await stub.setModelAccount(call.body, { id: person.id, name: person.name, email: person.email }));
+    });
+    // Whether the agent's container reaches the internet. An Owner locks it, with the addresses it may still reach.
+    table.get<{ Params: { id: string } }>("/api/agents/:id/internet", async (call) => (await agentIn(call.params.id, "converse")).internet());
+    table.put<{ Params: { id: string } }>("/api/agents/:id/internet", async (call) => {
+      const chosen = internetFrom(call.body);
+      const stub = await agentIn(call.params.id, "manage-agents");
+      // A Claude subscription is reached straight from the container, which a locked agent cannot do.
+      if (chosen.locked && (await stub.view()).modelAccount.uses === "subscription") {
+        throw new CatervasError(409, "This agent uses a person's own Claude subscription, which it reaches straight from its computer, so its internet cannot be locked. Switch it to the workspace's model key first.");
+      }
+      return stub.setInternet(chosen);
+    });
+    // The agent's GitHub sign-in, kept in its vault, which the proxy adds to its calls to GitHub. Never given back,
+    // and never typed in: a person signs the agent in from the browser, with Catervas's own app on GitHub.
+    table.get<{ Params: { id: string } }>("/api/agents/:id/github", async (call) => {
+      const stub = await agentIn(call.params.id, "converse");
+      const kept = (await stub.secrets())["github-token"];
+      return kept ? { saved: true, ...kept, account: await stub.gitHubAccount() } : { saved: false };
+    });
+    table.delete<{ Params: { id: string } }>("/api/agents/:id/github", async (call) => {
+      await (await agentIn(call.params.id, "manage-connections")).forgetSecret("github-token");
+      return { saved: false };
+    });
+    // Which repositories the agent's GitHub sign-in may reach; the proxy refuses any other. An Owner sets them.
+    table.get<{ Params: { id: string } }>("/api/agents/:id/github/repositories", async (call) => ({
+      repositories: await (await agentIn(call.params.id, "converse")).gitHubRepositories(),
+    }));
+    table.put<{ Params: { id: string } }>("/api/agents/:id/github/repositories", async (call) => {
+      const given = (call.body as { repositories?: unknown } | undefined)?.repositories;
+      if (!Array.isArray(given) || given.some((each) => typeof each !== "string" || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(each))) {
+        throw new CatervasError(400, 'Give the repositories as a list such as ["Catervas/stage0-push-test"], or an empty list for all.');
+      }
+      return { repositories: await (await agentIn(call.params.id, "manage-connections")).setGitHubRepositories(given as string[]) };
+    });
+    // Signing the agent in to GitHub from the browser: a short code to confirm on github.com, as the daemon does.
+    table.post<{ Params: { id: string } }>("/api/agents/:id/github/sign-in", async (call, reply) => {
+      const stub = await agentIn(call.params.id, "manage-connections");
+      return reply.code(201).send(unwrap(await stub.beginGitHub()));
+    });
+    table.get<{ Params: { id: string; attempt: string } }>("/api/agents/:id/github/sign-in/:attempt", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).gitHubAttempt(call.params.attempt)),
+    );
+    // The agent's connectors, of the plan's three kinds. Only an Owner adds or removes one.
+    table.get<{ Params: { id: string } }>("/api/agents/:id/connectors", async (call) => unwrap(await (await agentIn(call.params.id, "converse")).connectorViews()));
+    table.post<{ Params: { id: string } }>("/api/agents/:id/connectors", async (call, reply) => {
+      const given = connectorFrom(call.body);
+      if (!env.VAULT_KEY && given.connector.kind !== "web") throw new CatervasError(503, "This deployment has no vault key, so it cannot keep a connector's key.");
+      return reply.code(201).send(unwrap(await (await agentIn(call.params.id, "manage-connections")).addConnector(given, person.id)));
+    });
+    // An ecosystem's connectors and skills given in one step: it needs the right to change connections, and the right
+    // to change agents for its skills and instructions, as on a person's own computer.
+    table.post<{ Params: { id: string } }>("/api/agents/:id/ecosystems", async (call, reply) => {
+      await agentIn(call.params.id, "manage-agents");
+      const stub = await agentIn(call.params.id, "manage-connections");
+      return reply.code(201).send(unwrap(await stub.addEcosystem(call.body, person.id)));
+    });
+    // The agent's own instructions file, at the daemon's addresses, which the agent's Details read and save.
+    table.get<{ Params: { id: string } }>("/api/agents/:id/files", async (call) => unwrap(await (await agentIn(call.params.id, "converse")).harnessFiles()));
+    table.put<{ Params: { id: string; name: string } }>("/api/agents/:id/files/:name", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-agents")).writeHarnessFile(call.params.name, (call.body as { content?: unknown } | null)?.content)),
+    );
+    // One connector from the ready-made library, with the keys it needs, if any.
+    table.post<{ Params: { id: string } }>("/api/agents/:id/connectors/from-library", async (call, reply) => {
+      const keys = (call.body as { keys?: Record<string, string> } | null)?.keys;
+      if (!env.VAULT_KEY && keys && Object.keys(keys).length > 0) throw new CatervasError(503, "This deployment has no vault key, so it cannot keep a connector's key.");
+      return reply.code(201).send(unwrap(await (await agentIn(call.params.id, "manage-connections")).addLibraryConnector(call.body, person.id)));
+    });
+    // One ready-made skill at a time, as on the Skills tab of an agent on a person's own computer.
+    table.post<{ Params: { id: string } }>("/api/agents/:id/skills", async (call, reply) =>
+      reply.code(201).send(unwrap(await (await agentIn(call.params.id, "manage-agents")).addSkill(call.body))),
+    );
+    table.delete<{ Params: { id: string; name: string } }>("/api/agents/:id/skills/:name", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-agents")).removeSkill(call.params.name)),
+    );
+    table.delete<{ Params: { id: string; name: string } }>("/api/agents/:id/connectors/:name", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).removeConnector(call.params.name)),
+    );
+    table.post<{ Params: { id: string; name: string } }>("/api/agents/:id/connectors/:name/sign-in", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).beginConnectorSignIn(call.params.name, new URL(request.url).origin)),
+    );
+    // The browser comes back here from the connector's service, with a one-time code for the agent's sign-in.
+    table.get<{ Params: { agent: string } }>("/api/oauth/callback/:agent", async (call, reply) => {
+      const query = (call.query ?? {}) as Record<string, string>;
+      const page = (words: string, status = 200) =>
+        reply.code(status).header("content-type", "text/html; charset=utf-8").send(`<!doctype html><meta charset="utf-8"><title>Catervas</title><p style="font:16px system-ui;margin:3em">${words}</p>`);
+      if (!query.state || !query.code) return page("The service did not send Catervas a sign-in. Close this page and press Connect again.", 400);
+      const stub = await agentIn(call.params.agent, "manage-connections");
+      const done = await stub.completeConnectorSignIn(query.state, query.code, query.iss);
+      if ("refused" in done) return page(done.refused.message.replace(/[<>&]/g, ""), done.refused.status);
+      return page(`${done.value.connector.replace(/[<>&]/g, "")} is connected. You can close this page; the agent uses it from its next waking.`);
+    });
+    table.delete<{ Params: { id: string } }>("/api/agents/:id", async (call, reply) => {
+      const groupId = await accounts.workspaceOfAgent(call.params.id);
+      if (!groupId) throw new CatervasError(404, "There is no such agent.");
+      await role(groupId, "manage-agents");
+      await agentStub(call.params.id).forget();
+      await accounts.removeAgent(call.params.id);
+      await stubOf(groupId).agentChanged(call.params.id, null);
+      return reply.code(204).send();
+    });
+  }
+  // The workspace's model key: an Owner saves or removes it; anyone in the workspace sees only whether one is kept.
+  table.get<{ Params: { id: string } }>("/api/groups/:id/model-key", async (call) => {
+    await role(call.params.id, "converse");
+    return stubOf(call.params.id).modelKeyStatus();
+  });
+  table.put<{ Params: { id: string } }>("/api/groups/:id/model-key", async (call) => {
+    await role(call.params.id, "manage-connections");
+    if (!env.VAULT_KEY) throw new CatervasError(503, "This deployment has no vault key, so it cannot keep a model key.");
+    const key = (call.body as { key?: unknown } | undefined)?.key;
+    return stubOf(call.params.id).saveModelKey(modelKeyFrom(key, env.CLAUDE_SUBSCRIPTION_TOKENS === "on"), person.id);
+  });
+  table.delete<{ Params: { id: string } }>("/api/groups/:id/model-key", async (call) => {
+    await role(call.params.id, "manage-connections");
+    return stubOf(call.params.id).forgetModelKey();
+  });
+  // The spending limit: anyone in the workspace sees the month's spending; an Owner sets the limit.
+  table.get<{ Params: { id: string } }>("/api/groups/:id/spending", async (call) => {
+    await role(call.params.id, "converse");
+    return stubOf(call.params.id).spending();
+  });
+  table.put<{ Params: { id: string } }>("/api/groups/:id/spending", async (call) => {
+    await role(call.params.id, "set-limits");
+    return stubOf(call.params.id).setSpendingLimit(limitFrom(call.body), person.id);
+  });
+  // The notices for the caller, from every workspace they are in, newest first, for their Inbox.
+  table.get("/api/notices", async () => {
+    const all = [];
+    for (const entry of await accounts.workspacesFor(person.id)) {
+      for (const notice of await stubOf(entry.spec.id).notices(person.id)) all.push({ ...notice, groupId: entry.spec.id });
+    }
+    return all.sort((a, b) => b.at - a.at);
+  });
+  table.delete<{ Params: { id: string; notice: string } }>("/api/groups/:id/notices/:notice", async (call, reply) => {
+    await role(call.params.id, "converse");
+    if (!(await stubOf(call.params.id).dismissNotice(person.id, call.params.notice))) throw new CatervasError(404, "There is no such notice.");
+    return reply.code(204).send();
+  });
+  table.get<{ Params: { id: string } }>("/api/groups/:id/members", async (call) => {
+    await role(call.params.id, "converse");
+    return membersFor(call.params.id);
+  });
+  table.post<{ Params: { id: string } }>("/api/groups/:id/invitations", async (call, reply) => {
+    const groupId = call.params.id;
+    await role(groupId, "manage-people");
+    const body = InviteBody.parse(call.body);
+    await accounts.invite(groupId, body.email, body.role, person.id);
+    await stubOf(groupId).setPeople(await peopleOf(groupId));
+    return reply.code(201).send(await membersFor(groupId));
+  });
+  table.delete<{ Params: { id: string; invitation: string } }>("/api/groups/:id/invitations/:invitation", async (call) => {
+    await role(call.params.id, "manage-people");
+    if (!(await accounts.cancelInvitation(call.params.id, call.params.invitation))) throw new CatervasError(404, "There is no such invitation.");
+    return membersFor(call.params.id);
+  });
+  table.put<{ Params: { id: string; person: string } }>("/api/groups/:id/members/:person", async (call) => {
+    const groupId = call.params.id;
+    await role(groupId, "manage-people");
+    await accounts.setRole(groupId, call.params.person, RoleBody.parse(call.body).role);
+    await stubOf(groupId).setPeople(await peopleOf(groupId));
+    return membersFor(groupId);
+  });
+  table.delete<{ Params: { id: string; person: string } }>("/api/groups/:id/members/:person", async (call) => {
+    const groupId = call.params.id;
+    // Anyone may leave a workspace; taking someone else out needs an Owner. The last Owner stays either way.
+    if (call.params.person === person.id) await role(groupId, "converse");
+    else await role(groupId, "manage-people");
+    const leaving = await accounts.person(call.params.person);
+    await accounts.removeMember(groupId, call.params.person);
+    // Their cards go back to nobody, each with a comment naming who held it.
+    await stubOf(groupId).setPeople(await peopleOf(groupId), {
+      personId: call.params.person,
+      name: leaving ? personName(leaving) : "Member",
+      by: person.id,
+    });
+    return membersFor(groupId);
+  });
+
+  const url = new URL(request.url);
+  const found = table.match(request.method, url.pathname);
+  // A path of the table taken with another method, such as PATCH /api/groups/:id, is the workspace object's.
+  if (!found || found.route.path === "") return undefined;
+  return answerFetch(table, request, {
+    tooLarge,
+    before: async (call) => {
+      call.person = person;
+      return undefined;
+    },
+  });
+}

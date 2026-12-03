@@ -1,0 +1,122 @@
+import { Fragment, memo, type ReactNode } from "react";
+import { listNumbers, parseBlocks, type Block, type Inline } from "./markdown";
+
+function inline(nodes: Inline[]): ReactNode {
+  return nodes.map((node, index) => {
+    switch (node.kind) {
+      case "text":
+        return <Fragment key={index}>{node.text}</Fragment>;
+      case "code":
+        return (
+          <code key={index} className="rounded-[5px] bg-sunken px-1 py-0.5 font-mono text-[0.88em]">
+            {node.text}
+          </code>
+        );
+      case "bold":
+        return (
+          <strong key={index} className="font-semibold">
+            {inline(node.children)}
+          </strong>
+        );
+      case "italic":
+        return <em key={index}>{inline(node.children)}</em>;
+      case "link":
+        return (
+          <a
+            key={index}
+            href={node.href}
+            target="_blank"
+            rel="noreferrer"
+            className="underline decoration-line-strong underline-offset-2 hover:decoration-ink"
+          >
+            {inline(node.children)}
+          </a>
+        );
+    }
+  });
+}
+
+const HEADING = ["text-[19px]", "text-[17px]", "text-[15.5px]", "text-[14.5px]"];
+
+function block(node: Block, key: number): ReactNode {
+  switch (node.kind) {
+    case "heading": {
+      const size = HEADING[Math.min(node.level, HEADING.length) - 1];
+      return (
+        <p key={key} role="heading" aria-level={node.level} className={`${size} mt-1 font-semibold tracking-tight`}>
+          {inline(node.content)}
+        </p>
+      );
+    }
+    case "paragraph":
+      return (
+        <p key={key} className="whitespace-pre-wrap">
+          {inline(node.content)}
+        </p>
+      );
+    case "code":
+      return (
+        <pre key={key} className="overflow-x-auto rounded-md border border-line bg-sunken px-3 py-2.5 font-mono text-[12.5px] leading-relaxed">
+          <code>{node.text}</code>
+        </pre>
+      );
+    case "list": {
+      const numbers = listNumbers(node.items);
+      return (
+        <ul key={key} className="space-y-1">
+          {node.items.map((item, index) => {
+            return (
+              <li key={index} className="flex gap-2" style={{ marginLeft: item.depth * 20 }}>
+                <span className="w-5 shrink-0 text-right text-ink-3 tabular-nums">
+                  {item.ordered ? `${numbers[index]}.` : "•"}
+                </span>
+                <span className="min-w-0 flex-1">{inline(item.content)}</span>
+              </li>
+            );
+          })}
+        </ul>
+      );
+    }
+    case "quote":
+      return (
+        <blockquote key={key} className="border-l-2 border-line-strong pl-3 text-ink-2">
+          {inline(node.content)}
+        </blockquote>
+      );
+    case "table":
+      return (
+        <div key={key} className="overflow-x-auto">
+          <table className="w-full border-collapse text-[13px]">
+            <thead>
+              <tr>
+                {node.header.map((cell, index) => (
+                  <th key={index} className="border-b border-line-strong px-2 py-1.5 text-left font-semibold">
+                    {inline(cell)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {node.rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {row.map((cell, index) => (
+                    <td key={index} className="border-b border-line px-2 py-1.5 align-top">
+                      {inline(cell)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    case "rule":
+      return <hr key={key} className="border-line" />;
+  }
+}
+
+/** An agent's reply, with its headings, lists, code and links shown as such. */
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  // A long word, link or path breaks where it must, as the person's own messages do, instead of pushing the chat sideways.
+  return <div className="min-w-0 space-y-3 text-[14.5px] leading-relaxed [overflow-wrap:anywhere]">{parseBlocks(text).map(block)}</div>;
+});

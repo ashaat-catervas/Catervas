@@ -1,0 +1,136 @@
+import type { Place } from "./place";
+import type { AgentTab } from "./agentTabs";
+import type { GlobalSection } from "./globalSettings";
+
+/**
+ * Each place in the dashboard has an address of its own (decided 25 November 2026). Until then every screen was at
+ * `/`, so a newcomer who pressed the browser's Back button to undo a step left Catervas altogether, and a screen could
+ * not be bookmarked or sent as a link. Both hosts already answer any address that is not a file or under `/api/` with
+ * the dashboard: the daemon's not-found handler in `api.ts`, and the cloud's assets set to "single-page-application".
+ *
+ * | Place                              | Address                                         |
+ * | ---------------------------------- | ----------------------------------------------- |
+ * | Home (or Welcome, with no agents)  | `/`                                             |
+ * | The first-use question             | `/start`                                        |
+ * | Waiting on you, Connectors, …      | `/waiting`, `/library`, `/discord`, `/voice`    |
+ * | Settings and one of its sections   | `/settings`, `/settings/backups`                |
+ * | Every agent                        | `/agents`                                       |
+ * | An agent, on a tab, in a chat      | `/agents/ag_1`, `/agents/ag_1/skills`, `?conversation=ses_1` |
+ * | A workspace, on a tab              | `/workspaces/grp_1`, `/workspaces/grp_1/board`  |
+ * | A page, spreadsheet or design      | `/workspaces/grp_1/items/page_1`                |
+ * | A workspace's deleted pages        | `/workspaces/grp_1/deleted`                     |
+ * | A whiteboard                       | `/whiteboards/brd_1`                            |
+ */
+
+const ALONE = new Set(["waiting", "library", "discord", "voice"]);
+const AGENT_TABS = new Set<string>(["chat", "connectors", "skills", "loops", "terminal", "customize", "jobs"]);
+const SECTIONS = new Set<string>(["appearance", "accounts", "loops", "backups", "check"]);
+
+const part = (value: string) => encodeURIComponent(value);
+
+/** The address of a place: a path, and for an agent's conversation a query. */
+export function addressOf(place: Place): string {
+  switch (place.page) {
+    case "home":
+      return "/";
+    case "start":
+      return "/start";
+    case "agent-list":
+      return "/agents";
+    case "agents": {
+      const tab = place.tab && place.tab !== "chat" ? `/${part(place.tab)}` : "";
+      const conversation = place.sessionId ? `?conversation=${part(place.sessionId)}` : "";
+      return `/agents/${part(place.agentId)}${tab}${conversation}`;
+    }
+    case "groups":
+      return `/workspaces/${part(place.groupId)}${place.tab === "overview" ? "" : `/${part(place.tab)}`}`;
+    case "item":
+      return `/workspaces/${part(place.groupId)}/items/${part(place.itemId)}`;
+    case "deleted":
+      // A place kept before workspaces were named in it can only be shown as the workspace's own address.
+      return place.groupId ? `/workspaces/${part(place.groupId)}/deleted` : "/";
+    case "board":
+      return `/whiteboards/${part(place.boardId)}`;
+    case "settings":
+      return place.section && place.section !== "appearance" ? `/settings/${part(place.section)}` : "/settings";
+    default:
+      return `/${place.page}`;
+  }
+}
+
+/**
+ * The place an address names, or null where it names none, such as `/` or a mistyped address. Whether the agent,
+ * workspace or page still exists is not known here; `placeToOpen` decides that, as it does for a reload.
+ */
+export function placeAt(pathname: string, search = ""): Place | null {
+  let parts: string[];
+  try {
+    parts = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  } catch {
+    return null;
+  }
+  const [first, second, third, fourth] = parts;
+  if (first === undefined) return null;
+  if (parts.length === 1) {
+    if (first === "start") return { page: "start" };
+    if (first === "agents") return { page: "agent-list" };
+    if (first === "settings") return { page: "settings" };
+    if (ALONE.has(first)) return { page: first as "waiting" };
+    return null;
+  }
+  if (first === "settings" && parts.length === 2 && SECTIONS.has(second!)) return { page: "settings", section: second as GlobalSection };
+  if (first === "agents" && parts.length <= 3) {
+    if (third !== undefined && !AGENT_TABS.has(third)) return null;
+    const sessionId = new URLSearchParams(search).get("conversation");
+    const tab = third as AgentTab | undefined;
+    return { page: "agents", agentId: second!, sessionId: sessionId || null, ...(tab && tab !== "chat" && { tab }) };
+  }
+  if (first === "workspaces") {
+    if (parts.length === 2) return { page: "groups", groupId: second!, tab: "overview" };
+    if (parts.length === 3) return third === "deleted" ? { page: "deleted", groupId: second! } : { page: "groups", groupId: second!, tab: third! };
+    if (parts.length === 4 && third === "items") return { page: "item", groupId: second!, itemId: fourth! };
+    return null;
+  }
+  if (first === "whiteboards" && parts.length === 2) return { page: "board", boardId: second! };
+  return null;
+}
+
+/**
+ * Whether going from one place to the next adds a step to the browser's history. A step is added for every move the
+ * person makes, so that Back undoes it. Choosing another conversation of the same agent, or the conversation
+ * Catervas picks once an agent's list of them arrives, only changes the address: otherwise Back would land on the
+ * agent without a conversation, Catervas would pick one again, and Back would never get further.
+ */
+export function addsStep(before: Place | null, after: Place): boolean {
+  if (before === null) return false;
+  if (before.page === "agents" && after.page === "agents" && before.agentId === after.agentId && (before.tab ?? "chat") === (after.tab ?? "chat")) {
+    return false;
+  }
+  return addressOf(before) !== addressOf(after);
+}
+
+/** The browser's history and address, or what a test stands in for them. */
+export interface AddressBar {
+  location: Pick<Location, "pathname" | "search" | "hash">;
+  history: Pick<History, "pushState" | "replaceState">;
+}
+
+/**
+ * Put a place's address in the address bar: as a new step in the browser's history, or in place of the address
+ * shown. Nothing changes when the address is already the one shown.
+ */
+export function showAddress(place: Place, step: boolean, bar: AddressBar | undefined = browserBar()): void {
+  if (!bar) return;
+  const address = addressOf(place);
+  if (bar.location.pathname + bar.location.search === address) return;
+  try {
+    if (step) bar.history.pushState(null, "", address);
+    else bar.history.replaceState(null, "", address);
+  } catch {
+    // A browser that refuses (too many changes in a short time) keeps the old address; the screen is still right.
+  }
+}
+
+function browserBar(): AddressBar | undefined {
+  return typeof window === "undefined" ? undefined : { location: window.location, history: window.history };
+}

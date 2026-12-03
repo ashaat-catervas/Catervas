@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import { workspaceInstructions, workspaceTools, type WorkspaceOffers } from "../src/workspace-mcp.js";
+import { WHITEBOARD_TEXT } from "../src/whiteboard-mcp.js";
+import { JOBS_TEXT } from "../src/jobs-mcp.js";
+import { CALENDAR_INSTRUCTIONS as GOOGLE_INSTRUCTIONS, CALENDAR_TOOLS as GOOGLE_TOOLS } from "../src/google-calendar.js";
+import { OUTLOOK_INSTRUCTIONS, OUTLOOK_TOOLS } from "../src/outlook-calendar.js";
+import { SLACK_INSTRUCTIONS, SLACK_TOOLS } from "../src/slack-messages.js";
+
+/*
+ * Claude Code cuts what a connector says at fixed lengths, and the agent sees only the text before the cut
+ * (code.claude.com/docs/en/mcp, "Tool search for MCP server authors", checked 2026-11-29): a connector's
+ * instructions, and the description of a tool that loads at the start, at 4,096 characters; a tool found through
+ * tool search at 16,384; and every tool before Claude Code v2.1.296 at 2,048. Until 29 November 2026 the
+ * workspace connector's instructions ran to 17,218 characters, so an agent never read what came after the
+ * paragraph on spreadsheets: the board, jobs, the goal, the calendar and email. These tests keep every connector
+ * Catervas serves within the shortest of those limits.
+ */
+const INSTRUCTIONS_LIMIT = 4096;
+const DESCRIPTION_LIMIT = 2048;
+
+type Tool = { readonly name: string; readonly description: string; readonly inputSchema: unknown };
+interface Connector {
+  label: string;
+  instructions: string;
+  tools: readonly Tool[];
+}
+
+const OFFERS: WorkspaceOffers[] = [];
+for (const goal of [false, true]) OFFERS.push({ goal });
+
+const CONNECTORS: Connector[] = [
+  ...OFFERS.map((offers) => ({
+    label: `catervas-workspace (${Object.entries(offers).filter(([, on]) => on).map(([name]) => name).join(", ") || "base"})`,
+    instructions: workspaceInstructions(offers),
+    tools: workspaceTools(offers) as readonly Tool[],
+  })),
+  { label: "catervas-whiteboard", instructions: WHITEBOARD_TEXT.instructions(), tools: WHITEBOARD_TEXT.tools() as readonly Tool[] },
+  { label: "catervas-jobs", instructions: JOBS_TEXT.instructions(false), tools: JOBS_TEXT.tools(false) as readonly Tool[] },
+  { label: "catervas-jobs (loops)", instructions: JOBS_TEXT.instructions(true), tools: JOBS_TEXT.tools(true) as readonly Tool[] },
+  { label: "Google Calendar", instructions: GOOGLE_INSTRUCTIONS, tools: GOOGLE_TOOLS as readonly Tool[] },
+  { label: "Outlook Calendar", instructions: OUTLOOK_INSTRUCTIONS, tools: OUTLOOK_TOOLS as readonly Tool[] },
+  { label: "Slack", instructions: SLACK_INSTRUCTIONS, tools: SLACK_TOOLS as readonly Tool[] },
+];
+
+/** The names of a connector's tools and of their arguments, which its instructions may mention. */
+function knownWords(connector: Connector): Set<string> {
+  const words = new Set<string>();
+  for (const tool of connector.tools) {
+    words.add(tool.name);
+    const properties = (tool.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties ?? {};
+    for (const name of Object.keys(properties)) words.add(name);
+  }
+  return words;
+}
+
+describe("what each connector Catervas serves tells an agent", () => {
+  it.each(CONNECTORS.map((each) => [each.label, each] as const))("fits within Claude Code's limits: %s", (_label, connector) => {
+    expect(connector.instructions.length).toBeLessThanOrEqual(INSTRUCTIONS_LIMIT);
+    const tooLong = connector.tools.filter((tool) => tool.description.length > DESCRIPTION_LIMIT).map((tool) => `${tool.name} (${tool.description.length})`);
+    expect(tooLong).toEqual([]);
+  });
+
+  it.each(CONNECTORS.map((each) => [each.label, each] as const))("names only tools it has: %s", (_label, connector) => {
+    // A word such as create_page in the instructions must be one of the connector's own tools or their arguments,
+    // or a tool of another Catervas connector that the instructions name as being there.
+    const elsewhere = new Set([...knownWords(CONNECTORS.find((each) => each.label === "catervas-whiteboard")!), "finish_step", "save_loop", "list_loops"]);
+    const known = knownWords(connector);
+    const named = [...connector.instructions.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map((match) => match[0]);
+    expect(named.filter((word) => !known.has(word) && !elsewhere.has(word))).toEqual([]);
+  });
+
+  it("send an agent in a workspace to the tools for every kind of request, even in the shortest form", () => {
+    const text = workspaceInstructions({ goal: true });
+    for (const tool of ["create_page", "create_spreadsheet", "create_design", "give_file", "create_board_card", "move_board_card", "ask_the_person", "ask_in_chat", "create_job", "read_goal", "report_goal"]) {
+      expect(text).toContain(tool);
+    }
+    // The calendar and the mailbox left Catervas for its launch (owner, 29 November 2026), and the goal is named only where offered.
+    expect(text).not.toMatch(/calendar|email|mailbox/i);
+    const base = workspaceInstructions({ goal: false });
+    expect(base).not.toMatch(/calendar|email|goal/i);
+  });
+});

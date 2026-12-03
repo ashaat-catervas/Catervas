@@ -1,0 +1,150 @@
+import { describe, expect, it } from "vitest";
+import type { GroupView } from "@catervas/daemon";
+import { EVERYTHING_OFFERED } from "@catervas/core";
+import { addressOf, addsStep, placeAt, showAddress, type AddressBar } from "../src/address";
+import { placeToOpen, questionShown, shownPlace, type Place, type Whereabouts } from "../src/place";
+
+// Every screen has an address of its own (25 November 2026), so that Back undoes a step instead of leaving Catervas.
+const places: [Place, string][] = [
+  [{ page: "home" }, "/"],
+  [{ page: "start" }, "/start"],
+  [{ page: "waiting" }, "/waiting"],
+  [{ page: "library" }, "/library"],
+  [{ page: "discord" }, "/discord"],
+  [{ page: "voice" }, "/voice"],
+  [{ page: "settings" }, "/settings"],
+  [{ page: "settings", section: "backups" }, "/settings/backups"],
+  [{ page: "agent-list" }, "/agents"],
+  [{ page: "agents", agentId: "ag_1", sessionId: null }, "/agents/ag_1"],
+  [{ page: "agents", agentId: "ag_1", sessionId: "ses_2" }, "/agents/ag_1?conversation=ses_2"],
+  [{ page: "agents", agentId: "ag_1", sessionId: null, tab: "skills" }, "/agents/ag_1/skills"],
+  [{ page: "groups", groupId: "grp_1", tab: "overview" }, "/workspaces/grp_1"],
+  [{ page: "groups", groupId: "grp_1", tab: "board" }, "/workspaces/grp_1/board"],
+  [{ page: "groups", groupId: "grp_1", tab: "jobs" }, "/workspaces/grp_1/jobs"],
+  [{ page: "groups", groupId: "grp_1", tab: "files" }, "/workspaces/grp_1/files"],
+  [{ page: "item", groupId: "grp_1", itemId: "page_1" }, "/workspaces/grp_1/items/page_1"],
+  [{ page: "deleted", groupId: "grp_1" }, "/workspaces/grp_1/deleted"],
+  [{ page: "board", boardId: "brd_1" }, "/whiteboards/brd_1"],
+];
+
+describe("each place has an address, and the address names the place again", () => {
+  for (const [place, address] of places) {
+    it(address, () => {
+      expect(addressOf(place)).toBe(address);
+      const [path, query] = address.split("?");
+      // Home is the address that names no place of its own; the dashboard opens its first page there.
+      expect(placeAt(path!, query ? `?${query}` : "")).toEqual(place.page === "home" ? null : place);
+    });
+  }
+
+  it("keeps working with a slash at the end, and with ids that need escaping", () => {
+    expect(placeAt("/workspaces/grp_1/")).toEqual({ page: "groups", groupId: "grp_1", tab: "overview" });
+    expect(addressOf({ page: "item", groupId: "grp 1", itemId: "a/b" })).toBe("/workspaces/grp%201/items/a%2Fb");
+    expect(placeAt("/workspaces/grp%201/items/a%2Fb")).toEqual({ page: "item", groupId: "grp 1", itemId: "a/b" });
+  });
+
+  it("names no place for an address that is not one, so the dashboard opens its first page", () => {
+    for (const address of ["/nothing", "/agents/ag_1/nonsense", "/settings/nonsense", "/workspaces/grp_1/items/page_1/more", "/whiteboards", "/%E0%A4%A"]) {
+      expect(placeAt(address)).toBeNull();
+    }
+  });
+});
+
+describe("Back undoes what the person did, and never loops", () => {
+  const agent = (sessionId: string | null, tab?: "skills"): Place => ({ page: "agents", agentId: "ag_1", sessionId, ...(tab && { tab }) });
+
+  it("adds a step for every move to another screen or tab", () => {
+    expect(addsStep({ page: "home" }, { page: "waiting" })).toBe(true);
+    expect(addsStep({ page: "groups", groupId: "grp_1", tab: "overview" }, { page: "groups", groupId: "grp_1", tab: "board" })).toBe(true);
+    expect(addsStep(agent("ses_1"), agent("ses_1", "skills"))).toBe(true);
+    expect(addsStep(agent(null), { page: "agents", agentId: "ag_2", sessionId: null })).toBe(true);
+    expect(addsStep({ page: "start" }, { page: "home" })).toBe(true);
+  });
+
+  it("adds no step when only the conversation changes, such as the one picked once an agent's list arrives", () => {
+    expect(addsStep(agent(null), agent("ses_1"))).toBe(false);
+    expect(addsStep(agent("ses_1"), agent("ses_2"))).toBe(false);
+  });
+
+  it("adds no step for the first place shown, or for the same place again", () => {
+    expect(addsStep(null, { page: "home" })).toBe(false);
+    expect(addsStep({ page: "waiting" }, { page: "waiting" })).toBe(false);
+  });
+
+  it("writes a new step or replaces the address, and leaves the address alone when it is already right", () => {
+    const calls: string[] = [];
+    const bar: AddressBar = {
+      location: { pathname: "/waiting", search: "", hash: "" },
+      history: {
+        pushState: (_data, _unused, url) => void calls.push(`push ${url}`),
+        replaceState: (_data, _unused, url) => void calls.push(`replace ${url}`),
+      },
+    };
+    showAddress({ page: "waiting" }, true, bar);
+    showAddress({ page: "library" }, true, bar);
+    showAddress({ page: "home" }, false, bar);
+    expect(calls).toEqual(["push /library", "replace /"]);
+  });
+});
+
+describe("what the dashboard shows is the place in the address", () => {
+  const shown = (over: Partial<Whereabouts>): Whereabouts => ({
+    page: "home",
+    selectedAgentId: null,
+    selectedSession: {},
+    selectedGroupId: null,
+    workspaceTab: "overview",
+    selectedItem: null,
+    selectedBoardId: null,
+    ...over,
+  });
+
+  it("is the first-use question while it covers the page", () => {
+    const fresh = { firstUse: { asked: false }, agents: [], groups: [] };
+    expect(questionShown(fresh)).toBe(true);
+    expect(shownPlace(shown({ ...fresh, page: "agents" }))).toEqual({ page: "start" });
+    expect(shownPlace(shown({ firstUse: { asked: true }, askingFirstUse: true, agents: [{}], groups: [] }))).toEqual({ page: "start" });
+    expect(shownPlace(shown({ firstUse: { asked: true }, agents: [], groups: [], page: "agents" }))).toEqual({ page: "home" });
+  });
+
+  it("is the agent's tab and the Settings section that are open", () => {
+    expect(shownPlace(shown({ page: "agents", selectedAgentId: "ag_1", agentTab: "terminal" }))).toEqual({
+      page: "agents",
+      agentId: "ag_1",
+      sessionId: null,
+      tab: "terminal",
+    });
+    expect(shownPlace(shown({ page: "settings", globalSection: "check" }))).toEqual({ page: "settings", section: "check" });
+    expect(shownPlace(shown({ page: "agents", agents: [{}] }))).toEqual({ page: "agent-list" });
+    expect(shownPlace(shown({ page: "deleted", selectedGroupId: "grp_1" }))).toEqual({ page: "deleted", groupId: "grp_1" });
+  });
+
+  const group = { id: "grp_1", name: "Research", boards: [{ id: "brd_1" }], items: [{ id: "page_1" }] } as unknown as GroupView;
+  const known = { agents: [{ id: "ag_1", group: { id: "grp_1", name: "Research" } }, { id: "ag_2", group: null }], groups: [group], offers: EVERYTHING_OFFERED };
+
+  it("opens an agent on the tab its address names, and on its chat where the agent has no such tab", () => {
+    expect(placeToOpen(placeAt("/agents/ag_1/skills"), known as never)).toEqual({ page: "agents", selectedAgentId: "ag_1", agentTab: "skills" });
+    // Only an agent in no workspace has a Jobs tab.
+    expect(placeToOpen(placeAt("/agents/ag_1/jobs"), known as never)).toEqual({ page: "agents", selectedAgentId: "ag_1" });
+    expect(placeToOpen(placeAt("/agents/ag_2/jobs"), known as never)).toEqual({ page: "agents", selectedAgentId: "ag_2", agentTab: "jobs" });
+  });
+
+  it("opens a workspace on its overview when the tab in the address is not one", () => {
+    expect(placeToOpen(placeAt("/workspaces/grp_1/nonsense"), known as never)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "overview" });
+  });
+
+  it("opens a workspace on its overview from an old address to its Calendar or Email", () => {
+    expect(placeToOpen(placeAt("/workspaces/grp_1/calendar"), known as never)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "overview" });
+    expect(placeToOpen(placeAt("/workspaces/grp_1/email"), known as never)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "overview" });
+  });
+
+  it("opens the first-use question again from its address", () => {
+    expect(placeToOpen(placeAt("/start"), known as never)).toEqual({ page: "home", askingFirstUse: true });
+  });
+
+  it("opens nothing for an address whose agent, workspace or page is gone", () => {
+    for (const address of ["/agents/ag_gone", "/workspaces/grp_gone", "/workspaces/grp_1/items/page_gone", "/workspaces/grp_gone/deleted", "/whiteboards/brd_gone"]) {
+      expect(placeToOpen(placeAt(address), known as never)).toBeNull();
+    }
+  });
+});

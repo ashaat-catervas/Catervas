@@ -1,0 +1,208 @@
+/**
+ * A small reader for the Markdown that agents write: headings, paragraphs,
+ * lists, quotes, tables, code blocks, and bold, italic, code and links inside
+ * a line. It produces plain data, never HTML, so nothing an agent writes can
+ * run as code in the dashboard.
+ */
+
+export type Inline =
+  | { kind: "text"; text: string }
+  | { kind: "code"; text: string }
+  | { kind: "bold"; children: Inline[] }
+  | { kind: "italic"; children: Inline[] }
+  | { kind: "link"; href: string; children: Inline[] };
+
+export interface ListItem {
+  /** How far the item is indented under the one above it. */
+  depth: number;
+  /** True for a numbered item, false for a bulleted one. */
+  ordered: boolean;
+  /** The number written before a numbered item, such as 6 for "6.". */
+  number?: number;
+  content: Inline[];
+}
+
+export type Block =
+  | { kind: "heading"; level: number; content: Inline[] }
+  | { kind: "paragraph"; content: Inline[] }
+  | { kind: "code"; language: string; text: string }
+  | { kind: "list"; items: ListItem[] }
+  | { kind: "quote"; content: Inline[] }
+  | { kind: "table"; header: Inline[][]; rows: Inline[][][] }
+  | { kind: "rule" };
+
+/** Only ordinary web and mail links are followed. Anything else is shown as plain text. */
+function safeLink(href: string): boolean {
+  return /^(https?:\/\/|mailto:)/i.test(href);
+}
+
+/**
+ * Code, bold, italic and links inside a line. A star or an underscore counts
+ * as a mark only where it is not inside a word or a number, so that "2*3*4"
+ * stays a sum and "snake_case" stays a name. A name wrapped in double
+ * underscores, such as "__init__", is a name in programming languages, not
+ * bold, so double underscores make bold only around text with a space or
+ * punctuation in it.
+ */
+const INLINE =
+  /(`+)([^`]|[^`].*?[^`])\1|(?<![\p{L}\p{N}*])\*\*(?!\s)(.+?)(?<!\s)\*\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_])__(?=[^_]*[^\p{L}\p{N}_])(?!\s)([^_]+?)(?<!\s)__(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_])_(?![\s_])(.+?)(?<![\s_])_(?![\p{L}\p{N}_])|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/gu;
+
+export function parseInline(text: string): Inline[] {
+  const out: Inline[] = [];
+  let last = 0;
+  for (const match of text.matchAll(INLINE)) {
+    const index = match.index ?? 0;
+    if (index > last) out.push({ kind: "text", text: text.slice(last, index) });
+    const [whole, , code, strong, strongAlt, em, emAlt, label, href, bare] = match;
+    if (code !== undefined) out.push({ kind: "code", text: code });
+    else if (strong !== undefined || strongAlt !== undefined) {
+      out.push({ kind: "bold", children: parseInline((strong ?? strongAlt)!) });
+    } else if (em !== undefined || emAlt !== undefined) {
+      out.push({ kind: "italic", children: parseInline((em ?? emAlt)!) });
+    } else if (label !== undefined && href !== undefined) {
+      if (safeLink(href)) out.push({ kind: "link", href, children: parseInline(label) });
+      else out.push({ kind: "text", text: whole });
+    } else if (bare !== undefined) {
+      out.push({ kind: "link", href: bare, children: [{ kind: "text", text: bare }] });
+    }
+    last = index + whole.length;
+  }
+  if (last < text.length) out.push({ kind: "text", text: text.slice(last) });
+  return out;
+}
+
+const FENCE = /^\s*(```+|~~~+)\s*([\w+-]*)\s*$/;
+const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+const BULLET = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
+const TABLE_DIVIDER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+function cells(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replaceAll("\\|", "|"));
+}
+
+export function parseBlocks(source: string): Block[] {
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  const blocks: Block[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i]!;
+
+    if (line.trim() === "") {
+      i++;
+      continue;
+    }
+
+    const fence = FENCE.exec(line);
+    if (fence) {
+      const marker = fence[1]!;
+      const body: string[] = [];
+      i++;
+      // A reply still being written may not have closed its code block yet.
+      while (i < lines.length && !lines[i]!.trim().startsWith(marker)) body.push(lines[i++]!);
+      i++;
+      blocks.push({ kind: "code", language: fence[2] ?? "", text: body.join("\n") });
+      continue;
+    }
+
+    const heading = HEADING.exec(line);
+    if (heading) {
+      blocks.push({ kind: "heading", level: heading[1]!.length, content: parseInline(heading[2]!) });
+      i++;
+      continue;
+    }
+
+    if (RULE.test(line)) {
+      blocks.push({ kind: "rule" });
+      i++;
+      continue;
+    }
+
+    if (line.includes("|") && i + 1 < lines.length && TABLE_DIVIDER.test(lines[i + 1]!)) {
+      const header = cells(line).map(parseInline);
+      const rows: Inline[][][] = [];
+      i += 2;
+      while (i < lines.length && lines[i]!.includes("|") && lines[i]!.trim() !== "") {
+        rows.push(cells(lines[i++]!).map(parseInline));
+      }
+      blocks.push({ kind: "table", header, rows });
+      continue;
+    }
+
+    const bullet = BULLET.exec(line);
+    if (bullet) {
+      const items: ListItem[] = [];
+      while (i < lines.length) {
+        const item = BULLET.exec(lines[i]!);
+        if (item) {
+          const ordered = /\d/.test(item[2]!);
+          items.push({
+            depth: Math.min(3, Math.floor(item[1]!.length / 2)),
+            ordered,
+            ...(ordered && { number: Number.parseInt(item[2]!, 10) }),
+            content: parseInline(item[3]!),
+          });
+          i++;
+        } else if (lines[i]!.trim() !== "" && /^\s+/.test(lines[i]!) && items.length > 0) {
+          // An indented line carries on the item above it.
+          const previous = items[items.length - 1]!;
+          previous.content = [...previous.content, ...parseInline(` ${lines[i]!.trim()}`)];
+          i++;
+        } else break;
+      }
+      blocks.push({ kind: "list", items });
+      continue;
+    }
+
+    if (/^\s*>/.test(line)) {
+      const body: string[] = [];
+      while (i < lines.length && /^\s*>/.test(lines[i]!)) body.push(lines[i++]!.replace(/^\s*>\s?/, ""));
+      blocks.push({ kind: "quote", content: parseInline(body.join(" ")) });
+      continue;
+    }
+
+    const paragraph: string[] = [];
+    while (
+      i < lines.length &&
+      lines[i]!.trim() !== "" &&
+      !FENCE.test(lines[i]!) &&
+      !HEADING.test(lines[i]!) &&
+      !BULLET.test(lines[i]!) &&
+      !RULE.test(lines[i]!) &&
+      !/^\s*>/.test(lines[i]!)
+    ) {
+      paragraph.push(lines[i++]!);
+    }
+    blocks.push({ kind: "paragraph", content: parseInline(paragraph.join("\n")) });
+  }
+  return blocks;
+}
+
+/**
+ * The number to show before each item of a list (0 for a bulleted one).
+ * Numbers are counted per level of indentation, so a bulleted note under step
+ * 2 does not use up the number 3. A run of numbered items begins at the number
+ * written before its first item, so a list that starts at 6 is shown from 6,
+ * and numbers that follow bullets begin again where they were written, not
+ * after the bullets.
+ */
+export function listNumbers(items: ListItem[]): number[] {
+  const counters: (number | null)[] = [];
+  return items.map((item) => {
+    counters.length = item.depth + 1;
+    if (!item.ordered) {
+      counters[item.depth] = null;
+      return 0;
+    }
+    const before = counters[item.depth];
+    const next = before === null || before === undefined ? (item.number ?? 1) : before + 1;
+    counters[item.depth] = next;
+    return next;
+  });
+}

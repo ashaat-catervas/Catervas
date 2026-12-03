@@ -1,0 +1,101 @@
+import type { GroupView } from "@catervas/daemon";
+import { useRef, useState } from "react";
+import { anchorBelow, FloatingMenu, MenuItem } from "./Menu";
+import { PageMark } from "./PageTree";
+import { foldPath, pageTrail } from "./pageTree";
+import { WorkspaceMark } from "./Rail";
+import { store } from "./store";
+import { itemsOf, type WorkspaceItemSummary } from "./workspaceItems";
+
+/** One part of the path: the workspace, or a page the open page sits inside. */
+type Part = { kind: "workspace" } | { kind: "page"; page: WorkspaceItemSummary };
+
+const SLASH = (
+  <span aria-hidden className="shrink-0 text-ink-3">
+    /
+  </span>
+);
+
+/**
+ * The path through a page's parents, above its title, where the workspace's name sits for other things:
+ * "Catervas / Board". Each part opens that page. A long path keeps its first and last parts and folds the middle
+ * into "…", which opens a short list of them.
+ */
+export function PagePath({ group, page }: { group: GroupView; page: WorkspaceItemSummary }) {
+  const items = itemsOf(group) ?? [];
+  const parts: Part[] = [{ kind: "workspace" }, ...pageTrail(items, page.id).map((each) => ({ kind: "page" as const, page: each }))];
+  const { shown, folded } = foldPath(parts);
+  return (
+    <nav aria-label="Where this is" className="flex min-w-0 items-center gap-1.5 text-[12px] text-ink-3">
+      {shown.map((part, index) => (
+        // The workspace and the "…" keep their width; only page names shorten. Until 2026-11-19 the workspace's part
+        // could shrink below its name on a phone, so the name ran under the slash and the next part.
+        <span
+          key={part === "…" ? "folded" : part.kind === "workspace" ? "workspace" : part.page.id}
+          className={`flex items-center gap-1.5 ${part === "…" || part.kind === "workspace" ? "shrink-0" : "min-w-0"}`}
+        >
+          {index > 0 && SLASH}
+          {part === "…" ? (
+            <Folded parts={folded} groupId={group.id} />
+          ) : part.kind === "workspace" ? (
+            <button className="flex shrink-0 items-center gap-1.5 hover:text-ink hover:underline" onClick={() => store.showGroup(group.id)}>
+              <WorkspaceMark name={group.name} logo={group.logo} colour={group.colour} size={14} />
+              {/* On a phone the workspace's mark alone stands for it, to leave room for the pages. */}
+              <span className="max-sm:sr-only">{group.name}</span>
+            </button>
+          ) : (
+            <button
+              className="flex min-w-0 items-center gap-1 hover:text-ink hover:underline"
+              title={part.page.name}
+              onClick={() => store.showItem(group.id, part.page.id)}
+            >
+              {part.page.emoji && <PageMark page={part.page} size={12} />}
+              <span className="truncate">{part.page.name}</span>
+            </button>
+          )}
+        </span>
+      ))}
+    </nav>
+  );
+}
+
+function Folded({ parts, groupId }: { parts: Part[]; groupId: string }) {
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const pages = parts.flatMap((part) => (part.kind === "page" ? [part.page] : []));
+  const close = (refocus: boolean) => {
+    setAt(null);
+    if (refocus) opener.current?.focus();
+  };
+  return (
+    <>
+      <button
+        ref={opener}
+        aria-label={`${pages.length} more pages on the way here`}
+        title={pages.map((each) => each.name).join(" / ")}
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        className="shrink-0 rounded-md px-0.5 hover:bg-hover hover:text-ink"
+        onClick={() => (at ? close(false) : setAt(anchorBelow(opener.current, 240)))}
+      >
+        …
+      </button>
+      {at && (
+        <FloatingMenu at={at} width={240} label="The pages on the way here" onClose={close} opener={opener}>
+          {pages.map((each) => (
+            <MenuItem
+              key={each.id}
+              icon={<PageMark page={each} size={14} />}
+              onSelect={() => {
+                close(false);
+                store.showItem(groupId, each.id);
+              }}
+            >
+              {each.name}
+            </MenuItem>
+          ))}
+        </FloatingMenu>
+      )}
+    </>
+  );
+}

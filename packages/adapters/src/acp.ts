@@ -1,0 +1,713 @@
+import type { Readable, Writable } from "node:stream";
+import {
+  CONVERSATION_PLACEHOLDER,
+  onLines,
+  withoutRecommendedTwin,
+  writeLine,
+  type AgentEvent,
+  type HarnessOption,
+  type McpServerSpec,
+  type SignInMethod,
+  type SlashCommand,
+  type ToolKind,
+} from "@catervas/core";
+import type { EmitFn, HarnessConnection } from "./types.js";
+import { WaitingTracker } from "./waiting.js";
+
+/**
+ * A client for the Agent Client Protocol, version 1: JSON-RPC messages, one per
+ * line, over the harness's standard input and output. It turns what the harness
+ * says into AgentEvents.
+ */
+
+type RpcId = number | string;
+
+interface RpcMessage {
+  jsonrpc?: string;
+  id?: RpcId | null;
+  method?: string;
+  params?: any;
+  result?: any;
+  error?: { code?: number; message?: string };
+}
+
+interface PendingPermission {
+  rpcId: RpcId;
+  sessionId: string | null;
+}
+
+const TOOL_KINDS = new Set<string>([
+  "read",
+  "edit",
+  "delete",
+  "move",
+  "search",
+  "execute",
+  "think",
+  "fetch",
+  "switch_mode",
+  "other",
+]);
+
+function toolKind(kind: unknown): ToolKind {
+  return typeof kind === "string" && TOOL_KINDS.has(kind) ? (kind as ToolKind) : "other";
+}
+
+/** How many tool calls' statuses are remembered, for updates that leave the status out. */
+const STATUSES_KEPT = 1000;
+
+function toolStatus(status: unknown): "running" | "ok" | "failed" {
+  if (status === "completed") return "ok";
+  if (status === "failed") return "failed";
+  return "running";
+}
+
+function stopReason(reason: unknown): "done" | "cancelled" | "error" | "limit" {
+  switch (reason) {
+    case "end_turn":
+      return "done";
+    case "cancelled":
+      return "cancelled";
+    case "max_tokens":
+    case "max_turn_requests":
+      return "limit";
+    default:
+      return "error";
+  }
+}
+
+function contentText(content: any): string | null {
+  if (content && content.type === "text" && typeof content.text === "string") {
+    return content.text;
+  }
+  return null;
+}
+
+/** Read the options a harness reports, keeping the ones that are a choice from a list. */
+function readOptions(raw: unknown): HarnessOption[] {
+  if (!Array.isArray(raw)) return [];
+  const options: HarnessOption[] = [];
+  for (const entry of raw) {
+    if (!entry || entry.type !== "select" || typeof entry.id !== "string") continue;
+    // Choices may come as a flat list or in named groups.
+    const flat = (Array.isArray(entry.options) ? entry.options : []).flatMap((item: any) =>
+      Array.isArray(item?.options) ? item.options : [item],
+    );
+    const choices = flat
+      .filter((item: any) => item && typeof item.value === "string")
+      .map((item: any) => ({
+        value: item.value as string,
+        name: String(item.name ?? item.value),
+        description: typeof item.description === "string" ? item.description : null,
+      }));
+    if (choices.length === 0) continue;
+    options.push(withoutRecommendedTwin({
+      id: entry.id,
+      name: String(entry.name ?? entry.id),
+      description: typeof entry.description === "string" ? entry.description : null,
+      category: typeof entry.category === "string" ? entry.category : null,
+      value: String(entry.currentValue ?? ""),
+      choices,
+    }));
+  }
+  return options;
+}
+
+/** Read the commands a harness lists, keeping the ones that have a name. */
+export function readCommands(raw: unknown): SlashCommand[] {
+  if (!Array.isArray(raw)) return [];
+  const commands: SlashCommand[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry.name !== "string") continue;
+    const name = entry.name.replace(/^\//, "").trim();
+    if (name === "") continue;
+    const hint = typeof entry.input?.hint === "string" && entry.input.hint !== "" ? entry.input.hint : null;
+    commands.push({
+      name,
+      description: typeof entry.description === "string" ? entry.description : "",
+      hint,
+    });
+  }
+  return commands;
+}
+
+/** The harness itself answered a request by refusing it, as opposed to the request failing on the way. */
+export class HarnessRefusal extends Error {}
+
+/** How a harness says that it no longer holds a conversation. claude-agent-acp says "Resource not found". */
+const FORGOTTEN = /^(Resource|Session) not found\b/i;
+
+export class AcpConnection implements HarnessConnection {
+  private nextId = 1;
+  private nextPermission = 1;
+  private closed = false;
+  private supportsHttpMcp = false;
+  /** Whether the harness accepts a system prompt when a conversation opens. */
+  private supportsSystemPrompt = false;
+  /** Whether the harness can pick up a conversation from before it was restarted. */
+  private canLoad = false;
+  /** Conversations being picked up again right now, whose playback is not recorded. */
+  private readonly replaying = new Set<string>();
+  /** How each conversation was opened or picked up, to pick it up again after the harness forgot it. */
+  private readonly opened = new Map<string, { cwd: string; settings: Record<string, string>; conversation?: string; extraServers: McpServerSpec[] }>();
+  /** The options each conversation was last known to have. */
+  private readonly known = new Map<string, HarnessOption[]>();
+  private methods: SignInMethod[] = [];
+  private readonly pending = new Map<
+    RpcId,
+    { resolve: (value: any) => void; reject: (error: Error) => void }
+  >();
+  private readonly permissions = new Map<string, PendingPermission>();
+  /** Conversations in which a message from Catervas is being answered now. */
+  private readonly prompting = new Set<string>();
+  /** What each conversation still waits on once its reply has ended. */
+  private readonly waiting: WaitingTracker;
+
+  constructor(
+    input: Readable,
+    private readonly output: Writable,
+    private readonly emit: EmitFn,
+    private readonly harnessId: string,
+    /** The agent's connectors, handed to the harness when a conversation opens. */
+    private readonly mcpServers: McpServerSpec[] = [],
+    /** The note that tells the harness it runs under Catervas, added to its own system prompt. */
+    private readonly systemPrompt?: string,
+    /** The folder where the harness keeps its records of conversations, to learn when what they wait on has ended. */
+    recordsDir: string | null = null,
+  ) {
+    this.waiting = new WaitingTracker((sessionId, items) => this.emit(sessionId, { type: "waiting.update", items }), recordsDir);
+    onLines(input, (line) => this.onLine(line));
+  }
+
+  async start(): Promise<void> {
+    const result = await this.request("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: {
+        fs: { readTextFile: false, writeTextFile: false },
+        terminal: false,
+      },
+      clientInfo: { name: "catervas", version: "0.0.0" },
+    });
+    this.supportsHttpMcp = result?.agentCapabilities?.mcpCapabilities?.http === true;
+    this.canLoad = result?.agentCapabilities?.loadSession === true;
+    const sessionCapabilities = result?.agentCapabilities?.sessionCapabilities;
+    this.supportsSystemPrompt =
+      typeof sessionCapabilities === "object" && sessionCapabilities !== null && "systemPrompt" in sessionCapabilities;
+    const methods = Array.isArray(result?.authMethods) ? result.authMethods : [];
+    this.methods = methods
+      .filter((method: any) => method && typeof method.id === "string")
+      .map((method: any) => ({
+        id: method.id as string,
+        name: String(method.name ?? method.id),
+        description: typeof method.description === "string" ? method.description : null,
+        // A setup the harness runs in a terminal names what to add to its own command.
+        ...(method.type === "terminal" && {
+          terminal: (Array.isArray(method.args) ? method.args : []).filter(
+            (arg: unknown): arg is string => typeof arg === "string",
+          ),
+        }),
+      }));
+  }
+
+  signInMethods(): SignInMethod[] {
+    return this.methods;
+  }
+
+  async signIn(methodId: string): Promise<void> {
+    await this.request("authenticate", { methodId });
+  }
+
+  canResume(): boolean {
+    return this.canLoad;
+  }
+
+  /**
+   * The agent's connectors, less those the harness has no way to reach, as one conversation is given them: a
+   * header that stands for the conversation carries `conversation`, Catervas's own id for it, or is left out.
+   */
+  private usableServers(conversation: string | undefined, extra: McpServerSpec[] = []): McpServerSpec[] {
+    // A conversation's own connectors come after the agent's, and one of the same name as the agent's is left out.
+    const own = extra.filter((server) => !this.mcpServers.some((each) => each.name === server.name));
+    // A harness that cannot reach servers over the network is not given any.
+    return [...this.mcpServers, ...own]
+      .filter((server) => !("type" in server) || this.supportsHttpMcp)
+      .map((server) => {
+        if (!("type" in server) || !server.headers.some((header) => header.value === CONVERSATION_PLACEHOLDER)) return server;
+        const headers = server.headers.flatMap((header) =>
+          header.value !== CONVERSATION_PLACEHOLDER ? [header] : conversation ? [{ name: header.name, value: conversation }] : [],
+        );
+        return { ...server, headers };
+      });
+  }
+
+  /**
+   * The system prompt to send when a conversation opens or is picked up again,
+   * added after the harness's own. Only a harness that says it accepts one is sent one.
+   */
+  private systemPromptParams(): { systemPrompt?: { mode: "append"; content: { type: "text"; text: string }[] } } {
+    if (!this.supportsSystemPrompt || !this.systemPrompt) return {};
+    return { systemPrompt: { mode: "append", content: [{ type: "text", text: this.systemPrompt }] } };
+  }
+
+  async newSession(
+    cwd: string,
+    settings: Record<string, string>,
+    conversation?: string,
+    extraServers: McpServerSpec[] = [],
+  ): Promise<{ sessionId: string; options: HarnessOption[] }> {
+    const result = await this.request("session/new", {
+      cwd,
+      mcpServers: this.usableServers(conversation, extraServers),
+      ...this.systemPromptParams(),
+    });
+    if (!result || typeof result.sessionId !== "string") {
+      throw new Error("The harness did not return a session id.");
+    }
+    const sessionId: string = result.sessionId;
+    this.opened.set(sessionId, { cwd, settings, ...(conversation !== undefined && { conversation }), extraServers });
+    return { sessionId, options: this.remember(sessionId, await this.applySettings(sessionId, result.configOptions, settings)) };
+  }
+
+  /**
+   * Pick up a conversation the harness still holds from before it was
+   * restarted. While it loads, the harness plays the whole conversation back;
+   * that is already in the agent's history, so it is not recorded a second time.
+   */
+  async loadSession(
+    sessionId: string,
+    cwd: string,
+    settings: Record<string, string>,
+    conversation?: string,
+    extraServers: McpServerSpec[] = [],
+  ): Promise<{ sessionId: string; options: HarnessOption[] }> {
+    if (!this.canLoad) throw new HarnessRefusal("This harness cannot pick a conversation up again.");
+    this.replaying.add(sessionId);
+    let result: any;
+    try {
+      result = await this.request("session/load", {
+        sessionId,
+        cwd,
+        mcpServers: this.usableServers(conversation, extraServers),
+        ...this.systemPromptParams(),
+      });
+    } finally {
+      this.replaying.delete(sessionId);
+    }
+    this.opened.set(sessionId, { cwd, settings, ...(conversation !== undefined && { conversation }), extraServers });
+    return {
+      sessionId,
+      options: this.remember(sessionId, await this.applySettings(sessionId, result?.configOptions, settings)),
+    };
+  }
+
+  /** Apply the agent's chosen options to a conversation, and report the options as they then are. */
+  private async applySettings(
+    sessionId: string,
+    reported: unknown,
+    settings: Record<string, string>,
+  ): Promise<HarnessOption[]> {
+    let options = readOptions(reported);
+    // Apply the agent's chosen options where the harness offers that choice.
+    for (const option of options) {
+      const wanted = settings[option.id];
+      if (wanted === undefined || wanted === option.value) continue;
+      if (!option.choices.some((choice) => choice.value === wanted)) continue;
+      try {
+        const changed = await this.request("session/set_config_option", {
+          sessionId,
+          configId: option.id,
+          value: wanted,
+        });
+        const updated = readOptions(changed?.configOptions);
+        if (updated.length > 0) options = updated;
+      } catch (error) {
+        this.emit(sessionId, {
+          type: "error",
+          message: `The setting "${option.name}" could not be applied: ${(error as Error).message}`,
+        });
+      }
+    }
+    return options;
+  }
+
+  /** Change one option in an open conversation, and report the options as they then are. */
+  async setOption(sessionId: string, configId: string, value: string): Promise<HarnessOption[]> {
+    const changed = await this.request("session/set_config_option", { sessionId, configId, value });
+    return this.remember(sessionId, readOptions(changed?.configOptions));
+  }
+
+  /** Keep the options a conversation was last known to have, so a change the harness makes itself can be told apart. */
+  private remember(sessionId: string, options: HarnessOption[]): HarnessOption[] {
+    if (options.length > 0) this.known.set(sessionId, options);
+    return options;
+  }
+
+  /**
+   * The harness changed an option by itself, such as leaving plan mode once a
+   * plan was approved. Claude Code and Codex report it twice, once as the new
+   * mode and once as the whole list, so it is passed on only when it changes something.
+   */
+  private optionsChanged(sessionId: string | null, update: any): void {
+    if (sessionId === null) return;
+    const before = this.known.get(sessionId) ?? [];
+    let after: HarnessOption[];
+    if (update.sessionUpdate === "config_option_update") {
+      after = readOptions(update.configOptions);
+    } else {
+      const mode = typeof update.currentModeId === "string" ? update.currentModeId : null;
+      if (mode === null) return;
+      after = before.map((option) =>
+        option.category === "mode" && option.choices.some((choice) => choice.value === mode)
+          ? { ...option, value: mode }
+          : option,
+      );
+    }
+    if (after.length === 0 || JSON.stringify(after) === JSON.stringify(before)) return;
+    this.known.set(sessionId, after);
+    this.emit(sessionId, { type: "options.update", options: after });
+  }
+
+  async prompt(sessionId: string, text: string): Promise<void> {
+    this.emit(sessionId, { type: "message.delta", role: "user", text });
+    this.emit(sessionId, { type: "turn.start" });
+    this.prompting.add(sessionId);
+    try {
+      const result = await this.promptOrPickUp(sessionId, text);
+      this.prompting.delete(sessionId);
+      this.waiting.cycleEnded(sessionId);
+      this.emit(sessionId, { type: "turn.end", reason: stopReason(result?.stopReason) });
+    } catch (error) {
+      this.prompting.delete(sessionId);
+      this.waiting.cycleEnded(sessionId);
+      this.emit(sessionId, { type: "error", message: (error as Error).message });
+      this.emit(sessionId, { type: "turn.end", reason: "error" });
+    }
+  }
+
+  /**
+   * Send a message. A harness that no longer holds the conversation, as when the program behind it died while the
+   * harness itself kept running, answers "Resource not found" (found on 25 November 2026, when the system stopped
+   * four Claude Code programs at once and every later message to their conversations was refused). The
+   * conversation is then picked up again from its record, the chat is told it was cut off, and the message is sent
+   * again, once.
+   */
+  private async promptOrPickUp(sessionId: string, text: string): Promise<any> {
+    const send = () => this.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+    try {
+      return await send();
+    } catch (error) {
+      const opened = this.opened.get(sessionId);
+      if (!this.canLoad || !opened || !FORGOTTEN.test((error as Error).message)) throw error;
+      try {
+        await this.loadSession(sessionId, opened.cwd, opened.settings, opened.conversation, opened.extraServers);
+      } catch (loadError) {
+        throw new Error(`This conversation was cut off, because the program behind it stopped, and it could not be picked up again: ${(loadError as Error).message}. Start a new conversation.`);
+      }
+      this.emit(sessionId, {
+        type: "error",
+        message: "This conversation was cut off, because the program behind it stopped. Catervas picked it up again from its record and sent your message again. Anything it was in the middle of before then was lost, so ask again if it is still needed.",
+      });
+      return send();
+    }
+  }
+
+  cancel(sessionId: string): void {
+    // A cancelled turn must not be left waiting on a question nobody will answer.
+    for (const [id, permission] of this.permissions) {
+      if (permission.sessionId === sessionId) this.resolvePermission(id, null);
+    }
+    this.notify("session/cancel", { sessionId });
+    this.waiting.clear(sessionId);
+  }
+
+  resolvePermission(id: string, optionId: string | null): boolean {
+    const permission = this.permissions.get(id);
+    if (!permission) return false;
+    this.permissions.delete(id);
+    this.send({
+      jsonrpc: "2.0",
+      id: permission.rpcId,
+      result: {
+        outcome:
+          optionId === null ? { outcome: "cancelled" } : { outcome: "selected", optionId },
+      },
+    });
+    this.emit(permission.sessionId, { type: "permission.resolved", id, choice: optionId });
+    return true;
+  }
+
+  pendingPermissions(): string[] {
+    return [...this.permissions.keys()];
+  }
+
+  close(reason: string): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const { reject } of this.pending.values()) reject(new Error(reason));
+    this.pending.clear();
+    this.permissions.clear();
+  }
+
+  private send(message: RpcMessage): void {
+    writeLine(this.output, message);
+  }
+
+  private notify(method: string, params: unknown): void {
+    this.send({ jsonrpc: "2.0", method, params });
+  }
+
+  private request(method: string, params: unknown): Promise<any> {
+    if (this.closed) return Promise.reject(new Error("The harness is not running."));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.send({ jsonrpc: "2.0", id, method, params });
+    });
+  }
+
+  private raw(sessionId: string | null, payload: unknown): void {
+    this.emit(sessionId, { type: "raw", harness: this.harnessId, payload });
+  }
+
+  private onLine(line: string): void {
+    let message: RpcMessage;
+    try {
+      message = JSON.parse(line) as RpcMessage;
+    } catch {
+      this.raw(null, { unparsed: line });
+      return;
+    }
+    if (typeof message.method === "string") {
+      if (message.id !== undefined && message.id !== null) this.onRequest(message);
+      else this.onNotification(message);
+      return;
+    }
+    if (message.id === undefined || message.id === null) return;
+    const waiting = this.pending.get(message.id);
+    if (!waiting) return;
+    this.pending.delete(message.id);
+    if (message.error) {
+      // Some harnesses say only "Internal error" and put the reason beside it.
+      const said = message.error.message ?? "The harness reported an error.";
+      const details = (message.error as { data?: { details?: unknown } }).data?.details;
+      waiting.reject(new HarnessRefusal(typeof details === "string" && details !== "" ? `${said}: ${details}` : said));
+    } else {
+      waiting.resolve(message.result);
+    }
+  }
+
+  private onRequest(message: RpcMessage): void {
+    const id = message.id as RpcId;
+    if (message.method === "session/request_permission") {
+      const params = message.params ?? {};
+      const sessionId = typeof params.sessionId === "string" ? params.sessionId : null;
+      const toolCall = params.toolCall ?? {};
+      const permissionId = `perm_${this.nextPermission++}`;
+      this.permissions.set(permissionId, { rpcId: id, sessionId });
+      const options = Array.isArray(params.options) ? params.options : [];
+      this.emit(sessionId, {
+        type: "permission.request",
+        id: permissionId,
+        tool: String(toolCall.title ?? toolCall.toolCallId ?? "tool"),
+        // Claude Code shows a title made for reading and gives the tool's own name beside it.
+        ...(typeof toolCall._meta?.claudeCode?.toolName === "string" && { toolName: toolCall._meta.claudeCode.toolName as string }),
+        toolKind: toolKind(toolCall.kind),
+        toolCallId: typeof toolCall.toolCallId === "string" ? toolCall.toolCallId : undefined,
+        options: options.map((option: any) => ({
+          id: String(option.optionId),
+          label: String(option.name ?? option.optionId),
+          kind: ["allow_once", "allow_always", "reject_once", "reject_always"].includes(
+            option.kind,
+          )
+            ? option.kind
+            : "allow_once",
+        })),
+      });
+      return;
+    }
+    // File and terminal requests are declined: Catervas told the harness at the
+    // handshake that it does not offer them.
+    this.send({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32601, message: `Method not supported: ${message.method}` },
+    });
+  }
+
+  private onNotification(message: RpcMessage): void {
+    if (message.method !== "session/update") {
+      this.raw(null, message);
+      return;
+    }
+    const params = message.params ?? {};
+    const sessionId = typeof params.sessionId === "string" ? params.sessionId : null;
+    const update = params.update ?? {};
+    // The list of commands is not part of what was said, and Codex sends it while
+    // a conversation is being picked up again, so it is kept even then.
+    if (update.sessionUpdate === "available_commands_update") {
+      this.emit(sessionId, { type: "commands.update", commands: readCommands(update.availableCommands) });
+      return;
+    }
+    // The harness's own title for the conversation. Claude Code's bridge sends it
+    // a few seconds into the first answer, and again when a conversation is picked up.
+    if (update.sessionUpdate === "session_info_update") {
+      const title = typeof update.title === "string" ? update.title.replace(/\s+/g, " ").trim() : "";
+      if (title !== "") this.emit(sessionId, { type: "title.update", title });
+      return;
+    }
+    // A conversation being picked up again is played back by the harness. It is
+    // already recorded, and the options it ends up with come with the answer to the load.
+    if (sessionId !== null && this.replaying.has(sessionId)) return;
+    if (update.sessionUpdate === "config_option_update" || update.sessionUpdate === "current_mode_update") {
+      this.optionsChanged(sessionId, update);
+      return;
+    }
+    if (sessionId !== null) this.noteWaiting(sessionId, update);
+    const events = this.translate(update);
+    if (events.length === 0) this.raw(sessionId, update);
+    for (const event of events) this.emit(sessionId, event);
+  }
+
+  /**
+   * Learn from an update what the conversation is left waiting on. Claude Code
+   * gives a tool's own result beside the update, which names a command that
+   * went to the background, a watch, a wake-up or a helper agent. A turn's
+   * cost comes once each model turn is over.
+   */
+  private noteWaiting(sessionId: string, update: any): void {
+    const claudeCode = update?._meta?.claudeCode;
+    const kind = update.sessionUpdate;
+    if (kind === "tool_call_update" && claudeCode?.toolResponse !== undefined && typeof claudeCode.parentToolUseId !== "string") {
+      this.waiting.toolResult(sessionId, typeof claudeCode.toolName === "string" ? claudeCode.toolName : null, claudeCode.toolResponse, update.rawInput ?? null);
+    }
+    if (kind === "agent_message_chunk" || kind === "agent_thought_chunk" || kind === "tool_call") {
+      this.waiting.activity(sessionId, this.prompting.has(sessionId));
+    }
+    // A compaction the bridge starts by itself, when a conversation has been left long enough for Claude's memory
+    // of it to run out, is a turn of its own with no cost at its end: it is over once its step has finished.
+    if (
+      (kind === "tool_call" || kind === "tool_call_update") &&
+      claudeCode?.toolName === "compact" &&
+      (update.status === "completed" || update.status === "failed") &&
+      !this.prompting.has(sessionId)
+    ) {
+      this.waiting.cycleEnded(sessionId);
+    }
+    if (kind === "usage_update" && update.cost !== undefined) {
+      const origin = update._meta?.["_claude/origin"];
+      if (origin?.kind === "peer" && origin.handback === true && typeof origin.senderTaskId === "string") {
+        this.waiting.handedBack(sessionId, origin.senderTaskId);
+      }
+      if (!this.prompting.has(sessionId)) this.waiting.cycleEnded(sessionId);
+    }
+  }
+
+  /** The input last passed on for each tool call still going, so that the same input is not passed on with every update. */
+  private inputKnown = new Map<string, string>();
+
+  /**
+   * The status last passed on for each tool call. An update may leave its status out, which means it did not
+   * change: the bridge sends a compaction's token counts in an update after the one that finished it.
+   */
+  private statusKnown = new Map<string, "running" | "ok" | "failed">();
+
+  /** The status an update gives its tool call, or the one it had when the update leaves it out. */
+  private statusOf(id: string, status: unknown): "running" | "ok" | "failed" {
+    const now = status === undefined || status === null ? (this.statusKnown.get(id) ?? "running") : toolStatus(status);
+    this.statusKnown.delete(id);
+    this.statusKnown.set(id, now);
+    // Kept for the most recent calls only, so that a conversation that goes on for days does not grow it without end.
+    if (this.statusKnown.size > STATUSES_KEPT) this.statusKnown.delete(this.statusKnown.keys().next().value!);
+    return now;
+  }
+
+  /**
+   * The input an update carries that was not passed on yet, or undefined. Claude Code names a call before its input
+   * is known and gives the input with a later update, sometimes again, fuller, with the update that finishes it; the
+   * chat needs it to tell, for example, which Notion page a call changed.
+   */
+  private lateInput(id: string, input: unknown, status: unknown): unknown {
+    const finished = status === "completed" || status === "failed";
+    const known = this.inputKnown.get(id);
+    const now = hasInput(input) ? JSON.stringify(input) : undefined;
+    if (finished) this.inputKnown.delete(id);
+    else if (now !== undefined) this.inputKnown.set(id, now);
+    return now === undefined || now === known ? undefined : input;
+  }
+
+  private translate(update: any): AgentEvent[] {
+    switch (update.sessionUpdate) {
+      case "agent_message_chunk": {
+        const text = contentText(update.content);
+        return text === null ? [] : [{ type: "message.delta", role: "assistant", text }];
+      }
+      case "user_message_chunk": {
+        const text = contentText(update.content);
+        return text === null ? [] : [{ type: "message.delta", role: "user", text }];
+      }
+      case "agent_thought_chunk": {
+        const text = contentText(update.content);
+        return text === null ? [] : [{ type: "thought.delta", text }];
+      }
+      case "tool_call": {
+        const id = String(update.toolCallId);
+        if (hasInput(update.rawInput)) this.inputKnown.set(id, JSON.stringify(update.rawInput));
+        const events: AgentEvent[] = [
+          {
+            type: "tool.call",
+            id,
+            name: String(update.title ?? id),
+            kind: toolKind(update.kind),
+            input: update.rawInput,
+          },
+        ];
+        if (update.status && update.status !== "pending") {
+          events.push({ type: "tool.update", id, status: this.statusOf(id, update.status) });
+        }
+        return events;
+      }
+      case "tool_call_update": {
+        const output =
+          update.content !== undefined || update.rawOutput !== undefined
+            ? { content: update.content, raw: update.rawOutput }
+            : undefined;
+        return [
+          {
+            type: "tool.update",
+            id: String(update.toolCallId),
+            status: this.statusOf(String(update.toolCallId), update.status),
+            // A harness often names a call before it knows the details, then corrects the name.
+            ...(typeof update.title === "string" && update.title !== "" && { name: update.title }),
+            ...(this.lateInput(String(update.toolCallId), update.rawInput, update.status) !== undefined && { input: update.rawInput }),
+            output,
+          },
+        ];
+      }
+      case "plan": {
+        const entries = Array.isArray(update.entries) ? update.entries : [];
+        return [
+          {
+            type: "plan.update",
+            steps: entries.map((entry: any) => ({
+              text: String(entry.content ?? ""),
+              status:
+                entry.status === "completed"
+                  ? "done"
+                  : entry.status === "in_progress"
+                    ? "in_progress"
+                    : "pending",
+            })),
+          },
+        ];
+      }
+      default:
+        return [];
+    }
+  }
+}
+
+/** Whether a tool's input says something: not missing and not an empty object. */
+function hasInput(input: unknown): boolean {
+  if (input === undefined || input === null) return false;
+  return typeof input !== "object" || Object.keys(input).length > 0;
+}

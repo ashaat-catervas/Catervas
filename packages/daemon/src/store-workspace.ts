@@ -1,0 +1,2375 @@
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import {
+  BoardDoc,
+  Workflow,
+  type BoardScope,
+  type GoalState,
+} from "@catervas/core";
+import type { SqlDatabase, SqlValue } from "./sql.js";
+import type { ExportRecord, ExportSettings } from "./workspace-exports.js";
+import type {
+  BoardEntry,
+  BoardRecord,
+  CalendarEventRecord,
+  PendingCalendarWriteRecord,
+  EmailActivityRecord,
+  PendingEmailSendRecord,
+  FileRecord,
+  FileRow,
+  FolderRecord,
+  FolderRow,
+  ItemRecord,
+  ItemRow,
+  JobExtras,
+  JobLoop,
+  LoopTemplateRow,
+  JobRow,
+  JobRunProgress,
+  JobRunRecord,
+  JobRunRow,
+  JobRunState,
+  JobRunTrigger,
+  JobSqlRow,
+  KanbanAskKind,
+  KanbanAskRecord,
+  KanbanCardRecord,
+  KanbanCardRow,
+  EmailJobMailRecord,
+  KanbanCardFileRecord,
+  KanbanHistoryRecord,
+  KanbanPriority,
+  KanbanMoveRecord,
+  KanbanPackRows,
+  KanbanColumnRecord,
+  KanbanCommentRecord,
+  TeamMessageRecord,
+  TeamMessageRow,
+  TeamStateRecord,
+  TeamTaskRecord,
+  TeamTaskRow,
+  StoredMessageKind,
+  StoredTaskState,
+} from "./store.js";
+
+interface CalendarEventRow {
+  id: string;
+  group_id: string;
+  title: string;
+  notes: string;
+  all_day: number;
+  starts_at: string;
+  ends_at: string;
+  for_whom: string | null;
+  made_by: string | null;
+  changed_by: string | null;
+  change_kind: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+function toCalendarEvent(row: CalendarEventRow): CalendarEventRecord {
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    title: row.title,
+    notes: row.notes,
+    allDay: row.all_day === 1,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
+    forWhom: row.for_whom,
+    madeBy: row.made_by,
+    changedBy: row.changed_by,
+    changeKind: row.change_kind === "moved" || row.change_kind === "changed" ? row.change_kind : null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+interface EmailJobMailRow {
+  job_id: string;
+  message_id: string;
+  sender: string | null;
+  subject: string;
+  received_at: number;
+  state: string;
+  run_id: string | null;
+  seen_at: number;
+}
+
+function toEmailJobMail(row: EmailJobMailRow): EmailJobMailRecord {
+  return {
+    jobId: row.job_id,
+    messageId: row.message_id,
+    from: row.sender,
+    subject: row.subject,
+    receivedAt: row.received_at,
+    state: row.state === "started" || row.state === "skipped" ? row.state : "waiting",
+    runId: row.run_id,
+    seenAt: row.seen_at,
+  };
+}
+
+interface WorkspaceExportRow {
+  group_id: string;
+  settings: string;
+  set_by: string | null;
+  failures: number;
+  last_attempt_at: number | null;
+  last_success_at: number | null;
+  last_error: string | null;
+  last_folder: string | null;
+  notice_card: string | null;
+  created_at: number;
+}
+
+function toWorkspaceExport(row: WorkspaceExportRow): ExportRecord {
+  return {
+    groupId: row.group_id,
+    settings: JSON.parse(row.settings) as ExportSettings,
+    setBy: row.set_by,
+    failures: row.failures,
+    lastAttemptAt: row.last_attempt_at,
+    lastSuccessAt: row.last_success_at,
+    lastError: row.last_error,
+    lastFolder: row.last_folder,
+    noticeCard: row.notice_card,
+    createdAt: row.created_at,
+  };
+}
+
+function toKanbanCard(row: KanbanCardRow): KanbanCardRecord {
+  let labels: string[] = [];
+  try {
+    const parsed: unknown = JSON.parse(row.labels);
+    if (Array.isArray(parsed)) labels = parsed.filter((label): label is string => typeof label === "string");
+  } catch {
+    // A label list that cannot be read is shown as none, never as a fault.
+  }
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    columnId: row.column_id,
+    title: row.title,
+    description: row.description,
+    assignee: row.assignee,
+    dueDate: row.due_date,
+    labels,
+    position: row.position,
+    revision: row.revision,
+    createdAt: row.created_at,
+    createdBy: row.created_by,
+    updatedAt: row.updated_at,
+    updatedBy: row.updated_by,
+    createdByPerson: row.created_by_person ?? null,
+    updatedByPerson: row.updated_by_person ?? null,
+    parentId: row.parent_id ?? null,
+    startDate: row.start_date ?? null,
+    priority: KANBAN_PRIORITIES.includes(row.priority as KanbanPriority) ? (row.priority as KanbanPriority) : null,
+  };
+}
+
+const KANBAN_PRIORITIES: readonly string[] = ["urgent", "high", "normal", "low"];
+
+/** A card with what its other tables keep about it, as toKanbanCard reads it; `k` is the card and `s` its parent. */
+const KANBAN_CARD_SELECT = `SELECT k.*, p.created_by AS created_by_person, p.updated_by AS updated_by_person, s.parent_id AS parent_id, x.start_date AS start_date, x.priority AS priority FROM kanban_cards k LEFT JOIN kanban_card_people p ON p.card_id = k.id LEFT JOIN kanban_sub_cards s ON s.card_id = k.id LEFT JOIN kanban_card_extras x ON x.card_id = k.id`;
+
+/**
+ * Which cards of the board to read, as the board's search and its "whose cards" choice narrow them. Each word is
+ * found, ignoring capitals, in a card's title, description or labels, or else in the name of whoever holds it:
+ * `holders` lists how cards keep those holders ("owner", an agent's id, "person:<id>"). `heldBy` keeps the cards
+ * held by one of these; "agents" keeps the cards given to an agent; null keeps every card.
+ */
+export interface KanbanMatch {
+  words: { text: string; holders: string[] }[];
+  heldBy: string[] | "agents" | null;
+}
+
+export const NO_KANBAN_MATCH: KanbanMatch = { words: [], heldBy: null };
+
+function kanbanMatchSql(match: KanbanMatch): { sql: string; values: SqlValue[] } {
+  let sql = "";
+  const values: SqlValue[] = [];
+  for (const word of match.words) {
+    const like = `%${word.text.toLowerCase().replace(/[\\%_]/g, (mark) => `\\${mark}`)}%`;
+    const held = word.holders.length > 0 ? ` OR k.assignee IN (${word.holders.map(() => "?").join(", ")})` : "";
+    sql += ` AND (lower(k.title || ' ' || k.description || ' ' || k.labels) LIKE ? ESCAPE '\\'${held})`;
+    values.push(like, ...word.holders);
+  }
+  if (match.heldBy === "agents") sql += ` AND k.assignee IS NOT NULL AND k.assignee <> 'owner' AND k.assignee NOT LIKE 'person:%'`;
+  else if (match.heldBy !== null) {
+    sql += match.heldBy.length > 0 ? ` AND k.assignee IN (${match.heldBy.map(() => "?").join(", ")})` : " AND 0";
+    values.push(...match.heldBy);
+  }
+  return { sql, values };
+}
+
+/**
+ * Run a query over a list of ids a few at a time, and join the rows. The cloud's database takes at most 100 values
+ * in one query, so a long list is never sent whole.
+ */
+function inChunks<T>(ids: string[], query: (ids: string[], marks: string) => T[]): T[] {
+  const rows: T[] = [];
+  for (let at = 0; at < ids.length; at += 90) {
+    const some = ids.slice(at, at + 90);
+    rows.push(...query(some, some.map(() => "?").join(", ")));
+  }
+  return rows;
+}
+
+/**
+ * The tables that hold something of one card, by its id in "card_id", apart from its comments and files, which are
+ * packed on their own. A card whose row in calendar_pending_writes or email_pending_sends waits is never moved.
+ */
+export const KANBAN_CARD_TABLES = ["kanban_card_people", "kanban_card_asks", "kanban_card_extras", "kanban_card_history", "kanban_sub_cards"] as const;
+
+/** Every table a packed card's rows are written into. */
+const KANBAN_PACK_TABLES: ReadonlySet<string> = new Set<string>(["kanban_cards", "kanban_comments", "kanban_comment_people", "kanban_card_files", ...KANBAN_CARD_TABLES]);
+
+interface KanbanAskRow {
+  card_id: string;
+  kind: string;
+  choices: string;
+  multiple: number;
+  button: string | null;
+  asker: string | null;
+  asker_name: string | null;
+  conversation: string | null;
+  answer_text: string | null;
+  answer_choices: string | null;
+  answered_at: number | null;
+  answered_by: string | null;
+  answered_by_name: string | null;
+}
+
+/** A list of text kept as JSON; anything that cannot be read is an empty list. */
+function textList(json: string | null): string[] {
+  if (json === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(json);
+    return Array.isArray(parsed) ? parsed.filter((each): each is string => typeof each === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function toKanbanAsk(row: KanbanAskRow): KanbanAskRecord {
+  return {
+    cardId: row.card_id,
+    kind: row.kind as KanbanAskKind,
+    choices: textList(row.choices),
+    multiple: row.multiple === 1,
+    button: row.button,
+    asker: row.asker,
+    askerName: row.asker_name,
+    conversation: row.conversation,
+    answer:
+      row.answered_at === null
+        ? null
+        : { text: row.answer_text ?? "", choices: textList(row.answer_choices), at: row.answered_at, personId: row.answered_by, personName: row.answered_by_name },
+  };
+}
+
+/**
+ * The row a board is kept in. A workspace's board is named by its row id
+ * itself; an agent's own board by "agent:" and the agent's id.
+ */
+function boardId(scope: BoardScope): string {
+  return scope.kind === "board" ? scope.id : `agent:${scope.id}`;
+}
+
+function toFile(row: FileRow): FileRecord {
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    name: row.name,
+    type: row.type,
+    bytes: row.bytes,
+    width: row.width,
+    height: row.height,
+    addedBy: row.added_by,
+    createdAt: row.created_at,
+  };
+}
+
+function toFolder(row: FolderRow): FolderRecord {
+  return { id: row.id, groupId: row.group_id, parentId: row.parent_id, name: row.name, createdAt: row.created_at };
+}
+
+function toItem(row: ItemRow): ItemRecord {
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    folderId: row.folder_id ?? null,
+    kind: row.kind as ItemRecord["kind"],
+    name: row.name,
+    content: row.content,
+    revision: row.revision,
+    updatedBy: row.updated_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** The job's effort when nothing else is chosen: runs are routine work nobody reads along with. */
+export const DEFAULT_JOB_EFFORT = "low";
+
+function toRun(row: JobRunRow): JobRunRecord {
+  return {
+    id: row.id,
+    ownerId: row.owner_id,
+    jobId: row.workflow_id,
+    agentId: row.agent_id,
+    name: row.name,
+    state: row.state as JobRunState,
+    reason: row.reason,
+    trigger: row.trigger as JobRunTrigger,
+    dueAt: row.due_at,
+    createdAt: row.created_at,
+    startedAt: row.started_at,
+    endedAt: row.ended_at,
+    workflow: Workflow.parse(JSON.parse(row.workflow)),
+    progress: JSON.parse(row.progress) as JobRunProgress,
+  };
+}
+
+const JOB_COLUMNS = `SELECT jobs.id, jobs.owner_id, jobs.group_id, jobs.agent_id, jobs.spec, jobs.effort, jobs.enabled,
+          jobs.checked_at, jobs.version, jobs.created_at, jobs.updated_at,
+          job_drawings.board_id AS board_id, boards.name AS board_name, boards.agent_id AS board_agent,
+          job_extras.model AS extra_model, job_extras.connectors AS extra_connectors, job_extras.skills AS extra_skills,
+          job_loops.agent_id AS loop_agent, job_loops.rounds AS loop_rounds, job_loops.minutes AS loop_minutes
+   FROM jobs LEFT JOIN job_drawings ON job_drawings.job_id = jobs.id
+   LEFT JOIN boards ON boards.id = job_drawings.board_id
+   LEFT JOIN job_extras ON job_extras.job_id = jobs.id
+   LEFT JOIN job_loops ON job_loops.job_id = jobs.id`;
+
+function toJob(row: JobSqlRow): JobRow {
+  return {
+    id: row.id,
+    ownerId: row.owner_id,
+    groupId: row.group_id,
+    agentId: row.agent_id,
+    workflow: Workflow.parse({ ...JSON.parse(row.spec), id: row.id }),
+    effort: row.effort,
+    enabled: row.enabled === 1,
+    checkedAt: row.checked_at,
+    version: row.version,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    drawing:
+      row.board_id === null
+        ? null
+        : {
+            scope: row.board_agent !== null ? { kind: "agent", id: row.board_agent } : { kind: "board", id: row.board_id },
+            boardId: row.board_id,
+            boardName: row.board_agent !== null ? "Whiteboard" : (row.board_name ?? "Whiteboard"),
+          },
+    extras: {
+      model: row.extra_model ?? null,
+      connectors: row.extra_connectors ? (JSON.parse(row.extra_connectors) as string[]) : [],
+      skills: row.extra_skills ? (JSON.parse(row.extra_skills) as string[]) : [],
+    },
+    loop: row.loop_agent === null ? null : { agentId: row.loop_agent, rounds: row.loop_rounds, minutes: row.loop_minutes },
+  };
+}
+
+interface LoopTemplateSqlRow {
+  id: string;
+  group_id: string | null;
+  name: string;
+  emoji: string;
+  description: string;
+  work: string;
+  go_on: string;
+  rounds: number | null;
+  minutes: number | null;
+  effort: string;
+  created_at: number;
+  updated_at: number;
+}
+
+function toLoopTemplate(row: LoopTemplateSqlRow): LoopTemplateRow {
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    name: row.name,
+    symbol: row.emoji,
+    description: row.description,
+    work: row.work,
+    goOn: row.go_on,
+    rounds: row.rounds,
+    minutes: row.minutes,
+    effort: row.effort,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** A new id for a job, like those the whiteboard and the job tools give a workflow's frame. */
+export function newJobId(): string {
+  return `w_${Date.now().toString(36)}${randomBytes(5).toString("hex")}`;
+}
+
+function toTeamMessage(row: TeamMessageRow): TeamMessageRecord {
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    kind: row.kind as StoredMessageKind,
+    fromId: row.from_id,
+    fromName: row.from_name,
+    toId: row.to_id,
+    toName: row.to_name,
+    taskId: row.task_id,
+    body: row.body,
+    prompt: row.prompt,
+    state: row.state as TeamMessageRecord["state"],
+    reason: row.reason,
+    attempts: row.attempts,
+    urgent: row.urgent === 1,
+    fromSession: row.from_session,
+    toSession: row.to_session,
+    thread: row.thread ?? null,
+    createdAt: row.created_at,
+    deliveredAt: row.delivered_at,
+  };
+}
+
+function toTeamTask(row: TeamTaskRow): TeamTaskRecord {
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    number: row.number,
+    title: row.title,
+    details: row.details,
+    fromId: row.from_id,
+    fromName: row.from_name,
+    toId: row.to_id,
+    toName: row.to_name,
+    state: row.state as StoredTaskState,
+    summary: row.summary,
+    reminded: row.reminded,
+    toSession: row.to_session,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/**
+ * Workspace data: what one workspace keeps and its agents share. These are its whiteboards, jobs and their runs,
+ * pictures and uploads, pages, spreadsheets and folders, the board of cards and the team's messages, tasks and
+ * state. An agent in no workspace keeps its own whiteboard and jobs here too. On one machine it is kept in
+ * `catervas.db` with the rest; in the cloud each workspace keeps its own in its own object.
+ * See "Where the data lives" in section 16 of the page "Plan" in the Catervas workspace.
+ */
+/** The most of what agents did with a workspace's mailbox that is kept. */
+const EMAIL_ACTIVITY_KEPT = 500;
+
+export class WorkspaceData {
+  /** The person whose change is being saved, while `Store.asPerson` runs it; null for an agent or Catervas itself. */
+  acting: { id: string; name: string } | null = null;
+
+  constructor(private readonly db: SqlDatabase) {}
+
+  /** The person who last saved an item, when a person did. */
+  itemPerson(itemId: string): { id: string; name: string } | null {
+    const row = this.db.prepare(`SELECT person_id, name FROM item_people WHERE item_id = ?`).get(itemId) as { person_id: string; name: string } | undefined;
+    return row ? { id: row.person_id, name: row.name } : null;
+  }
+
+  /** Every job, as the scheduler reads them, oldest first. Loops are not jobs to anyone but their agent, and are left out. */
+  listJobs(): JobRow[] {
+    return (this.db.prepare(`${JOB_COLUMNS} WHERE job_loops.job_id IS NULL ORDER BY jobs.created_at, jobs.rowid`).all() as JobSqlRow[]).map(toJob);
+  }
+
+  /** The jobs of one workspace, or of one agent in no workspace, oldest first. Loops are left out. */
+  jobsOf(owner: { groupId: string } | { agentId: string }): JobRow[] {
+    const [column, value] = "groupId" in owner ? ["group_id", owner.groupId] : ["agent_id", owner.agentId];
+    return (
+      this.db.prepare(`${JOB_COLUMNS} WHERE jobs.${column} = ? AND job_loops.job_id IS NULL ORDER BY jobs.created_at, jobs.rowid`).all(value) as JobSqlRow[]
+    ).map(toJob);
+  }
+
+  /** The loops on an agent's Loops tab, oldest first. */
+  loopsOf(agentId: string): JobRow[] {
+    return (
+      this.db.prepare(`${JOB_COLUMNS} WHERE job_loops.agent_id = ? ORDER BY jobs.created_at, jobs.rowid`).all(agentId) as JobSqlRow[]
+    ).map(toJob);
+  }
+
+  /** Mark a job as a loop of an agent, or change its own limits. */
+  writeJobLoop(id: string, loop: JobLoop): void {
+    this.db
+      .prepare(
+        `INSERT INTO job_loops (job_id, agent_id, rounds, minutes) VALUES (?, ?, ?, ?)
+         ON CONFLICT(job_id) DO UPDATE SET agent_id = excluded.agent_id, rounds = excluded.rounds, minutes = excluded.minutes`,
+      )
+      .run(id, loop.agentId, loop.rounds, loop.minutes);
+  }
+
+  /** Delete the loops of an agent that is being deleted. Those of an agent in no workspace go with the agent anyway. */
+  deleteLoopsOf(agentId: string): void {
+    this.db.prepare(`DELETE FROM jobs WHERE id IN (SELECT job_id FROM job_loops WHERE agent_id = ?)`).run(agentId);
+  }
+
+  /** The loop templates a workspace saved, or those of the agents in no workspace for null, oldest first. */
+  loopTemplatesOf(groupId: string | null): LoopTemplateRow[] {
+    const rows = (
+      groupId === null
+        ? this.db.prepare(`SELECT * FROM loop_templates WHERE group_id IS NULL ORDER BY created_at, rowid`).all()
+        : this.db.prepare(`SELECT * FROM loop_templates WHERE group_id = ? ORDER BY created_at, rowid`).all(groupId)
+    ) as LoopTemplateSqlRow[];
+    return rows.map(toLoopTemplate);
+  }
+
+  getLoopTemplate(id: string): LoopTemplateRow | null {
+    const row = this.db.prepare(`SELECT * FROM loop_templates WHERE id = ?`).get(id) as LoopTemplateSqlRow | undefined;
+    return row ? toLoopTemplate(row) : null;
+  }
+
+  insertLoopTemplate(row: LoopTemplateRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO loop_templates (id, group_id, name, emoji, description, work, go_on, rounds, minutes, effort, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(row.id, row.groupId, row.name, row.symbol, row.description, row.work, row.goOn, row.rounds, row.minutes, row.effort, row.createdAt, row.updatedAt);
+  }
+
+  /** Change a template's name, symbol and description; what it fills in stays as it was saved. The symbol is kept in the column `emoji`. */
+  updateLoopTemplateDetails(id: string, details: { name: string; symbol: string; description: string }, now: number): void {
+    this.db.prepare(`UPDATE loop_templates SET name = ?, emoji = ?, description = ?, updated_at = ? WHERE id = ?`).run(details.name, details.symbol, details.description, now, id);
+  }
+
+  deleteLoopTemplate(id: string): void {
+    this.db.prepare(`DELETE FROM loop_templates WHERE id = ?`).run(id);
+  }
+
+  /** One of Catervas's own settings, as it was saved, or null when it never was. */
+  hostSetting(key: string): string | null {
+    const row = this.db.prepare(`SELECT value FROM host_settings WHERE key = ?`).get(key) as { value: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  setHostSetting(key: string, value: string): void {
+    this.db.prepare(`INSERT INTO host_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, value);
+  }
+
+  getJob(id: string): JobRow | null {
+    const row = this.db.prepare(`${JOB_COLUMNS} WHERE jobs.id = ?`).get(id) as JobSqlRow | undefined;
+    return row ? toJob(row) : null;
+  }
+
+  /** Whether any job has this id. */
+  jobIdTaken(id: string): boolean {
+    return this.db.prepare(`SELECT 1 FROM jobs WHERE id = ?`).get(id) !== undefined;
+  }
+
+  /** Keep a new job. It is drawn nowhere until drawJob says where. */
+  insertJob(job: {
+    id: string;
+    ownerId: string;
+    owner: { groupId: string } | { agentId: string };
+    workflow: Workflow;
+    effort: string;
+    enabled: boolean;
+    now: number;
+    extras?: JobExtras;
+  }): void {
+    const groupId = "groupId" in job.owner ? job.owner.groupId : null;
+    const agentId = "agentId" in job.owner ? job.owner.agentId : null;
+    this.db
+      .prepare(
+        `INSERT INTO jobs (id, owner_id, group_id, agent_id, spec, effort, enabled, checked_at, version, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      )
+      .run(
+        job.id,
+        job.ownerId,
+        groupId,
+        agentId,
+        JSON.stringify({ ...job.workflow, id: job.id }),
+        job.effort,
+        job.enabled ? 1 : 0,
+        job.enabled ? job.now : null,
+        job.now,
+        job.now,
+      );
+    if (job.extras) this.writeJobExtras(job.id, job.extras);
+  }
+
+  /**
+   * Change a job's steps, name and agent, or its effort. A job that is drawn changes on its whiteboard with
+   * it, so the whiteboard's version goes up too, and a tab holding the older drawing cannot save over it.
+   */
+  updateJob(id: string, change: { workflow?: Workflow; effort?: string; extras?: JobExtras }, now: number): void {
+    this.db.transaction(() => {
+      const row = this.db.prepare(`SELECT spec, effort FROM jobs WHERE id = ?`).get(id) as { spec: string; effort: string } | undefined;
+      if (!row) return;
+      const spec = change.workflow ? JSON.stringify({ ...change.workflow, id }) : row.spec;
+      const effort = change.effort ?? row.effort;
+      const extrasChanged = change.extras !== undefined && this.writeJobExtras(id, change.extras);
+      if (spec === row.spec && effort === row.effort && !extrasChanged) return;
+      this.db.prepare(`UPDATE jobs SET spec = ?, effort = ?, version = version + 1, updated_at = ? WHERE id = ?`).run(spec, effort, now, id);
+      if (spec !== row.spec) this.touchBoardOf(id, now);
+    });
+  }
+
+  /** Keep a job's own model, connectors and skills. Says whether they changed. A job with none keeps no row. */
+  writeJobExtras(id: string, extras: JobExtras): boolean {
+    const row = this.db.prepare(`SELECT model, connectors, skills FROM job_extras WHERE job_id = ?`).get(id) as
+      | { model: string | null; connectors: string; skills: string }
+      | undefined;
+    const connectors = JSON.stringify(extras.connectors);
+    const skills = JSON.stringify(extras.skills);
+    const empty = extras.model === null && extras.connectors.length === 0 && extras.skills.length === 0;
+    if (!row) {
+      if (empty) return false;
+      this.db.prepare(`INSERT INTO job_extras (job_id, model, connectors, skills) VALUES (?, ?, ?, ?)`).run(id, extras.model, connectors, skills);
+      return true;
+    }
+    if (row.model === extras.model && row.connectors === connectors && row.skills === skills) return false;
+    if (empty) this.db.prepare(`DELETE FROM job_extras WHERE job_id = ?`).run(id);
+    else this.db.prepare(`UPDATE job_extras SET model = ?, connectors = ?, skills = ? WHERE job_id = ?`).run(extras.model, connectors, skills, id);
+    return true;
+  }
+
+  /** Delete a job for good, and its drawing with it. Its past runs are kept, as they were for a deleted workflow. */
+  deleteJob(id: string, now: number): void {
+    this.db.transaction(() => {
+      this.touchBoardOf(id, now);
+      this.db.prepare(`DELETE FROM jobs WHERE id = ?`).run(id);
+    });
+  }
+
+  /**
+   * Draw a job on a whiteboard, after what is drawn there already, with its frame where `workflow` puts it.
+   * A job is drawn on one whiteboard at most, so one drawn elsewhere moves. An agent's own whiteboard gets its
+   * row here when it has none yet.
+   */
+  drawJob(id: string, scope: BoardScope, workflow: Workflow, now: number): void {
+    const board = boardId(scope);
+    this.db.transaction(() => {
+      const job = this.db.prepare(`SELECT owner_id FROM jobs WHERE id = ?`).get(id) as { owner_id: string } | undefined;
+      if (!job) return;
+      if (scope.kind === "agent") this.ensureAgentBoard(scope.id, job.owner_id, now);
+      this.touchBoardOf(id, now);
+      this.db.prepare(`UPDATE jobs SET spec = ?, updated_at = ? WHERE id = ?`).run(JSON.stringify({ ...workflow, id }), now, id);
+      const drawn = this.db.prepare(`SELECT board_id FROM job_drawings WHERE job_id = ?`).get(id) as { board_id: string } | undefined;
+      if (drawn?.board_id === board) return;
+      const last = this.db.prepare(`SELECT MAX(position) AS position FROM job_drawings WHERE board_id = ?`).get(board) as { position: number | null };
+      this.db
+        .prepare(
+          `INSERT INTO job_drawings (job_id, board_id, position) VALUES (?, ?, ?)
+           ON CONFLICT(job_id) DO UPDATE SET board_id = excluded.board_id, position = excluded.position`,
+        )
+        .run(id, board, (last.position ?? -1) + 1);
+      this.touchBoardOf(id, now);
+    });
+  }
+
+  /** Take a job's drawing off its whiteboard. The job itself stays as it is, and goes on running. */
+  removeDrawing(id: string, now: number): void {
+    this.db.transaction(() => {
+      this.touchBoardOf(id, now);
+      this.db.prepare(`DELETE FROM job_drawings WHERE job_id = ?`).run(id);
+    });
+  }
+
+  /** Move up the version of the whiteboard a job is drawn on, because what it shows has changed. */
+  private touchBoardOf(jobId: string, now: number): void {
+    this.db
+      .prepare(`UPDATE boards SET version = version + 1, updated_at = ? WHERE id = (SELECT board_id FROM job_drawings WHERE job_id = ?)`)
+      .run(now, jobId);
+  }
+
+  private ensureAgentBoard(agentId: string, ownerId: string, now: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO boards (id, owner_id, group_id, agent_id, doc, version, updated_at, name, created_at)
+         VALUES (?, ?, NULL, ?, '{"items":[],"arrows":[]}', 0, ?, 'Whiteboard', ?) ON CONFLICT(id) DO NOTHING`,
+      )
+      .run(boardId({ kind: "agent", id: agentId }), ownerId, agentId, now, now);
+  }
+
+  /** Switch a job on or off. Switching it on starts its schedule from `now`, so nothing from before is caught up on. */
+  setJobEnabled(id: string, enabled: boolean, now: number): boolean {
+    return (
+      this.db.prepare(`UPDATE jobs SET enabled = ?, checked_at = ? WHERE id = ?`).run(enabled ? 1 : 0, enabled ? now : null, id).changes > 0
+    );
+  }
+
+  setJobChecked(id: string, at: number): void {
+    this.db.prepare(`UPDATE jobs SET checked_at = ? WHERE id = ?`).run(at, id);
+  }
+
+  /**
+   * The changeover to jobs kept on their own. Every workflow still kept the old way, on a whiteboard, becomes a
+   * job: with its id, unless another job already has it (a copied whiteboard kept its ids), its name, agent,
+   * schedule and steps, its switch and the moment the scheduler last looked at it, so that a wake-up which was
+   * due is neither lost nor run twice, and every run it had. Its drawing stays where it was, as the job's
+   * drawing. Each job gets low effort, which every run used until now. The database is copied first. This
+   * does nothing once there are no workflows left the old way, so it is safe at every start.
+   */
+  convertWorkflows(file: string | null): { converted: number; copy: string | null } {
+    const waiting = this.db
+      .prepare(
+        `SELECT workflows.board_id, workflows.id, workflows.owner_id, workflows.position, workflows.spec, workflows.updated_at,
+           boards.group_id, boards.agent_id, job_switches.enabled, job_switches.checked_at
+         FROM workflows JOIN boards ON boards.id = workflows.board_id
+         LEFT JOIN job_switches ON job_switches.board_id = workflows.board_id AND job_switches.workflow_id = workflows.id
+         ORDER BY boards.created_at, boards.rowid, workflows.position`,
+      )
+      .all() as {
+      board_id: string;
+      id: string;
+      owner_id: string;
+      position: number;
+      spec: string;
+      updated_at: number;
+      group_id: string | null;
+      agent_id: string | null;
+      enabled: number | null;
+      checked_at: number | null;
+    }[];
+    if (waiting.length === 0) return { converted: 0, copy: null };
+    let copy: string | null = null;
+    if (file !== null && file !== ":memory:" && fs.existsSync(file)) {
+      copy = `${file}.before-own-jobs`;
+      if (fs.existsSync(copy)) copy = `${file}.before-own-jobs-${Date.now()}`;
+      this.db.prepare(`VACUUM INTO ?`).run(copy);
+    }
+    this.db.transaction(() => {
+      const mapped = this.db.prepare(`SELECT job_id FROM job_ids WHERE board_id = ? AND workflow_id = ?`);
+      for (const row of waiting) {
+        let jobId = (mapped.get(row.board_id, row.id) as { job_id: string } | undefined)?.job_id;
+        if (jobId === undefined || this.jobIdTaken(jobId)) {
+          jobId = this.jobIdTaken(row.id) ? newJobId() : row.id;
+          while (this.jobIdTaken(jobId)) jobId = newJobId();
+        }
+        const spec = JSON.parse(row.spec) as Record<string, unknown>;
+        this.db
+          .prepare(
+            `INSERT INTO jobs (id, owner_id, group_id, agent_id, spec, effort, enabled, checked_at, version, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+          )
+          .run(
+            jobId,
+            row.owner_id,
+            row.group_id,
+            row.agent_id,
+            JSON.stringify({ ...spec, id: jobId }),
+            DEFAULT_JOB_EFFORT,
+            row.enabled ?? 0,
+            row.checked_at,
+            row.updated_at,
+            row.updated_at,
+          );
+        this.db.prepare(`INSERT INTO job_drawings (job_id, board_id, position) VALUES (?, ?, ?)`).run(jobId, row.board_id, row.position);
+        this.db.prepare(`INSERT OR REPLACE INTO job_ids (board_id, workflow_id, job_id) VALUES (?, ?, ?)`).run(row.board_id, row.id, jobId);
+        this.db.prepare(`UPDATE job_runs SET workflow_id = ?, board_id = '' WHERE board_id = ? AND workflow_id = ?`).run(jobId, row.board_id, row.id);
+        // Its switch goes with it, by the cascade from the workflow's row.
+        this.db.prepare(`DELETE FROM workflows WHERE board_id = ? AND id = ?`).run(row.board_id, row.id);
+      }
+    });
+    return { converted: waiting.length, copy };
+  }
+
+  /** When a job that wakes for each email began to watch its folder, and when its person was last told of its hourly limit. */
+  emailJobMark(jobId: string): { since: number; toldAt: number | null } | undefined {
+    const row = this.db.prepare(`SELECT since, told_at FROM email_job_marks WHERE job_id = ?`).get(jobId) as { since: number; told_at: number | null } | undefined;
+    return row ? { since: row.since, toldAt: row.told_at } : undefined;
+  }
+
+  setEmailJobMark(jobId: string, since: number): void {
+    this.db.prepare(`INSERT INTO email_job_marks (job_id, since) VALUES (?, ?) ON CONFLICT(job_id) DO UPDATE SET since = excluded.since`).run(jobId, since);
+  }
+
+  noteEmailJobTold(jobId: string, at: number): void {
+    this.db.prepare(`UPDATE email_job_marks SET told_at = ? WHERE job_id = ?`).run(at, jobId);
+  }
+
+  /** Note an email a job has seen. An email it saw before is left as it was; answers whether this one is new. */
+  noteEmailJobMail(mail: Omit<EmailJobMailRecord, "runId">): boolean {
+    return (
+      this.db
+        .prepare(
+          `INSERT INTO email_job_mail (job_id, message_id, sender, subject, received_at, state, run_id, seen_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+           ON CONFLICT(job_id, message_id) DO NOTHING`,
+        )
+        .run(mail.jobId, mail.messageId, mail.from, mail.subject, mail.receivedAt, mail.state, mail.seenAt).changes > 0
+    );
+  }
+
+  /** The emails a job has seen that wait for their run, oldest first. */
+  waitingEmailJobMail(jobId: string): EmailJobMailRecord[] {
+    return (this.db.prepare(`SELECT * FROM email_job_mail WHERE job_id = ? AND state = 'waiting' ORDER BY received_at, message_id`).all(jobId) as EmailJobMailRow[]).map(toEmailJobMail);
+  }
+
+  /** How many runs a job's emails started since a moment. */
+  emailJobRunsSince(jobId: string, since: number): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM email_job_mail WHERE job_id = ? AND state = 'started' AND seen_at >= ?`).get(jobId, since) as { n: number }).n;
+  }
+
+  /** An email's run began. `at` counts towards the job's hourly limit. */
+  startEmailJobMail(jobId: string, messageId: string, runId: string, at: number): void {
+    this.db.prepare(`UPDATE email_job_mail SET state = 'started', run_id = ?, seen_at = ? WHERE job_id = ? AND message_id = ?`).run(runId, at, jobId, messageId);
+  }
+
+  insertRun(run: JobRunRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO job_runs (id, owner_id, board_id, workflow_id, agent_id, name, state, reason, trigger, due_at,
+           created_at, started_at, ended_at, workflow, progress)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        run.id,
+        run.ownerId,
+        "",
+        run.jobId,
+        run.agentId,
+        run.name,
+        run.state,
+        run.reason,
+        run.trigger,
+        run.dueAt,
+        run.createdAt,
+        run.startedAt,
+        run.endedAt,
+        JSON.stringify(run.workflow),
+        JSON.stringify(run.progress),
+      );
+  }
+
+  /** Save how a run stands. The workflow copy it was made with never changes. */
+  saveRun(run: JobRunRecord): void {
+    this.db
+      .prepare(`UPDATE job_runs SET state = ?, reason = ?, started_at = ?, ended_at = ?, progress = ? WHERE id = ?`)
+      .run(run.state, run.reason, run.startedAt, run.endedAt, JSON.stringify(run.progress), run.id);
+  }
+
+  getRun(id: string): JobRunRecord | null {
+    const row = this.db.prepare(`SELECT * FROM job_runs WHERE id = ?`).get(id) as JobRunRow | undefined;
+    return row ? toRun(row) : null;
+  }
+
+  /** Runs that have not ended, oldest first. */
+  activeRuns(): JobRunRecord[] {
+    return (
+      this.db
+        .prepare(`SELECT * FROM job_runs WHERE state IN ('waiting', 'running', 'asking') ORDER BY created_at, rowid`)
+        .all() as JobRunRow[]
+    ).map(toRun);
+  }
+
+  /** The runs of one job, newest first. */
+  runsOfJob(jobId: string, limit: number): JobRunRecord[] {
+    return (
+      this.db
+        .prepare(`SELECT * FROM job_runs WHERE workflow_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+        .all(jobId, limit) as JobRunRow[]
+    ).map(toRun);
+  }
+
+  /** Keep only the newest runs of one job, so that the history of a daily job does not grow for ever. */
+  trimRuns(jobId: string, keep: number): void {
+    this.db
+      .prepare(
+        `DELETE FROM job_runs WHERE workflow_id = ? AND state NOT IN ('waiting', 'running', 'asking')
+           AND id NOT IN (SELECT id FROM job_runs WHERE workflow_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
+      )
+      .run(jobId, jobId, keep);
+  }
+
+  /** Note that a conversation was opened by a run. */
+  addRunSession(agentId: string, sessionId: string, runId: string): void {
+    this.db.prepare(`INSERT OR REPLACE INTO job_run_sessions (agent_id, session_id, run_id) VALUES (?, ?, ?)`).run(agentId, sessionId, runId);
+  }
+
+  /**
+   * The connectors a run gave one of its conversations, as the run keeps them, or null for a conversation no run
+   * opened or a run given none. They are read again when the conversation is picked up after Catervas restarted.
+   */
+  runSessionConnectors(agentId: string, sessionId: string): { jobId: string; names: string[] } | null {
+    const row = this.db
+      .prepare(
+        `SELECT job_runs.workflow_id AS job_id, json_extract(job_runs.progress, '$.connectors') AS connectors FROM job_run_sessions
+         JOIN job_runs ON job_runs.id = job_run_sessions.run_id WHERE job_run_sessions.agent_id = ? AND job_run_sessions.session_id = ?`,
+      )
+      .get(agentId, sessionId) as { job_id: string; connectors: string | null } | undefined;
+    if (!row || row.connectors === null) return null;
+    const names = JSON.parse(row.connectors) as unknown;
+    if (!Array.isArray(names) || names.length === 0) return null;
+    return { jobId: row.job_id, names: names.filter((name): name is string => typeof name === "string") };
+  }
+
+  /**
+   * The conversations of an agent that runs opened, each with the name of its job and the effort the run was
+   * made with: null to run as the agent is set, or undefined for a run from before efforts could be chosen.
+   */
+  runSessions(agentId: string): Map<string, { runId: string; name: string; effort: string | null | undefined }> {
+    const rows = this.db
+      .prepare(
+        `SELECT job_run_sessions.session_id, job_runs.id, job_runs.name, json_type(job_runs.progress, '$.effort') AS kind,
+           json_extract(job_runs.progress, '$.effort') AS effort FROM job_run_sessions
+         JOIN job_runs ON job_runs.id = job_run_sessions.run_id WHERE job_run_sessions.agent_id = ?`,
+      )
+      .all(agentId) as { session_id: string; id: string; name: string; kind: string | null; effort: string | null }[];
+    return new Map(
+      rows.map((row) => [row.session_id, { runId: row.id, name: row.name, effort: row.kind === null ? undefined : row.effort }]),
+    );
+  }
+
+  /** A workspace's whiteboards, oldest first. */
+  listBoards(groupId?: string): BoardEntry[] {
+    const rows = this.db
+      .prepare(
+        `SELECT boards.id, boards.group_id, boards.name, boards.created_at,
+           (SELECT COUNT(*) FROM job_drawings WHERE job_drawings.board_id = boards.id) AS workflows
+         FROM boards WHERE boards.group_id IS NOT NULL ${groupId === undefined ? "" : "AND boards.group_id = ?"}
+         ORDER BY boards.created_at, boards.id`,
+      )
+      .all(...(groupId === undefined ? [] : [groupId])) as {
+      id: string;
+      group_id: string;
+      name: string;
+      created_at: number;
+      workflows: number;
+    }[];
+    return rows.map((row) => ({
+      id: row.id,
+      groupId: row.group_id,
+      name: row.name,
+      workflows: row.workflows,
+      createdAt: row.created_at,
+    }));
+  }
+
+  /** One of a workspace's whiteboards, or null if there is none with that id. */
+  boardEntry(id: string): BoardEntry | null {
+    return this.listBoards().find((entry) => entry.id === id) ?? null;
+  }
+
+  /** Make a new, empty whiteboard in a workspace. */
+  createBoard(id: string, groupId: string, ownerId: string, name: string): void {
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO boards (id, owner_id, group_id, agent_id, doc, version, updated_at, name, created_at)
+         VALUES (?, ?, ?, NULL, '{"items":[],"arrows":[]}', 0, ?, ?, ?)`,
+      )
+      .run(id, ownerId, groupId, now, name, now);
+  }
+
+  renameBoard(id: string, name: string): void {
+    this.db.prepare(`UPDATE boards SET name = ? WHERE id = ? AND group_id IS NOT NULL`).run(name, id);
+  }
+
+  /** Delete one of a workspace's whiteboards for good. The jobs drawn on it stay, no longer drawn anywhere. */
+  deleteBoard(id: string): void {
+    this.db.prepare(`DELETE FROM boards WHERE id = ? AND group_id IS NOT NULL`).run(id);
+  }
+
+  /** A whiteboard, with its workflows, or null if there is no row for it. */
+  getBoard(scope: BoardScope): BoardRecord | null {
+    const id = boardId(scope);
+    const row = this.db
+      .prepare(`SELECT doc, version, updated_at FROM boards WHERE id = ?`)
+      .get(id) as { doc: string; version: number; updated_at: number } | undefined;
+    if (!row) return null;
+    const workflows = (
+      this.db
+        .prepare(
+          `SELECT jobs.id, jobs.spec FROM job_drawings JOIN jobs ON jobs.id = job_drawings.job_id
+           WHERE job_drawings.board_id = ? ORDER BY job_drawings.position, jobs.rowid`,
+        )
+        .all(id) as { id: string; spec: string }[]
+    ).map((each) => ({ ...(JSON.parse(each.spec) as object), id: each.id }));
+    return {
+      scope,
+      doc: BoardDoc.parse({ ...JSON.parse(row.doc), workflows }),
+      version: row.version,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  /**
+   * Save a whiteboard, replacing what was there. The notes, shapes and arrows
+   * are kept as one document. Each workflow on it is the drawing of a job:
+   * the job is changed to what is drawn, or made, switched off, when it is
+   * new. A job that is no longer drawn here only loses its drawing: it is
+   * neither deleted nor switched off. A workflow whose id belongs to a job of
+   * another workspace or agent, as on a copied whiteboard, becomes a new job
+   * with an id of its own. Gives back the boards that lost a drawing because
+   * a job drawn there is now drawn here, and the jobs that were changed or made.
+   *
+   * An agent's own board gets its row on its first save. A workspace's board
+   * is never made by saving, only by createBoard, so that a save sent late by
+   * another tab cannot bring back a board that was just deleted.
+   */
+  saveBoard(scope: BoardScope, ownerId: string, doc: BoardDoc): BoardRecord & { movedFrom: string[]; jobs: string[] } {
+    const now = Date.now();
+    const id = boardId(scope);
+    const { workflows, ...drawing } = doc;
+    const movedFrom: string[] = [];
+    const jobs: string[] = [];
+    this.db.transaction(() => {
+      let groupId: string | null = null;
+      if (scope.kind === "board") {
+        const changed = this.db
+          .prepare(`UPDATE boards SET doc = ?, version = version + 1, updated_at = ? WHERE id = ? AND group_id IS NOT NULL`)
+          .run(JSON.stringify(drawing), now, id).changes;
+        if (changed === 0) throw new Error(`There is no whiteboard ${id}.`);
+        groupId = (this.db.prepare(`SELECT group_id FROM boards WHERE id = ?`).get(id) as { group_id: string }).group_id;
+      } else {
+        this.db
+          .prepare(
+            `INSERT INTO boards (id, owner_id, group_id, agent_id, doc, version, updated_at, name, created_at)
+             VALUES (?, ?, NULL, ?, ?, 1, ?, 'Whiteboard', ?)
+             ON CONFLICT(id) DO UPDATE SET doc = excluded.doc, version = boards.version + 1,
+               updated_at = excluded.updated_at`,
+          )
+          .run(id, ownerId, scope.id, JSON.stringify(drawing), now, now);
+      }
+      const owner = groupId !== null ? { groupId } : { agentId: scope.id };
+      const before = new Set(
+        (this.db.prepare(`SELECT job_id FROM job_drawings WHERE board_id = ?`).all(id) as { job_id: string }[]).map((row) => row.job_id),
+      );
+      const kept = new Set<string>();
+      const find = this.db.prepare(`SELECT group_id, agent_id, spec FROM jobs WHERE id = ?`);
+      const drawnOn = this.db.prepare(`SELECT board_id FROM job_drawings WHERE job_id = ?`);
+      const place = this.db.prepare(
+        `INSERT INTO job_drawings (job_id, board_id, position) VALUES (?, ?, ?)
+         ON CONFLICT(job_id) DO UPDATE SET board_id = excluded.board_id, position = excluded.position`,
+      );
+      workflows.forEach((workflow, position) => {
+        let jobId = workflow.id;
+        const existing = find.get(jobId) as { group_id: string | null; agent_id: string | null; spec: string } | undefined;
+        const ours =
+          existing !== undefined && ("groupId" in owner ? existing.group_id === owner.groupId : existing.agent_id === owner.agentId);
+        if (existing !== undefined && !ours) {
+          do jobId = newJobId();
+          while (this.jobIdTaken(jobId));
+        }
+        const spec = JSON.stringify({ ...workflow, id: jobId });
+        if (ours) {
+          if (existing!.spec !== spec) {
+            this.db.prepare(`UPDATE jobs SET spec = ?, version = version + 1, updated_at = ? WHERE id = ?`).run(spec, now, jobId);
+            jobs.push(jobId);
+          }
+          const other = (drawnOn.get(jobId) as { board_id: string } | undefined)?.board_id;
+          if (other !== undefined && other !== id) {
+            movedFrom.push(other);
+            this.db.prepare(`UPDATE boards SET version = version + 1, updated_at = ? WHERE id = ?`).run(now, other);
+          }
+        } else {
+          this.insertJob({ id: jobId, ownerId, owner, workflow: { ...workflow, id: jobId }, effort: DEFAULT_JOB_EFFORT, enabled: false, now });
+          jobs.push(jobId);
+        }
+        place.run(jobId, id, position);
+        kept.add(jobId);
+      });
+      const undraw = this.db.prepare(`DELETE FROM job_drawings WHERE job_id = ? AND board_id = ?`);
+      for (const jobId of before) if (!kept.has(jobId)) undraw.run(jobId, id);
+    });
+    return { ...this.getBoard(scope)!, movedFrom, jobs };
+  }
+
+  /** A workspace's pictures, oldest first. */
+  listFiles(groupId: string): FileRecord[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM workspace_files WHERE group_id = ? ORDER BY created_at, rowid`)
+      .all(groupId) as FileRow[];
+    return rows.map(toFile);
+  }
+
+  getFile(id: string): FileRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM workspace_files WHERE id = ?`).get(id) as FileRow | undefined;
+    return row && toFile(row);
+  }
+
+  /** Forget a file's line. Its bytes are removed by whoever keeps them. */
+  deleteFile(id: string): void {
+    this.db.prepare(`DELETE FROM workspace_files WHERE id = ?`).run(id);
+  }
+
+  insertFile(file: Omit<FileRecord, "createdAt">, ownerId: string): FileRecord {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_files (id, owner_id, group_id, name, type, bytes, width, height, added_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(file.id, ownerId, file.groupId, file.name, file.type, file.bytes, file.width, file.height, file.addedBy, Date.now());
+    return this.getFile(file.id)!;
+  }
+
+  listKanbanColumns(groupId: string): KanbanColumnRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, group_id, name, position, created_at, updated_at, updated_by
+         FROM kanban_columns WHERE group_id = ? ORDER BY position, created_at`,
+      )
+      .all(groupId) as { id: string; group_id: string; name: string; position: number; created_at: number; updated_at: number; updated_by: string | null }[];
+    return rows.map((row) => ({
+      id: row.id,
+      groupId: row.group_id,
+      name: row.name,
+      position: row.position,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      updatedBy: row.updated_by,
+    }));
+  }
+
+  getKanbanColumn(id: string): KanbanColumnRecord | undefined {
+    const row = this.db.prepare(`SELECT group_id FROM kanban_columns WHERE id = ?`).get(id) as { group_id: string } | undefined;
+    return row ? this.listKanbanColumns(row.group_id).find((column) => column.id === id) : undefined;
+  }
+
+  /** Make columns at the right of the board, in the order given, in one step. */
+  insertKanbanColumns(groupId: string, columns: { id: string; name: string }[], by: string | null, ownerId: string): void {
+    const now = Date.now();
+    const start = (this.db.prepare(`SELECT COUNT(*) AS n FROM kanban_columns WHERE group_id = ?`).get(groupId) as { n: number }).n;
+    const insert = this.db.prepare(
+      `INSERT INTO kanban_columns (id, owner_id, group_id, name, position, created_at, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    this.db.transaction(() => {
+      columns.forEach((column, index) => insert.run(column.id, ownerId, groupId, column.name, start + index, now, now, by));
+    });
+  }
+
+  renameKanbanColumn(id: string, name: string, by: string | null): void {
+    this.db.prepare(`UPDATE kanban_columns SET name = ?, updated_at = ?, updated_by = ? WHERE id = ?`).run(name, Date.now(), by, id);
+  }
+
+  /** Put a workspace's columns in this order, from the left. Every column of the workspace must be named. */
+  orderKanbanColumns(groupId: string, ids: string[], by: string | null): void {
+    const now = Date.now();
+    const place = this.db.prepare(
+      `UPDATE kanban_columns SET position = ?, updated_at = ?, updated_by = ? WHERE id = ? AND group_id = ? AND position <> ?`,
+    );
+    this.db.transaction(() => ids.forEach((id, position) => place.run(position, now, by, id, groupId, position)));
+  }
+
+  /** Delete a column after moving its cards to the bottom of another, in one step. */
+  deleteKanbanColumn(id: string, moveTo: string, by: string | null): void {
+    const now = Date.now();
+    this.db.transaction(() => {
+      const moving = this.kanbanSiblings(id, null).map((card) => ({ id: card }));
+      let next = this.kanbanSiblings(moveTo, null).length;
+      const move = this.db.prepare(
+        `UPDATE kanban_cards SET column_id = ?, position = ?, revision = revision + 1, updated_at = ?, updated_by = ? WHERE id = ?`,
+      );
+      for (const card of moving) move.run(moveTo, next++, now, by, card.id);
+      // Sub-cards in the column go to the same column, and keep their places among their parent's sub-cards.
+      this.db
+        .prepare(
+          `UPDATE kanban_cards SET column_id = ?, revision = revision + 1, updated_at = ?, updated_by = ?
+             WHERE column_id = ? AND EXISTS (SELECT 1 FROM kanban_sub_cards s WHERE s.card_id = kanban_cards.id)`,
+        )
+        .run(moveTo, now, by, id);
+      const groupId = (this.db.prepare(`SELECT group_id FROM kanban_columns WHERE id = ?`).get(id) as { group_id: string }).group_id;
+      this.db.prepare(`DELETE FROM kanban_columns WHERE id = ?`).run(id);
+      const left = this.db.prepare(`SELECT id FROM kanban_columns WHERE group_id = ? ORDER BY position, created_at`).all(groupId) as { id: string }[];
+      const place = this.db.prepare(`UPDATE kanban_columns SET position = ? WHERE id = ?`);
+      left.forEach((column, position) => place.run(position, column.id));
+    });
+  }
+
+  listKanbanCards(groupId: string): KanbanCardRecord[] {
+    const rows = this.db
+      .prepare(`SELECT k.*, p.created_by AS created_by_person, p.updated_by AS updated_by_person, s.parent_id AS parent_id, x.start_date AS start_date, x.priority AS priority FROM kanban_cards k LEFT JOIN kanban_card_people p ON p.card_id = k.id LEFT JOIN kanban_sub_cards s ON s.card_id = k.id LEFT JOIN kanban_card_extras x ON x.card_id = k.id WHERE k.group_id = ? ORDER BY k.column_id, k.position, k.created_at`)
+      .all(groupId) as KanbanCardRow[];
+    return rows.map(toKanbanCard);
+  }
+
+  getKanbanCard(id: string): KanbanCardRecord | undefined {
+    const row = this.db.prepare(`SELECT k.*, p.created_by AS created_by_person, p.updated_by AS updated_by_person, s.parent_id AS parent_id, x.start_date AS start_date, x.priority AS priority FROM kanban_cards k LEFT JOIN kanban_card_people p ON p.card_id = k.id LEFT JOIN kanban_sub_cards s ON s.card_id = k.id LEFT JOIN kanban_card_extras x ON x.card_id = k.id WHERE k.id = ?`).get(id) as KanbanCardRow | undefined;
+    return row ? toKanbanCard(row) : undefined;
+  }
+
+  /** How many comments each card of a workspace has, by the card's id. */
+  countKanbanComments(groupId: string): Map<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT c.card_id AS card, COUNT(*) AS n FROM kanban_comments c
+         JOIN kanban_cards k ON k.id = c.card_id WHERE k.group_id = ? GROUP BY c.card_id`,
+      )
+      .all(groupId) as { card: string; n: number }[];
+    return new Map(rows.map((row) => [row.card, row.n]));
+  }
+
+  /**
+   * One page of a column's cards of the board, sub-cards left out, newest first, read from the database so that
+   * the rest of the column is never loaded. `match` narrows the cards as the board's search and its "whose cards"
+   * choice do (kanbanMatchSql).
+   */
+  listKanbanColumnPage(columnId: string, offset: number, limit: number, match: KanbanMatch = NO_KANBAN_MATCH): KanbanCardRecord[] {
+    const where = kanbanMatchSql(match);
+    return (
+      this.db
+        .prepare(
+          `${KANBAN_CARD_SELECT} WHERE k.column_id = ? AND s.parent_id IS NULL${where.sql} ORDER BY k.created_at DESC, k.rowid DESC LIMIT ? OFFSET ?`,
+        )
+        .all(columnId, ...where.values, limit, offset) as KanbanCardRow[]
+    ).map(toKanbanCard);
+  }
+
+  /** How many cards of the board each column holds, sub-cards left out, by the column's id; with `match`, those that match. */
+  countKanbanTopCards(groupId: string, match: KanbanMatch = NO_KANBAN_MATCH): Map<string, number> {
+    const where = kanbanMatchSql(match);
+    const rows = this.db
+      .prepare(
+        `SELECT k.column_id AS col, COUNT(*) AS n FROM kanban_cards k LEFT JOIN kanban_sub_cards s ON s.card_id = k.id
+         WHERE k.group_id = ? AND s.parent_id IS NULL${where.sql} GROUP BY k.column_id`,
+      )
+      .all(groupId, ...where.values) as { col: string; n: number }[];
+    return new Map(rows.map((row) => [row.col, row.n]));
+  }
+
+  /** How many cards a workspace's board holds, sub-cards included. */
+  countKanbanCards(groupId: string): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM kanban_cards WHERE group_id = ?`).get(groupId) as { n: number }).n;
+  }
+
+  /** Whether a card holds sub-cards. */
+  kanbanHasSubCards(cardId: string): boolean {
+    return this.db.prepare(`SELECT 1 AS one FROM kanban_sub_cards WHERE parent_id = ? LIMIT 1`).get(cardId) !== undefined;
+  }
+
+  /** The sub-cards of some cards, in their order. */
+  listKanbanSubCardsOf(parentIds: string[]): KanbanCardRecord[] {
+    return inChunks(parentIds, (ids, marks) =>
+      this.db
+        .prepare(`${KANBAN_CARD_SELECT} WHERE s.parent_id IN (${marks}) ORDER BY k.position, k.created_at`)
+        .all(...ids) as KanbanCardRow[],
+    ).map(toKanbanCard);
+  }
+
+  /**
+   * For some cards, what their faces show beside their own fields: how many comments and files each has, its
+   * question, and for a card holding sub-cards, how many it holds and how many are in `finishedColumnId`.
+   */
+  kanbanCardFacts(cardIds: string[], finishedColumnId: string | null): {
+    comments: Map<string, number>;
+    files: Map<string, number>;
+    asks: Map<string, KanbanAskRecord>;
+    subCards: Map<string, { total: number; done: number }>;
+  } {
+    const comments = new Map<string, number>();
+    const files = new Map<string, number>();
+    const asks = new Map<string, KanbanAskRecord>();
+    const subCards = new Map<string, { total: number; done: number }>();
+    for (const row of inChunks(cardIds, (ids, marks) => this.db.prepare(`SELECT card_id AS card, COUNT(*) AS n FROM kanban_comments WHERE card_id IN (${marks}) GROUP BY card_id`).all(...ids) as { card: string; n: number }[])) {
+      comments.set(row.card, row.n);
+    }
+    for (const row of inChunks(cardIds, (ids, marks) => this.db.prepare(`SELECT card_id AS card, COUNT(*) AS n FROM kanban_card_files WHERE card_id IN (${marks}) GROUP BY card_id`).all(...ids) as { card: string; n: number }[])) {
+      files.set(row.card, row.n);
+    }
+    for (const row of inChunks(cardIds, (ids, marks) => this.db.prepare(`SELECT * FROM kanban_card_asks WHERE card_id IN (${marks})`).all(...ids) as KanbanAskRow[])) {
+      asks.set(row.card_id, toKanbanAsk(row));
+    }
+    for (const row of inChunks(cardIds, (ids, marks) =>
+      this.db
+        .prepare(
+          `SELECT s.parent_id AS card, COUNT(*) AS n, SUM(CASE WHEN k.column_id = ? THEN 1 ELSE 0 END) AS done
+           FROM kanban_sub_cards s JOIN kanban_cards k ON k.id = s.card_id WHERE s.parent_id IN (${marks}) GROUP BY s.parent_id`,
+        )
+        .all(finishedColumnId ?? "", ...ids) as { card: string; n: number; done: number | null }[],
+    )) {
+      subCards.set(row.card, { total: row.n, done: row.done ?? 0 });
+    }
+    return { comments, files, asks, subCards };
+  }
+
+  /**
+   * The cards of a workspace, sub-cards included, that are given to the Owners or to a person, outside
+   * `finishedColumnId`, and not yet answered or marked done: the cards Waiting on you can show.
+   */
+  listKanbanCardsForPeople(groupId: string, finishedColumnId: string | null): KanbanCardRecord[] {
+    return (
+      this.db
+        .prepare(
+          `${KANBAN_CARD_SELECT} LEFT JOIN kanban_card_asks a ON a.card_id = k.id
+           WHERE k.group_id = ? AND (k.assignee = 'owner' OR k.assignee LIKE 'person:%') AND k.column_id <> ? AND a.answered_at IS NULL
+           ORDER BY k.created_at DESC, k.rowid DESC`,
+        )
+        .all(groupId, finishedColumnId ?? "") as KanbanCardRow[]
+    ).map(toKanbanCard);
+  }
+
+  /**
+   * Make a card at a place in its column, moving the cards below it down by one. A sub-card is placed among its
+   * parent's sub-cards instead, and the database refuses a parent that breaks the rules of sub-cards.
+   */
+  insertKanbanCard(
+    card: Omit<KanbanCardRecord, "position" | "revision" | "createdAt" | "updatedAt" | "updatedBy">,
+    index: number | null,
+    ownerId: string,
+  ): KanbanCardRecord {
+    const now = Date.now();
+    const parentId = card.parentId ?? null;
+    this.db.transaction(() => {
+      const count = this.kanbanSiblings(card.columnId, parentId).length;
+      const at = index === null ? count : Math.max(0, Math.min(index, count));
+      const shift = this.db.prepare(`UPDATE kanban_cards SET position = position + 1 WHERE id = ? AND position >= ?`);
+      for (const other of this.kanbanSiblings(card.columnId, parentId)) shift.run(other, at);
+      this.db
+        .prepare(
+          `INSERT INTO kanban_cards
+             (id, owner_id, group_id, column_id, title, description, assignee, due_date, labels, position, revision, created_at, created_by, updated_at, updated_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+        )
+        .run(
+          card.id,
+          ownerId,
+          card.groupId,
+          card.columnId,
+          card.title,
+          card.description,
+          card.assignee,
+          card.dueDate,
+          JSON.stringify(card.labels),
+          at,
+          now,
+          card.createdBy,
+          now,
+          card.createdBy,
+        );
+      if (parentId !== null) this.db.prepare(`INSERT INTO kanban_sub_cards (card_id, parent_id) VALUES (?, ?)`).run(card.id, parentId);
+      if (card.startDate || card.priority) this.saveKanbanExtras(card.id, card.startDate ?? null, card.priority ?? null);
+    });
+    return this.getKanbanCard(card.id)!;
+  }
+
+  /** A card's place from the top of its column, among the column's cards of the board other than `leaving`. */
+  kanbanPlaceInColumn(card: Pick<KanbanCardRecord, "id" | "columnId">, leaving: string): number {
+    return this.kanbanSiblings(card.columnId, null)
+      .filter((id) => id !== leaving)
+      .indexOf(card.id);
+  }
+
+  /** The cards that share a place with a card, in order: the board's cards of a column, or a parent's sub-cards. */
+  private kanbanSiblings(columnId: string, parentId: string | null): string[] {
+    const rows =
+      parentId === null
+        ? this.db
+            .prepare(`SELECT k.id FROM kanban_cards k WHERE k.column_id = ? AND NOT EXISTS (SELECT 1 FROM kanban_sub_cards s WHERE s.card_id = k.id) ORDER BY k.position, k.created_at`)
+            .all(columnId)
+        : this.db.prepare(`SELECT k.id FROM kanban_cards k JOIN kanban_sub_cards s ON s.card_id = k.id WHERE s.parent_id = ? ORDER BY k.position, k.created_at`).all(parentId);
+    return (rows as { id: string }[]).map((row) => row.id);
+  }
+
+  /** Keep a card's start day and priority. */
+  private saveKanbanExtras(cardId: string, startDate: string | null, priority: KanbanPriority | null): void {
+    this.db
+      .prepare(
+        `INSERT INTO kanban_card_extras (card_id, start_date, priority) VALUES (?, ?, ?)
+         ON CONFLICT(card_id) DO UPDATE SET start_date = excluded.start_date, priority = excluded.priority`,
+      )
+      .run(cardId, startDate, priority);
+  }
+
+  /** Change a card's own fields. Its place is changed by moveKanbanCard, and its parent by setKanbanParent. */
+  updateKanbanCard(
+    id: string,
+    change: Pick<KanbanCardRecord, "title" | "description" | "assignee" | "dueDate" | "labels"> & Partial<Pick<KanbanCardRecord, "startDate" | "priority">>,
+    by: string | null,
+  ): void {
+    const card = this.getKanbanCard(id);
+    if (!card) return;
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE kanban_cards SET title = ?, description = ?, assignee = ?, due_date = ?, labels = ?,
+             revision = revision + 1, updated_at = ?, updated_by = ? WHERE id = ?`,
+        )
+        .run(change.title, change.description, change.assignee, change.dueDate, JSON.stringify(change.labels), Date.now(), by, id);
+      const startDate = change.startDate === undefined ? (card.startDate ?? null) : change.startDate;
+      const priority = change.priority === undefined ? (card.priority ?? null) : change.priority;
+      if (startDate !== (card.startDate ?? null) || priority !== (card.priority ?? null)) this.saveKanbanExtras(id, startDate, priority);
+    });
+  }
+
+  /**
+   * Move a card to a place in a column, which may be its own. The cards it
+   * leaves and the cards it joins are numbered again from 0, in one step, so
+   * that no two cards of a column ever share a place. A sub-card only changes
+   * column: its place is among its parent's sub-cards, which stays.
+   */
+  moveKanbanCard(id: string, columnId: string, index: number, by: string | null): void {
+    const now = Date.now();
+    this.db.transaction(() => {
+      const card = this.getKanbanCard(id)!;
+      if (card.parentId) {
+        this.db
+          .prepare(`UPDATE kanban_cards SET column_id = ?, revision = revision + 1, updated_at = ?, updated_by = ? WHERE id = ?`)
+          .run(columnId, now, by, id);
+        return;
+      }
+      const order = (column: string) => this.kanbanSiblings(column, null).filter((other) => other !== id);
+      const place = this.db.prepare(`UPDATE kanban_cards SET position = ? WHERE id = ? AND position <> ?`);
+      if (card.columnId !== columnId) order(card.columnId).forEach((other, position) => place.run(position, other, position));
+      const joined = order(columnId);
+      const at = Math.max(0, Math.min(index, joined.length));
+      joined.splice(at, 0, id);
+      joined.forEach((other, position) => {
+        if (other !== id) place.run(position, other, position);
+      });
+      this.db
+        .prepare(
+          `UPDATE kanban_cards SET column_id = ?, position = ?, revision = revision + 1, updated_at = ?, updated_by = ? WHERE id = ?`,
+        )
+        .run(columnId, at, now, by, id);
+    });
+  }
+
+  /**
+   * Put a card inside another, at the end of its sub-cards, or with null take a sub-card out to the bottom of its
+   * column on the board. The places it leaves are numbered again. The database refuses a parent that breaks the
+   * rules of sub-cards, and then nothing changes.
+   */
+  setKanbanParent(id: string, parentId: string | null, by: string | null): void {
+    const now = Date.now();
+    this.db.transaction(() => {
+      const card = this.getKanbanCard(id)!;
+      const before = card.parentId ?? null;
+      if (before === parentId) return;
+      const left = this.kanbanSiblings(card.columnId, before).filter((other) => other !== id);
+      const at = this.kanbanSiblings(card.columnId, parentId).filter((other) => other !== id).length;
+      if (parentId === null) this.db.prepare(`DELETE FROM kanban_sub_cards WHERE card_id = ?`).run(id);
+      else this.db.prepare(`INSERT INTO kanban_sub_cards (card_id, parent_id) VALUES (?, ?) ON CONFLICT(card_id) DO UPDATE SET parent_id = excluded.parent_id`).run(id, parentId);
+      this.db.prepare(`UPDATE kanban_cards SET position = ?, revision = revision + 1, updated_at = ?, updated_by = ? WHERE id = ?`).run(at, now, by, id);
+      const place = this.db.prepare(`UPDATE kanban_cards SET position = ? WHERE id = ? AND position <> ?`);
+      left.forEach((other, position) => place.run(position, other, position));
+    });
+  }
+
+  /** Delete a card. Its sub-cards go with it, as the database's rule says, and the places it leaves are numbered again. */
+  deleteKanbanCard(id: string): void {
+    this.db.transaction(() => {
+      const card = this.getKanbanCard(id);
+      if (!card) return;
+      this.db.prepare(`DELETE FROM kanban_cards WHERE id = ?`).run(id);
+      const place = this.db.prepare(`UPDATE kanban_cards SET position = ? WHERE id = ? AND position <> ?`);
+      this.kanbanSiblings(card.columnId, card.parentId ?? null).forEach((other, position) => place.run(position, other, position));
+    });
+  }
+
+  /** Write a line of a card's history. */
+  addKanbanHistory(cardId: string, what: string, byName: string | null, byPerson: string | null): void {
+    this.db.prepare(`INSERT INTO kanban_card_history (card_id, what, by_name, by_person, created_at) VALUES (?, ?, ?, ?, ?)`).run(cardId, what, byName, byPerson, Date.now());
+  }
+
+  /** A card's history, oldest first. */
+  listKanbanHistory(cardId: string): KanbanHistoryRecord[] {
+    const rows = this.db.prepare(`SELECT * FROM kanban_card_history WHERE card_id = ? ORDER BY id`).all(cardId) as {
+      id: number;
+      card_id: string;
+      what: string;
+      by_name: string | null;
+      by_person: string | null;
+      created_at: number;
+    }[];
+    return rows.map((row) => ({ id: row.id, cardId: row.card_id, what: row.what, byName: row.by_name, byPerson: row.by_person, createdAt: row.created_at }));
+  }
+
+  /** Attach a file of the workspace to a card. Attaching it twice keeps the first. */
+  attachKanbanFile(cardId: string, fileId: string, by: string | null, person: string | null): void {
+    this.db
+      .prepare(`INSERT INTO kanban_card_files (card_id, file_id, added_by, added_by_person, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(card_id, file_id) DO NOTHING`)
+      .run(cardId, fileId, by, person, Date.now());
+  }
+
+  /** Take a file off a card. The file itself stays in the workspace. Says whether it was on the card. */
+  detachKanbanFile(cardId: string, fileId: string): boolean {
+    return this.db.prepare(`DELETE FROM kanban_card_files WHERE card_id = ? AND file_id = ?`).run(cardId, fileId).changes > 0;
+  }
+
+  /** The files attached to a card, oldest first. */
+  listKanbanFiles(cardId: string): KanbanCardFileRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT a.card_id, a.file_id, a.added_by, a.added_by_person, a.created_at, f.name, f.type, f.bytes
+           FROM kanban_card_files a JOIN workspace_files f ON f.id = a.file_id WHERE a.card_id = ? ORDER BY a.created_at, a.file_id`,
+      )
+      .all(cardId) as {
+      card_id: string;
+      file_id: string;
+      added_by: string | null;
+      added_by_person: string | null;
+      created_at: number;
+      name: string;
+      type: string;
+      bytes: number;
+    }[];
+    return rows.map((row) => ({
+      cardId: row.card_id,
+      fileId: row.file_id,
+      name: row.name,
+      type: row.type,
+      bytes: row.bytes,
+      addedBy: row.added_by,
+      addedByPerson: row.added_by_person,
+      createdAt: row.created_at,
+    }));
+  }
+
+  /** How many files each card of a workspace has, by the card's id. */
+  countKanbanFiles(groupId: string): Map<string, number> {
+    const rows = this.db
+      .prepare(`SELECT a.card_id AS card, COUNT(*) AS n FROM kanban_card_files a JOIN kanban_cards k ON k.id = a.card_id WHERE k.group_id = ? GROUP BY a.card_id`)
+      .all(groupId) as { card: string; n: number }[];
+    return new Map(rows.map((row) => [row.card, row.n]));
+  }
+
+  /**
+   * Everything kept about some cards, row by row, for a card that moves to another workspace or is exported: the
+   * cards themselves and every table that holds something of a card. Files are listed with what each file is; their
+   * bytes are copied by whoever moves the cards. A table that holds something of a card and is not packed here is
+   * found by a test (kanban-moves.test.ts), so that nothing is left behind by a move.
+   */
+  packKanbanRows(cardIds: string[]): KanbanPackRows {
+    const rows: KanbanPackRows = { cards: [], comments: [], commentPeople: [], files: [], fileInfo: [] };
+    for (const table of KANBAN_CARD_TABLES) rows[table] = [];
+    if (cardIds.length === 0) return rows;
+    const marks = cardIds.map(() => "?").join(", ");
+    rows.cards = this.db.prepare(`SELECT * FROM kanban_cards WHERE id IN (${marks})`).all(...cardIds) as Record<string, unknown>[];
+    rows.comments = this.db.prepare(`SELECT * FROM kanban_comments WHERE card_id IN (${marks}) ORDER BY created_at, id`).all(...cardIds) as Record<string, unknown>[];
+    rows.commentPeople = this.db
+      .prepare(`SELECT p.* FROM kanban_comment_people p JOIN kanban_comments c ON c.id = p.comment_id WHERE c.card_id IN (${marks})`)
+      .all(...cardIds) as Record<string, unknown>[];
+    for (const table of KANBAN_CARD_TABLES) {
+      rows[table] = this.db.prepare(`SELECT * FROM ${table} WHERE card_id IN (${marks})`).all(...cardIds) as Record<string, unknown>[];
+    }
+    rows.files = this.db.prepare(`SELECT * FROM kanban_card_files WHERE card_id IN (${marks})`).all(...cardIds) as Record<string, unknown>[];
+    rows.fileInfo = this.db
+      .prepare(`SELECT DISTINCT f.* FROM workspace_files f JOIN kanban_card_files a ON a.file_id = f.id WHERE a.card_id IN (${marks})`)
+      .all(...cardIds) as Record<string, unknown>[];
+    return rows;
+  }
+
+  /**
+   * Write packed cards into a workspace, as `packKanbanRows` gave them, with the changes the move makes to each card
+   * (its workspace, column, place and person). A card already in this database is skipped with everything of it, so
+   * that a move run again after it stopped never makes a second copy. Answers the ids of the cards written.
+   */
+  unpackKanbanRows(rows: KanbanPackRows, change: (card: Record<string, unknown>) => Record<string, unknown>, fileIds: Map<string, string>): string[] {
+    const written: string[] = [];
+    this.db.transaction(() => {
+      const there = this.db.prepare(`SELECT 1 FROM kanban_cards WHERE id = ?`);
+      const fresh = new Set<string>();
+      for (const card of rows.cards) if (!there.get(card.id as string)) fresh.add(card.id as string);
+      // Parents first, so that a sub-card's row can name a card that is there.
+      const ordered = rows.cards.filter((card) => fresh.has(card.id as string));
+      for (const card of ordered) this.insertRow("kanban_cards", change(card));
+      for (const comment of rows.comments) if (fresh.has(comment.card_id as string)) this.insertRow("kanban_comments", comment);
+      const commentCards = new Map(rows.comments.map((comment) => [comment.id as string, comment.card_id as string]));
+      for (const person of rows.commentPeople) if (fresh.has(commentCards.get(person.comment_id as string) ?? "")) this.insertRow("kanban_comment_people", person);
+      for (const table of KANBAN_CARD_TABLES) {
+        const list = rows[table] ?? [];
+        // The sub-card rows go last, once every card they name is written.
+        if (table === "kanban_sub_cards") continue;
+        for (const row of list) {
+          if (!fresh.has(row.card_id as string)) continue;
+          const { id: _id, ...rest } = row;
+          this.insertRow(table, table === "kanban_card_history" ? rest : row);
+        }
+      }
+      for (const row of rows.kanban_sub_cards ?? []) {
+        if (fresh.has(row.card_id as string) && fresh.has(row.parent_id as string)) this.insertRow("kanban_sub_cards", row);
+      }
+      for (const row of rows.files) {
+        const file = fileIds.get(row.file_id as string);
+        if (fresh.has(row.card_id as string) && file) this.insertRow("kanban_card_files", { ...row, file_id: file });
+      }
+      written.push(...fresh);
+    });
+    return written;
+  }
+
+  /**
+   * Insert a row of one of the board's tables, by the names of its columns. The rows come from `packKanbanRows`, in
+   * this database or another workspace's, so the table must be one of the board's and each name a plain word.
+   */
+  private insertRow(table: string, row: Record<string, unknown>): void {
+    if (!KANBAN_PACK_TABLES.has(table)) throw new Error(`"${table}" is not a table of the board.`);
+    const names = Object.keys(row).filter((name) => /^[a-z_]+$/.test(name));
+    this.db.prepare(`INSERT INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`).run(...names.map((name) => row[name] as SqlValue));
+  }
+
+  /** Every card of a workspace's board, by id, with the card each sub-card sits inside. */
+  kanbanCardIds(groupId: string): { id: string; parentId: string | null }[] {
+    return (
+      this.db.prepare(`SELECT k.id, s.parent_id FROM kanban_cards k LEFT JOIN kanban_sub_cards s ON s.card_id = k.id WHERE k.group_id = ?`).all(groupId) as {
+        id: string;
+        parent_id: string | null;
+      }[]
+    ).map((row) => ({ id: row.id, parentId: row.parent_id }));
+  }
+
+  /** Whether a card has a change to an outside calendar or an email waiting for the person's yes. */
+  kanbanCardWaitsToAct(cardId: string): boolean {
+    return (
+      this.db.prepare(`SELECT 1 FROM calendar_pending_writes WHERE card_id = ?`).get(cardId) !== undefined ||
+      this.db.prepare(`SELECT 1 FROM email_pending_sends WHERE card_id = ?`).get(cardId) !== undefined
+    );
+  }
+
+  /** Keep the record of cards moved into or out of a workspace. */
+  noteKanbanMove(move: Omit<KanbanMoveRecord, "id">): void {
+    this.db
+      .prepare(`INSERT INTO kanban_moves (group_id, direction, other_group_id, other_name, card_ids, by_person, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(move.groupId, move.direction, move.otherGroupId, move.otherName, JSON.stringify(move.cardIds), move.byPerson, move.createdAt);
+  }
+
+  /** A workspace's record of cards moved in and out, newest first. */
+  listKanbanMoves(groupId: string): KanbanMoveRecord[] {
+    const rows = this.db.prepare(`SELECT * FROM kanban_moves WHERE group_id = ? ORDER BY id DESC`).all(groupId) as {
+      id: number;
+      group_id: string;
+      direction: "in" | "out";
+      other_group_id: string;
+      other_name: string;
+      card_ids: string;
+      by_person: string | null;
+      created_at: number;
+    }[];
+    return rows.map((row) => ({
+      id: row.id,
+      groupId: row.group_id,
+      direction: row.direction,
+      otherGroupId: row.other_group_id,
+      otherName: row.other_name,
+      cardIds: JSON.parse(row.card_ids) as string[],
+      byPerson: row.by_person,
+      createdAt: row.created_at,
+    }));
+  }
+
+  getWorkspaceExport(groupId: string): ExportRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM workspace_exports WHERE group_id = ?`).get(groupId) as WorkspaceExportRow | undefined;
+    return row ? toWorkspaceExport(row) : undefined;
+  }
+
+  listWorkspaceExports(): ExportRecord[] {
+    return (this.db.prepare(`SELECT * FROM workspace_exports ORDER BY created_at`).all() as WorkspaceExportRow[]).map(toWorkspaceExport);
+  }
+
+  /** Keep a workspace's export settings, made now or changed. */
+  saveWorkspaceExport(groupId: string, settings: ExportSettings, setBy: string | null, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_exports (group_id, settings, set_by, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(group_id) DO UPDATE SET settings = excluded.settings, set_by = excluded.set_by`,
+      )
+      .run(groupId, JSON.stringify(settings), setBy, at);
+  }
+
+  deleteWorkspaceExport(groupId: string): void {
+    this.db.prepare(`DELETE FROM workspace_exports WHERE group_id = ?`).run(groupId);
+  }
+
+  /** How a try went: a success clears the failures, a failure counts one more. */
+  noteWorkspaceExport(groupId: string, result: { at: number; ok: boolean; error: string | null; folder: string | null }): void {
+    if (result.ok) {
+      this.db
+        .prepare(`UPDATE workspace_exports SET failures = 0, last_attempt_at = ?, last_success_at = ?, last_error = NULL, last_folder = ? WHERE group_id = ?`)
+        .run(result.at, result.at, result.folder, groupId);
+    } else {
+      this.db.prepare(`UPDATE workspace_exports SET failures = failures + 1, last_attempt_at = ?, last_error = ? WHERE group_id = ?`).run(result.at, result.error, groupId);
+    }
+  }
+
+  setWorkspaceExportNotice(groupId: string, cardId: string | null): void {
+    this.db.prepare(`UPDATE workspace_exports SET notice_card = ? WHERE group_id = ?`).run(cardId, groupId);
+  }
+
+  /** Keep the person who made a change to a card, or forget the last one when an agent made it. */
+  noteKanbanPerson(cardId: string, personId: string | null, created = false): void {
+    this.db
+      .prepare(
+        `INSERT INTO kanban_card_people (card_id, created_by, updated_by) VALUES (?, ?, ?)
+         ON CONFLICT(card_id) DO UPDATE SET updated_by = excluded.updated_by${created ? ", created_by = excluded.created_by" : ""}`,
+      )
+      .run(cardId, created ? personId : null, personId);
+  }
+
+  /** The questions on a workspace's cards, by card. */
+  listKanbanAsks(groupId: string): Map<string, KanbanAskRecord> {
+    const rows = this.db
+      .prepare(`SELECT a.* FROM kanban_card_asks a JOIN kanban_cards k ON k.id = a.card_id WHERE k.group_id = ?`)
+      .all(groupId) as KanbanAskRow[];
+    return new Map(rows.map((row) => [row.card_id, toKanbanAsk(row)]));
+  }
+
+  getKanbanAsk(cardId: string): KanbanAskRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM kanban_card_asks WHERE card_id = ?`).get(cardId) as KanbanAskRow | undefined;
+    return row ? toKanbanAsk(row) : undefined;
+  }
+
+  /** Put a question on a card, or replace the one it has, with no answer yet. */
+  saveKanbanAsk(ask: Omit<KanbanAskRecord, "answer">): void {
+    this.db
+      .prepare(
+        `INSERT INTO kanban_card_asks (card_id, kind, choices, multiple, button, asker, asker_name, conversation) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(card_id) DO UPDATE SET kind = excluded.kind, choices = excluded.choices, multiple = excluded.multiple, button = excluded.button,
+           asker = excluded.asker, asker_name = excluded.asker_name, conversation = excluded.conversation,
+           answer_text = NULL, answer_choices = NULL, answered_at = NULL, answered_by = NULL, answered_by_name = NULL`,
+      )
+      .run(ask.cardId, ask.kind, JSON.stringify(ask.choices), ask.multiple ? 1 : 0, ask.button, ask.asker, ask.askerName, ask.conversation);
+  }
+
+  /**
+   * Keep the answer to a card's question. Only a question not yet answered takes one, so that two people answering
+   * at once do not both count: true when this answer was kept.
+   */
+  answerKanbanAsk(cardId: string, answer: { text: string; choices: string[]; personId: string | null; personName: string | null }, at = Date.now()): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE kanban_card_asks SET answer_text = ?, answer_choices = ?, answered_at = ?, answered_by = ?, answered_by_name = ? WHERE card_id = ? AND answered_at IS NULL`,
+      )
+      .run(answer.text, JSON.stringify(answer.choices), at, answer.personId, answer.personName, cardId);
+    return Number(result.changes) > 0;
+  }
+
+  /** A card's question and answer are forgotten, as when the card is given to someone else or moved back to work. */
+  deleteKanbanAsk(cardId: string): void {
+    this.db.prepare(`DELETE FROM kanban_card_asks WHERE card_id = ?`).run(cardId);
+  }
+
+  /** The cards of a workspace given to one person, as the board keeps them. */
+  kanbanCardsGivenTo(groupId: string, assignee: string): KanbanCardRecord[] {
+    return (this.db.prepare(`SELECT k.*, p.created_by AS created_by_person, p.updated_by AS updated_by_person, s.parent_id AS parent_id, x.start_date AS start_date, x.priority AS priority FROM kanban_cards k LEFT JOIN kanban_card_people p ON p.card_id = k.id LEFT JOIN kanban_sub_cards s ON s.card_id = k.id LEFT JOIN kanban_card_extras x ON x.card_id = k.id WHERE k.group_id = ? AND k.assignee = ?`).all(groupId, assignee) as KanbanCardRow[]).map(toKanbanCard);
+  }
+
+  /** Cards given to an agent go back to nobody, as when the agent is deleted. Returns the workspaces touched. */
+  unassignKanbanCards(agentId: string): string[] {
+    const groups = this.db.prepare(`SELECT DISTINCT group_id FROM kanban_cards WHERE assignee = ?`).all(agentId) as { group_id: string }[];
+    this.db
+      .prepare(`UPDATE kanban_cards SET assignee = NULL, revision = revision + 1, updated_at = ? WHERE assignee = ?`)
+      .run(Date.now(), agentId);
+    return groups.map((row) => row.group_id);
+  }
+
+  /** Every event of a workspace's calendar. The calendar picks those of a span itself, as all-day and timed events keep their times in two forms. */
+  listCalendarEvents(groupId: string): CalendarEventRecord[] {
+    const rows = this.db.prepare(`SELECT * FROM calendar_events WHERE group_id = ? ORDER BY starts_at, created_at`).all(groupId) as CalendarEventRow[];
+    return rows.map(toCalendarEvent);
+  }
+
+  countCalendarEvents(groupId: string): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM calendar_events WHERE group_id = ?`).get(groupId) as { n: number }).n;
+  }
+
+  getCalendarEvent(id: string): CalendarEventRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM calendar_events WHERE id = ?`).get(id) as CalendarEventRow | undefined;
+    return row ? toCalendarEvent(row) : undefined;
+  }
+
+  insertCalendarEvent(event: Omit<CalendarEventRecord, "changedBy" | "changeKind" | "createdAt" | "updatedAt">, ownerId: string): CalendarEventRecord {
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO calendar_events
+           (id, owner_id, group_id, title, notes, all_day, starts_at, ends_at, for_whom, made_by, changed_by, change_kind, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+      )
+      .run(event.id, ownerId, event.groupId, event.title, event.notes, event.allDay ? 1 : 0, event.startsAt, event.endsAt, event.forWhom, event.madeBy, now, now);
+    return this.getCalendarEvent(event.id)!;
+  }
+
+  /** Change an event's fields, keeping who changed it and whether the change only moved it. */
+  updateCalendarEvent(
+    id: string,
+    change: Pick<CalendarEventRecord, "title" | "notes" | "allDay" | "startsAt" | "endsAt" | "forWhom">,
+    by: string | null,
+    kind: "moved" | "changed",
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE calendar_events SET title = ?, notes = ?, all_day = ?, starts_at = ?, ends_at = ?, for_whom = ?,
+           changed_by = ?, change_kind = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(change.title, change.notes, change.allDay ? 1 : 0, change.startsAt, change.endsAt, change.forWhom, by, kind, Date.now(), id);
+  }
+
+  deleteCalendarEvent(id: string): void {
+    this.db.prepare(`DELETE FROM calendar_events WHERE id = ?`).run(id);
+  }
+
+  /** Keep a write to an outside calendar that waits for the person's answer on a card. */
+  savePendingCalendarWrite(write: Omit<PendingCalendarWriteRecord, "createdAt">): void {
+    this.db
+      .prepare(`INSERT INTO calendar_pending_writes (card_id, group_id, agent_id, agent_name, question, plan, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(write.cardId, write.groupId, write.agentId, write.agentName, write.question, write.plan, Date.now());
+  }
+
+  getPendingCalendarWrite(cardId: string): PendingCalendarWriteRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM calendar_pending_writes WHERE card_id = ?`).get(cardId) as
+      | { card_id: string; group_id: string; agent_id: string; agent_name: string; question: string; plan: string; created_at: number }
+      | undefined;
+    return row
+      ? { cardId: row.card_id, groupId: row.group_id, agentId: row.agent_id, agentName: row.agent_name, question: row.question, plan: row.plan, createdAt: row.created_at }
+      : undefined;
+  }
+
+  /** Take a waiting write away, as it is answered. True when it was still there, so that one answer takes it. */
+  takePendingCalendarWrite(cardId: string): boolean {
+    return Number(this.db.prepare(`DELETE FROM calendar_pending_writes WHERE card_id = ?`).run(cardId).changes) > 0;
+  }
+
+  /** Note something an agent did with the workspace's mailbox, keeping only the newest. */
+  addEmailActivity(entry: Omit<EmailActivityRecord, "createdAt">): void {
+    this.db
+      .prepare(`INSERT INTO email_activity (group_id, message_id, draft_id, agent_id, agent_name, action, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(entry.groupId, entry.messageId, entry.draftId, entry.agentId, entry.agentName, entry.action, Date.now());
+    this.db
+      .prepare(
+        `DELETE FROM email_activity WHERE group_id = ? AND id NOT IN (SELECT id FROM email_activity WHERE group_id = ? ORDER BY id DESC LIMIT ?)`,
+      )
+      .run(entry.groupId, entry.groupId, EMAIL_ACTIVITY_KEPT);
+  }
+
+  /** What agents did with a workspace's mailbox, newest first. */
+  listEmailActivity(groupId: string): EmailActivityRecord[] {
+    const rows = this.db.prepare(`SELECT * FROM email_activity WHERE group_id = ? ORDER BY id DESC`).all(groupId) as Array<{
+      group_id: string;
+      message_id: string | null;
+      draft_id: string | null;
+      agent_id: string;
+      agent_name: string;
+      action: EmailActivityRecord["action"];
+      created_at: number;
+    }>;
+    return rows.map((row) => ({
+      groupId: row.group_id,
+      messageId: row.message_id,
+      draftId: row.draft_id,
+      agentId: row.agent_id,
+      agentName: row.agent_name,
+      action: row.action,
+      createdAt: row.created_at,
+    }));
+  }
+
+  /** Forget a workspace's mailbox activity, as when its mailbox is disconnected. */
+  clearEmailActivity(groupId: string): void {
+    this.db.prepare(`DELETE FROM email_activity WHERE group_id = ?`).run(groupId);
+  }
+
+  /** Keep an email an agent asked to send, which waits for the person's answer on a card. */
+  savePendingEmailSend(send: Omit<PendingEmailSendRecord, "createdAt">): void {
+    this.db
+      .prepare(`INSERT INTO email_pending_sends (card_id, group_id, agent_id, agent_name, question, draft_id, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(send.cardId, send.groupId, send.agentId, send.agentName, send.question, send.draftId, send.messageId, Date.now());
+  }
+
+  getPendingEmailSend(cardId: string): PendingEmailSendRecord | undefined {
+    return this.listPendingEmailSends(null).find((each) => each.cardId === cardId);
+  }
+
+  /** The emails waiting for the person's yes, of one workspace or, with null, of every workspace; newest first. */
+  listPendingEmailSends(groupId: string | null): PendingEmailSendRecord[] {
+    const rows = (
+      groupId === null
+        ? this.db.prepare(`SELECT * FROM email_pending_sends ORDER BY created_at DESC`).all()
+        : this.db.prepare(`SELECT * FROM email_pending_sends WHERE group_id = ? ORDER BY created_at DESC`).all(groupId)
+    ) as Array<{ card_id: string; group_id: string; agent_id: string; agent_name: string; question: string; draft_id: string; message_id: string | null; created_at: number }>;
+    return rows.map((row) => ({
+      cardId: row.card_id,
+      groupId: row.group_id,
+      agentId: row.agent_id,
+      agentName: row.agent_name,
+      question: row.question,
+      draftId: row.draft_id,
+      messageId: row.message_id,
+      createdAt: row.created_at,
+    }));
+  }
+
+  /** Take a waiting send away, as it is answered. True when it was still there, so that one answer takes it. */
+  takePendingEmailSend(cardId: string): boolean {
+    return Number(this.db.prepare(`DELETE FROM email_pending_sends WHERE card_id = ?`).run(cardId).changes) > 0;
+  }
+
+  /** Events for an agent are for nobody once it is deleted. Returns the workspaces touched. */
+  clearCalendarFor(agentId: string): string[] {
+    const groups = this.db.prepare(`SELECT DISTINCT group_id FROM calendar_events WHERE for_whom = ?`).all(agentId) as { group_id: string }[];
+    this.db.prepare(`UPDATE calendar_events SET for_whom = NULL WHERE for_whom = ?`).run(agentId);
+    return groups.map((row) => row.group_id);
+  }
+
+  listKanbanComments(cardId: string): KanbanCommentRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT c.id, c.card_id, c.author, c.author_name, c.body, c.created_at, p.person_id AS author_person
+         FROM kanban_comments c LEFT JOIN kanban_comment_people p ON p.comment_id = c.id WHERE c.card_id = ? ORDER BY c.created_at, c.rowid`,
+      )
+      .all(cardId) as { id: string; card_id: string; author: string | null; author_name: string; body: string; created_at: number; author_person: string | null }[];
+    return rows.map((row) => ({
+      id: row.id,
+      cardId: row.card_id,
+      author: row.author,
+      authorName: row.author_name,
+      body: row.body,
+      createdAt: row.created_at,
+      authorPerson: row.author_person,
+    }));
+  }
+
+  /** Add a comment, and count it as a change to the card. */
+  insertKanbanComment(comment: Omit<KanbanCommentRecord, "createdAt">, by: string | null): KanbanCommentRecord {
+    const now = Date.now();
+    this.db.transaction(() => {
+      this.db
+        .prepare(`INSERT INTO kanban_comments (id, card_id, author, author_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+        .run(comment.id, comment.cardId, comment.author, comment.authorName, comment.body, now);
+      this.db.prepare(`UPDATE kanban_cards SET updated_at = ?, updated_by = ? WHERE id = ?`).run(now, by, comment.cardId);
+      if (comment.authorPerson) {
+        this.db.prepare(`INSERT INTO kanban_comment_people (comment_id, person_id) VALUES (?, ?)`).run(comment.id, comment.authorPerson);
+      }
+      this.noteKanbanPerson(comment.cardId, comment.authorPerson ?? null);
+    });
+    return { ...comment, createdAt: now };
+  }
+
+  /**
+   * A workspace's items, by name. A page in the Deleted list is left out unless `withDeleted` asks for it, so that
+   * nothing finds a deleted page by its name or path by chance.
+   */
+  listItems(groupId?: string, withDeleted = false): ItemRecord[] {
+    const live = withDeleted ? "" : `${groupId === undefined ? "WHERE" : "AND"} id NOT IN (SELECT page_id FROM page_deleted)`;
+    const rows = (
+      groupId === undefined
+        ? this.db.prepare(`SELECT * FROM workspace_items ${live} ORDER BY name COLLATE NOCASE`).all()
+        : this.db
+            .prepare(`SELECT * FROM workspace_items WHERE group_id = ? ${live} ORDER BY name COLLATE NOCASE`)
+            .all(groupId)
+    ) as ItemRow[];
+    return rows.map(toItem);
+  }
+
+  getItem(id: string): ItemRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM workspace_items WHERE id = ?`).get(id) as ItemRow | undefined;
+    return row && toItem(row);
+  }
+
+  insertItem(item: Omit<ItemRecord, "revision" | "createdAt" | "updatedAt">, ownerId: string): ItemRecord {
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO workspace_items
+           (id, owner_id, group_id, folder_id, kind, name, content, revision, updated_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+      )
+      .run(item.id, ownerId, item.groupId, item.folderId, item.kind, item.name, item.content, item.updatedBy, now, now);
+    return this.getItem(item.id)!;
+  }
+
+  /**
+   * Put an item in another folder, or at the top with null. Its revision does
+   * not change, so an editor that has it open can still save.
+   */
+  moveItem(id: string, folderId: string | null): void {
+    this.db.prepare(`UPDATE workspace_items SET folder_id = ? WHERE id = ?`).run(folderId, id);
+  }
+
+  /** A workspace's folders, by name; or every workspace's when none is named. */
+  listFolders(groupId?: string): FolderRecord[] {
+    const rows = (
+      groupId === undefined
+        ? this.db.prepare(`SELECT * FROM workspace_folders ORDER BY name COLLATE NOCASE`).all()
+        : this.db
+            .prepare(`SELECT * FROM workspace_folders WHERE group_id = ? ORDER BY name COLLATE NOCASE`)
+            .all(groupId)
+    ) as FolderRow[];
+    return rows.map(toFolder);
+  }
+
+  getFolder(id: string): FolderRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM workspace_folders WHERE id = ?`).get(id) as FolderRow | undefined;
+    return row && toFolder(row);
+  }
+
+  insertFolder(folder: Omit<FolderRecord, "createdAt">, ownerId: string): FolderRecord {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_folders (id, owner_id, group_id, parent_id, name, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(folder.id, ownerId, folder.groupId, folder.parentId, folder.name, Date.now());
+    return this.getFolder(folder.id)!;
+  }
+
+  updateFolder(id: string, name: string, parentId: string | null): void {
+    this.db.prepare(`UPDATE workspace_folders SET name = ?, parent_id = ? WHERE id = ?`).run(name, parentId, id);
+  }
+
+  /**
+   * Delete a folder, after first moving what it held into its parent, all at
+   * once so that nothing is ever left pointing at a folder that is gone.
+   * `renames` gives new names for folders that would otherwise share a name
+   * with one already in the parent.
+   */
+  deleteFolder(id: string, parentId: string | null, renames: Map<string, string>): void {
+    this.db.transaction(() => {
+      const rename = this.db.prepare(`UPDATE workspace_folders SET name = ? WHERE id = ?`);
+      for (const [childId, name] of renames) rename.run(name, childId);
+      this.db.prepare(`UPDATE workspace_folders SET parent_id = ? WHERE parent_id = ?`).run(parentId, id);
+      this.db.prepare(`UPDATE workspace_items SET folder_id = ? WHERE folder_id = ?`).run(parentId, id);
+      this.db.prepare(`DELETE FROM workspace_folders WHERE id = ?`).run(id);
+    });
+  }
+
+  /**
+   * Save new content. When `baseRevision` is given and the stored revision is
+   * not that one, nothing is saved and undefined is returned.
+   */
+  saveItemContent(
+    id: string,
+    content: string,
+    updatedBy: string | null,
+    baseRevision?: number,
+  ): ItemRecord | undefined {
+    const result =
+      baseRevision === undefined
+        ? this.db
+            .prepare(
+              `UPDATE workspace_items SET content = ?, revision = revision + 1, updated_by = ?, updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(content, updatedBy, Date.now(), id)
+        : this.db
+            .prepare(
+              `UPDATE workspace_items SET content = ?, revision = revision + 1, updated_by = ?, updated_at = ?
+               WHERE id = ? AND revision = ?`,
+            )
+            .run(content, updatedBy, Date.now(), id, baseRevision);
+    if (result.changes === 0) return undefined;
+    // Who saved it, when a person did; an agent's save forgets the person who saved before.
+    if (updatedBy === null && this.acting) {
+      this.db
+        .prepare(`INSERT INTO item_people (item_id, person_id, name) VALUES (?, ?, ?) ON CONFLICT(item_id) DO UPDATE SET person_id = excluded.person_id, name = excluded.name`)
+        .run(id, this.acting.id, this.acting.name);
+    } else {
+      this.db.prepare(`DELETE FROM item_people WHERE item_id = ?`).run(id);
+    }
+    return this.getItem(id);
+  }
+
+  renameItem(id: string, name: string): void {
+    this.db.prepare(`UPDATE workspace_items SET name = ? WHERE id = ?`).run(name, id);
+  }
+
+  deleteItem(id: string): void {
+    this.db.prepare(`DELETE FROM workspace_items WHERE id = ?`).run(id);
+  }
+
+  /** How a workspace's team stands. A workspace nothing has happened in yet stands as a new one does. */
+  teamState(groupId: string): TeamStateRecord {
+    const row = this.db.prepare(`SELECT * FROM team_state WHERE group_id = ?`).get(groupId) as
+      | {
+          paused: number;
+          paused_reason: string | null;
+          goal_state: string;
+          goal_summary: string;
+          goal_reported_at: number | null;
+          goal_started_at: number | null;
+          quiet: number;
+          quiet_notices: number;
+          counted_from: number;
+          task_counter: number;
+        }
+      | undefined;
+    return {
+      groupId,
+      paused: row?.paused === 1,
+      pausedReason: row?.paused_reason ?? null,
+      goalState: (row?.goal_state ?? "not-started") as GoalState,
+      goalSummary: row?.goal_summary ?? "",
+      goalReportedAt: row?.goal_reported_at ?? null,
+      goalStartedAt: row?.goal_started_at ?? null,
+      quiet: row?.quiet === 1,
+      quietNotices: row?.quiet_notices ?? 0,
+      countedFrom: row?.counted_from ?? 0,
+      taskCounter: row?.task_counter ?? 0,
+    };
+  }
+
+  saveTeamState(state: TeamStateRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO team_state (group_id, paused, paused_reason, goal_state, goal_summary, goal_reported_at, goal_started_at, quiet, quiet_notices, counted_from, task_counter)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(group_id) DO UPDATE SET paused = excluded.paused, paused_reason = excluded.paused_reason,
+           goal_state = excluded.goal_state, goal_summary = excluded.goal_summary, goal_reported_at = excluded.goal_reported_at,
+           goal_started_at = excluded.goal_started_at, quiet = excluded.quiet, quiet_notices = excluded.quiet_notices,
+           counted_from = excluded.counted_from, task_counter = excluded.task_counter`,
+      )
+      .run(
+        state.groupId,
+        state.paused ? 1 : 0,
+        state.pausedReason,
+        state.goalState,
+        state.goalSummary,
+        state.goalReportedAt,
+        state.goalStartedAt,
+        state.quiet ? 1 : 0,
+        state.quietNotices,
+        state.countedFrom,
+        state.taskCounter,
+      );
+  }
+
+  insertTeamMessage(
+    message: Omit<TeamMessageRecord, "id" | "state" | "reason" | "attempts" | "toSession" | "deliveredAt" | "thread"> & { thread?: string | null },
+    ownerId: string,
+  ): TeamMessageRecord {
+    const result = this.db
+      .prepare(
+        `INSERT INTO team_messages (owner_id, group_id, kind, from_id, from_name, to_id, to_name, task_id, body, prompt, state, urgent, from_session, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)`,
+      )
+      .run(
+        ownerId,
+        message.groupId,
+        message.kind,
+        message.fromId,
+        message.fromName,
+        message.toId,
+        message.toName,
+        message.taskId,
+        message.body,
+        message.prompt,
+        message.urgent ? 1 : 0,
+        message.fromSession,
+        message.createdAt,
+      );
+    const id = Number(result.lastInsertRowid);
+    if (message.thread) this.db.prepare(`INSERT INTO team_message_threads (message_id, thread) VALUES (?, ?)`).run(id, message.thread);
+    return this.teamMessage(id)!;
+  }
+
+  /** The last message one agent sent another before the message given, or null. */
+  lastTeamMessage(fromId: string, toId: string, before: number): TeamMessageRecord | null {
+    const row = this.db
+      .prepare(`SELECT team_messages.*, (SELECT thread FROM team_message_threads WHERE message_id = team_messages.id) AS thread FROM team_messages WHERE from_id = ? AND to_id = ? AND id < ? AND state != 'failed' ORDER BY id DESC LIMIT 1`)
+      .get(fromId, toId, before) as TeamMessageRow | undefined;
+    return row ? toTeamMessage(row) : null;
+  }
+
+  teamMessage(id: number): TeamMessageRecord | null {
+    const row = this.db.prepare(`SELECT team_messages.*, (SELECT thread FROM team_message_threads WHERE message_id = team_messages.id) AS thread FROM team_messages WHERE id = ?`).get(id) as TeamMessageRow | undefined;
+    return row ? toTeamMessage(row) : null;
+  }
+
+  /** The messages still waiting for one agent, oldest first. */
+  waitingTeamMessages(agentId: string): TeamMessageRecord[] {
+    return (
+      this.db.prepare(`SELECT team_messages.*, (SELECT thread FROM team_message_threads WHERE message_id = team_messages.id) AS thread FROM team_messages WHERE state = 'waiting' AND to_id = ? ORDER BY id`).all(agentId) as TeamMessageRow[]
+    ).map(toTeamMessage);
+  }
+
+  /** Every agent that has a message waiting for it. */
+  agentsWithWaitingTeamMessages(): string[] {
+    return (this.db.prepare(`SELECT DISTINCT to_id FROM team_messages WHERE state = 'waiting'`).all() as { to_id: string }[]).map(
+      (row) => row.to_id,
+    );
+  }
+
+  /** How many messages wait for each agent of a workspace. */
+  waitingTeamCounts(groupId: string): Map<string, number> {
+    const rows = this.db
+      .prepare(`SELECT to_id, COUNT(*) AS count FROM team_messages WHERE group_id = ? AND state = 'waiting' GROUP BY to_id`)
+      .all(groupId) as { to_id: string; count: number }[];
+    return new Map(rows.map((row) => [row.to_id, row.count]));
+  }
+
+  setTeamMessageDelivered(id: number, sessionId: string, at: number): void {
+    this.db.prepare(`UPDATE team_messages SET state = 'delivered', to_session = ?, delivered_at = ? WHERE id = ?`).run(sessionId, at, id);
+  }
+
+  /** Keep a message for the person to read without handing it to anyone. */
+  setTeamMessageNoted(id: number, at: number): void {
+    this.db.prepare(`UPDATE team_messages SET state = 'noted', delivered_at = ? WHERE id = ?`).run(at, id);
+  }
+
+  setTeamMessageFailed(id: number, reason: string): void {
+    this.db.prepare(`UPDATE team_messages SET state = 'failed', reason = ? WHERE id = ?`).run(reason, id);
+  }
+
+  bumpTeamMessageAttempts(id: number): number {
+    this.db.prepare(`UPDATE team_messages SET attempts = attempts + 1 WHERE id = ?`).run(id);
+    return (this.db.prepare(`SELECT attempts FROM team_messages WHERE id = ?`).get(id) as { attempts: number } | undefined)?.attempts ?? 0;
+  }
+
+  /** The newest messages of a workspace, newest first. */
+  recentTeamMessages(groupId: string, limit: number, before?: number): TeamMessageRecord[] {
+    return (
+      this.db
+        .prepare(`SELECT team_messages.*, (SELECT thread FROM team_message_threads WHERE message_id = team_messages.id) AS thread FROM team_messages WHERE group_id = ? AND id < ? ORDER BY id DESC LIMIT ?`)
+        .all(groupId, before ?? Number.MAX_SAFE_INTEGER, limit) as TeamMessageRow[]
+    ).map(toTeamMessage);
+  }
+
+  /** One page of a workspace's messages, newest first, after skipping the newer ones. */
+  teamMessagesPage(groupId: string, skip: number, limit: number): TeamMessageRecord[] {
+    return (
+      this.db.prepare(`SELECT team_messages.*, (SELECT thread FROM team_message_threads WHERE message_id = team_messages.id) AS thread FROM team_messages WHERE group_id = ? ORDER BY id DESC LIMIT ? OFFSET ?`).all(groupId, limit, skip) as TeamMessageRow[]
+    ).map(toTeamMessage);
+  }
+
+  /** How many messages the agents of a workspace have sent each other since a moment, not counting Catervas's own. */
+  teamMessagesSince(groupId: string, since: number): number {
+    return (
+      this.db
+        .prepare(`SELECT COUNT(*) AS count FROM team_messages WHERE group_id = ? AND from_id IS NOT NULL AND created_at >= ?`)
+        .get(groupId, since) as { count: number }
+    ).count;
+  }
+
+  countTeamMessages(groupId: string): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS count FROM team_messages WHERE group_id = ?`).get(groupId) as { count: number }).count;
+  }
+
+  /** Keep only the newest messages of a workspace. One that is still waiting is never removed. */
+  trimTeamMessages(groupId: string, keep: number): void {
+    this.db
+      .prepare(
+        `DELETE FROM team_messages WHERE group_id = ? AND state <> 'waiting' AND id NOT IN (
+           SELECT id FROM team_messages WHERE group_id = ? ORDER BY id DESC LIMIT ?
+         )`,
+      )
+      .run(groupId, groupId, keep);
+  }
+
+  insertTeamTask(task: TeamTaskRecord, ownerId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO team_tasks (id, owner_id, group_id, number, title, details, from_id, from_name, to_id, to_name, state, summary, reminded, to_session, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        task.id,
+        ownerId,
+        task.groupId,
+        task.number,
+        task.title,
+        task.details,
+        task.fromId,
+        task.fromName,
+        task.toId,
+        task.toName,
+        task.state,
+        task.summary,
+        task.reminded,
+        task.toSession,
+        task.createdAt,
+        task.updatedAt,
+      );
+  }
+
+  saveTeamTask(task: TeamTaskRecord): void {
+    this.db
+      .prepare(`UPDATE team_tasks SET state = ?, summary = ?, reminded = ?, to_session = ?, updated_at = ? WHERE id = ?`)
+      .run(task.state, task.summary, task.reminded, task.toSession, task.updatedAt, task.id);
+  }
+
+  /** Move the tasks an agent holds from a conversation that is gone to another, or to none. */
+  moveTeamTasks(agentId: string, fromSession: string, toSession: string | null): void {
+    this.db.prepare(`UPDATE team_tasks SET to_session = ? WHERE to_id = ? AND to_session = ?`).run(toSession, agentId, fromSession);
+  }
+
+  teamTask(id: string): TeamTaskRecord | null {
+    const row = this.db.prepare(`SELECT * FROM team_tasks WHERE id = ?`).get(id) as TeamTaskRow | undefined;
+    return row ? toTeamTask(row) : null;
+  }
+
+  /** A workspace's tasks, newest first. */
+  teamTasks(groupId: string, limit = 500): TeamTaskRecord[] {
+    return (
+      this.db.prepare(`SELECT * FROM team_tasks WHERE group_id = ? ORDER BY number DESC LIMIT ?`).all(groupId, limit) as TeamTaskRow[]
+    ).map(toTeamTask);
+  }
+
+  // ---- wake-ups ----------------------------------------------------------
+
+  /** Ask to be woken at a time, under a key of one scope. An earlier time for the same key is replaced. */
+  setWakeup(scope: string, key: string, at: number): void {
+    this.db.prepare(`INSERT INTO wakeups (scope, key, at) VALUES (?, ?, ?) ON CONFLICT (scope, key) DO UPDATE SET at = excluded.at`).run(scope, key, at);
+  }
+
+  clearWakeup(scope: string, key: string): void {
+    this.db.prepare(`DELETE FROM wakeups WHERE scope = ? AND key = ?`).run(scope, key);
+  }
+
+  /** The wake-ups of one scope, soonest first. */
+  wakeups(scope: string): { key: string; at: number }[] {
+    return this.db.prepare(`SELECT key, at FROM wakeups WHERE scope = ? ORDER BY at, key`).all(scope) as { key: string; at: number }[];
+  }
+
+  // ---- what the team engine would otherwise keep only in memory -----------
+
+  /** The replies under way that the team engine is following, each by its agent and conversation. */
+  teamTurns(): { agentId: string; sessionId: string; sent: number; at: number; begun: boolean }[] {
+    return (
+      this.db.prepare(`SELECT agent_id, session_id, sent, at, begun FROM team_turns ORDER BY at`).all() as {
+        agent_id: string;
+        session_id: string;
+        sent: number;
+        at: number;
+        begun: number;
+      }[]
+    ).map((row) => ({ agentId: row.agent_id, sessionId: row.session_id, sent: row.sent, at: row.at, begun: row.begun === 1 }));
+  }
+
+  teamTurn(agentId: string, sessionId: string): { sent: number; at: number; begun: boolean } | null {
+    const row = this.db.prepare(`SELECT sent, at, begun FROM team_turns WHERE agent_id = ? AND session_id = ?`).get(agentId, sessionId) as
+      | { sent: number; at: number; begun: number }
+      | undefined;
+    return row ? { sent: row.sent, at: row.at, begun: row.begun === 1 } : null;
+  }
+
+  saveTeamTurn(agentId: string, sessionId: string, turn: { sent: number; at: number; begun: boolean }): void {
+    this.db
+      .prepare(
+        `INSERT INTO team_turns (agent_id, session_id, sent, at, begun) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (agent_id, session_id) DO UPDATE SET sent = excluded.sent, at = excluded.at, begun = excluded.begun`,
+      )
+      .run(agentId, sessionId, turn.sent, turn.at, turn.begun ? 1 : 0);
+  }
+
+  dropTeamTurn(agentId: string, sessionId: string): void {
+    this.db.prepare(`DELETE FROM team_turns WHERE agent_id = ? AND session_id = ?`).run(agentId, sessionId);
+  }
+
+  dropTeamTurnsOf(agentId: string): void {
+    this.db.prepare(`DELETE FROM team_turns WHERE agent_id = ?`).run(agentId);
+  }
+
+  /** Note that a message is being handed over by one running team engine, named by `hub`. */
+  setTeamHandover(messageId: number, hub: string, at: number): void {
+    this.db
+      .prepare(`INSERT INTO team_handovers (message_id, hub, at) VALUES (?, ?, ?) ON CONFLICT (message_id) DO UPDATE SET hub = excluded.hub, at = excluded.at`)
+      .run(messageId, hub, at);
+  }
+
+  /** Which running team engine is handing a message over, if any is. */
+  teamHandover(messageId: number): string | null {
+    return (this.db.prepare(`SELECT hub FROM team_handovers WHERE message_id = ?`).get(messageId) as { hub: string } | undefined)?.hub ?? null;
+  }
+
+  clearTeamHandover(messageId: number): void {
+    this.db.prepare(`DELETE FROM team_handovers WHERE message_id = ?`).run(messageId);
+  }
+
+  /** When something last happened in a team, or null if nothing has been noted. */
+  teamStir(groupId: string): number | null {
+    return (this.db.prepare(`SELECT at FROM team_stirs WHERE group_id = ?`).get(groupId) as { at: number } | undefined)?.at ?? null;
+  }
+
+  setTeamStir(groupId: string, at: number): void {
+    this.db.prepare(`INSERT INTO team_stirs (group_id, at) VALUES (?, ?) ON CONFLICT (group_id) DO UPDATE SET at = excluded.at`).run(groupId, at);
+  }
+}

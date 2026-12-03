@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import type { AgentView, Finding, GroupView } from "@catervas/daemon";
+import {
+  findingSummary,
+  forgetQuestion,
+  gitHubAccountUsers,
+  modelAccountUsers,
+  namesInWords,
+  restoreCommand,
+  sizeWords,
+  sortFindings,
+  usedByWords,
+  whenWords,
+} from "../src/globalSettings.js";
+
+const octo = { id: "gh1", login: "octo", name: "Octo", email: "octo@example.com" };
+
+function agent(name: string, overrides: Record<string, unknown> = {}): AgentView {
+  return {
+    id: name.toLowerCase(),
+    name,
+    github: null,
+    githubInherited: false,
+    account: { saved: null },
+    ...overrides,
+  } as unknown as AgentView;
+}
+
+function group(name: string, github: typeof octo | null): GroupView {
+  return { id: `grp_${name}`, name, github, members: [] } as unknown as GroupView;
+}
+
+describe("namesInWords", () => {
+  it("joins one, two, three and more names the way a person would say them", () => {
+    expect(namesInWords([])).toBe("");
+    expect(namesInWords(["Ada"])).toBe("Ada");
+    expect(namesInWords(["Ada", "Bo"])).toBe("Ada and Bo");
+    expect(namesInWords(["Ada", "Bo", "Cy"])).toBe("Ada, Bo and Cy");
+    expect(namesInWords(["Ada", "Bo", "Cy", "Di", "Ed"])).toBe("Ada, Bo and 3 more");
+  });
+});
+
+describe("who uses an account", () => {
+  const key = { id: "acc1", harnessId: "claude-code", label: "Work key", createdAt: 0 };
+  const agents = [
+    agent("Ada", { account: { saved: key } }),
+    agent("Bo", { account: { saved: null } }),
+    agent("Cy", { account: { saved: key } }),
+  ];
+
+  it("lists the agents signed in with a saved model account", () => {
+    expect(modelAccountUsers("acc1", agents)).toEqual(["Ada", "Cy"]);
+    expect(modelAccountUsers("other", agents)).toEqual([]);
+  });
+
+  it("counts an agent that only has the GitHub account from its workspace through the workspace", () => {
+    const members = [
+      agent("Ada", { github: octo, githubInherited: true }),
+      agent("Bo", { github: octo, githubInherited: false }),
+      agent("Cy", { github: null }),
+    ];
+    const groups = [group("Billing", octo), group("Website", null)];
+    expect(gitHubAccountUsers("gh1", members, groups)).toEqual({ workspaces: ["Billing"], agents: ["Bo"] });
+  });
+
+  it("says who uses it in one line, or that nothing does", () => {
+    expect(usedByWords({ agents: [] })).toBe("Not used by any agent yet.");
+    expect(usedByWords({ agents: ["Ada"] })).toBe("Used by Ada.");
+    expect(usedByWords({ workspaces: ["Billing"], agents: [] })).toBe("Used by the workspace Billing.");
+    expect(usedByWords({ workspaces: ["Billing", "Website"], agents: ["Bo"] })).toBe(
+      "Used by the workspaces Billing and Website and by Bo.",
+    );
+  });
+
+  it("says before forgetting how many holders will lose the account", () => {
+    expect(forgetQuestion({ agents: [] }, "model")).toBe("Nothing uses it, so nothing else changes.");
+    expect(forgetQuestion({ agents: ["Ada"] }, "model")).toBe(
+      "Ada will have no saved sign-in until you choose one.",
+    );
+    expect(forgetQuestion({ workspaces: ["Billing"], agents: ["Bo"] }, "github")).toBe(
+      "The workspace Billing and Bo will stop acting as this account until you connect one.",
+    );
+    expect(forgetQuestion({ agents: ["Ada", "Bo", "Cy", "Di", "Ed"] }, "model")).toBe(
+      "Ada, Bo and 3 others will have no saved sign-in until you choose one.",
+    );
+  });
+});
+
+describe("backups", () => {
+  it("writes sizes in units a person reads", () => {
+    expect(sizeWords(1)).toBe("1 byte");
+    expect(sizeWords(999)).toBe("999 bytes");
+    expect(sizeWords(820_000)).toBe("820 KB");
+    expect(sizeWords(3_400_000)).toBe("3.4 MB");
+    expect(sizeWords(1_234_000_000)).toBe("1.2 GB");
+  });
+
+  it("names today and yesterday, and gives the date for anything older", () => {
+    const now = new Date(2026, 10, 14, 15, 0);
+    expect(whenWords(new Date(2026, 10, 14, 14, 2).getTime(), now, "en-GB")).toBe("Today at 14:02");
+    expect(whenWords(new Date(2026, 10, 13, 9, 15).getTime(), now, "en-GB")).toBe("Yesterday at 9:15");
+    expect(whenWords(new Date(2026, 10, 1, 9, 15).getTime(), now, "en-GB")).toBe("1 Nov 2026 at 9:15");
+    // The first of the month still knows the last day of the month before was yesterday.
+    expect(whenWords(new Date(2026, 9, 31, 23, 0).getTime(), new Date(2026, 10, 1, 8, 0), "en-GB")).toBe(
+      "Yesterday at 23:00",
+    );
+  });
+
+  it("gives the command that puts a backup back", () => {
+    expect(restoreCommand("20261114-1402")).toBe("catervas restore 20261114-1402");
+  });
+});
+
+describe("the setup check", () => {
+  const findings: Finding[] = [
+    { level: "ok", text: "Node.js is new enough." },
+    { level: "note", text: "Hermes is not installed." },
+    { level: "problem", text: "git was not found." },
+    { level: "ok", text: "The dashboard is built." },
+    { level: "problem", text: "Ada stopped with a problem." },
+  ];
+
+  it("puts problems first, then notes, then what is fine, keeping the check's order within each", () => {
+    expect(sortFindings(findings).map((finding) => finding.text)).toEqual([
+      "git was not found.",
+      "Ada stopped with a problem.",
+      "Hermes is not installed.",
+      "Node.js is new enough.",
+      "The dashboard is built.",
+    ]);
+  });
+
+  it("sums the findings up in one sentence", () => {
+    expect(findingSummary(findings)).toBe(
+      "2 things need your attention. 1 thing is worth knowing and 2 things are fine.",
+    );
+    expect(findingSummary(findings.filter((finding) => finding.level === "ok"))).toBe(
+      "Nothing needs your attention. 2 things are fine.",
+    );
+    expect(findingSummary([{ level: "problem", text: "x" }])).toBe("1 thing needs your attention.");
+    expect(findingSummary([])).toBe("The check found nothing to report.");
+  });
+});

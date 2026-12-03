@@ -1,0 +1,80 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { Store, TABLE_KINDS, type TableKind } from "../src/store.js";
+import { openSqliteFile } from "../src/sql.js";
+import { tempHome } from "./helpers.js";
+
+const src = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
+
+let home: string | null = null;
+
+afterEach(() => {
+  if (home) fs.rmSync(home, { recursive: true, force: true });
+  home = null;
+});
+
+/** Each file that holds the store's statements, and the one kind of data it may touch. */
+const FILES: [string, TableKind][] = [
+  ["store-account.ts", "account"],
+  ["store-workspace.ts", "workspace"],
+  ["store-agent.ts", "agent"],
+  ["page-store.ts", "workspace"],
+];
+
+/** The statements written in a file: its template strings that read or write a table. The changes to the layout are left out. */
+function statements(file: string): string[] {
+  let text = fs.readFileSync(path.join(src, file), "utf8");
+  const migrations = text.indexOf("const MIGRATIONS");
+  if (migrations >= 0) text = text.slice(0, text.indexOf("const SCHEMA")) + text.slice(text.indexOf("\n];", migrations));
+  return (text.match(/`(?:[^`\\]|\\.)*`/g) ?? []).filter((each) => tablesIn(each).length > 0);
+}
+
+function tablesIn(sql: string): string[] {
+  const found = new Set<string>();
+  for (const match of sql.matchAll(/\b(?:FROM|JOIN|INTO|UPDATE(?: OR \w+)?)\s+([a-z_]+)\b/g)) found.add(match[1]!);
+  return [...found];
+}
+
+describe("the store's three kinds of data", () => {
+  it("names a kind for every table the database has, and no table it lacks", () => {
+    home = tempHome();
+    const file = path.join(home, "catervas.db");
+    new Store(file).close();
+    const db = openSqliteFile(file);
+    const tables = (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).all() as { name: string }[]).map(
+      (row) => row.name,
+    );
+    db.close();
+    expect(tables.sort()).toEqual(Object.keys(TABLE_KINDS).sort());
+  });
+
+  it.each(FILES)("never reads or writes two kinds in one statement, in %s", (file, kind) => {
+    const found = statements(file);
+    expect(found.length).toBeGreaterThan(0);
+    for (const sql of found) {
+      const tables = tablesIn(sql);
+      for (const table of tables) expect(TABLE_KINDS[table], `${table} in ${sql}`).toBeDefined();
+      const kinds = new Set(tables.map((table) => TABLE_KINDS[table]));
+      expect(kinds.size, sql).toBe(1);
+      expect([...kinds][0], sql).toBe(kind);
+    }
+  });
+
+  it("leaves every statement to the parts, apart from the changes to the layout", () => {
+    expect(statements("store.ts")).toEqual([]);
+  });
+
+  it("answers each part's methods itself, as before", () => {
+    home = tempHome();
+    const store = new Store(path.join(home, "catervas.db"));
+    store.saveGroup({ id: "grp_ops", ownerId: "local", name: "Ops", connectors: [], skills: [], github: null } as never);
+    expect(store.listGroups()).toEqual(store.account.listGroups());
+    expect(store.ownerIdOf({ groupId: "grp_ops" })).toBe("local");
+    expect(() => store.ownerIdOf({ agentId: "ag_gone" })).toThrow("It has been deleted.");
+    expect(store.listBoards("grp_ops")).toEqual(store.workspaces.listBoards("grp_ops"));
+    expect(store.listAgents()).toEqual([]);
+    store.close();
+  });
+});

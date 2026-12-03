@@ -1,0 +1,58 @@
+import type { SessionView } from "@catervas/daemon";
+import { BANDS, bandOf } from "./chat";
+
+/** What the list of an agent's conversations needs to know of each one. */
+export type ListedSession = Pick<SessionView, "id" | "title" | "createdAt" | "status"> & Partial<Pick<SessionView, "lastActiveAt">>;
+
+/** When a conversation was last written in, or its start when that is not known. */
+function lastActive(session: ListedSession): number {
+  return session.lastActiveAt ?? session.createdAt;
+}
+
+export const UNTITLED = "New conversation";
+
+/** Whether the agent is still busy in a conversation: working in it, or waiting there for the person's answer. */
+export function isWorking(session: Pick<SessionView, "status">): boolean {
+  return session.status === "working" || session.status === "waiting";
+}
+
+/**
+ * The conversations as the menu shows them: the ones the agent is still busy in
+ * at the top, newest first, and every other one below, the one written in most
+ * lately first, under the heading of the day it was last written in. So one
+ * begun yesterday and written in today goes at the top of Today. A
+ * conversation shows once, so one at the top is not repeated below. Words in
+ * the search box keep only the conversations whose title holds them.
+ */
+export function conversationGroups<T extends ListedSession>(
+  sessions: T[],
+  query: string,
+  now: Date,
+): { working: T[]; bands: { band: (typeof BANDS)[number]; items: T[] }[] } {
+  const wanted = query.trim().toLowerCase();
+  const shown = [...sessions]
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .filter((session) => wanted === "" || (session.title ?? UNTITLED).toLowerCase().includes(wanted));
+  const working = shown.filter(isWorking);
+  const rest = shown.filter((session) => !isWorking(session)).sort((a, b) => lastActive(b) - lastActive(a));
+  const bands = BANDS.map((band) => ({ band, items: rest.filter((session) => bandOf(lastActive(session), now) === band) })).filter(
+    (group) => group.items.length > 0,
+  );
+  return { working, bands };
+}
+
+/**
+ * The conversations an agent shows. An agent that only runs jobs has no chat of
+ * its own: the conversation of a run that is going is its only one, for the
+ * person to answer, and it leaves the list when the run ends.
+ */
+export function shownSessions<T extends Pick<SessionView, "id">>(sessions: T[], jobsOnly: boolean, goingRunSessions: Iterable<string>): T[] {
+  if (!jobsOnly) return sessions;
+  const going = new Set(goingRunSessions);
+  return sessions.filter((session) => going.has(session.id));
+}
+
+/** The words on the button that opens the menu: the open conversation's title, or "New conversation". */
+export function buttonTitle(sessions: ListedSession[], sessionId: string | null): string {
+  return sessions.find((session) => session.id === sessionId)?.title ?? UNTITLED;
+}

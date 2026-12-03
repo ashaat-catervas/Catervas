@@ -1,0 +1,2630 @@
+import { WORKSPACE_KNOWLEDGE_GUIDE, workspaceToolGuide } from "../../daemon/src/briefing.js";
+import { DurableObject } from "cloudflare:workers";
+import type { AgentEvent, AgentSpec, GroupSpec, HarnessOption, McpServerSpec, PermissionOption, StoredEvent, ToolKind } from "@catervas/core";
+import { attachmentBytesProblem, attachmentKind, CONVERSATION_PLACEHOLDER, DEFAULT_PR_TEMPLATE, MAX_ATTACHMENTS, PR_SIGNATURE, MAX_ATTACHMENT_BYTES, SOUL, safeAttachmentName, tooManySentence, UpdateAgentInput } from "@catervas/core";
+import { ATTACHMENTS_FOLDER, attachmentNote, UPLOAD_LIFETIME_MS, type SavedAttachment, type UploadView } from "../../daemon/src/attachments.js";
+import type { HarnessFileView, OpenChatQuestion } from "../../daemon/src/manager-shared.js";
+import { answersMessage, conversationOverview, readChatAnswers, takesWorkspaceNote, withWorkspaceNote, writesNotion, type ChatQuestion } from "@catervas/core";
+import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
+import { CatervasError } from "../../daemon/src/errors.js";
+import { tooLarge } from "../../daemon/src/files.js";
+import { newId } from "../../daemon/src/names.js";
+import { answerFetch } from "../../daemon/src/routes-fetch.js";
+import { RouteTable } from "../../daemon/src/routes.js";
+import type { SessionRecord } from "../../daemon/src/store.js";
+import { Store } from "../../daemon/src/store.js";
+import { turnNews } from "../../daemon/src/notices.js";
+import { isFinishStep, JOBS_CONNECTOR } from "../../daemon/src/job-runs.js";
+import { WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
+import { WHITEBOARD_CONNECTOR } from "../../daemon/src/whiteboard-mcp.js";
+import { CloudflareBox, nextSize, type AgentBox, type BoxSize } from "./agent-box.js";
+import { AgentSaves, type SaveKind } from "./agent-files.js";
+import { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
+import { RunnerLink, RunnerRefused } from "./runner-link.js";
+import type { CloudLimits } from "./sockets.js";
+import { modelHeaders, PROXIED, STAND_INS, TOOLS_HOST, type ProxyProps } from "./proxy.js";
+import { objectSql } from "./sql-object.js";
+import { isModelOption, MODELS_LIST, modelIdsFrom, onlyUsableModels, PROVIDER_VERSION } from "./model-choices.js";
+import { ObjectVault, vaultKeyBytes, type VaultEntry } from "./vault.js";
+import { AgentConnections, type CloudConnector, type ConnectorView, type GitHubSignInConfig } from "./agent-connections.js";
+import type { CloudEnv } from "./workspace-object.js";
+import { answeredFrom, withFirstReaders, type AnsweredApproval } from "./inbox.js";
+import { newTurnId, trace, TURN_HEADER, turnIdFrom } from "./trace.js";
+import type { KanbanPerson } from "../../daemon/src/kanban.js";
+import { chosenEcosystem, ECOSYSTEMS, ecosystemHeading } from "../../daemon/src/ecosystems.js";
+import { withDeploymentEffort } from "./deployment-choices.js";
+import { CATALOG } from "../../daemon/src/catalog.js";
+import { CLOUD_SKILL_CATALOG, cloudConnectorOf, cloudPartsOf } from "./ecosystems.js";
+
+/** How a harness is started inside the shared image. */
+export interface CloudHarness {
+  id: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  /**
+   * The harness's own option and choice that make it ask before acting, as its adapter's `askMode`. An agent
+   * that is meant to ask has its conversations opened with it, unless its own settings choose the option.
+   */
+  askMode?: { option: string; value: string };
+}
+
+/** Claude Code, as the shared image holds it, through its ACP helper. */
+export const CLAUDE_CODE_IN_BOX: CloudHarness = {
+  id: "claude-code",
+  command: "node",
+  args: ["/opt/catervas/bridges/claude-agent-acp/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"],
+  // MCP_TIMEOUT: how long Claude Code waits for a connector's program to start. Its own half minute is too short
+  // for a program fetched with npx or uvx the first time it runs on a small computer, which then went missing.
+  env: { CLAUDE_CONFIG_DIR: `${IN_BOX.home}/.claude`, CLAUDE_CODE_EXECUTABLE: "/usr/local/bin/claude", MCP_TIMEOUT: "120000" },
+  // As the daemon's adapter says: in its "default" mode Claude Code asks before it writes or runs anything.
+  askMode: { option: "mode", value: "default" },
+};
+
+/** The times an agent's object works to. Each has a default from the hosting plan. */
+export interface AgentTimings {
+  /** How often the object asks the container how it stands while it is awake; this is what keeps it awake. */
+  lookMs: number;
+  /** How long an agent is idle before its container sleeps, when the limits socket names no other time. */
+  idleMs: number;
+  /** How often the project folder is saved while it changes. */
+  projectSaveMs: number;
+  /**
+   * How long an agent signed in to a person's Claude subscription is idle before it sleeps, at the least. Its
+   * sign-in ends with each sleep, so it is kept awake longer than an agent on the workspace's key.
+   */
+  signedInIdleMs: number;
+  /** How long the program in a container may take to answer once it is started. */
+  bootMs: number;
+  /**
+   * How long Cloudflare's stop of a container may take before the object looks for itself whether the container
+   * has ended. The stop was seen never to answer after a program inside ran out of memory (23 November 2026).
+   */
+  stopMs: number;
+}
+
+export const AGENT_TIMINGS: AgentTimings = { lookMs: 30_000, idleMs: 180_000, projectSaveMs: 600_000, bootMs: 90_000, stopMs: 30_000, signedInIdleMs: 1_800_000 };
+
+/**
+ * Which model account an agent thinks with. Most use the workspace's model key, which the proxy adds outside the
+ * container. An agent that runs Claude Code may instead use one person's own Claude subscription: that person
+ * signs in to Claude Code inside the agent's container, on Anthropic's own page. Catervas never sees, keeps or
+ * passes on that sign-in, as Anthropic's terms require: the agent's calls to Anthropic then go straight out of
+ * the container, not through the proxy, and the sign-in is left out of every save, so it ends when the agent sleeps.
+ */
+export type ModelAccount = { uses: "workspace-key" } | { uses: "subscription"; personId: string; name: string; since: number };
+
+/** What the dashboard is told of an agent's model account. Never the sign-in itself. */
+export interface ModelAccountView {
+  uses: "workspace-key" | "subscription";
+  /** The person whose subscription it uses. */
+  person: { id: string; name: string } | null;
+  /** Whether Claude Code inside the container is signed in now: null while the agent sleeps or it is not known. */
+  signedIn: boolean | null;
+  /** The Claude account's email, as Claude Code reports it once signed in. */
+  email: string | null;
+  /** True while messages are kept until the person signs the agent in again. */
+  waitingForSignIn: boolean;
+  /** Whether this deployment offers a person's own Claude subscription at all. */
+  subscriptionsOffered: boolean;
+}
+
+/** Only an agent that runs Claude Code can use a person's Claude subscription. */
+const SUBSCRIPTION_HARNESS = "claude-code";
+
+/** The plain sentences an agent on a person's Claude subscription says. */
+export const SUBSCRIPTION_WORDS = {
+  signInAgain: (agent: string, person: string) =>
+    `${agent} uses ${person}'s Claude subscription, and that sign-in ends each time ${agent} goes to sleep. ${person} signs ${agent} in again from its Settings, under Agent program, with "Sign in to Claude". Your message is kept, and ${agent} answers it once it is signed in.`,
+  notFinished: (agent: string) => `The sign-in to Claude was not finished, so ${agent} is still not signed in. Open "Sign in to Claude" again and follow the steps to the end.`,
+  onlyThePerson: (person: string) => `This agent uses ${person}'s own Claude subscription, so only ${person} can sign it in. To use your own subscription instead, choose it under Agent program first.`,
+  locked: "A locked agent reaches only the addresses an Owner lets it reach, and a Claude subscription needs Anthropic's own addresses. Open the agent's internet first, then choose the subscription.",
+  notClaudeCode: "Only an agent that runs Claude Code can use a Claude subscription.",
+  notOffered: "This Catervas in the cloud does not offer Claude subscriptions yet, so its agents use the workspace's model key.",
+  noSignInHere: "This agent uses the workspace's model key, so there is nothing to sign in to here. To use your own Claude subscription instead, choose it under Agent program.",
+} as const;
+
+/** The pieces a deployment plugs into an agent's object. */
+export interface AgentPieces {
+  /** The agent's container. Null where there are none, which leaves the agent unable to wake. */
+  box: AgentBox | null;
+  /** Which harness runs, and how. */
+  harness: CloudHarness;
+  /** What the container is started with beside Catervas's own, such as stand-in keys. */
+  env: (spec: AgentSpec) => Record<string, string>;
+  /** Hand some of the container's outgoing calls to code outside it, such as the code that adds the model key. */
+  outbound: (agent: { agentId: string; groupId: string | null }) => Promise<void>;
+  /** The limits socket, asked for the idle time. */
+  limits: CloudLimits;
+  /**
+   * Whether the proxy adds the keys outside the container: its calls to the model, GitHub and Catervas's own tools
+   * are handed to it, and it is started with stand-ins. Left out, it is so where the deployment exports
+   * `AgentProxy` and the object has a container.
+   */
+  keysOutside?: boolean;
+  /** How the object reaches GitHub and connectors' services, for their sign-ins. The tests put stand-ins here. */
+  send?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+  /** The version of the shared image, which a snapshot must have been taken on to be used. */
+  imageVersion: string;
+  /** Whether a snapshot of the disk is taken before sleep and used to wake, between releases of the image. */
+  snapshots: boolean;
+  /**
+   * Whether a person may use their own Claude subscription here. Left out, it is so where the deployment sets
+   * `CLAUDE_SUBSCRIPTIONS` to "on": off until the owner has accepted Anthropic's terms for a hosting platform.
+   */
+  subscriptions?: boolean;
+  /** How many saves of each kind are kept. */
+  keepSaves: number;
+  timings: AgentTimings;
+}
+
+/** A message for the agent, saved before anything else is done with it. */
+interface Waiting {
+  id: string;
+  sessionId: string;
+  text: string;
+  author: { personId: string; name: string } | null;
+  at: number;
+  /** The id of the turn this message begins, for the logs. */
+  turn?: string;
+  /** The files the person attached, by their uploads' ids, written into the project folder when it is given. */
+  uploads?: string[];
+}
+
+/** A file uploaded for a message not sent yet, kept in the storage bucket until its message is given. */
+interface UploadRecord {
+  name: string;
+  bytes: number;
+  createdAt: number;
+}
+
+const UPLOAD_ID = /^[0-9a-f]{24}$/;
+/** Where an upload's bytes wait in the storage bucket. */
+const uploadKey = (agentId: string, id: string) => `uploads/${agentId}/${id}`;
+
+/** What the box program says when a file the agent named cannot be read, in the daemon's words (project-folder.ts). */
+function unreadable(problem: string, file: string, what: string): CatervasError {
+  const where = `"${file}"`;
+  switch (problem) {
+    case "outside":
+      return new CatervasError(403, `${where} is not inside your project folder. ${what.charAt(0).toUpperCase() + what.slice(1)} can only come from a file inside your project folder.`);
+    case "folder":
+      return new CatervasError(400, `${where} is a folder. Name the file inside it.`);
+    case "not-a-file":
+      return new CatervasError(400, `${where} is not an ordinary file, so it cannot be used as ${what}.`);
+    case "asleep":
+      return new CatervasError(409, "The agent is asleep, so its files cannot be read now. They can be read while it is awake.");
+    default:
+      return new CatervasError(404, `There is no file at ${where} in your project folder.`);
+  }
+}
+
+/** An approval request still waiting for a person. */
+interface OpenRequest {
+  id: string;
+  sessionId: string | null;
+  tool: string;
+  toolName: string | null;
+  toolKind: ToolKind | null;
+  options: PermissionOption[];
+  /** A fingerprint of the tool's name and exactly what it was given. */
+  fingerprint: string;
+  /** The run of the container it was asked in. An answer reaches only that run's runner. */
+  epoch: number;
+  at: number;
+  /** True for a question Catervas itself put for the agent, which is answered to the workspace's object, not the harness. */
+  own?: boolean;
+  /** The person whose message the agent was answering when it asked, who is asked first. */
+  askedOf?: string | null;
+}
+
+/**
+ * An agent as the cloud host answers for it: every field the dashboard reads of an agent on a self-hosted Catervas
+ * (`AgentView` in `packages/daemon/src/manager-shared.ts`), with what the cloud does not have yet left empty, and
+ * the cloud's own fields beside them.
+ */
+/**
+ * A refused waking's reason, as the person who caused it reads it. The reason speaks of "your message", which is
+ * true when a message woke the agent. A pressed Wake up, an opened terminal or a new conversation sent none, so the
+ * sentence about the message is left out there.
+ */
+export function wakeRefusal(reason: string, why: string): string {
+  return why === "a message" ? reason : reason.replace(/\s*Your message is kept;\s*try/, " Try");
+}
+
+/** The longest instructions file the cloud keeps for an agent, in characters. */
+const INSTRUCTIONS_MAX = 100_000;
+
+interface KeptInstructions {
+  content: string;
+  /** True while a person's save waits to be written into the container at the agent's next start. */
+  pending: boolean;
+}
+
+/** What adding an ecosystem gave a cloud agent, in the daemon's `EcosystemAdded` form. */
+export interface EcosystemAddedView {
+  agent: CloudAgentView;
+  connectors: string[];
+  skills: string[];
+  instructions: "written" | "already";
+  nextWaking?: boolean;
+}
+
+/** What a job lends one conversation of its run: its own model, and its connectors with the keys the job holds. */
+export interface Lent {
+  model?: string;
+  connectors?: { connector: CloudConnector; env?: Record<string, string> }[];
+}
+
+export interface CloudAgentView {
+  id: string;
+  name: string;
+  harness: AgentSpec["harness"];
+  runtime: AgentSpec["runtime"];
+  /** The harness options chosen for the agent, as text: an RPC answer carries no value of unknown kind. */
+  settings: Record<string, string | number | boolean | null>;
+  toolchains: AgentSpec["toolchains"];
+  approvals: AgentSpec["approvals"];
+  autostart: boolean;
+  group: { id: string; name: string } | null;
+  /** Whether it only runs jobs: asleep between runs, with no chat of its own but the conversation of a run that is going. */
+  jobsOnly: boolean;
+  /** The agent's connectors are listed by `GET /api/agents/:id/connectors`; none are given here. */
+  connectors: Record<string, string>[];
+  skills: string[];
+  inheritedSkills: string[];
+  /** The ready-made ecosystems given to it, by id. */
+  ecosystems: string[];
+  /** How many connectors it has, which the cloud lists on their own tab rather than in this view. */
+  connectorCount: number;
+  github: null;
+  githubInherited: boolean;
+  repositories: string[];
+  /** The project folder as the agent sees it inside its container. */
+  workspacePath: string;
+  prTemplate: string | null;
+  /** The harness's own choices, such as its model, effort and mode, as it last reported them. */
+  options: HarnessOption[];
+  commands: Record<string, string>[];
+  /** A cloud agent uses its workspace's model key, so it has no sign-in of its own. */
+  account: { methods: string[]; acceptsKey: boolean; hasKey: boolean; keyHelp: string | null; saved: null };
+  /** Whether it thinks with the workspace's model key or with one person's own Claude subscription. */
+  modelAccount: ModelAccountView;
+  state: string;
+  /** True while its container sleeps; it wakes with its next message. */
+  asleep: boolean;
+  activity: "idle" | "busy" | "awaiting-approval";
+  error: string | null;
+  size: BoxSize;
+  /** What waits for a person. `askedOf` is turned into the daemon's `askFirst` by whoever knows the workspace's people. */
+  pendingPermissions: { id: string; sessionId: string | null; tool: string; toolKind: ToolKind | null; options: PermissionOption[]; askedOf?: string | null; askedAt?: number }[];
+  /** The cards of questions the agent asked in its chats with ask_in_chat that still wait, as Waiting on you lists them. */
+  chatQuestions: OpenChatQuestion[];
+  /** Messages saved that the agent has not been given yet, because it is waking. */
+  waiting: number;
+  /** The number of the agent's newest event, which a dashboard with no live connection reads to know there is more. */
+  lastEvent: number;
+  saved: { home: number | null; project: number | null };
+  usage: { memoryBytes: number | null; memoryLimitBytes: number | null; diskBytes: number | null; diskTotalBytes: number | null; commands: number } | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const K = {
+  inbox: "agent.inbox",
+  /** What a job lent each of its run's conversations: the job's model and connectors, by Catervas's id for it. */
+  lent: "agent.lent",
+  requests: "agent.requests",
+  grant: "agent.grant",
+  size: "agent.size",
+  token: "agent.token",
+  canResume: "agent.can-resume",
+  stats: "agent.stats",
+  oomSeen: "agent.oom-seen",
+  raise: "agent.raise",
+  snapshot: "agent.snapshot",
+  idleSince: "agent.idle-since",
+  lastEvent: "agent.last-event",
+  projectSaved: "agent.project-saved",
+  homeSaved: "agent.home-saved",
+  awakeSince: "agent.awake-since",
+  destroying: "agent.destroying",
+  failedSaves: "agent.failed-saves",
+  diskWarned: "agent.disk-warned",
+  groupId: "agent.group",
+  startedOn: "agent.started-on",
+  jobsTools: "agent.jobs-tools",
+  turns: "agent.turns",
+  internet: "agent.internet",
+  githubRepos: "agent.github-repositories",
+  /** The ecosystems the agent was given, by id, whose instructions go into its briefing at each start. */
+  ecosystems: "agent.ecosystems",
+  /** Files uploaded for messages not sent yet, by id. Their bytes wait in the storage bucket. */
+  uploads: "agent.uploads",
+  models: "agent.usable-models",
+  /**
+   * The harness's instructions file as last read from the agent's container or saved by a person, with whether a
+   * person's save still has to be written into the container at its next start.
+   */
+  instructions: "agent.instructions",
+  modelAccount: "agent.model-account",
+  claudeSignIn: "agent.claude-sign-in",
+  heldForSignIn: "agent.held-for-sign-in",
+} as const;
+
+/** How long the list of models the workspace's key can use is kept before the provider is asked again. */
+const MODELS_KEPT_MS = 6 * 60 * 60 * 1000;
+
+/** A mark that tells one key from another without keeping the key itself. */
+async function keyMark(key: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
+  return Array.from(digest.slice(0, 12), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** Whether an agent's container may reach the internet, and, when it may not, the addresses it may still reach. */
+export interface AgentInternet {
+  locked: boolean;
+  allow: string[];
+}
+
+/** Cloudflare lets a container be handed at most this many addresses; Catervas's own take some of them. */
+export const MOST_ADDRESSES = 128;
+
+/** An answer to the Worker: the value, or a refusal with its status and words. */
+export type Answer<T> = { value: T } | { refused: { status: number; message: string } };
+
+async function guarded<T>(work: () => Promise<T>): Promise<Answer<T>> {
+  try {
+    return { value: await work() };
+  } catch (error) {
+    return { refused: { status: error instanceof CatervasError ? error.status : 502, message: (error as Error).message } };
+  }
+}
+
+/** The addresses Catervas itself hands to code outside every container. */
+function ownAddresses(): string[] {
+  return ["files.internal", TOOLS_HOST, ...PROXIED.model, ...PROXIED.github];
+}
+
+/** An address a person may let a locked agent reach: a host name, with no scheme, path or port. */
+const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/**
+ * An Owner's choice for an agent's internet, checked: the addresses are host names, at most as many as Cloudflare
+ * lets a container be handed beside Catervas's own. Throws a refusal in plain words.
+ */
+export function internetFrom(body: unknown): AgentInternet {
+  const { locked, allow } = (body ?? {}) as { locked?: unknown; allow?: unknown };
+  if (typeof locked !== "boolean") throw new CatervasError(400, 'Say whether the agent is locked, as "locked": true or false.');
+  if (allow !== undefined && (!Array.isArray(allow) || allow.some((host) => typeof host !== "string"))) throw new CatervasError(400, 'Give the addresses it may reach as a list, in "allow".');
+  const clean = [...new Set(((allow as string[] | undefined) ?? []).map((host) => host.trim().toLowerCase()))];
+  const wrong = clean.find((host) => !HOST.test(host));
+  if (wrong !== undefined) throw new CatervasError(400, `"${wrong}" is not an address an agent can be let reach. Give host names only, such as registry.npmjs.org.`);
+  const room = MOST_ADDRESSES - ownAddresses().length;
+  if (clean.length > room) throw new CatervasError(400, `A locked agent can be let reach at most ${room} addresses.`);
+  return { locked, allow: clean };
+}
+
+/** The secrets an agent's vault may keep, by name: its GitHub token, and the keys of its connectors. */
+const SECRET_NAME = /^(github-token|connector\/[a-z0-9-]{1,64}\/[a-z0-9_-]{1,64})$/;
+
+/**
+ * What a container is started with where the proxy adds the keys outside it: a stand-in in place of each key, and
+ * git told to send the stand-in to GitHub over https, where the proxy swaps it for the agent's own token.
+ */
+/** The runner's words when a conversation is still busy with the message before. */
+const STILL_WORKING = /still working on its last message/;
+
+export function standInEnv(): Record<string, string> {
+  return {
+    ANTHROPIC_API_KEY: STAND_INS.model,
+    GH_TOKEN: STAND_INS.github,
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "credential.https://github.com.helper",
+    GIT_CONFIG_VALUE_0: `!f() { echo username=x-access-token; echo password=${STAND_INS.github}; }; f`,
+    // ssh cannot be handed to the proxy, so a GitHub address written for ssh is reached over https.
+    GIT_CONFIG_KEY_1: "url.https://github.com/.insteadOf",
+    GIT_CONFIG_VALUE_1: "git@github.com:",
+  };
+}
+
+/**
+ * Whether a tool's own name, as the harness gives it, is read_goal or report_goal of the workspace connection, as
+ * `isGoalToolName` on the daemon says: Claude Code writes "mcp__catervas-workspace__report_goal".
+ */
+function isGoalTool(name: string | undefined): boolean {
+  const match = typeof name === "string" ? /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name) : null;
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "read_goal" || match[2] === "report_goal");
+}
+
+/** A fingerprint of a tool's name and exactly what it was given. */
+async function fingerprint(tool: string, input: unknown): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${tool}\n${JSON.stringify(input ?? null)}`));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function randomToken(): string {
+  return [...crypto.getRandomValues(new Uint8Array(24))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** A conversation's title as the list shows it: one line, at most 80 characters. */
+function shortTitle(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+}
+
+/**
+ * One agent's Durable Object: the agent part of the store, its chat record and its container. Every event the
+ * runner sends is kept here as it arrives, numbered for the agent as a whole, so that each new container carries
+ * on from the last number kept. The object holds the WebSocket to the runner itself, and asks the container how
+ * it stands every half minute while it is awake, which is what keeps it awake; when the agent has been idle for
+ * the idle time, it saves the files and lets the container sleep. A message to a sleeping agent is saved first,
+ * and the agent woken for it.
+ *
+ * A deployment gives the pieces of its own by extending this class and overriding `pieces`.
+ */
+export class AgentObject extends DurableObject<CloudEnv> {
+  protected readonly store: Store;
+  private readonly box: AgentBox | null;
+  private readonly driver: CloudflareDriver | null;
+  private readonly made: AgentPieces;
+  private link: RunnerLink | null = null;
+  /** How many times in a row a message was refused because the harness had not yet let go of the reply before. */
+  private stillWorkingTries = 0;
+  /** One change of the container at a time: waking, sleeping, delivering. */
+  private queue: Promise<unknown> = Promise.resolve();
+  private routes: RouteTable;
+  /** The agent's own secrets, such as its GitHub token, sealed under the deployment's vault key. */
+  private readonly vault: ObjectVault;
+  private readonly connections: AgentConnections;
+  /** How a call leaves for a service on the internet. */
+  private readonly sendOut: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+  constructor(ctx: DurableObjectState, env: CloudEnv) {
+    super(ctx, env);
+    this.store = new Store(objectSql(ctx.storage));
+    this.made = this.pieces();
+    this.box = this.made.box;
+    this.driver = this.box ? new CloudflareDriver(this.box, this.made.timings.bootMs) : null;
+    this.routes = this.agentRoutes();
+    this.vault = new ObjectVault(ctx.storage.kv, () => env.VAULT_KEY);
+    const send = this.made.send ?? ((input, init) => fetch(input, init));
+    this.sendOut = send;
+    this.connections = new AgentConnections(ctx.storage.kv, this.vault, () => vaultKeyBytes(env.VAULT_KEY), () => this.agentId(), send);
+    // An object started again while its container runs, as after a release, connects to the runner again and
+    // asks it for every event after the last one kept. It hands the container's calls to the proxy again, so that
+    // they reach this release's proxy.
+    // "starting" and "stopping" belong to work of an object that is gone, so an object started again corrects them.
+    const left = this.agentIdOrNull() ? this.store.getAgent(this.agentId())?.state : undefined;
+    if (this.box && !this.box.running && (left === "starting" || left === "stopping")) this.store.setState(this.agentId(), "stopped");
+    if (this.box?.running && this.agentIdOrNull()) {
+      ctx.blockConcurrencyWhile(async () => {
+        try {
+          await this.handOutbound().catch((error) => this.note("raw", { harness: "catervas", payload: { kind: "outbound-not-handed", message: String(error) } }));
+          await this.reach();
+          this.watch();
+          if (left === "starting" || left === "stopping") this.store.setState(this.agentId(), "running");
+          this.arm(Date.now() + 1_000);
+        } catch (error) {
+          this.note("error", { message: `The agent's object could not reach its container again: ${(error as Error).message}` });
+        }
+      });
+    }
+  }
+
+  /** The pieces plugged in. The built-in ones run Claude Code in the object's own container, with nothing added. */
+  protected pieces(): AgentPieces {
+    const container = this.ctx.container;
+    return {
+      box: container ? new CloudflareBox(container) : null,
+      harness: CLAUDE_CODE_IN_BOX,
+      env: () => (this.proxy() ? standInEnv() : {}),
+      outbound: async () => undefined,
+      limits: { check: async () => ({ allowed: true }) },
+      imageVersion: "dev",
+      snapshots: false,
+      keepSaves: 3,
+      timings: AGENT_TIMINGS,
+    };
+  }
+
+  // ---- Called by the Worker ---------------------------------------------
+
+  /** Make the agent in this object, in its workspace. It starts asleep, with an empty disk, and wakes when needed. */
+  async create(spec: AgentSpec, group: GroupSpec | null): Promise<CloudAgentView> {
+    if (this.agentIdOrNull()) throw new CatervasError(409, "This agent is made already.");
+    // The agent's record names its workspace, which is kept in its own object; the copy here is only for that.
+    if (group) this.store.saveGroup(group);
+    this.store.insertAgent(spec, "stopped");
+    this.kv(K.groupId, group?.id ?? null);
+    this.kv<BoxSize>(K.size, "standard-1");
+    await this.tellWorkspace();
+    return this.view();
+  }
+
+  async view(): Promise<CloudAgentView> {
+    const record = this.record();
+    const requests = this.requests();
+    const busy = this.busy();
+    const stats = this.get<BoxStats>(K.stats);
+    const awake = this.box?.running === true;
+    return {
+      id: record.spec.id,
+      name: record.spec.name,
+      harness: record.spec.harness,
+      runtime: record.spec.runtime,
+      settings: record.spec.settings as Record<string, string | number | boolean | null>,
+      toolchains: record.spec.toolchains,
+      approvals: record.spec.approvals,
+      autostart: false,
+      // The agent's own workspace, by its id, whatever else the object's store keeps.
+      group: record.spec.group ? { id: record.spec.group.groupId, name: this.store.listGroups().find((each) => each.spec.id === record.spec.group!.groupId)?.spec.name ?? "" } : null,
+      jobsOnly: record.spec.jobsOnly === true,
+      connectors: [],
+      skills: record.spec.skills ?? [],
+      inheritedSkills: [],
+      ecosystems: this.get<string[]>(K.ecosystems) ?? [],
+      connectorCount: this.connections.list().length,
+      github: null,
+      githubInherited: false,
+      repositories: [],
+      workspacePath: IN_BOX.project,
+      prTemplate: record.spec.prTemplate ?? null,
+      options: await this.choicesBeforeWake(),
+      commands: [],
+      account: { methods: [], acceptsKey: false, hasKey: false, keyHelp: null, saved: null },
+      modelAccount: this.modelAccountView(awake),
+      state: record.state,
+      asleep: !awake && record.state === "stopped",
+      activity: requests.length > 0 ? "awaiting-approval" : busy.length > 0 ? "busy" : "idle",
+      error: record.error,
+      size: this.size(),
+      pendingPermissions: requests.map(({ id, sessionId, tool, toolKind, options, askedOf, at }) => ({ id, sessionId, tool, toolKind, options, askedOf: askedOf ?? null, askedAt: at })),
+      chatQuestions: this.chatQuestions(),
+      waiting: this.inbox().length,
+      lastEvent: this.store.maxSeq(record.spec.id),
+      saved: { home: this.get<number>(K.homeSaved) ?? null, project: this.get<number>(K.projectSaved) ?? null },
+      usage:
+        stats && awake
+          ? {
+              memoryBytes: stats.memory.programsBytes ?? stats.memory.usedBytes,
+              memoryLimitBytes: stats.memory.limitBytes,
+              diskBytes: stats.disk.usedBytes,
+              diskTotalBytes: stats.disk.totalBytes,
+              commands: stats.commands.length,
+            }
+          : null,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    };
+  }
+
+  /** Delete the agent: its container, its saves and its record. */
+  async forget(): Promise<void> {
+    const id = this.agentIdOrNull();
+    this.link?.close();
+    this.kv(K.destroying, true);
+    await this.endBox();
+    if (id) await new AgentSaves(this.env.FILES, id).forget();
+    if (id) await this.workspace()?.containerSlept(id).catch(() => undefined);
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
+  /** For trials: stop the container at once, with no warning and no save, as if it had died. */
+  async kill(): Promise<void> {
+    this.box?.signal(9);
+    await this.box?.destroy().catch(() => undefined);
+  }
+
+  /** For trials: put the agent to sleep now, as its idle time would. */
+  async sleepNow(): Promise<{ slept: boolean }> {
+    return { slept: await this.serial(() => this.sleep("asked")) };
+  }
+
+  // ---- The agent's secrets: only code outside the containers reads them --
+
+  /** The secret kept under a name, for the proxy, at the moment it adds it to a call on its way out. */
+  async secretFor(name: string): Promise<string | undefined> {
+    if (!SECRET_NAME.test(name)) return undefined;
+    return this.vault.get(name);
+  }
+
+  async saveSecret(name: string, value: string, by: string | null): Promise<VaultEntry> {
+    if (!SECRET_NAME.test(name)) throw new Error(`An agent keeps no secret called ${name}.`);
+    return this.vault.set(name, value, by);
+  }
+
+  async forgetSecret(name: string): Promise<void> {
+    this.vault.remove(name);
+    if (name === "github-token") this.connections.forgetGitHubAccount();
+  }
+
+  /** Which secrets are kept, when and by whom. Never their values. */
+  async secrets(): Promise<Record<string, VaultEntry>> {
+    return Object.fromEntries(this.vault.names().map((name) => [name, this.vault.entry(name)!]));
+  }
+
+  /**
+   * An Owner, whom the Worker has checked may open the agent's terminal, chooses its model account: the workspace's
+   * key, or the chooser's own Claude subscription, signed in after in the terminal.
+   */
+  async setModelAccount(body: unknown, person: { id: string; name?: string | null; email?: string | null }): Promise<Answer<CloudAgentView>> {
+    return guarded(() => this.chooseModelAccount(body, person));
+  }
+
+  /** Whether the agent's container reaches the internet. A change holds from its next waking. */
+  async internet(): Promise<AgentInternet> {
+    return this.get<AgentInternet>(K.internet) ?? { locked: false, allow: [] };
+  }
+
+  /** Lock or open the agent's internet, with the addresses it may still reach; checked first with `internetFrom`. */
+  async setInternet(chosen: AgentInternet): Promise<AgentInternet> {
+    const checked = internetFrom(chosen);
+    this.kv(K.internet, checked);
+    return checked;
+  }
+
+  // ---- Connectors and GitHub, called by the Worker and the proxy ---------
+  //
+  // A refusal thrown in an object reaches the Worker without its words, so these give it back as an answer.
+
+  async connectorViews(): Promise<Answer<ConnectorView[]>> {
+    return guarded(() => this.connections.views());
+  }
+
+  /**
+   * Give the agent the parts of an ecosystem the person ticked, in one step, as the daemon's `addEcosystem` does on
+   * a person's own computer. Its connectors become the cloud's own kinds; a part it already has, by name, is left
+   * as it is, with its sign-in. Its skills are kept by name and copied into the agent's skills folder from the
+   * image at each start. Its instructions go into the agent's briefing, once. An agent that is awake takes all of
+   * it when it next wakes, because its program was started with what it had.
+   */
+  async addEcosystem(body: unknown, by: string): Promise<Answer<EcosystemAddedView>> {
+    return guarded(() =>
+      this.serial(async () => {
+        const given = (body ?? {}) as { id?: unknown; connectors?: unknown; skills?: unknown };
+        const names = (value: unknown) => (Array.isArray(value) && value.length <= 100 && value.every((each) => typeof each === "string") ? (value as string[]) : null);
+        const chosen = { connectors: names(given.connectors ?? []), skills: names(given.skills ?? []) };
+        if (typeof given.id !== "string" || !chosen.connectors || !chosen.skills) {
+          throw new CatervasError(400, "Say which ecosystem to add, with the connectors and skills chosen from it.");
+        }
+        const ecosystem = chosenEcosystem(given.id, { connectors: chosen.connectors, skills: chosen.skills });
+        const had = new Set(this.connections.list().map((each) => each.name));
+        const parts = cloudPartsOf(ecosystem, {
+          connectors: chosen.connectors.filter((name) => !had.has(name)),
+          skills: chosen.skills,
+        });
+        for (const given of parts.connectors) await this.connections.add(given, by);
+        const record = this.record();
+        const skills = parts.skills.filter((name) => !(record.spec.skills ?? []).includes(name));
+        if (skills.length > 0) this.store.updateSpec({ ...record.spec, skills: [...(record.spec.skills ?? []), ...skills] });
+        const kept = this.get<string[]>(K.ecosystems) ?? [];
+        const already = kept.includes(ecosystem.id);
+        if (!already) this.kv(K.ecosystems, [...kept, ecosystem.id]);
+        await this.tellWorkspace();
+        return {
+          agent: await this.view(),
+          connectors: parts.connectors.map((each) => each.connector.name),
+          skills,
+          instructions: already ? "already" : "written",
+          ...(this.box?.running === true && { nextWaking: true }),
+        };
+      }),
+    );
+  }
+
+  /**
+   * Give the agent one connector from the ready-made library, by its name there, as the agent's Connectors tab does
+   * on a person's own computer. A program that needs keys is given with the keys the Owner typed. An agent that is
+   * awake uses it from its next waking.
+   */
+  async addLibraryConnector(body: unknown, by: string): Promise<Answer<{ connectors: ConnectorView[]; nextWaking?: boolean }>> {
+    return guarded(() =>
+      this.serial(async () => {
+        const given = (body ?? {}) as { name?: unknown; keys?: unknown };
+        const entry = CATALOG.find((each) => each.name === given.name);
+        if (!entry) throw new CatervasError(404, "There is no such connector in the library.");
+        const keys = given.keys ?? {};
+        if (typeof keys !== "object" || Array.isArray(keys) || Object.values(keys as object).some((each) => typeof each !== "string")) {
+          throw new CatervasError(400, 'Give the connector\'s keys in "keys", each by its name.');
+        }
+        if (this.connections.list().some((each) => each.name === entry.name)) throw new CatervasError(409, `This agent already has ${entry.title}.`);
+        const made = cloudConnectorOf(entry, keys as Record<string, string>);
+        if ("why" in made) throw new CatervasError(400, `${entry.title} cannot be given to an agent in the cloud yet. ${made.why}`);
+        const connectors = await this.connections.add(made, by);
+        await this.tellWorkspace();
+        return { connectors, ...(this.box?.running === true && { nextWaking: true }) };
+      }),
+    );
+  }
+
+  /**
+   * Give the agent one ready-made skill, or take one away. The skills are kept by name; the agent's computer copies
+   * those it has into its skills folder at each start and removes the ones it no longer has, so a change holds from
+   * the agent's next waking.
+   */
+  async addSkill(body: unknown): Promise<Answer<{ agent: CloudAgentView; nextWaking?: boolean }>> {
+    return guarded(() =>
+      this.serial(async () => {
+        const name = (body as { name?: unknown } | null)?.name;
+        if (typeof name !== "string" || !CLOUD_SKILL_CATALOG.some((each) => each.name === name)) throw new CatervasError(404, "There is no such skill in the library.");
+        const record = this.record();
+        const had = record.spec.skills ?? [];
+        if (!had.includes(name)) this.store.updateSpec({ ...record.spec, skills: [...had, name] });
+        await this.tellWorkspace();
+        return { agent: await this.view(), ...(this.box?.running === true && { nextWaking: true }) };
+      }),
+    );
+  }
+
+  async removeSkill(name: string): Promise<Answer<{ agent: CloudAgentView; nextWaking?: boolean }>> {
+    return guarded(() =>
+      this.serial(async () => {
+        const record = this.record();
+        const had = record.spec.skills ?? [];
+        if (!had.includes(name)) throw new CatervasError(404, "This agent does not have that skill.");
+        this.store.updateSpec({ ...record.spec, skills: had.filter((each) => each !== name) });
+        await this.tellWorkspace();
+        return { agent: await this.view(), ...(this.box?.running === true && { nextWaking: true }) };
+      }),
+    );
+  }
+
+  // ---- Files into and out of the agent's container ----------------------
+  //
+  // The agent's project folder is inside its container, which code outside it cannot reach. These carry a file's
+  // bytes in and out through the box program, for attachments, give_file and add_picture.
+
+  /** Check a file a person attached and keep it, in the storage bucket, for the message that will name it. */
+  private async takeUpload(name: string, bytes: Uint8Array): Promise<UploadView> {
+    const problem = attachmentBytesProblem(name, bytes);
+    if (problem) throw new CatervasError(400, problem);
+    const agentId = this.agentId();
+    await this.sweepUploads();
+    const id = [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    await this.env.FILES.put(uploadKey(agentId, id), bytes);
+    this.kv(K.uploads, { ...this.uploadRecords(), [id]: { name, bytes: bytes.byteLength, createdAt: Date.now() } satisfies UploadRecord });
+    return { id, name, bytes: bytes.byteLength, group: attachmentKind(name)!.group };
+  }
+
+  private uploadRecords(): Record<string, UploadRecord> {
+    return this.get<Record<string, UploadRecord>>(K.uploads) ?? {};
+  }
+
+  /** The ids a message names must all be uploads of this agent still waiting, or none of the files is given. */
+  private checkUploads(ids: string[]): void {
+    if (ids.length > MAX_ATTACHMENTS) throw new CatervasError(400, tooManySentence());
+    const kept = this.uploadRecords();
+    if (ids.some((id) => !UPLOAD_ID.test(id) || !kept[id])) {
+      throw new CatervasError(400, "One of the attached files is no longer waiting to be sent. Remove it and attach it again.");
+    }
+  }
+
+  /** Remove the uploads that no message used within a day. */
+  private async sweepUploads(): Promise<void> {
+    const kept = this.uploadRecords();
+    const oldest = Date.now() - UPLOAD_LIFETIME_MS;
+    const old = Object.entries(kept).filter(([, record]) => record.createdAt < oldest).map(([id]) => id);
+    if (old.length === 0) return;
+    await this.env.FILES.delete(old.map((id) => uploadKey(this.agentId(), id))).catch(() => undefined);
+    this.kv(K.uploads, Object.fromEntries(Object.entries(kept).filter(([id]) => !old.includes(id))));
+  }
+
+  /** Write a message's attached files into the project folder, and give the message with the note that names them. */
+  private async withAttachments(text: string, ids: string[]): Promise<string> {
+    const agentId = this.agentId();
+    const kept = this.uploadRecords();
+    const saved: SavedAttachment[] = [];
+    for (const id of ids) {
+      const record = kept[id];
+      const found = record ? await this.env.FILES.get(uploadKey(agentId, id)) : null;
+      if (!record || !found) throw new CatervasError(400, "One of the attached files is no longer waiting to be sent. Attach it again.");
+      const bytes = new Uint8Array(await found.arrayBuffer());
+      const folder = [...crypto.getRandomValues(new Uint8Array(4))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      const relative = `${ATTACHMENTS_FOLDER}/${folder}/${safeAttachmentName(record.name)}`;
+      const written = await this.driver!.attachFile(relative, bytes);
+      if (written.problem) throw new CatervasError(400, "The agent's attachments folder leads outside its project folder, so nothing was saved.");
+      saved.push({ name: record.name, relative, bytes: bytes.byteLength });
+    }
+    // The files are the agent's now; the copies waiting for this message are not needed again.
+    await this.env.FILES.delete(ids.map((id) => uploadKey(agentId, id))).catch(() => undefined);
+    this.kv(K.uploads, Object.fromEntries(Object.entries(this.uploadRecords()).filter(([id]) => !ids.includes(id))));
+    const note = attachmentNote(saved, IN_BOX.project, Boolean(this.get<string | null>(K.groupId)));
+    return `${text.trim()}${text.trim() === "" ? "" : "\n\n"}${note}`;
+  }
+
+  /**
+   * A file the agent named in its project folder, for give_file and add_picture, which the agent calls while it
+   * is awake. Refused in the daemon's words when the file cannot be given; a sleeping agent's files cannot be read.
+   */
+  async projectFile(file: string, most: number, what: string): Promise<Answer<{ name: string; bytes: Uint8Array } | { tooLarge: true }>> {
+    return guarded(async () => {
+      if (this.box?.running !== true || !this.driver) throw unreadable("asleep", file, what);
+      const read = await this.driver.readProjectFile(file, most);
+      if ("problem" in read) {
+        if (read.problem === "too-large") return { tooLarge: true as const };
+        throw unreadable(read.problem, file, what);
+      }
+      return read;
+    });
+  }
+
+  /**
+   * Show a file given with give_file in one of this agent's conversations, as a card under its reply. Refused when
+   * the conversation is not this agent's, so that a file is never shown to the wrong person.
+   */
+  /**
+   * Show a card of questions the agent asked with ask_in_chat in one of its conversations, called by the workspace's
+   * object, which checked that the call came from that conversation. The person answers it on the card, or on
+   * Waiting on you.
+   */
+  async questionsAsked(sessionId: string, id: string, questions: ChatQuestion[]): Promise<Answer<{ ok: true }>> {
+    return guarded(async () => {
+      if (!this.store.getSession(this.agentId(), sessionId)) throw new CatervasError(404, "There is no conversation with that id.");
+      this.append(sessionId, { type: "question.asked", id, questions });
+      await this.tellWorkspace();
+      return { ok: true as const };
+    });
+  }
+
+  /**
+   * Show in a conversation a card for a page, spreadsheet, slides or creative the agent made or changed there with
+   * the workspace's tools, called by the workspace's object, which checked the conversation, as on a person's computer.
+   */
+  async itemChanged(sessionId: string, change: ItemChange): Promise<Answer<{ ok: true }>> {
+    return guarded(async () => {
+      if (!this.store.getSession(this.agentId(), sessionId)) throw new CatervasError(404, "There is no conversation with that id.");
+      this.append(sessionId, { type: "item.changed", ...change });
+      return { ok: true as const };
+    });
+  }
+
+  /** Show in a conversation the card of a question the agent put on Waiting on you with ask_the_person. */
+  async cardAsked(sessionId: string, groupId: string, cardId: string): Promise<Answer<{ ok: true }>> {
+    return guarded(async () => {
+      if (!this.store.getSession(this.agentId(), sessionId)) throw new CatervasError(404, "There is no conversation with that id.");
+      this.append(sessionId, { type: "card.asked", groupId, cardId });
+      return { ok: true as const };
+    });
+  }
+
+  /**
+   * The cards of questions the agent asked in its chats that still wait for the person, oldest first: not answered,
+   * in a conversation that still exists, and not passed by with a message written after them, as on a person's own
+   * computer (`manager.ts`, `chatQuestions`).
+   */
+  private chatQuestions(): OpenChatQuestion[] {
+    const agentId = this.agentId();
+    const answered = new Set(
+      this.store.recentEventsOfType(agentId, "question.answered", 1000).flatMap((stored) => (stored.event.type === "question.answered" ? [stored.event.id] : [])),
+    );
+    return this.store
+      .recentEventsOfType(agentId, "question.asked", 200)
+      .flatMap((stored): OpenChatQuestion[] => {
+        const { event, sessionId } = stored;
+        if (event.type !== "question.asked" || sessionId === null || answered.has(event.id)) return [];
+        if (!this.store.getSession(agentId, sessionId) || this.store.userMessageAfter(agentId, sessionId, stored.seq)) return [];
+        return [{ id: event.id, sessionId, questions: event.questions, askedAt: stored.ts }];
+      })
+      .reverse();
+  }
+
+  /**
+   * The person answered a card of questions the agent asked in its chat. The answers go to the agent as the person's
+   * next message in that conversation, kept until a reply under way there has ended, as every message is here. The
+   * card then shows what was picked, and cannot be answered again.
+   */
+  private async answerChatQuestion(sessionId: string, questionId: string, given: unknown, person: { id: string; name?: string | null; email?: string | null }): Promise<void> {
+    const agentId = this.agentId();
+    if (!this.store.getSession(agentId, sessionId)) throw new CatervasError(404, "There is no conversation with that id.");
+    const inSession = (type: "question.asked" | "question.answered") =>
+      this.store.recentEventsOfType(agentId, type, 1000).find((stored) => stored.sessionId === sessionId && "id" in stored.event && stored.event.id === questionId);
+    const asked = inSession("question.asked")?.event;
+    if (!asked || asked.type !== "question.asked") throw new CatervasError(404, "That question is no longer waiting.");
+    if (inSession("question.answered")) throw new CatervasError(409, "That question has already been answered.");
+    let answers;
+    try {
+      answers = readChatAnswers(asked.questions, given);
+    } catch (error) {
+      throw new CatervasError(400, (error as Error).message);
+    }
+    const name = person.name ?? person.email ?? "Someone";
+    // Written first, in the same step, so that a second press finds it answered.
+    this.append(sessionId, { type: "question.answered", id: questionId, answers, personId: person.id, name });
+    await this.prompt(sessionId, answersMessage(asked.questions, answers), { personId: person.id, name });
+    await this.tellWorkspace();
+  }
+
+  async fileGiven(sessionId: string, given: { groupId: string; fileId: string; name: string; bytes: number; fileType: string; note: string | null }): Promise<Answer<{ ok: true }>> {
+    return guarded(async () => {
+      if (!this.store.getSession(this.agentId(), sessionId)) throw new CatervasError(404, "There is no conversation with that id.");
+      this.append(sessionId, { type: "file.given", ...given });
+      return { ok: true as const };
+    });
+  }
+
+  /**
+   * The harness's own instructions file for this agent (Claude Code's CLAUDE.md), as the agent's Details show it on
+   * a person's own computer. The file lives in the agent's home folder in its container. While the agent is awake
+   * it is read from there, so that what the agent itself wrote into it shows. While it sleeps there is no
+   * container, so the text kept when it went to sleep is given.
+   */
+  async harnessFiles(): Promise<Answer<HarnessFileView[]>> {
+    return guarded(async () => [await this.instructionsView()]);
+  }
+
+  /**
+   * Save the instructions file. Awake, it is written into the container at once, and Claude Code reads it when a
+   * conversation next starts. Asleep, it is kept and written into the container at the agent's next start.
+   */
+  async writeHarnessFile(name: string, content: unknown): Promise<Answer<HarnessFileView[]>> {
+    return guarded(() =>
+      this.serial(async () => {
+        if (name !== "instructions") throw new CatervasError(404, "This agent has no such file.");
+        if (typeof content !== "string") throw new CatervasError(400, "Give the file's text.");
+        if (content.length > INSTRUCTIONS_MAX) throw new CatervasError(400, `The instructions are too long. Keep them under ${INSTRUCTIONS_MAX.toLocaleString("en")} characters.`);
+        if (this.box?.running === true) {
+          await this.driver!.writeInstructions(content);
+          this.kv(K.instructions, { content, pending: false });
+        } else this.kv(K.instructions, { content, pending: true });
+        return [await this.instructionsView()];
+      }),
+    );
+  }
+
+  private async instructionsView(): Promise<HarnessFileView> {
+    const kept = this.get<KeptInstructions>(K.instructions);
+    let content = kept?.content ?? "";
+    // A person's save that is still waiting for the next start is newer than what the container holds.
+    if (this.box?.running === true && kept?.pending !== true) {
+      try {
+        content = await this.driver!.readInstructions();
+        this.kv(K.instructions, { content, pending: false });
+      } catch {
+        // The container is busy starting or stopping: the kept text is shown.
+      }
+    }
+    return {
+      id: "instructions",
+      label: "Instructions",
+      description: "What this agent is told at the start of every conversation: who it is, how it should work, and what to remember. The agent can add to it itself.",
+      format: "text",
+      content,
+      problem: null,
+    };
+  }
+
+  /** Keep the instructions as they stand in the container, before the container is stopped. */
+  private async keepInstructions(): Promise<void> {
+    if (this.get<KeptInstructions>(K.instructions)?.pending === true) return;
+    try {
+      this.kv(K.instructions, { content: await this.driver!.readInstructions(), pending: false });
+    } catch {
+      // Not read: the text kept earlier stays.
+    }
+  }
+
+  /**
+   * Give the agent a connector an Owner described, by its address or by the command that starts it. A name the agent
+   * already uses is refused, so that a connector of its own never silently takes the place of another.
+   */
+  async addConnector(given: { connector: CloudConnector; key?: string; env?: Record<string, string> }, by: string): Promise<Answer<ConnectorView[]>> {
+    return guarded(() =>
+      this.serial(async () => {
+        if (this.connections.list().some((each) => each.name === given.connector.name)) {
+          throw new CatervasError(409, `This agent already has a connector named ${given.connector.name}. Choose another name, or remove that one first.`);
+        }
+        const connectors = await this.connections.add(given, by);
+        await this.tellWorkspace();
+        return connectors;
+      }),
+    );
+  }
+
+  async removeConnector(name: string): Promise<Answer<ConnectorView[]>> {
+    return guarded(() => this.connections.remove(name));
+  }
+
+  async beginConnectorSignIn(name: string, origin: string): Promise<Answer<{ url: string }>> {
+    return guarded(async () => ({ url: await this.connections.beginSignIn(name, origin) }));
+  }
+
+  async completeConnectorSignIn(state: string, code: string, iss?: string): Promise<Answer<{ connector: string }>> {
+    return guarded(() => this.connections.completeSignIn(state, code, iss));
+  }
+
+  /** A call from the container to a web connector, passed on by the proxy. */
+  async connectorCall(name: string, method: string, headers: Record<string, string>, body: string | null): Promise<Response> {
+    // A service that needs no sign-in, lent by a job to one of its run's conversations, is called as it is.
+    const lent = this.connections.list().some((each) => each.name === name) ? null : this.lentWeb(name);
+    if (lent?.open) return this.sendOut(lent.url, { method, headers: { "user-agent": "Catervas", ...headers }, body });
+    return this.connections.call(name, method, headers, body);
+  }
+
+  async beginGitHub(): Promise<Answer<unknown>> {
+    return guarded(async () => this.connections.beginGitHub(await this.gitHubConfig()));
+  }
+
+  async gitHubAttempt(id: string): Promise<Answer<unknown>> {
+    return guarded(async () => this.connections.gitHubAttempt(id, await this.gitHubConfig()));
+  }
+
+  /** The agent's GitHub sign-in for the proxy, renewed first when GitHub is about to end it. */
+  async gitHubToken(): Promise<string | undefined> {
+    return this.connections.gitHubToken(await this.gitHubConfig());
+  }
+
+  /** The repositories the agent's GitHub sign-in may reach, as "owner/name"; none listed means all it can. */
+  async gitHubRepositories(): Promise<string[]> {
+    return this.get<string[]>(K.githubRepos) ?? [];
+  }
+
+  async setGitHubRepositories(repositories: string[]): Promise<string[]> {
+    const clean = [...new Set(repositories.map((each) => each.trim().toLowerCase()))].filter((each) => /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(each));
+    this.kv(K.githubRepos, clean.length > 0 ? clean : null);
+    return clean;
+  }
+
+  /** Catervas's own app on GitHub, as the deployment gives it. */
+  private async gitHubConfig(): Promise<GitHubSignInConfig> {
+    const secret = this.env.GITHUB_CLIENT_SECRET;
+    return {
+      clientId: this.env.GITHUB_CLIENT_ID?.trim() || null,
+      clientSecret: (typeof secret === "string" ? secret : await secret?.get().catch(() => undefined))?.trim() || null,
+      webUrl: this.env.GITHUB_WEB_URL || "https://github.com",
+      apiUrl: this.env.GITHUB_API_URL || "https://api.github.com",
+    };
+  }
+
+  async gitHubAccount(): Promise<{ login: string | null; at: number } | null> {
+    return this.connections.gitHubAccount();
+  }
+
+  // ---- Called by the workspace's notices and job runner ----------------
+
+  /** Wake the agent for a notice from Catervas or a job's run. */
+  async wakeForCatervas(): Promise<void> {
+    await this.serial(() => this.wake("a notice from Catervas"));
+  }
+
+  /** A container started before it had Catervas's own tools sleeps and wakes with them. */
+  async restartWithTools(): Promise<void> {
+    await this.serial(async () => {
+      await this.sleep("given Catervas's tools");
+      await this.wake("given Catervas's tools");
+    });
+  }
+
+  /**
+   * Open a conversation for the workspace's job runner. A run's conversation can be opened with its job's own model
+   * and connectors, which are kept for that conversation alone, also when it is picked up again after a sleep.
+   */
+  async openSession(lent: Lent = {}): Promise<{ id: string }> {
+    return this.newSession(lent);
+  }
+
+  async titleSession(sessionId: string, title: string): Promise<void> {
+    this.store.setSessionTitle(this.agentId(), sessionId, title);
+  }
+
+  /**
+   * Hand the agent notices from Catervas, or a job's step, as one message, and note the notices' numbers as
+   * accepted once its runner has taken it. A hand-over of only numbers accepted before sends nothing and says
+   * "repeat", as the daemon does. A refusal comes back as an answer with its status, because a refusal thrown here
+   * would reach the workspace's object without it, and the notices open a new conversation when the old one is gone.
+   */
+  async promptFromCatervas(sessionId: string, text: string, messageIds: number[], turnId?: string): Promise<{ taken: "accepted" | "repeat"; accepted: [number, string][] } | { refused: { status: number; message: string } }> {
+    try {
+      return await this.serial(async () => {
+        const agentId = this.agentId();
+        const seen = this.store.acceptedTeamMessages(agentId, messageIds);
+        if (messageIds.length > 0 && messageIds.every((id) => seen.has(id))) return { taken: "repeat" as const, accepted: [...seen] };
+        const stored = this.store.getSession(agentId, sessionId);
+        if (!stored) throw new CatervasError(404, "There is no conversation with that id.");
+        const turn = turnIdFrom(turnId) ?? newTurnId();
+        const began = Date.now();
+        await this.wake("a notice from Catervas");
+        const session = await this.resume(stored);
+        await this.giveTurn(sessionId, turn, { wokeMs: Date.now() - began, why: messageIds.length > 0 ? "notice" : "job" });
+        await this.link!.request("session.prompt", { sessionId: session.harnessSessionId, text: await this.withWorkspaceNote(sessionId, text) });
+        if (this.store.getSession(agentId, sessionId)?.title === null) this.store.setSessionTitle(agentId, sessionId, shortTitle(text));
+        this.store.acceptTeamMessages(agentId, messageIds, sessionId, Date.now());
+        return { taken: "accepted" as const, accepted: messageIds.map((id) => [id, sessionId] as [number, string]) };
+      });
+    } catch (error) {
+      return { refused: { status: error instanceof CatervasError ? error.status : 502, message: (error as Error).message } };
+    }
+  }
+
+  /** End the reply going on in a conversation, as a job's run does when its step runs out of time. */
+  async cancelTurn(sessionId: string): Promise<void> {
+    await this.cancel(sessionId);
+  }
+
+  /** The turns the agent is in the middle of, for the proxy's lines in the logs. */
+  async turnsNow(): Promise<string[]> {
+    return Object.values(this.get<Record<string, string>>(K.turns) ?? {});
+  }
+
+  // ---- Questions Catervas puts to a person for the agent ------------------
+
+  /**
+   * Put a question of Catervas's own to a person, such as a job's Ask a person step or whether to delete a
+   * spreadsheet. It shows in the chat and the Inbox like an approval request, and the answer goes to the
+   * workspace's object. Without a conversation named, it goes in the one the agent is replying in now.
+   */
+  async askPerson(question: { id: string; sessionId: string | null | undefined; question: string; kind: ToolKind; options: PermissionOption[] }): Promise<void> {
+    const sessionId = question.sessionId === undefined ? (this.busy().at(-1) ?? null) : question.sessionId;
+    const open: OpenRequest = {
+      id: question.id,
+      sessionId,
+      tool: question.question,
+      toolName: null,
+      toolKind: question.kind,
+      options: question.options,
+      fingerprint: "",
+      epoch: this.record().epoch,
+      at: Date.now(),
+      own: true,
+      askedOf: this.askedOf(sessionId),
+    };
+    this.kv(K.requests, [...this.requests().filter((each) => each.id !== open.id), open]);
+    this.append(sessionId, { type: "permission.request", id: open.id, tool: open.tool, toolKind: open.toolKind ?? undefined, options: open.options });
+    await this.tellWorkspace();
+  }
+
+  /** Close a question of Catervas's own that is no longer waiting, with the choice made, if any. */
+  async closeQuestion(id: string, choice: string | null): Promise<void> {
+    const open = this.requests().find((each) => each.id === id && each.own);
+    if (!open) return;
+    this.kv(K.requests, this.requests().filter((each) => each.id !== id));
+    this.append(open.sessionId, { type: "permission.resolved", id, choice });
+    await this.tellWorkspace();
+  }
+
+  /** Write a line of Catervas's own in a conversation, such as why a job's run failed. */
+  async say(sessionId: string | null, message: string): Promise<void> {
+    this.note("error", { message }, sessionId);
+  }
+
+  /** What waits for a person, and what people answered lately, for the Inbox. */
+  async approvals(): Promise<{ waiting: CloudAgentView["pendingPermissions"]; answered: AnsweredApproval[] }> {
+    const agentId = this.agentIdOrNull();
+    if (!agentId) return { waiting: [], answered: [] };
+    const view = await this.view();
+    const answered = answeredFrom(
+      { id: agentId, name: view.name },
+      this.store.recentEventsOfType(agentId, "permission.request", 500),
+      this.store.recentEventsOfType(agentId, "permission.answered", 50),
+    );
+    return { waiting: view.pendingPermissions, answered };
+  }
+
+  // ---- Called by Cloudflare ---------------------------------------------
+
+  override async fetch(request: Request): Promise<Response> {
+    const person = JSON.parse(request.headers.get("x-catervas-person") ?? "null") as { id: string; name?: string | null; email?: string | null } | null;
+    if (!person) return Response.json({ error: "Not signed in." }, { status: 401 });
+    if (/^\/api\/agents\/[^/]+\/terminal$/.test(new URL(request.url).pathname)) return this.terminal(request, person);
+    const people = JSON.parse(request.headers.get("x-catervas-people") ?? "[]") as KanbanPerson[];
+    return answerFetch(this.routes, request, {
+      tooLarge,
+      // A file attached to a message comes as its own bytes, up to the attachments' limit.
+      bodyLimits: [{ type: /^application\/octet-stream/, bytes: MAX_ATTACHMENT_BYTES + 1024 }],
+      before: async (call) => {
+        call.person = person;
+        (call as { people?: KanbanPerson[] }).people = people;
+        return undefined;
+      },
+    });
+  }
+
+  override async alarm(): Promise<void> {
+    await this.serial(() => this.look());
+  }
+
+  // ---- The agent's routes -----------------------------------------------
+
+  private agentRoutes(): RouteTable {
+    const table = new RouteTable();
+    type P = { Params: { id: string; session?: string; permission?: string; question?: string } };
+    const personOf = (call: { person?: unknown }) => call.person as { id: string; name?: string | null; email?: string | null };
+    // Each waiting request names who it is put to first, from the workspace's people the Worker passed on.
+    table.get<P>("/api/agents/:id", async (call) => withFirstReaders(await this.view(), (call as { people?: KanbanPerson[] }).people ?? []));
+    table.get<P>("/api/agents/:id/sessions", async () => this.sessions());
+    table.post<P>("/api/agents/:id/sessions", async (_call, reply) => {
+      await this.refuseChatOfJobsOnly(null);
+      return reply.code(201).send(await this.newSession());
+    });
+    table.post<P>("/api/agents/:id/sessions/:session/prompt", async (call, reply) => {
+      const given = (call.body ?? {}) as { text?: unknown; uploads?: unknown };
+      const text = typeof given.text === "string" ? given.text : null;
+      const uploads = given.uploads === undefined ? [] : Array.isArray(given.uploads) && given.uploads.every((each) => typeof each === "string") ? (given.uploads as string[]) : null;
+      if (text === null || uploads === null) throw new CatervasError(400, "Write a message first.");
+      if (text.trim() === "" && uploads.length === 0) throw new CatervasError(400, "Write a message first.");
+      this.checkUploads(uploads);
+      await this.refuseChatOfJobsOnly(call.params.session!);
+      const person = personOf(call);
+      const turn = turnIdFrom((call.headers as Record<string, string | undefined>)[TURN_HEADER]) ?? undefined;
+      await this.prompt(call.params.session!, text, { personId: person.id, name: person.name ?? person.email ?? "Someone" }, turn, uploads);
+      return reply.code(202).send({ ok: true });
+    });
+    // A file for a message the person is writing, sent on its own as raw bytes, as on a person's own computer.
+    table.post<P>("/api/agents/:id/uploads", { bodyLimit: MAX_ATTACHMENT_BYTES + 1024 }, async (call, reply) => {
+      const name = (call.query as Record<string, string> | undefined)?.name ?? "";
+      if (!(call.body instanceof Uint8Array)) throw new CatervasError(415, "Send the file itself, as raw bytes.");
+      return reply.code(201).send(await this.takeUpload(name, call.body));
+    });
+    table.post<P>("/api/agents/:id/sessions/:session/questions/:question", async (call) => {
+      const body = (call.body ?? {}) as { answers?: unknown };
+      await this.refuseChatOfJobsOnly(call.params.session!);
+      await this.serial(() => this.answerChatQuestion(call.params.session!, call.params.question!, body.answers, personOf(call)));
+      return { ok: true };
+    });
+    table.post<P>("/api/agents/:id/sessions/:session/cancel", async (call) => {
+      await this.cancel(call.params.session!);
+      return { ok: true };
+    });
+    // What the panel beside the chat lists for a conversation, worked out from its whole record as on a person's
+    // computer, not only from the turns the browser has loaded.
+    table.get<P>("/api/agents/:id/sessions/:session/overview", async (call) => {
+      if (!this.store.getSession(this.agentId(), call.params.session!)) throw new CatervasError(404, "There is no conversation with that id.");
+      return conversationOverview(this.store.overviewEvents(this.agentId(), call.params.session!, writesNotion));
+    });
+    table.get<P>("/api/agents/:id/sessions/:session/history", async (call) => {
+      const before = Number((call.query as Record<string, string> | undefined)?.before ?? NaN);
+      return this.store.historyBefore(this.agentId(), call.params.session!, Number.isFinite(before) ? before : null, 10, 1_500);
+    });
+    table.get<P>("/api/agents/:id/events", async (call) => {
+      const query = (call.query ?? {}) as Record<string, string>;
+      const after = Number(query.after ?? 0);
+      const limit = Math.min(Number(query.limit ?? 500) || 500, 2_000);
+      return this.store.eventsAfter(this.agentId(), Number.isFinite(after) ? after : 0, limit, query.session);
+    });
+    table.post<P>("/api/agents/:id/permissions/:permission", async (call) => {
+      const body = (call.body ?? {}) as { optionId?: string | null };
+      const person = personOf(call);
+      await this.answer(call.params.permission!, body.optionId ?? null, { personId: person.id, name: person.name ?? person.email ?? "Someone" });
+      return { ok: true };
+    });
+    table.post<P>("/api/agents/:id/start", async () => {
+      await this.serial(() => this.wake("asked"));
+      return this.view();
+    });
+    table.post<P>("/api/agents/:id/stop", async () => {
+      await this.serial(() => this.sleep("asked"));
+      return this.view();
+    });
+    table.patch<P>("/api/agents/:id", async (call) => this.update(call.body));
+    // The harness's own instructions file, read here; the Worker checks who may save it (`worker.ts`).
+    table.get<P>("/api/agents/:id/files", async () => [await this.instructionsView()]);
+    table.put<{ Params: { id: string; option: string } }>("/api/agents/:id/options/:option", async (call) => {
+      const value = (call.body as { value?: unknown } | undefined)?.value;
+      if (typeof value !== "string") throw new CatervasError(400, "Say which choice to make.");
+      return this.setOption(call.params.option, value);
+    });
+    table.get<P>("/api/agents/:id/usage", async () => ({ usage: (await this.view()).usage }));
+    // Previews of what the agent serves on its ports are not offered in the cloud yet: none are listed.
+    table.get<P>("/api/agents/:id/previews", async () => []);
+    return table;
+  }
+
+  // ---- The terminal -----------------------------------------------------
+
+  /** The terminals open now. While one is open the agent is not put to sleep, as a command running keeps it awake. */
+  private terminals = 0;
+
+  /**
+   * A command line in the agent's container, for an Owner, whom the Worker has checked. The container is woken for
+   * it. The object passes the messages between the browser and the box program, which runs the command line on a
+   * terminal device in the project folder. The one sign-in offered in a terminal is Claude Code's own, for an agent
+   * that uses a person's Claude subscription, and only for that person: the box runs `claude auth login`, which
+   * the person finishes on Anthropic's own page. Once it ends, the harness is started again inside the container,
+   * which keeps the sign-in, so that it reads it.
+   */
+  private async terminal(request: Request, person: { id: string }): Promise<Response> {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return Response.json({ error: "This address takes a WebSocket." }, { status: 426 });
+    const url = new URL(request.url);
+    const pair = new WebSocketPair();
+    const [client, browser] = [pair[0], pair[1]];
+    browser.accept();
+    const fail = (message: string) => {
+      browser.send(JSON.stringify({ type: "error", error: message }));
+      browser.close(1011, "No terminal.");
+    };
+    const signIn = url.searchParams.get("signIn");
+    if (signIn) {
+      const mine = this.subscription();
+      const refused =
+        signIn !== "claude-subscription" || !mine ? SUBSCRIPTION_WORDS.noSignInHere : mine.personId !== person.id ? SUBSCRIPTION_WORDS.onlyThePerson(mine.name) : null;
+      if (refused) {
+        fail(refused);
+        return new Response(null, { status: 101, webSocket: client });
+      }
+    }
+    const size = (value: string | null, fallback: number) => Math.min(Math.max(Number(value) || fallback, 2), 1000);
+    this.ctx.waitUntil(
+      (async () => {
+        let box: WebSocket;
+        try {
+          await this.serial(() => this.wake("a terminal"));
+          box = await this.box!.openTerminal(size(url.searchParams.get("cols"), 80), size(url.searchParams.get("rows"), 24), signIn ? "claude" : undefined);
+        } catch (error) {
+          fail(`The terminal could not be opened: ${(error as Error).message}`);
+          return;
+        }
+        box.accept();
+        this.terminals += 1;
+        this.kv(K.idleSince, null);
+        trace("agent", "terminal opened", { agent: this.agentId() });
+        let closed = false;
+        const close = () => {
+          if (closed) return;
+          closed = true;
+          this.terminals -= 1;
+          this.kv(K.idleSince, null);
+          for (const socket of [box, browser]) {
+            try {
+              socket.close(1000, "The terminal was closed.");
+            } catch {
+              // Already closed.
+            }
+          }
+        };
+        box.addEventListener("message", (message) => browser.send(message.data as string));
+        browser.addEventListener("message", (message) => {
+          try {
+            box.send(message.data as string);
+          } catch {
+            close();
+          }
+        });
+        box.addEventListener("close", close);
+        browser.addEventListener("close", close);
+        box.addEventListener("error", close);
+        browser.addEventListener("error", close);
+        await new Promise<void>((resolve) => {
+          box.addEventListener("close", () => resolve());
+          browser.addEventListener("close", () => resolve());
+        });
+        if (signIn) await this.serial(() => this.afterSignIn()).catch((error) => this.note("error", { message: `The agent could not be started again after its sign-in: ${(error as Error).message}` }));
+      })(),
+    );
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // ---- Conversations ----------------------------------------------------
+
+  /** The agent's conversations, with the fields of the daemon's `SessionView` that the dashboard reads. */
+  private sessions() {
+    const record = this.record();
+    const busy = new Set(this.busy());
+    const asking = new Set(this.requests().map((each) => each.sessionId));
+    const awake = this.box?.running === true && record.state === "running";
+    return this.store.listSessions(record.spec.id).map((session) => {
+      const current = session.epoch === record.epoch;
+      const working = busy.has(session.id);
+      return {
+        id: session.id,
+        title: session.title,
+        createdAt: session.createdAt,
+        lastActiveAt: session.lastActiveAt ?? session.createdAt,
+        busy: working,
+        status: asking.has(session.id) ? ("waiting" as const) : working ? ("working" as const) : session.title !== null ? ("done" as const) : null,
+        // A conversation of an earlier waking, or of this one while the agent sleeps, is picked up again when it
+        // is written in, where the harness can. Until 2026-11-21 a sleeping agent's latest conversation was
+        // neither live nor resumable, so the dashboard said it had ended.
+        live: awake && current,
+        resumable: (!current || !awake) && this.get<boolean>(K.canResume) !== false,
+        pushed: false,
+        pullRequest: null,
+        job: null,
+        fromCatervas: false,
+      };
+    });
+  }
+
+  /**
+   * The harness's own choices, such as its model, effort and mode, as it last reported them when a conversation
+   * opened or one of them changed. The dashboard offers them under the message box, as on a person's own computer.
+   * A report with none leaves the last ones in place.
+   */
+  private async keepOptions(options: HarnessOption[] | undefined): Promise<void> {
+    if (!Array.isArray(options) || options.length === 0) return;
+    // Shown as in force: the deployment's own effort, where the person chose none (`deployment-choices.ts`).
+    const effort = this.record().spec.harness.id === SUBSCRIPTION_HARNESS ? (this.env as { AGENT_EFFORT?: string }).AGENT_EFFORT : undefined;
+    const kept = withDeploymentEffort(onlyUsableModels(options, await this.usableModels()), this.settings(), effort);
+    const before = this.record().options;
+    this.store.setOptions(this.agentId(), kept);
+    // The workspace keeps the list for its agents of the same program that have not woken yet, with the value of
+    // each choice this agent did not make, which is the program's own.
+    const settings = this.settings();
+    const defaults = Object.fromEntries(kept.filter((each) => settings[each.id] === undefined).map((each) => [each.id, each.value]));
+    await this.workspace()?.keepHarnessChoices(this.record().spec.harness.id, kept, defaults).catch(() => undefined);
+    // Open dashboards are told at once, so the choices show as soon as a conversation opens, and follow a change.
+    if (JSON.stringify(before) !== JSON.stringify(kept)) this.ctx.waitUntil(this.tellWorkspace());
+  }
+
+  /**
+   * The choices of an agent that has not woken yet, from the list its workspace keeps of another agent of the same
+   * program, each with the value this agent will open with: its own choice, or else the program's. Without this a
+   * new agent offered no model, effort or mode until its first conversation had begun, so its first reply always
+   * used the program's own model. None while no agent of the program in the workspace has woken.
+   */
+  private async choicesBeforeWake(): Promise<HarnessOption[]> {
+    const record = this.record();
+    if (record.options.length > 0) return record.options;
+    const shared = await this.workspace()?.harnessChoices(record.spec.harness.id).catch(() => null);
+    if (!shared) return [];
+    const settings = this.settings();
+    return shared.options.map((option) => {
+      const wanted = settings[option.id] ?? shared.defaults[option.id];
+      return wanted !== undefined && option.choices.some((choice) => choice.value === wanted) ? { ...option, value: wanted } : option;
+    });
+  }
+
+  /**
+   * The models the workspace's key can use, as the model provider lists them, kept for a few hours for each key.
+   * Null when there is no key or the provider could not be asked, so that no choice is taken away for it.
+   */
+  private async usableModels(): Promise<string[] | null> {
+    const kept = await this.workspace()?.modelCredentialFor(this.agentId()).catch(() => null);
+    if (!kept) return null;
+    const { key } = kept;
+    const mark = await keyMark(key);
+    const listed = this.get<{ mark: string; at: number; ids: string[] }>(K.models);
+    if (listed && listed.mark === mark && Date.now() - listed.at < MODELS_KEPT_MS) return listed.ids;
+    const send = this.made.send ?? ((input, init) => fetch(input, init));
+    try {
+      // Asked the way the provider takes this kind of key: an API key, or a Claude subscription token.
+      const headers = modelHeaders(new Headers({ "anthropic-version": PROVIDER_VERSION }), key, kept.kind);
+      const answer = await send(MODELS_LIST, { headers });
+      const ids = answer.ok ? modelIdsFrom(await answer.json()) : null;
+      if (!ids) return null;
+      this.kv(K.models, { mark, at: Date.now(), ids });
+      return ids;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * An Owner picks one of the harness's choices, such as another model. It is kept with the agent, so every
+   * conversation it opens from now on uses it, and the conversations open now are changed too while it is awake.
+   * A sleeping agent is not woken for it: the choice is given to the harness when it next wakes.
+   */
+  private async setOption(optionId: string, value: string): Promise<CloudAgentView> {
+    return this.serial(async () => {
+      const record = this.record();
+      const offered = await this.choicesBeforeWake();
+      if (offered.length === 0) {
+        throw new CatervasError(409, `${record.spec.name}'s program lists its choices when an agent of this workspace first wakes. Send ${record.spec.name} a message, and they appear under the message box.`);
+      }
+      const option = offered.find((each) => each.id === optionId);
+      if (!option || !option.choices.some((choice) => choice.value === value)) {
+        throw new CatervasError(400, "That choice is not one this agent's program offers.");
+      }
+      this.store.updateSpec({ ...record.spec, settings: { ...record.spec.settings, [optionId]: value } });
+      // What is shown changes at once; a harness that answers below may correct it.
+      this.store.setOptions(record.spec.id, record.options.map((each) => (each.id === optionId ? { ...each, value } : each)));
+      if (this.link) {
+        for (const session of this.store.listSessions(record.spec.id).filter((each) => each.epoch === record.epoch)) {
+          try {
+            const reply = (await this.link.request("session.setOption", { sessionId: session.harnessSessionId, configId: optionId, value })) as { options?: HarnessOption[] } | null;
+            await this.keepOptions(reply?.options);
+          } catch (error) {
+            this.ctx.waitUntil(this.tellWorkspace());
+            throw new CatervasError(502, `The agent program did not accept the new ${option.name.toLowerCase()}: ${(error as Error).message}`);
+          }
+        }
+      }
+      // Every open dashboard shows the choice, not only the one it was made from.
+      await this.tellWorkspace();
+      return this.view();
+    });
+  }
+
+  /**
+   * An Owner changes the agent's setup from its Settings: its name, its harness's options, whether it asks before
+   * acting, whether it only runs jobs, and its pull request template. These are kept with the agent and used from
+   * its next conversation or waking. What the cloud chooses by itself is refused in plain words: the computer's
+   * size and toolchains, starting with Catervas, and accounts, which come from the workspace.
+   */
+  private async update(body: unknown): Promise<CloudAgentView> {
+    const input = UpdateAgentInput.parse(body ?? {});
+    const offered: Record<string, string> = {
+      toolchains: "Toolchains are part of every agent's computer in the cloud, so they cannot be chosen.",
+      autostart: "An agent in the cloud wakes when it is needed, so it has no start with Catervas.",
+      githubAccountId: "An agent in the cloud signs in to GitHub from its Connectors tab.",
+      harnessAccountId: "An agent in the cloud uses its workspace's model key, so it has no account of its own.",
+      limits: "The cloud sizes an agent's computer by itself, and moves it up a size when it runs out of memory.",
+    };
+    const refused = Object.keys(offered).find((key) => input[key as keyof UpdateAgentInput] !== undefined);
+    if (refused) throw new CatervasError(400, offered[refused]!);
+    return this.serial(async () => {
+      const record = this.record();
+      if (input.name !== undefined && input.name !== record.spec.name && (await this.workspace()?.agentNameTaken(record.spec.id, input.name))) {
+        throw new CatervasError(409, `An agent named "${input.name}" is already in this workspace.`);
+      }
+      // An agent that only ran jobs and is to have a chat again counts as the workspace's one agent the person talks
+      // to, so its workspace's object is asked first, as when an agent is made.
+      const claimed = input.jobsOnly === false && record.spec.jobsOnly;
+      if (claimed) {
+        const answer = await this.workspace()?.claimAgent(record.spec.id, input.name ?? record.spec.name, false);
+        if (answer && "refused" in answer) throw new CatervasError(answer.refused.status, answer.refused.message);
+      }
+      try {
+        this.store.updateSpec({
+          ...record.spec,
+          ...(input.name !== undefined && { name: input.name }),
+          ...(input.settings !== undefined && { settings: input.settings }),
+          ...(input.approvals !== undefined && { approvals: input.approvals }),
+          ...(input.jobsOnly !== undefined && { jobsOnly: input.jobsOnly }),
+          // A template saved exactly as Catervas's own is kept as Catervas's, so it follows later changes to it.
+          ...(input.prTemplate !== undefined && { prTemplate: input.prTemplate === DEFAULT_PR_TEMPLATE ? null : input.prTemplate }),
+        });
+        // An agent that now only runs jobs is put to sleep, unless one of its runs is going; the run does it when it ends.
+        if (input.jobsOnly === true && !record.spec.jobsOnly && this.box?.running === true && !(await this.workspace()?.runGoing(record.spec.id).catch(() => false))) {
+          await this.sleep("only runs jobs");
+        }
+      } catch (error) {
+        // The agent did not stop only running jobs after all, so it is no longer noted as the workspace's agent.
+        if (claimed) await this.workspace()?.releaseAgentClaim(record.spec.id).catch(() => undefined);
+        throw error;
+      }
+      await this.tellWorkspace();
+      return this.view();
+    });
+  }
+
+  /** Open a new conversation. The agent is woken for it, because the harness names it. */
+  private async newSession(lent: Lent = {}) {
+    return this.serial(async () => {
+      await this.wake("a new conversation");
+      const record = this.record();
+      // The conversation's id is made first, so that the runner can name it to Catervas's own connectors.
+      const id = newId("ses");
+      if (lent.model || (lent.connectors?.length ?? 0) > 0) await this.keepLent(id, lent);
+      let opened: { sessionId: string; options?: HarnessOption[] };
+      try {
+        opened = await this.link!.request("session.new", await this.opening(id));
+      } catch (error) {
+        throw new CatervasError(error instanceof RunnerRefused ? 502 : 503, `The harness could not open a conversation: ${(error as Error).message}`);
+      }
+      opened = { ...opened, options: await this.withLentModel(id, opened.sessionId, opened.options) };
+      // A conversation opened with a job's own model leaves the choices shown for the agent as they were, so that the
+      // agent does not seem to have been set to that model; the first ever conversation still teaches them.
+      if (!this.lentOf(id)?.model || record.options.length === 0) await this.keepOptions(opened.options);
+      const session: SessionRecord = { id, agentId: record.spec.id, harnessSessionId: opened.sessionId, title: null, epoch: record.epoch, createdAt: Date.now() };
+      this.store.insertSession(session, record.spec.ownerId);
+      return { id: session.id, title: null, createdAt: session.createdAt, lastActiveAt: session.createdAt, busy: false };
+    });
+  }
+
+  /** A person's message. It is saved before anything else, then given to the agent, which is woken for it. */
+  private async prompt(sessionId: string, text: string, author: Waiting["author"], turn?: string, uploads: string[] = []): Promise<void> {
+    const agentId = this.agentId();
+    if (!this.store.getSession(agentId, sessionId)) throw new CatervasError(404, "There is no conversation with that id.");
+    this.kv(K.inbox, [
+      ...this.inbox(),
+      { id: newId("msg"), sessionId, text, author, at: Date.now(), turn: turn ?? newTurnId(), ...(uploads.length > 0 && { uploads }) } satisfies Waiting,
+    ]);
+    this.ctx.waitUntil(this.serial(() => this.deliver()).catch(() => undefined));
+  }
+
+  private async cancel(sessionId: string): Promise<void> {
+    const session = this.store.getSession(this.agentId(), sessionId);
+    if (!session) throw new CatervasError(404, "There is no conversation with that id.");
+    // A message still waiting for the agent to wake is taken back.
+    this.kv(K.inbox, this.inbox().filter((each) => each.sessionId !== sessionId));
+    if (this.link && session.epoch === this.record().epoch) await this.link.request("session.cancel", { sessionId: session.harnessSessionId }).catch(() => undefined);
+  }
+
+  /**
+   * Give the agent every message saved for it, waking it first. A message that cannot be given is said so in the chat.
+   * The harness takes one message at a time in a conversation, so a message for a conversation in the middle of a
+   * reply stays saved, and is given when that reply ends: two people, or two browsers, may write at the same moment.
+   */
+  private async deliver(): Promise<void> {
+    for (;;) {
+      const busy = new Set(this.busy());
+      const next = this.inbox().find((each) => !busy.has(each.sessionId));
+      if (!next) return;
+      try {
+        const began = Date.now();
+        await this.wake("a message");
+        // On a person's subscription, a message waits, kept, until that person has signed the agent in again.
+        const mine = this.subscription();
+        if (mine && !(await this.signedIn())) {
+          if (!this.get<boolean>(K.heldForSignIn)) {
+            this.kv(K.heldForSignIn, true);
+            this.append(next.sessionId, { type: "error", message: SUBSCRIPTION_WORDS.signInAgain(this.record().spec.name, mine.name) });
+          }
+          return;
+        }
+        const agentId = this.agentId();
+        const stored = this.store.getSession(agentId, next.sessionId);
+        if (stored) {
+          const session = await this.resume(stored);
+          await this.giveTurn(next.sessionId, next.turn ?? newTurnId(), { wokeMs: Date.now() - began, waitedMs: Date.now() - next.at, why: next.author ? "person" : "catervas" });
+          if (next.author) this.append(next.sessionId, { type: "message.author", personId: next.author.personId, name: next.author.name });
+          // Files the person attached go into the project folder now that the container is awake, and the message
+          // says where they are, as on a person's own computer.
+          const typed = next.uploads && next.uploads.length > 0 ? await this.withAttachments(next.text, next.uploads) : next.text;
+          const text = await this.withWorkspaceNote(next.sessionId, typed);
+          await this.link!.request("session.prompt", { sessionId: session.harnessSessionId, text });
+          if (this.store.getSession(agentId, next.sessionId)?.title === null && next.author) this.store.setSessionTitle(agentId, next.sessionId, shortTitle(next.text));
+        }
+      } catch (error) {
+        // The harness is still busy with the message before. If that reply is still going, its end gives this one;
+        // if its end was recorded a moment before the harness let go of it, this one is tried again shortly.
+        if (STILL_WORKING.test((error as Error).message)) {
+          if (this.busy().includes(next.sessionId)) return;
+          if (++this.stillWorkingTries <= 20) {
+            this.ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, 500)).then(() => this.serial(() => this.deliver())).catch(() => undefined));
+            return;
+          }
+        }
+        this.stillWorkingTries = 0;
+        this.append(next.sessionId, { type: "error", message: `Your message could not be given to the agent: ${(error as Error).message}` });
+      }
+      this.stillWorkingTries = 0;
+      this.kv(K.inbox, this.inbox().filter((each) => each.id !== next.id));
+    }
+  }
+
+  /** A conversation from an earlier run of the container is picked up again by the harness, where it can. */
+  private async resume(session: SessionRecord): Promise<SessionRecord> {
+    const record = this.record();
+    if (session.epoch === record.epoch) return session;
+    if (!this.get<boolean>(K.canResume)) throw new CatervasError(409, "This conversation ended when the agent went to sleep, and its harness cannot pick it up again. Start a new one.");
+    // A conversation in which nothing was said yet was never kept by the harness, so there is nothing to pick up:
+    // Claude Code answers "Resource not found". It is opened afresh in the harness, under the same id.
+    const said = this.store.recentEventsOfType(record.spec.id, "turn.start", 2_000).some((each) => each.sessionId === session.id);
+    if (!said) {
+      const opened = (await this.link!.request("session.new", await this.opening(session.id))) as { sessionId: string; options?: HarnessOption[] };
+      if (!this.lentOf(session.id)?.model) await this.keepOptions(opened.options);
+      this.store.setSessionHarness(record.spec.id, session.id, opened.sessionId, record.epoch);
+      return { ...session, harnessSessionId: opened.sessionId, epoch: record.epoch };
+    }
+    try {
+      const loaded = (await this.link!.request("session.load", { sessionId: session.harnessSessionId, ...(await this.opening(session.id)) }, 120_000)) as { options?: HarnessOption[] } | null;
+      if (!this.lentOf(session.id)?.model) await this.keepOptions(loaded?.options);
+    } catch (error) {
+      throw new CatervasError(error instanceof RunnerRefused ? 409 : 502, `This conversation could not be picked up again: ${(error as Error).message}`);
+    }
+    this.store.setSessionEpoch(record.spec.id, session.id, record.epoch);
+    return { ...session, epoch: record.epoch };
+  }
+
+  // ---- Approvals --------------------------------------------------------
+
+  /**
+   * A person answers an approval request. While the runner that asked is still there, the answer goes to it.
+   * After the container slept, the answer is written down with the request's fingerprint, the request is closed,
+   * and the agent is woken and told to carry on; when it asks again for exactly the same thing, it is given this
+   * answer once.
+   */
+  private async answer(requestId: string, optionId: string | null, by: { personId: string; name: string }): Promise<void> {
+    const open = this.requests().find((each) => each.id === requestId);
+    if (!open) throw new CatervasError(404, "That request has been answered already, or there is no such request.");
+    const option = optionId === null ? null : (open.options.find((each) => each.id === optionId) ?? null);
+    if (optionId !== null && !option) throw new CatervasError(400, "That is not one of the request's choices.");
+    this.append(open.sessionId, { type: "permission.answered", id: open.id, personId: by.personId, name: by.name, choice: optionId });
+    if (open.own) {
+      // Catervas's own question: the workspace's object acts on the answer, whether or not the agent is awake.
+      this.kv(K.requests, this.requests().filter((each) => each.id !== open.id));
+      this.append(open.sessionId, { type: "permission.resolved", id: open.id, choice: optionId });
+      const told = await this.workspace()?.questionAnswered(this.agentId(), open.id, optionId).catch(() => ({ known: false }));
+      if (!told?.known) this.note("error", { message: "That question was no longer waiting, so the answer changed nothing. Ask the agent again if it is still needed." }, open.sessionId);
+      await this.tellWorkspace();
+      return;
+    }
+    if (this.link && !this.link.isClosed && open.epoch === this.record().epoch) {
+      await this.link.request("permission.resolve", { id: open.id, optionId });
+      return;
+    }
+    const allowed = option !== null && option.kind.startsWith("allow");
+    this.kv(K.grant, allowed ? { fingerprint: open.fingerprint, sessionId: open.sessionId } : null);
+    this.append(open.sessionId, { type: "permission.resolved", id: open.id, choice: optionId });
+    if (open.sessionId === null) return;
+    const words = allowed
+      ? `While you were waiting, the person allowed what you asked for (${open.tool}). Carry on with what you were doing, and ask for it again in the same way.`
+      : `While you were waiting, the person refused what you asked for (${open.tool}). Carry on without it.`;
+    this.kv(K.inbox, [...this.inbox(), { id: newId("msg"), sessionId: open.sessionId, text: words, author: null, at: Date.now() } satisfies Waiting]);
+    this.ctx.waitUntil(this.serial(() => this.deliver()).catch(() => undefined));
+  }
+
+  private async onRequest(stored: StoredEvent, event: Extract<AgentEvent, { type: "permission.request" }>): Promise<void> {
+    // A question Catervas itself put is kept as it was put, and answered to the workspace's object.
+    if (this.requests().some((each) => each.id === event.id && each.own)) return;
+    const agentId = this.agentId();
+    // What exactly the tool was given: the call's input, and what the harness said of the call before asking.
+    // Claude Code opens a call with an empty input and gives the file and its new text in later updates, so the
+    // updates count too, and so does the title shown, which names the file or the command.
+    const given: unknown[] = [];
+    if (event.toolCallId) {
+      // A harness's call ids may start again with each container, so only the newest call of that id counts.
+      const call = this.store.recentEventsOfType(agentId, "tool.call", 200).find((each) => each.event.type === "tool.call" && each.event.id === event.toolCallId && each.seq < stored.seq);
+      if (call?.event.type === "tool.call") {
+        given.push(call.event.input ?? null);
+        for (const update of this.store.recentEventsOfType(agentId, "tool.update", 400).reverse()) {
+          if (update.event.type === "tool.update" && update.event.id === event.toolCallId && update.seq > call.seq && update.seq < stored.seq) given.push(update.event.name ?? null, update.event.output ?? null);
+        }
+      }
+    }
+    // The goal's tools, and the report of a job's step, are allowed by Catervas itself, once, as on the daemon: they
+    // change no file and run no command, and every report on the goal or step of a job would otherwise wait for a
+    // person. Only the tool's own name counts, never the words shown, which for a command are the command itself.
+    const ownTool = isGoalTool(event.toolName) || (event.toolName !== undefined && isFinishStep(event.toolName));
+    const harmless = event.toolKind === undefined || !["execute", "edit", "delete", "move"].includes(event.toolKind);
+    const once = event.options.find((option) => option.kind === "allow_once");
+    if (ownTool && harmless && once && this.link && this.get<string | null>(K.groupId)) {
+      await this.link.request("permission.resolve", { id: event.id, optionId: once.id }).catch(() => undefined);
+      return;
+    }
+    const print = await fingerprint(`${event.toolName ?? ""}\n${event.tool}`, given);
+    const grant = this.get<{ fingerprint: string; sessionId: string | null } | null>(K.grant);
+    if (grant) {
+      // An answer given while the agent slept is used once, and only for exactly the same request.
+      this.kv(K.grant, null);
+      const allow = event.options.find((option) => option.kind === "allow_once") ?? event.options.find((option) => option.kind === "allow_always");
+      if (grant.fingerprint === print && grant.sessionId === stored.sessionId && allow && this.link) {
+        this.note("raw", { harness: "catervas", payload: { kind: "approval-reused", tool: event.tool } }, stored.sessionId);
+        await this.link.request("permission.resolve", { id: event.id, optionId: allow.id }).catch(() => undefined);
+        return;
+      }
+    }
+    const open: OpenRequest = {
+      id: event.id,
+      sessionId: stored.sessionId,
+      tool: event.tool,
+      toolName: event.toolName ?? null,
+      toolKind: event.toolKind ?? null,
+      options: event.options,
+      fingerprint: print,
+      epoch: this.record().epoch,
+      at: stored.ts,
+      askedOf: this.askedOf(stored.sessionId),
+    };
+    this.kv(K.requests, [...this.requests().filter((each) => each.id !== open.id), open]);
+    await this.tellWorkspace();
+  }
+
+  // ---- Events from the runner -------------------------------------------
+
+  /** Keep one event from the runner under Catervas's own conversation id, numbered for the agent as a whole. */
+  private ingest(raw: StoredEvent): void {
+    const record = this.record();
+    let sessionId: string | null = null;
+    if (raw.sessionId !== null) sessionId = this.store.findSessionByHarnessId(record.spec.id, record.epoch, raw.sessionId)?.id ?? null;
+    const stored: StoredEvent = { ...raw, seq: raw.seq + this.store.seqOffset(record.spec.id), sessionId };
+    if (!this.store.insertEvent(record.spec.id, stored)) return;
+    this.link?.ack(raw.seq);
+    this.after(stored);
+  }
+
+  /** Add an event of Catervas's own making to the record, ahead of the runner's own numbers. */
+  private append(sessionId: string | null, event: AgentEvent): void {
+    const agentId = this.agentId();
+    const stored: StoredEvent = { seq: this.store.maxSeq(agentId) + 1, sessionId, ts: Date.now(), event };
+    this.store.setSeqOffset(agentId, this.store.seqOffset(agentId) + 1);
+    if (this.store.insertEvent(agentId, stored)) this.after(stored);
+  }
+
+  private note(type: "error" | "raw", body: Record<string, unknown>, sessionId: string | null = null): void {
+    try {
+      this.append(sessionId, type === "error" ? { type: "error", message: String(body.message) } : ({ type: "raw", harness: String(body.harness ?? "catervas"), payload: body.payload } as AgentEvent));
+    } catch {
+      // An agent not made yet has no record to write in.
+    }
+  }
+
+  /** What follows an event kept: approvals, the notices, saving the home folder at the end of a reply. */
+  private after(stored: StoredEvent): void {
+    const { event } = stored;
+    this.kv(K.lastEvent, stored.ts);
+    this.kv(K.idleSince, null);
+    if (event.type === "permission.request") this.ctx.waitUntil(this.onRequest(stored, event));
+    // The harness changed an option by itself, such as the effort levels on offer after a model change.
+    if (event.type === "options.update" && stored.sessionId !== null) this.ctx.waitUntil(this.keepOptions(event.options as HarnessOption[]));
+    if (event.type === "permission.resolved") {
+      this.kv(K.requests, this.requests().filter((each) => each.id !== event.id));
+      this.ctx.waitUntil(this.tellWorkspace());
+    }
+    const news = turnNews(stored);
+    const groupId = this.get<string | null>(K.groupId);
+    // A job's run also reads a reply's error line, to tell a refused model call from a reply that was cut short.
+    if (event.type === "error" && groupId) this.ctx.waitUntil(this.workspace()!.jobNews(this.agentId(), stored).catch(() => undefined));
+    if (news && groupId) this.ctx.waitUntil(this.workspace()!.agentTurnNews(this.agentId(), news).catch(() => undefined));
+    if (event.type === "turn.start" || event.type === "turn.end") {
+      const turns = this.get<Record<string, string>>(K.turns) ?? {};
+      const turn = stored.sessionId ? turns[stored.sessionId] : undefined;
+      trace("agent", event.type, { turn: turn ?? null, agent: this.agentId(), session: stored.sessionId, ...(event.type === "turn.end" && { reason: event.reason }) });
+      if (event.type === "turn.end" && stored.sessionId && turn) {
+        const { [stored.sessionId]: _ended, ...left } = turns;
+        this.kv(K.turns, left);
+      }
+      const told = this.tellWorkspace();
+      this.ctx.waitUntil(told);
+      // A job's run sends its next step when the reply to the last one has ended. It is told after the workspace
+      // has the agent's new state, because it reads from that state whether the agent is still busy in the run's
+      // conversation: told first, it held the next step back for a reply that had already ended, and the run waited
+      // for good (found with a loop's second step, 27 November 2026).
+      if (groupId) this.ctx.waitUntil(told.catch(() => undefined).then(() => this.workspace()!.jobNews(this.agentId(), stored)).catch(() => undefined));
+    }
+    // A message that waited for this reply to end is given now.
+    if (event.type === "turn.end" && this.inbox().length > 0) this.ctx.waitUntil(this.serial(() => this.deliver()).catch(() => undefined));
+    if (event.type === "turn.end" && this.box?.running) {
+      // The home folder holds the harness's own history and memory; it is small, and saved after every reply.
+      this.ctx.waitUntil(this.serial(() => this.save("home")).catch(() => undefined));
+    }
+  }
+
+  // ---- Waking and sleeping ----------------------------------------------
+
+  /**
+   * Wake the agent: ask whether its container may wake, start it at its size, from a snapshot taken on the same
+   * image or else from the shared image with its saves brought back, start the runner, and connect to it.
+   */
+  private async wake(why: string): Promise<void> {
+    if (this.box?.running && this.link && !this.link.isClosed) return;
+    if (!this.box) throw new CatervasError(503, "Agents cannot be woken here: this deployment gives them no containers.");
+    const record = this.record();
+    const agentId = record.spec.id;
+    if (this.box.running) {
+      // The container runs, but the link to its runner was lost.
+      await this.reach();
+      this.watch();
+      return;
+    }
+    const started = Date.now();
+    const verdict = (await this.workspace()?.mayWake(agentId)) ?? (await this.made.limits.check({ kind: "container.wake", agentId, groupId: "", running: 0 }));
+    if (!verdict.allowed) throw new CatervasError(403, wakeRefusal(verdict.reason, why));
+    this.store.setState(agentId, "starting");
+    try {
+      const snapshot = this.made.snapshots ? this.get<{ id: string; image: string } | null>(K.snapshot) : null;
+      // A snapshot brings back the image it was taken on, so after a release of the image the agent wakes from
+      // its saves instead, onto the new image.
+      const fromSnapshot = snapshot && snapshot.image === this.made.imageVersion ? snapshot : null;
+      // A snapshot is the disk as it was at one sleep, so it is used for the waking after that sleep only. Saved
+      // later, as by a timed save before a death, the files in R2 are newer.
+      this.kv(K.snapshot, null);
+      this.kv(K.destroying, false);
+      // A new container counts its programs that ran out of memory from nought.
+      this.kv(K.oomSeen, 0);
+      // A sign-in to Claude lives only in the container, so a new container starts signed out.
+      this.kv(K.claudeSignIn, null);
+      await this.box.start({
+        size: this.size(),
+        // The image's version is given at start, because Cloudflare builds an image with no settings of its own.
+        env: { ...(await this.startEnv(record.spec)), CATERVAS_AGENT: agentId, CATERVAS_IMAGE: this.made.imageVersion },
+        labels: { "catervas-agent": agentId },
+        snapshot: fromSnapshot,
+        internet: !(await this.internet()).locked,
+      });
+      await this.handOutbound();
+      await this.driver!.boot({ size: this.size(), env: {}, labels: {} });
+      let restored: string[] = [];
+      if (!fromSnapshot) {
+        restored = await new AgentSaves(this.env.FILES, agentId).toRestore();
+        if (restored.length > 0) await this.boxCall("/restore", { names: restored });
+      }
+      await this.launch();
+      await this.reach();
+      this.watch();
+      this.kv(K.awakeSince, Date.now());
+      this.kv(K.startedOn, fromSnapshot ? fromSnapshot.image : this.made.imageVersion);
+      this.kv(K.projectSaved, this.get<number>(K.projectSaved) ?? Date.now());
+      this.store.setState(agentId, "running");
+      this.note("raw", { harness: "catervas", payload: { kind: "woke", why, ms: Date.now() - started, from: fromSnapshot ? "snapshot" : restored.length > 0 ? "saves" : "empty", size: this.size() } });
+      this.arm(Date.now() + this.made.timings.lookMs);
+      await this.tellWorkspace();
+    } catch (error) {
+      this.link?.close();
+      this.link = null;
+      this.kv(K.destroying, true);
+      await this.box.destroy().catch(() => undefined);
+      await this.workspace()?.containerSlept(agentId).catch(() => undefined);
+      this.store.setState(agentId, "error", (error as Error).message);
+      await this.tellWorkspace();
+      throw error instanceof CatervasError ? error : new CatervasError(502, `The agent could not be woken: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Hand some of the container's outgoing calls to code outside it: its saves to the files code, and, where the
+   * deployment has the proxy, the model provider, GitHub and Catervas's own tools to the proxy, which adds each
+   * key there. A locked agent's container has no internet, but for these and the addresses an Owner let it reach.
+   * Then whatever else the deployment hands out.
+   */
+  private async handOutbound(): Promise<void> {
+    const container = this.ctx.container;
+    const exports = this.exports();
+    const agentId = this.agentId();
+    const groupId = this.get<string | null>(K.groupId) ?? null;
+    if (container && exports?.AgentFiles) await container.interceptOutboundHttp("files.internal", exports.AgentFiles({ props: { agentId } }));
+    if (container && exports?.AgentProxy) {
+      const to = (route: ProxyProps["to"]) => exports.AgentProxy!({ props: { agentId, groupId, to: route } satisfies ProxyProps });
+      // An agent on a person's own Claude subscription calls Anthropic straight from its container: Catervas does
+      // not see, add or pass on that sign-in.
+      if (!this.subscription()) for (const host of PROXIED.model) await container.interceptOutboundHttps(host, to("model"));
+      for (const host of PROXIED.github) await container.interceptOutboundHttps(host, to("github"));
+      await container.interceptOutboundHttp(TOOLS_HOST, to("tools"));
+      // A connector program's service: its stand-in key is swapped for the real one on the way out.
+      for (const { host, secret } of this.connections.keyed()) {
+        await container.interceptOutboundHttps(host, exports.AgentProxy({ props: { agentId, groupId, to: "keyed", secret } satisfies ProxyProps }));
+      }
+      const internet = await this.internet();
+      if (internet.locked) for (const host of internet.allow) await container.interceptOutboundHttps(host, to("open"));
+    }
+    await this.made.outbound({ agentId, groupId });
+  }
+
+  private exports() {
+    return (this.ctx as unknown as { exports?: Record<string, ((options: { props: unknown }) => Fetcher) | undefined> }).exports;
+  }
+
+  /** Whether this deployment has the proxy, which adds keys outside the containers. */
+  private proxy(): boolean {
+    return this.made?.keysOutside ?? (this.exports()?.AgentProxy !== undefined && this.ctx.container !== undefined);
+  }
+
+  /** Start the runner inside the container, numbering its events on from the last one kept. */
+  private async launch(): Promise<void> {
+    const record = this.record();
+    const agentId = record.spec.id;
+    const token = randomToken();
+    this.store.setSeqOffset(agentId, 0);
+    const harness = this.made.harness;
+    const servers = await this.toolServers();
+    const waiting = this.get<KeptInstructions>(K.instructions);
+    await this.driver!.start(
+      record.spec,
+      { command: harness.command, args: harness.args, env: harness.env, cwd: IN_BOX.project },
+      {
+        harnessId: harness.id,
+        protocol: "acp",
+        startSeq: this.store.maxSeq(agentId),
+        mcpServers: servers,
+        systemPrompt: this.briefing(record.spec),
+        skills: record.spec.skills ?? [],
+        token,
+        env: await this.startEnv(record.spec),
+        // Instructions a person saved while the agent slept, written over the file its saved home folder brought back.
+        ...(waiting?.pending === true && { files: [{ path: "~/.claude/CLAUDE.md", content: waiting.content }] }),
+      },
+    );
+    if (waiting?.pending === true) this.kv(K.instructions, { content: waiting.content, pending: false });
+    this.store.bumpEpoch(agentId);
+    this.kv(K.token, token);
+    this.kv(K.jobsTools, servers.some((server) => server.name === JOBS_CONNECTOR));
+  }
+
+  /**
+   * Catervas's own tools for the agent, at an address inside the container that the proxy takes to the workspace's
+   * object. The proxy knows the agent from its container, so the calls carry no secret. None without the proxy.
+   */
+  private async toolServers(): Promise<McpServerSpec[]> {
+    if (!this.proxy()) return [];
+    // The workspace's pages, spreadsheets, board, jobs and goal, its whiteboards, and the report of a job's step.
+    const own: [string, string][] = [
+      [WORKSPACE_CONNECTOR, "workspace"],
+      [WHITEBOARD_CONNECTOR, "whiteboard"],
+      [JOBS_CONNECTOR, "jobs"],
+    ];
+    const catervas: McpServerSpec[] = this.get<string | null>(K.groupId)
+      ? own.map(([name, path]) => ({
+          type: "http",
+          name,
+          url: `http://${TOOLS_HOST}/${path}`,
+          // The runner puts the conversation's own id here, so that give_file shows its card in the right one.
+          headers: [{ name: "X-Catervas-Conversation", value: CONVERSATION_PLACEHOLDER }],
+        }))
+      : [];
+    return [...(await this.connections.servers(!(await this.internet()).locked)), ...catervas];
+  }
+
+  /** Connect to the runner and ask for every event after the last one kept, as after the object started again. */
+  private async reach(): Promise<void> {
+    const agentId = this.agentId();
+    const token = this.get<string>(K.token);
+    if (!token) throw new Error("The agent's runner was started without a secret this object knows.");
+    this.link?.close();
+    const socket = await this.box!.openRunner(IN_BOX.runnerPort);
+    const after = this.store.maxSeq(agentId) - this.store.seqOffset(agentId);
+    const link = await RunnerLink.connect(socket, token, after, {
+      event: (stored) => this.ingest(stored),
+      gone: () => {
+        if (this.link === link) this.link = null;
+      },
+    });
+    this.link = link;
+    const status = (await link.request("status", {})) as { ready: boolean; canResume?: boolean };
+    this.kv(K.canResume, status.canResume === true);
+    if (!status.ready) throw new Error("The agent's harness did not start.");
+  }
+
+  /** Notice when the container ends that this object did not end itself, as when it dies with no warning. */
+  private watch(): void {
+    const box = this.box!;
+    this.ctx.waitUntil(
+      box.ended().then(async ({ exitCode, error }) => {
+        if (this.get<boolean>(K.destroying)) return;
+        await this.serial(async () => {
+          if (box.running || this.get<boolean>(K.destroying)) return;
+          this.link?.close();
+          this.link = null;
+          this.closeTurns("error");
+          this.note("error", {
+            message: `The agent's container stopped without warning${exitCode === null ? "" : ` (exit code ${exitCode})`}${error ? `: ${error}` : ""}. It is woken with its files as they were last saved when it is next needed.`,
+          });
+          this.store.setState(this.agentId(), "stopped");
+          await this.workspace()?.containerSlept(this.agentId()).catch(() => undefined);
+          await this.tellWorkspace();
+        });
+      }),
+    );
+  }
+
+  /**
+   * Put the agent to sleep: save the home folder and the whole project, take a snapshot where that is used, then
+   * stop the container. A request waiting for a person stays open, in the chat and the Inbox.
+   */
+  private async sleep(why: string): Promise<boolean> {
+    if (!this.box?.running) {
+      if (this.agentIdOrNull()) this.store.setState(this.agentId(), "stopped");
+      return false;
+    }
+    const agentId = this.agentId();
+    const started = Date.now();
+    this.store.setState(agentId, "stopping");
+    await this.keepInstructions();
+    try {
+      await this.save("home");
+      await this.save("project-full");
+      this.kv(K.failedSaves, 0);
+    } catch (error) {
+      const failed = (this.get<number>(K.failedSaves) ?? 0) + 1;
+      this.kv(K.failedSaves, failed);
+      this.store.setState(agentId, "running");
+      // A container whose files cannot be saved is kept awake, rather than lose them, a few times at most.
+      if (failed < 3) throw error;
+      this.note("error", { message: `The agent's files could not be saved before it went to sleep: ${(error as Error).message}` });
+    }
+    let snapshot: { id: string; image: string } | null = null;
+    // A snapshot is the whole disk, so an agent that may hold a sign-in to Claude takes none.
+    if (this.made.snapshots && !this.subscription()) {
+      try {
+        const taken = await this.box.snapshot(`${agentId}-${Date.now()}`);
+        if (taken) snapshot = { id: taken.id, image: this.get<string>(K.startedOn) ?? this.made.imageVersion };
+      } catch (error) {
+        this.note("raw", { harness: "catervas", payload: { kind: "snapshot-failed", message: (error as Error).message } });
+      }
+    }
+    this.kv(K.snapshot, snapshot);
+    this.kv(K.destroying, true);
+    this.link?.close();
+    this.link = null;
+    if (!(await this.endBox())) {
+      // Still running, and so still paid for: it is not written down as stopped. The next look tries again.
+      this.kv(K.destroying, false);
+      this.store.setState(agentId, "running");
+      this.note("error", { message: "The agent's container did not stop when asked. It is kept awake and asked to stop again shortly." });
+      this.arm(Date.now() + this.made.timings.lookMs);
+      await this.tellWorkspace();
+      throw new CatervasError(502, "The agent's container did not stop when asked. Catervas asks it again shortly.");
+    }
+    this.closeTurns("cancelled");
+    this.store.setState(agentId, "stopped");
+    this.kv(K.idleSince, null);
+    const awake = Date.now() - (this.get<number>(K.awakeSince) ?? started);
+    this.note("raw", { harness: "catervas", payload: { kind: "slept", why, saveMs: Date.now() - started, awakeMs: awake, snapshot: snapshot !== null } });
+    await this.workspace()?.containerSlept(agentId).catch(() => undefined);
+    await this.ctx.storage.deleteAlarm();
+    await this.tellWorkspace();
+    return true;
+  }
+
+  /**
+   * Stop the container, and say whether it has ended. Cloudflare's stop was seen never to answer after a program
+   * inside ran out of memory, while the container had in fact ended, which left the agent "stopping" for good and
+   * held up every later call to it. So the object waits for the stop, or for the container's end, at most
+   * `stopMs`, and then looks for itself.
+   */
+  private async endBox(): Promise<boolean> {
+    const box = this.box;
+    if (!box) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const how = await Promise.race([
+      box.destroy().then(
+        () => "stopped",
+        (error: Error) => `failed: ${error?.message ?? error}`,
+      ),
+      box.ended().then(() => "ended"),
+      new Promise<string>((resolve) => (timer = setTimeout(() => resolve("no answer"), this.made.timings.stopMs))),
+    ]);
+    clearTimeout(timer);
+    if (how !== "stopped" && how !== "ended") this.note("raw", { harness: "catervas", payload: { kind: "stop-unanswered", how, running: box.running } });
+    return !box.running;
+  }
+
+  /** A turn left open by a container that is gone is closed in the record, so that nothing shows as working. */
+  private closeTurns(reason: "cancelled" | "error"): void {
+    for (const sessionId of this.busy()) this.append(sessionId, { type: "turn.end", reason });
+  }
+
+  private async save(kind: SaveKind, ifChanged = false): Promise<void> {
+    if (!this.box?.running) return;
+    const answer = (await this.boxCall(`/save?kind=${kind}${ifChanged ? "&ifChanged=1" : ""}`)) as { skipped?: boolean };
+    if (answer.skipped) return;
+    this.kv(kind === "home" ? K.homeSaved : K.projectSaved, Date.now());
+    await new AgentSaves(this.env.FILES, this.agentId()).prune(this.made.keepSaves).catch(() => undefined);
+  }
+
+  /**
+   * Every half minute while awake: how the container stands, which keeps it awake. A rise of the out-of-memory
+   * counter moves the agent up a size once its reply has ended; the project is saved on a timer while it
+   * changes; and an agent idle for the idle time is put to sleep. Idle means no reply, no message waiting and no
+   * command running. A reply that waits only for a person counts as idle, where the harness can pick the
+   * conversation up again.
+   */
+  private async look(): Promise<void> {
+    if (!this.agentIdOrNull() || !this.box?.running) return;
+    const now = Date.now();
+    let stats: BoxStats | null = null;
+    try {
+      stats = await this.driver!.stats();
+      this.kv(K.stats, stats);
+    } catch {
+      // A container that does not answer is looked at again next time; its end is noticed by the watch.
+    }
+    if (stats) this.memory(stats);
+    const busy = this.busy();
+    const waiting = new Set(this.requests().filter((each) => each.epoch === this.record().epoch).map((each) => each.sessionId));
+    const onlyWaiting = busy.length > 0 && busy.every((sessionId) => waiting.has(sessionId)) && this.get<boolean>(K.canResume) === true;
+    // Messages kept until a person signs the agent in again do not keep it awake.
+    const waitingMessages = this.inbox().length > 0 && !this.get<boolean>(K.heldForSignIn);
+    const idle = this.terminals === 0 && !waitingMessages && (stats?.commands.length ?? 0) === 0 && (busy.length === 0 || onlyWaiting);
+
+    if (this.get<boolean>(K.raise) && busy.length === 0 && this.inbox().length === 0) {
+      await this.raiseSize();
+      return;
+    }
+    if (!idle) this.kv(K.idleSince, null);
+    else if (this.get<number | null>(K.idleSince) == null) this.kv(K.idleSince, Math.max(now, this.get<number>(K.lastEvent) ?? 0));
+    const idleMs = await this.idleTime();
+    const idleSince = this.get<number | null>(K.idleSince);
+    if (idle && idleSince != null && now - idleSince >= idleMs) {
+      await this.sleep(onlyWaiting ? "waiting for a person" : "idle");
+      return;
+    }
+    if (now - (this.get<number>(K.projectSaved) ?? now) >= this.made.timings.projectSaveMs) {
+      await this.save("project-light", true).catch((error) => this.note("error", { message: `The project folder could not be saved: ${(error as Error).message}` }));
+      this.kv(K.projectSaved, Date.now());
+    }
+    this.arm(now + this.made.timings.lookMs);
+  }
+
+  private async idleTime(): Promise<number> {
+    const least = this.subscription() ? this.made.timings.signedInIdleMs : 0;
+    try {
+      const groupId = this.get<string | null>(K.groupId);
+      const said = await this.made.limits.idleTime?.(groupId ?? null);
+      if (typeof said === "number" && said > 0) return Math.max(said, least);
+    } catch {
+      // The limits piece did not answer; the plan's time holds.
+    }
+    return Math.max(this.made.timings.idleMs, least);
+  }
+
+  // ---- The model account: the workspace's key, or a person's own Claude subscription --
+
+  /** The person whose Claude subscription the agent uses, or null where it uses the workspace's model key. */
+  private subscription(): { personId: string; name: string } | null {
+    const account = this.get<ModelAccount>(K.modelAccount);
+    return account?.uses === "subscription" ? account : null;
+  }
+
+  private modelAccountView(awake: boolean): ModelAccountView {
+    const mine = this.subscription();
+    const subscriptionsOffered = this.subscriptionsOffered();
+    if (!mine) return { uses: "workspace-key", person: null, signedIn: null, email: null, waitingForSignIn: false, subscriptionsOffered };
+    const known = awake ? this.get<{ loggedIn: boolean; email: string | null }>(K.claudeSignIn) : undefined;
+    return {
+      uses: "subscription",
+      person: { id: mine.personId, name: mine.name },
+      signedIn: known ? known.loggedIn : null,
+      email: known?.email ?? null,
+      waitingForSignIn: this.get<boolean>(K.heldForSignIn) === true,
+      subscriptionsOffered,
+    };
+  }
+
+  private subscriptionsOffered(): boolean {
+    return this.made.subscriptions ?? (this.env as { CLAUDE_SUBSCRIPTIONS?: string }).CLAUDE_SUBSCRIPTIONS === "on";
+  }
+
+  /**
+   * What the container is started with: on a subscription signed in inside the container, no model key at all, not
+   * even a stand-in, which Claude Code would prefer. Where the workspace keeps a Claude subscription token, Claude Code
+   * is started on its token way in, with a stand-in token the proxy swaps for the real one.
+   */
+  private async startEnv(spec: AgentSpec): Promise<Record<string, string>> {
+    const env = { ...this.made.env(spec) };
+    if (this.subscription()) {
+      delete env.ANTHROPIC_API_KEY;
+      delete env.ANTHROPIC_AUTH_TOKEN;
+      delete env.CLAUDE_CODE_OAUTH_TOKEN;
+    } else if ("ANTHROPIC_API_KEY" in env && (await this.workspaceKeyKind()) === "subscription-token") {
+      delete env.ANTHROPIC_API_KEY;
+      env.CLAUDE_CODE_OAUTH_TOKEN = STAND_INS.token;
+    }
+    // The deployment's own model and effort, which Claude Code reads at start. A model or effort a person chose for
+    // the agent is given to each conversation as it opens, and wins over these.
+    const chosen = this.env as { AGENT_MODEL?: string; AGENT_EFFORT?: string };
+    if (spec.harness.id === SUBSCRIPTION_HARNESS) {
+      if (chosen.AGENT_MODEL && env.ANTHROPIC_MODEL === undefined) env.ANTHROPIC_MODEL = chosen.AGENT_MODEL;
+      if (chosen.AGENT_EFFORT && env.CLAUDE_CODE_EFFORT_LEVEL === undefined) env.CLAUDE_CODE_EFFORT_LEVEL = chosen.AGENT_EFFORT;
+    }
+    return env;
+  }
+
+  /** The kind of the workspace's model key, or null where there is none or it cannot be read. */
+  private async workspaceKeyKind(): Promise<string | null> {
+    const workspace = this.get<string | null>(K.groupId) ? this.workspace() : null;
+    return workspace ? ((await workspace.modelKeyKindFor(this.agentId()).catch(() => null)) as string | null) : null;
+  }
+
+  /**
+   * An Owner chooses the model account. Choosing a subscription makes it the chooser's own; the sign-in itself is
+   * done after, in the terminal. An awake agent is put to sleep, because its container is started differently for
+   * each, and a sign-in being left is ended with Claude Code's own sign-out first.
+   */
+  private async chooseModelAccount(body: unknown, person: { id: string; name?: string | null; email?: string | null }): Promise<CloudAgentView> {
+    const uses = (body as { uses?: unknown } | undefined)?.uses;
+    if (uses !== "subscription" && uses !== "workspace-key") throw new CatervasError(400, 'Say "subscription" or "workspace-key".');
+    return this.serial(async () => {
+      const record = this.record();
+      if (uses === "subscription") {
+        if (!this.subscriptionsOffered()) throw new CatervasError(403, SUBSCRIPTION_WORDS.notOffered);
+        if (record.spec.harness.id !== SUBSCRIPTION_HARNESS) throw new CatervasError(400, SUBSCRIPTION_WORDS.notClaudeCode);
+        if ((await this.internet()).locked) throw new CatervasError(409, SUBSCRIPTION_WORDS.locked);
+      }
+      const before = this.subscription();
+      const same = uses === "workspace-key" ? before === null : before?.personId === person.id;
+      if (same) return this.view();
+      if (this.box?.running) {
+        if (before) await this.boxCall("/claude-sign-out").catch(() => undefined);
+        await this.sleep("its model account was changed");
+      }
+      this.kv<ModelAccount>(K.modelAccount, uses === "subscription" ? { uses, personId: person.id, name: person.name ?? person.email ?? "Someone", since: Date.now() } : null);
+      this.kv(K.claudeSignIn, null);
+      this.kv(K.heldForSignIn, null);
+      await this.tellWorkspace();
+      // Messages kept for a sign-in go to the agent now that it uses the workspace's key.
+      if (uses === "workspace-key" && this.inbox().length > 0) this.ctx.waitUntil(this.serial(() => this.deliver()).catch(() => undefined));
+      return this.view();
+    });
+  }
+
+  /** Whether Claude Code inside the container is signed in, as `claude auth status` says. Only a yes is remembered. */
+  private async signedIn(): Promise<boolean> {
+    if (this.get<{ loggedIn: boolean }>(K.claudeSignIn)?.loggedIn) return true;
+    const status = (await this.boxCall("/claude-sign-in")) as { loggedIn?: boolean; email?: string | null };
+    const loggedIn = status.loggedIn === true;
+    this.kv(K.claudeSignIn, { loggedIn, email: typeof status.email === "string" ? status.email : null });
+    return loggedIn;
+  }
+
+  /**
+   * After the sign-in terminal closes: where Claude Code is now signed in, its harness is started again inside the
+   * same container, which keeps the sign-in, and the messages kept for it are given to it.
+   */
+  private async afterSignIn(): Promise<void> {
+    if (!this.subscription() || !this.box?.running) return;
+    this.kv(K.claudeSignIn, null);
+    if (!(await this.signedIn())) {
+      this.note("error", { message: SUBSCRIPTION_WORDS.notFinished(this.record().spec.name) });
+      await this.tellWorkspace();
+      return;
+    }
+    await this.boxCall("/stop-runner");
+    this.link?.close();
+    this.link = null;
+    await this.launch();
+    await this.reach();
+    this.kv(K.heldForSignIn, null);
+    this.kv(K.idleSince, null);
+    await this.tellWorkspace();
+    if (this.inbox().length > 0) this.ctx.waitUntil(this.serial(() => this.deliver()).catch(() => undefined));
+  }
+
+  /** The out-of-memory counter and the disk, from the container's own figures. */
+  private memory(stats: BoxStats): void {
+    const seen = this.get<number>(K.oomSeen);
+    if (seen === undefined || stats.oomKills < seen) this.kv(K.oomSeen, stats.oomKills);
+    else if (stats.oomKills > seen) {
+      this.kv(K.oomSeen, stats.oomKills);
+      // The conversation to tell is the one in the middle of a reply, or else the last one the agent worked in.
+      const during = this.busy()[0] ?? this.store.recentEventsOfType(this.agentId(), "turn.end", 1)[0]?.sessionId ?? null;
+      const next = nextSize(this.size());
+      this.note("raw", { harness: "catervas", payload: { kind: "ran-out-of-memory", size: this.size(), next, during } });
+      if (next) this.kv(K.raise, { to: next, sessionId: during });
+    }
+    const { usedBytes, totalBytes } = stats.disk;
+    if (usedBytes !== null && totalBytes) {
+      const full = usedBytes / totalBytes > 0.9;
+      if (full && !this.get<boolean>(K.diskWarned)) this.note("error", { message: `The agent's disk is nearly full: ${Math.round(usedBytes / 1e9)} GB of ${Math.round(totalBytes / 1e9)} GB is used. A full disk stops the agent.` });
+      this.kv(K.diskWarned, full);
+    }
+  }
+
+  /** Move the agent up a size after it ran out of memory: save, sleep, wake at the next size, and carry on. */
+  private async raiseSize(): Promise<void> {
+    const raise = this.get<{ to: BoxSize; sessionId: string | null } | boolean>(K.raise);
+    this.kv(K.raise, null);
+    if (!raise || typeof raise !== "object") return;
+    const from = this.size();
+    try {
+      await this.sleep("moving up a size");
+    } catch (error) {
+      // Kept, so that the next look tries the move again.
+      this.kv(K.raise, raise);
+      throw error;
+    }
+    this.kv<BoxSize>(K.size, raise.to);
+    // The snapshot was taken at the old size, and is of no use at the new one.
+    this.kv(K.snapshot, null);
+    this.note("raw", { harness: "catervas", payload: { kind: "size-raised", from, to: raise.to, why: "a program in the container ran out of memory" } });
+    if (raise.sessionId) {
+      this.kv(K.inbox, [
+        ...this.inbox(),
+        {
+          id: newId("msg"),
+          sessionId: raise.sessionId,
+          text: "A command you ran was stopped because your container ran out of memory. Your container now has more memory. If that command is still needed, run it again, then carry on with your task.",
+          author: null,
+          at: Date.now(),
+        } satisfies Waiting,
+      ]);
+    }
+    await this.wake("moving up a size");
+    await this.deliver();
+  }
+
+  // ---- Inside -----------------------------------------------------------
+
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work, work);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private arm(at: number): void {
+    void this.ctx.storage.setAlarm(at);
+  }
+
+  private boxCall(path: string, body?: unknown): Promise<unknown> {
+    return this.driver!.post(path, body);
+  }
+
+  private get<T>(key: string): T | undefined {
+    return this.ctx.storage.kv.get<T>(key);
+  }
+
+  private kv<T>(key: string, value: T | null): void {
+    if (value === null) this.ctx.storage.kv.delete(key);
+    else this.ctx.storage.kv.put(key, value);
+  }
+
+  private inbox(): Waiting[] {
+    return this.get<Waiting[]>(K.inbox) ?? [];
+  }
+
+  private requests(): OpenRequest[] {
+    return this.get<OpenRequest[]>(K.requests) ?? [];
+  }
+
+  private size(): BoxSize {
+    return this.get<BoxSize>(K.size) ?? "standard-1";
+  }
+
+  /** The conversations in the middle of a reply, by the record. */
+  private busy(): string[] {
+    const agentId = this.agentIdOrNull();
+    return agentId ? this.store.openTurns(agentId) : [];
+  }
+
+  private agentIdOrNull(): string | null {
+    return this.store.listAgents()[0]?.spec.id ?? null;
+  }
+
+  private agentId(): string {
+    const id = this.agentIdOrNull();
+    if (!id) throw new CatervasError(404, "There is no such agent.");
+    return id;
+  }
+
+  private record() {
+    const record = this.store.getAgent(this.agentId());
+    if (!record) throw new CatervasError(404, "There is no such agent.");
+    return record;
+  }
+
+  /** The options a conversation is opened with: the agent's own, and the harness's asking mode for an agent that asks. */
+  /**
+   * An agent that only runs jobs has no chat of its own: a person may write only in the conversation of a run that
+   * is going, to answer what it asks. `sessionId` null asks about opening a new conversation.
+   */
+  private async refuseChatOfJobsOnly(sessionId: string | null): Promise<void> {
+    const spec = this.record().spec;
+    if (!spec.jobsOnly) return;
+    if (sessionId !== null && (await this.workspace()?.runGoing(spec.id, sessionId).catch(() => false))) return;
+    throw new CatervasError(
+      409,
+      `${spec.name} only runs jobs, so it has no chat of its own. While one of its jobs runs, that run's conversation opens here so that you can answer it. To chat with it, switch off "Runs jobs only" in its settings.`,
+    );
+  }
+
+  /** What a job lent one conversation, or null for an ordinary one. */
+  private lentOf(sessionId: string): { model?: string; connectors: CloudConnector[] } | null {
+    return this.get<Record<string, { model?: string; connectors: CloudConnector[] }>>(K.lent)?.[sessionId] ?? null;
+  }
+
+  /** Keep what a job lends a conversation: its model, its connectors, and their keys sealed in the agent's vault. */
+  private async keepLent(sessionId: string, lent: Lent): Promise<void> {
+    const connectors = (lent.connectors ?? []).map((each) => each.connector);
+    for (const each of lent.connectors ?? []) {
+      if (each.env && Object.keys(each.env).length > 0) await this.vault.set(`lent/${sessionId}/${each.connector.name}`, JSON.stringify(each.env), null);
+    }
+    this.kv(K.lent, { ...(this.get<Record<string, unknown>>(K.lent) ?? {}), [sessionId]: { ...(lent.model && { model: lent.model }), connectors } });
+  }
+
+  /**
+   * How the harness opens or picks up a conversation: the agent's settings, with a job's own model where the
+   * harness offers it, and a job's connectors for that conversation alone, on top of the agent's own.
+   */
+  private async opening(sessionId: string): Promise<{ cwd: string; settings: Record<string, string>; conversation: string; extraServers?: McpServerSpec[] }> {
+    const settings = this.settings();
+    const lent = this.lentOf(sessionId);
+    if (lent?.model) {
+      const option = this.record().options.find((each) => isModelOption(each) && each.choices.some((choice) => choice.value === lent.model));
+      if (option) settings[option.id] = lent.model;
+    }
+    const extraServers: McpServerSpec[] = [];
+    const direct = lent && lent.connectors.length > 0 ? !(await this.internet()).locked : false;
+    for (const connector of lent?.connectors ?? []) {
+      if (connector.kind === "web") {
+        // A service that needs no sign-in: called straight, or through the proxy for an agent whose internet is locked.
+        extraServers.push({ type: "http", name: connector.name, url: direct ? connector.url : `http://${TOOLS_HOST}/mcp/${connector.name}`, headers: [] });
+      } else if (connector.kind === "inside") {
+        const env = JSON.parse((await this.vault.get(`lent/${sessionId}/${connector.name}`)) ?? "{}") as Record<string, string>;
+        extraServers.push({ name: connector.name, command: connector.command, args: connector.args, env: Object.entries(env).map(([name, value]) => ({ name, value })) });
+      }
+    }
+    return { cwd: IN_BOX.project, settings, conversation: sessionId, ...(extraServers.length > 0 && { extraServers }) };
+  }
+
+  /**
+   * A job's model that the harness did not know of when the conversation opened, because the agent had not had one
+   * before, is chosen in the open conversation, as on a person's own computer. Gives the options as they now are.
+   */
+  private async withLentModel(sessionId: string, harnessSessionId: string, options: HarnessOption[] | undefined): Promise<HarnessOption[] | undefined> {
+    const model = this.lentOf(sessionId)?.model;
+    const option = model && Array.isArray(options) ? options.find((each) => isModelOption(each) && each.choices.some((choice) => choice.value === model)) : undefined;
+    if (!model || !option || option.value === model) return options;
+    const reply = (await this.link!.request("session.setOption", { sessionId: harnessSessionId, configId: option.id, value: model }).catch(() => null)) as { options?: HarnessOption[] } | null;
+    return Array.isArray(reply?.options) && reply.options.length > 0 ? reply.options : options;
+  }
+
+  /** A web connector a job lent one of this agent's conversations, by its name, for a call through the proxy. */
+  private lentWeb(name: string): (CloudConnector & { kind: "web" }) | null {
+    for (const lent of Object.values(this.get<Record<string, { connectors: CloudConnector[] }>>(K.lent) ?? {})) {
+      const found = lent.connectors.find((each) => each.name === name && each.kind === "web");
+      if (found) return found as CloudConnector & { kind: "web" };
+    }
+    return null;
+  }
+
+  private settings(): Record<string, string> {
+    const spec = this.record().spec;
+    const settings: Record<string, string> = {};
+    for (const [key, value] of Object.entries(spec.settings)) if (typeof value === "string") settings[key] = value;
+    // Without this, a harness that decides by itself what is safe would never ask anything.
+    const ask = this.made.harness.askMode;
+    if (ask && spec.approvals !== "auto-all" && settings[ask.option] === undefined) settings[ask.option] = ask.value;
+    return settings;
+  }
+
+  private briefing(spec: AgentSpec): string {
+    // What each ecosystem the agent was given says it is for, under the same heading as on a person's own computer.
+    const ecosystems = (this.get<string[]>(K.ecosystems) ?? []).flatMap((id) => {
+      const ecosystem = ECOSYSTEMS.find((each) => each.id === id);
+      return ecosystem ? [`${ecosystemHeading(ecosystem)}\n\n${ecosystem.instructions}`] : [];
+    });
+    return [
+      `You are ${spec.name}, an agent run by Catervas in the cloud, in a container of your own.`,
+      // How every agent carries itself, and the writing rules it obeys, under the same heading as on a person's own computer.
+      ["## How you carry yourself", "", SOUL].join("\n"),
+      `Your project folder is ${IN_BOX.project} and your home folder is ${IN_BOX.home}. Both are kept for you between conversations.`,
+      "Your container sleeps when you have been idle for a few minutes and wakes with your next message. A command still running counts as work, so it is not cut short by sleep. What you push to GitHub is always safe; files in the project folder are saved every few minutes and before sleep.",
+      // Which of Catervas's own tools goes with which request, and how to find what the workspace knows, as on a person's
+      // own computer: the connector's instructions repeat it in fewer words, and each tool's description says the rest.
+      ...(this.get<string | null>(K.groupId)
+        ? [
+            ["## Catervas's own tools for the person's work", "", ...workspaceToolGuide()].join("\n"),
+            ["## What the workspace knows", "", ...WORKSPACE_KNOWLEDGE_GUIDE].join("\n"),
+          ]
+        : []),
+      // The same signature as on a person's own computer, so that every pull request shows Catervas made it.
+      `End the description of every pull request you open with this line, copied exactly, after an empty line, and put no other "Generated with" or "Generated by" line:\n\n${PR_SIGNATURE}`,
+      ...ecosystems,
+    ].join("\n\n");
+  }
+
+  /** The person whose message the agent is answering in a conversation, as the record says; none in a job's run. */
+  private askedOf(sessionId: string | null): string | null {
+    if (sessionId === null) return null;
+    try {
+      return this.store.lastPromptAuthor(this.agentId(), sessionId);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A turn begins in a conversation: its id is kept until the reply ends, written in the logs with how long the
+   * waking took, and told to the box program in the container, which writes it in its own lines from then on.
+   */
+  private async giveTurn(sessionId: string, turn: string, fields: Record<string, unknown>): Promise<void> {
+    this.kv(K.turns, { ...(this.get<Record<string, string>>(K.turns) ?? {}), [sessionId]: turn });
+    trace("agent", "given", { turn, agent: this.agentId(), session: sessionId, size: this.size(), ...fields });
+    // A box program from before turn ids has no such address, which loses nothing but its lines' ids.
+    await this.boxCall("/turn", { turn }).catch(() => undefined);
+  }
+
+  /**
+   * A message with the note on what is going on in the workspace at its end, when it is the first message of a
+   * conversation of an agent in a workspace, as on a person's own computer (manager.prompt). The workspace's object
+   * writes the note, and leaves it empty for a run of a job.
+   */
+  private async withWorkspaceNote(sessionId: string, text: string): Promise<string> {
+    const stub = this.workspace();
+    // A command to the agent's program, such as /compact, is left as it is: what follows its name are its arguments.
+    if (!stub || !takesWorkspaceNote(text) || this.store.hasUserMessage(this.agentId(), sessionId)) return text;
+    const note = await stub.workspaceNoteFor(this.agentId(), sessionId).catch(() => "");
+    return withWorkspaceNote(text, note);
+  }
+
+  private workspace() {
+    const groupId = this.get<string | null>(K.groupId);
+    return groupId ? this.env.WORKSPACES.get(this.env.WORKSPACES.idFromName(groupId)) : null;
+  }
+
+  /** Tell the workspace's object how the agent stands, for its list of agents and its notices. */
+  private async tellWorkspace(): Promise<void> {
+    const stub = this.workspace();
+    if (!stub) return;
+    const view = await this.view();
+    await stub
+      .agentChanged(view.id, {
+        id: view.id,
+        name: view.name,
+        state: view.state,
+        asleep: view.asleep,
+        busy: this.busy(),
+        asking: view.pendingPermissions.length > 0,
+        askingIn: [...new Set(view.pendingPermissions.flatMap((each) => (each.sessionId ? [each.sessionId] : [])))],
+        harness: view.harness,
+        // A sleeping agent is woken with the tool a job's step is reported with, so only a running one can lack it.
+        jobsTools: this.proxy() && (view.asleep || this.get<boolean>(K.jobsTools) === true),
+        approvals: view.approvals,
+        questions: this.requests().filter((each) => each.own).map((each) => each.id),
+        sessions: this.store.listSessions(view.id).map((session) => session.id).slice(-200),
+        jobsOnly: view.jobsOnly,
+      }, view)
+      .catch(() => undefined);
+  }
+}

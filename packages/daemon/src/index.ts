@@ -1,0 +1,458 @@
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadManifests, registerAdapter } from "@catervas/adapters";
+import { catervasHome, daemonPaths, setting } from "@catervas/core";
+import { DockerRuntime, LocalRuntime } from "@catervas/runtimes";
+import { buildApi } from "./api.js";
+import type { Sockets } from "./sockets.js";
+import { DiscordLink, type SurfaceFactory } from "./discord-bridge.js";
+import { discordSurface } from "./discord.js";
+import { SlackLinks } from "./slack-bridge.js";
+import { slackSurface, type SlackSurfaceFactory } from "./slack.js";
+import { GitHub } from "./github.js";
+import { Library } from "./library.js";
+import { AgentManager } from "./manager.js";
+import type { JobLimits } from "./job-runs.js";
+import type { NoticeLimits } from "./notices.js";
+import { ConnectorSignIn, appReturnAddress } from "./oauth.js";
+import { OwnApps, type AppProvider, type OwnApp } from "./own-apps.js";
+import { SLACK_READ_SCOPES } from "./slack-messages.js";
+import { SIGN_IN_RELAY_URL, SignInRelay } from "./sign-in-relay.js";
+import { CallLimits, type CallLimitsOptions } from "./call-limits.js";
+import { MICROSOFT_ENDPOINTS, MicrosoftApp, type MicrosoftClient, type MicrosoftEndpoints } from "./microsoft.js";
+import { GOOGLE_ENDPOINTS, GoogleApp, type GoogleClient, type GoogleEndpoints } from "./google.js";
+import { SLACK_ENDPOINTS, SlackApp, type SlackClient, type SlackEndpoints } from "./slack-app.js";
+import { Store } from "./store.js";
+import { Vault } from "./vault.js";
+import { systemKeyStore, type KeyStore } from "./keychain.js";
+import { Voice } from "./voice.js";
+import { FirstUse } from "./first-use.js";
+
+export { AgentManager, CatervasError } from "./manager.js";
+export type {
+  AgentView,
+  BoardView,
+  ConnectorView,
+  EcosystemAdded,
+  GroupBoard,
+  GroupView,
+  HarnessFileView,
+  HarnessView,
+  PendingPermission,
+  SessionView,
+} from "./manager.js";
+export type { RepositoryConnection, WorkspaceRepositories } from "./manager-shared.js";
+export {
+  CATALOG,
+  CATALOG_CATEGORIES,
+  type CatalogCategory,
+  type CatalogEntry,
+  type SkillCatalogEntry,
+} from "./catalog.js";
+export { ECOSYSTEMS, chosenEcosystem, ecosystemHeading, type Ecosystem, type EcosystemOffer } from "./ecosystems.js";
+export { Store, type HarnessAccount } from "./store.js";
+export {
+  LoggedUsage,
+  OwnerToken,
+  sessionValueFor,
+  noLimits,
+  type Action,
+  type Call,
+  type Identity,
+  type Limits,
+  type Person,
+  type Sockets,
+  type Usage,
+  type UsageRecord,
+  type Verdict,
+} from "./sockets.js";
+export type { SlackStatus } from "./slack-bridge.js";
+export type { ConnectedPage, DeletedPage, PageConnections, PageContent, PageVersion, FolderSummary, ItemKind, WorkspaceItem, WorkspaceItemSummary } from "./items.js";
+export type { PageChange, VersionInfo } from "./page-store.js";
+export type { KanbanAssignee, KanbanBoard, KanbanCardDetail, KanbanCardView, KanbanColumnView, KanbanComment, KanbanPlace } from "./kanban.js";
+export { KANBAN_PAGE_SIZE } from "./kanban.js";
+export type { PictureType, WorkspaceFileSummary } from "./files.js";
+export type { FieldInfo, RecordInfo, TableRead } from "./tables.js";
+export { WORKSPACE_CONNECTOR } from "./workspace-mcp.js";
+export { WHITEBOARD_CONNECTOR, setWhiteboardAskWait } from "./whiteboard-mcp.js";
+export { JOBS_CONNECTOR, JOB_QUESTION, JOB_LIMITS, type JobLimits, type JobRunView, type JobStatus, type EffortLevels } from "./job-runs.js";
+export { JobSave, RUN_RESULT_WORDS, type JobDetail, type JobRunEntry, type JobSummary, type RunResult } from "./job-book.js";
+export { LOOP_DEFAULTS, LOOP_MAX, type LoopRunView, type LoopSettings, type LoopState, type LoopView } from "./loop-book.js";
+export { BUILT_IN_LOOP_TEMPLATES, LOOP_SYMBOLS, type LoopSymbol, type LoopTemplateQuestion, type LoopTemplateView } from "./loop-templates.js";
+export type { JobDrawing } from "./store.js";
+export type { JobRunState, JobRunTrigger, JobStepReport } from "./store.js";
+export {
+  NOTICE_LIMITS,
+  chatAgentOf,
+  type GoalView,
+  type NoticeLimits,
+} from "./notices.js";
+export { ONE_AGENT_RULE, refuseSecondAgent } from "./one-agent.js";
+export type { VoiceService, VoiceStatus } from "./voice.js";
+export { FIRST_USES, type FirstUseChoice, type FirstUseView } from "./first-use.js";
+export { createBackup, listBackups, restoreBackup, type BackupInfo } from "./backup.js";
+export { systemKeyStore, type KeyStore } from "./keychain.js";
+export type { Finding } from "./doctor.js";
+export type { LibraryConnector, SkillInfo } from "./library.js";
+export type { GitHubAccount, SignInAttempt } from "./github.js";
+export type { AgentUsage } from "@catervas/runtimes";
+export type {
+  DiscordServer,
+  DiscordStatus,
+  Outgoing,
+  Surface,
+  SurfaceFactory,
+  SurfaceHandlers,
+} from "./discord-bridge.js";
+
+export const DEFAULT_PORT = 4777;
+
+/**
+ * How long a closing daemon lets requests that are still open finish, in milliseconds.
+ * An agent can keep a request open for as long as it runs, for example a stream from
+ * a connector, so whatever is still open after this is cut, or the daemon would never stop.
+ */
+export const CLOSE_GRACE_MS = 2000;
+
+/** Where this copy of Catervas keeps the random number the sign-in relay counts it by. */
+const INSTALLATION_KEY = "install/relay-installation";
+
+export interface DaemonOptions {
+  home?: string;
+  /** 0 picks any free port. */
+  port?: number;
+  /**
+   * The first port given to agents' blocks; `CATERVAS_PORT_BASE` sets it too. Tests give each run its own, so that
+   * one run's agents never take another run's ports or a real Catervas's.
+   */
+  portBase?: number;
+  /** The real user's home folder, where their own harness setups live. Overridable for tests. */
+  hostHome?: string;
+  /** Stand-ins for GitHub's addresses, for tests. */
+  /**
+   * The address of Catervas's sign-in relay, such as a test's stand-in, or null for none. Left out, the setting
+   * CATERVAS_SIGN_IN_RELAY, or else catervas.com's.
+   */
+  signInRelay?: string | null;
+  /**
+   * Catervas's limits on calls to the services it reaches with Catervas's own apps, or null for none. A test gives
+   * its own; the setting CATERVAS_CALL_LIMITS=off switches them off.
+   */
+  callLimits?: CallLimitsOptions | null;
+  github?: { clientId?: string; webUrl?: string; apiUrl?: string; cloneUrl?: string };
+  /** A stand-in for Google's sign-in and the app that signs in there, for tests. */
+  google?: Partial<GoogleEndpoints> & { app?: GoogleClient | null };
+  /** A stand-in for Microsoft's sign-in and the app that signs in there, for tests. */
+  microsoft?: Partial<MicrosoftEndpoints> & { app?: MicrosoftClient | null };
+  /**
+   * A stand-in for Slack's sign-in and the app that signs in there, for the Slack connector, for tests. Not the
+   * Slack chat bridge, which is `slack`.
+   */
+  slackSignIn?: Partial<SlackEndpoints> & { app?: SlackClient | null };
+  /** A stand-in for Discord, for tests. */
+  discord?: SurfaceFactory;
+  /** How each agent reaches its own Slack app. Tests pass a stand-in. */
+  slack?: SlackSurfaceFactory;
+  /** How long a harness has to pick a conversation up again, in milliseconds. Tests make it short. */
+  loadTimeoutMs?: number;
+  /**
+   * Where the vault's key is kept outside Catervas's folder. Left out, the operating
+   * system's keychain is used where there is one; null keeps the key in a file.
+   */
+  keyStore?: KeyStore | null;
+  /** The limits on a job's run and the clock its schedule is read against. Tests change both. */
+  jobs?: { limits?: Partial<JobLimits>; now?: () => number };
+  /** How often Catervas looks for a workspace export whose time has come; once a minute unless a test says otherwise. */
+  exportCheckMs?: number;
+  /** The limits on handing Catervas's notices to agents. Tests change them. */
+  notices?: { limits?: Partial<NoticeLimits>; now?: () => number };
+  /**
+   * The pieces plugged into the three sockets: who is calling, what a workspace
+   * may do, and what happened that costs money. Each left out is the built-in piece.
+   */
+  sockets?: Partial<Sockets>;
+}
+
+/** Settings the owner of an installation can change, kept in config.json under Catervas's folder. */
+function readConfig(home: string): { githubClientId?: string } {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+export interface DaemonInfo {
+  pid: number;
+  port: number;
+  startedAt: number;
+}
+
+export interface Daemon {
+  port: number;
+  url: string;
+  /** The secret a client must present. Created by Catervas, never typed by anyone. */
+  token: string;
+  manager: AgentManager;
+  /**
+   * Answer one call to the daemon's routes given in the web's standard form,
+   * without its web server, as another host such as a Cloudflare Worker would.
+   */
+  answer(call: Request): Promise<Response>;
+  /** Every route the daemon serves, by its method and path, as `ROUTE_ACCESS` in `access.ts` names them. */
+  routes: { method: string; path: string }[];
+  /** Stop the daemon. Agents keep running. */
+  close(): Promise<void>;
+}
+
+function loadOrCreateToken(file: string): string {
+  try {
+    const saved = JSON.parse(fs.readFileSync(file, "utf8")) as { token?: string };
+    if (typeof saved.token === "string" && saved.token.length >= 32) return saved.token;
+  } catch {
+    // No secret yet.
+  }
+  const token = randomBytes(32).toString("hex");
+  fs.writeFileSync(file, JSON.stringify({ token }), { mode: 0o600 });
+  return token;
+}
+
+export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> {
+  const portBase = options.portBase ?? (Number(process.env.CATERVAS_PORT_BASE) || undefined);
+  const home = options.home ?? catervasHome();
+  const paths = daemonPaths(home);
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(paths.logs, { recursive: true });
+
+  const store = new Store(paths.db);
+  const local = new LocalRuntime({ catervasHome: home });
+  // Containers are offered only where Docker is installed and running.
+  const credentialHelper = fileURLToPath(
+    new URL("../assets/git-credential-catervas.mjs", import.meta.url),
+  );
+  const docker = (await DockerRuntime.available())
+    ? new DockerRuntime({ catervasHome: home, mounts: [credentialHelper] })
+    : null;
+  let containerBaseUrl: string | null = null;
+  // Harness descriptions the user or a third party has added, next to the built-in ones.
+  const extra = loadManifests(path.join(home, "manifests"));
+  for (const adapter of extra.adapters) registerAdapter(adapter);
+  for (const problem of extra.problems) console.error(`Skipped a harness manifest: ${problem}`);
+
+  const library = new Library(store, home);
+  // The vault's key goes into the operating system's keychain where there is one.
+  const vault = new Vault(
+    paths.vault,
+    paths.vaultKey,
+    options.keyStore === undefined ? systemKeyStore(home) : options.keyStore,
+  );
+  let port = options.port ?? DEFAULT_PORT;
+  const baseUrl = () => `http://127.0.0.1:${port}`;
+  const config = readConfig(home);
+  // The apps the person registered with each service. This copy of Catervas carries none of its own (owner,
+  // 27 November 2026). An app given as a setting when Catervas starts, or by a test, wins over a saved one.
+  const fixedApps: Partial<Record<AppProvider, OwnApp | null>> = {};
+  const { app: testApp, ...googleEndpoints } = options.google ?? {};
+  const { app: testMicrosoftApp, ...microsoftEndpoints } = options.microsoft ?? {};
+  const { app: testSlackApp, ...slackEndpoints } = options.slackSignIn ?? {};
+  const givenGitHubId = options.github?.clientId ?? setting("GITHUB_CLIENT_ID") ?? config.githubClientId;
+  if (testApp !== undefined) fixedApps.google = testApp;
+  else if (setting("GOOGLE_CLIENT_ID")) {
+    const secret = setting("GOOGLE_CLIENT_SECRET");
+    fixedApps.google = { clientId: setting("GOOGLE_CLIENT_ID")!, ...(secret && { clientSecret: secret }) };
+  }
+  if (testMicrosoftApp !== undefined) fixedApps.microsoft = testMicrosoftApp;
+  else if (setting("MICROSOFT_CLIENT_ID")) fixedApps.microsoft = { clientId: setting("MICROSOFT_CLIENT_ID")! };
+  if (testSlackApp !== undefined) fixedApps.slack = testSlackApp;
+  else if (setting("SLACK_CLIENT_ID")) fixedApps.slack = { clientId: setting("SLACK_CLIENT_ID")! };
+  if (givenGitHubId) fixedApps.github = { clientId: givenGitHubId };
+  const returnTo = () => `${baseUrl()}/api/oauth/callback`;
+  const ownApps = new OwnApps(
+    vault,
+    fixedApps,
+    (provider) => (provider === "microsoft" || provider === "slack" ? appReturnAddress(provider, returnTo()) : null),
+    SLACK_READ_SCOPES,
+  );
+  // Catervas's sign-in relay at catervas.com, which signs people in with Catervas's own apps wherever they have
+  // registered none of their own. A test gives its own stand-in, or null for none.
+  const relayAddress = options.signInRelay === undefined ? (setting("SIGN_IN_RELAY") ?? SIGN_IN_RELAY_URL) : options.signInRelay;
+  // "off" switches the relay off, as the tests do, so that they never reach catervas.com.
+  // A random number for this copy of Catervas, chosen once, that the relay counts sign-ins and renewals by. It names
+  // no person and no computer.
+  let installation = vault.get(INSTALLATION_KEY);
+  if (!installation) {
+    installation = randomBytes(18).toString("base64url");
+    vault.set(INSTALLATION_KEY, installation);
+  }
+  const signInRelay =
+    relayAddress === null || relayAddress === "off" ? null : new SignInRelay(relayAddress.replace(/\/$/, ""), undefined, undefined, installation);
+  void signInRelay?.apps();
+  const github = new GitHub(
+    {
+      // GitHub's sign-in needs only the app's public ID: the person's own, or the one the relay gives.
+      clientId: () => ownApps.get("github")?.clientId ?? signInRelay?.last.github?.clientId ?? null,
+      refresh: async () => {
+        if (!ownApps.get("github")) await signInRelay?.apps();
+      },
+      settable: true,
+      // Without an app of the person's own, the sign-in uses Catervas's, which everyone shares.
+      sharedApp: () => !ownApps.get("github"),
+      // Renewing needs the app's secret, which only the relay holds for Catervas's app. An app of the person's own is
+      // given only its public ID, so its sign-ins are not renewed and end as GitHub says.
+      renew: async (clientId, refreshToken) => {
+        if (!signInRelay || (await signInRelay.apps()).github?.clientId !== clientId) return null;
+        return signInRelay.renew("github", refreshToken);
+      },
+      webUrl: options.github?.webUrl ?? "https://github.com",
+      apiUrl: options.github?.apiUrl ?? "https://api.github.com",
+    },
+    store,
+    vault,
+  );
+  const google = new GoogleApp(() => ownApps.get("google"), { ...GOOGLE_ENDPOINTS, ...googleEndpoints }, true);
+  const microsoft = new MicrosoftApp(() => ownApps.get("microsoft"), { ...MICROSOFT_ENDPOINTS, ...microsoftEndpoints }, true);
+  const slackApp = new SlackApp(() => ownApps.get("slack"), { ...SLACK_ENDPOINTS, ...slackEndpoints }, true);
+  const callLimits =
+    options.callLimits === null || (options.callLimits === undefined && setting("CALL_LIMITS") === "off")
+      ? undefined
+      : new CallLimits(options.callLimits ?? {});
+  const manager = new AgentManager({
+    callLimits,
+    catervasHome: home,
+    store,
+    runtimes: { local, ...(docker && { docker }) },
+    ...(portBase !== undefined && { portBase }),
+    host: { env: process.env, home: options.hostHome ?? os.homedir() },
+    library,
+    vault,
+    signIn: new ConnectorSignIn(vault, returnTo, { google, microsoft, slack: slackApp, ...(signInRelay && { relay: signInRelay }) }),
+    github,
+    cloneUrl: options.github?.cloneUrl ?? "https://github.com",
+    credentialHelper,
+    containerBaseUrl: () => containerBaseUrl,
+    baseUrl,
+    loadTimeoutMs: options.loadTimeoutMs,
+    jobs: options.jobs,
+    notices: options.notices,
+    limits: options.sockets?.limits,
+    usage: options.sockets?.usage,
+  });
+  await manager.boot();
+  const discord = new DiscordLink(manager, store, vault, options.discord ?? discordSurface);
+  discord.boot();
+  const slack = new SlackLinks(manager, vault, options.slack ?? slackSurface());
+  slack.boot();
+
+  // The first-use checklist hears every reply, because a conversation is not always open in a browser.
+  const firstUse = new FirstUse(vault);
+  manager.on("event", (agentId, stored) => firstUse.observe(agentId, stored));
+
+  const token = loadOrCreateToken(paths.auth);
+  const webDir =
+    setting("WEB_DIR") ?? fileURLToPath(new URL("../../web/dist", import.meta.url));
+  const { app, answer, routes } = await buildApi({
+    manager,
+    library,
+    github,
+    discord,
+    slack,
+    voice: new Voice(vault),
+    firstUse,
+    token,
+    identity: options.sockets?.identity,
+    port: () => port,
+    toolchains: () => local.toolchains(),
+    webDir: fs.existsSync(path.join(webDir, "index.html")) ? webDir : null,
+    googleReady: () => google.offered,
+    microsoftReady: () => microsoft.offered,
+    slackReady: () => slackApp.offered,
+    ownApps,
+    ...(signInRelay && { signInRelay }),
+    home,
+    vaultKey: vault.key,
+  });
+  await app.listen({ port, host: "127.0.0.1" });
+  port = (app.server.address() as AddressInfo).port;
+
+  // A second door for agents in containers. It is opened on the address
+  // containers can reach this machine at, and lets through only what an agent
+  // may ask for: its connectors and its git sign-in, each guarded by the
+  // agent's own secret. The dashboard and its data are not served there.
+  let door: http.Server | null = null;
+  if (docker) {
+    const gateway = await DockerRuntime.gateway();
+    const opened = gateway
+      ? await new Promise<http.Server | null>((resolve) => {
+          const server = http.createServer((request, response) => {
+            const route = request.url ?? "";
+            if (route.startsWith("/mcp/") || route.startsWith("/agent/")) {
+              app.routing(request, response);
+            } else {
+              response.writeHead(404).end();
+            }
+          });
+          server.once("error", () => resolve(null));
+          server.listen(0, gateway, () => resolve(server));
+        })
+      : null;
+    if (opened) {
+      door = opened;
+      containerBaseUrl = `http://host.docker.internal:${(opened.address() as AddressInfo).port}`;
+    } else {
+      // Where Docker runs in its own virtual machine, that name leads to this
+      // machine's own address, and so to the daemon directly.
+      containerBaseUrl = `http://host.docker.internal:${port}`;
+    }
+  }
+
+  // Jobs begin only now that agents can reach the daemon to report their steps.
+  // A saved whiteboard can add, change or remove a job, so dashboards are told again.
+  manager.on("board", () => manager.jobs.refresh());
+  manager.jobs.boot();
+  // Workspace exports on a schedule: Catervas looks once a minute for one whose time has come.
+  manager.exports.start(options.exportCheckMs);
+  // Notices that were waiting when Catervas went down are handed over now.
+  manager.notices.boot();
+
+  const info: DaemonInfo = { pid: process.pid, port, startedAt: Date.now() };
+  fs.writeFileSync(paths.info, JSON.stringify(info));
+
+  let closed = false;
+  return {
+    port,
+    url: `http://127.0.0.1:${port}`,
+    token,
+    manager,
+    answer,
+    routes,
+    async close() {
+      if (closed) return;
+      closed = true;
+      // Closing stops new connections at once, then waits for open requests to end.
+      // Those still open after the grace period are cut, so that closing always ends.
+      const cut = setTimeout(() => {
+        app.server.closeAllConnections();
+        door?.closeAllConnections();
+      }, CLOSE_GRACE_MS);
+      try {
+        await app.close();
+      } finally {
+        clearTimeout(cut);
+      }
+      await discord.close();
+      await slack.closeAll();
+      door?.close();
+      door?.closeAllConnections();
+      manager.shutdown();
+      store.close();
+      fs.rmSync(paths.info, { force: true });
+    },
+  };
+}
+
+export { unlockExport, type ExportManifest } from "./workspace-export.js";

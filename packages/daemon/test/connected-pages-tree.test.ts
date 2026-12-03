@@ -1,0 +1,348 @@
+import fs from "node:fs";
+import path from "node:path";
+import Database from "better-sqlite3";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { startDaemon, WORKSPACE_CONNECTOR, type AgentView, type GroupView } from "../src/index.js";
+import { WorkspaceItems } from "../src/items.js";
+import { Store } from "../src/store.js";
+import { REMOVED_TOOLS, WORKSPACE_TEXT } from "../src/workspace-mcp.js";
+import { Client, tempHome } from "./helpers.js";
+
+/*
+ * Connected pages, stage 2a (2026-11-18): there are only pages. Pages sit inside pages, never in folders, have an
+ * emoji, and are reached by agents through the page tools.
+ */
+
+/** The workspace connector, the way the agent's harness would reach it. */
+class Mcp {
+  private next = 1;
+  constructor(
+    readonly url: string,
+    readonly authorization: string,
+  ) {}
+
+  static async of(client: Client, agent: AgentView): Promise<Mcp> {
+    const servers = await client.connectors(agent.id);
+    const server = servers.find((each) => each.name === WORKSPACE_CONNECTOR)!;
+    return new Mcp(server.url, server.headers.find((h) => h.name === "Authorization")!.value);
+  }
+
+  async rpc(method: string, params: Record<string, unknown> = {}): Promise<any> {
+    const response = await fetch(this.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json", authorization: this.authorization },
+      body: JSON.stringify({ jsonrpc: "2.0", id: this.next++, method, params }),
+    });
+    const body = await response.json();
+    if (body.error) throw new Error(body.error.message);
+    return body.result;
+  }
+
+  /** Call a tool; a refusal comes back as `{ error }`. */
+  async call(name: string, args: Record<string, unknown> = {}): Promise<any> {
+    const result = await this.rpc("tools/call", { name, arguments: args });
+    const text = result.content[0].text as string;
+    return result.isError ? { error: text } : JSON.parse(text);
+  }
+}
+
+let client: Client;
+let group: GroupView;
+let mcp: Mcp;
+let trusted: Mcp;
+
+beforeAll(async () => {
+  client = new Client(await startDaemon({ home: tempHome(), port: 0 }));
+  group = await client.call<GroupView>("POST", "/api/groups", { name: "tree" });
+  // A workspace holds one agent that the person talks to, ada; tess only runs jobs.
+  const tess = await client.jobsAgent({ name: "tess", groupId: group.id, approvals: "auto-all" });
+  mcp = await Mcp.of(client, await client.createAgent({ name: "ada", groupId: group.id }));
+  trusted = await Mcp.of(client, tess);
+});
+
+afterAll(async () => {
+  await client.destroyAll();
+  await client.daemon.close();
+});
+
+const revisionOf = async (id: string) => ((await mcp.call("read_page", { page: id })) as { revision: number }).revision;
+const versionOf = async (id: string) => ((await mcp.call("read_page", { page: id })) as { version: number }).version;
+const markdownOf = async (id: string) => ((await mcp.call("read_page", { page: id })) as { markdown: string }).markdown;
+
+describe("pages inside pages, through the agents' tools", () => {
+  it("makes a page inside another, which shows as a line of its own in the parent", async () => {
+    const board = await mcp.call("create_page", { name: "Board", markdown: "# Board\n\nWhat the board decided." });
+    const design = await mcp.call("create_page", { name: "Design", markdown: "Screens.", inside: "Board", emoji: "🎨" });
+    expect(design).toMatchObject({ name: "Design", emoji: "🎨", inside: board.id, path: "Board/Design", version: 1 });
+    expect(design.id).toMatch(/^page_/);
+    expect(await markdownOf(board.id)).toBe("# Board\n\nWhat the board decided.\n\n↳ [[Design]]");
+    const read = await mcp.call("read_page", { page: "Board/Design" });
+    expect(read).toMatchObject({ id: design.id, emoji: "🎨", inside: board.id, path: "Board/Design", version: 1, markdown: "Screens." });
+    // list_items gives each page its emoji and the page it is inside, and no folder.
+    const listed = (await mcp.call("list_items")) as Record<string, unknown>[];
+    const entry = listed.find((each) => each.id === design.id)!;
+    expect(entry).toMatchObject({ kind: "page", emoji: "🎨", inside: board.id, path: "Board/Design" });
+    expect(entry).not.toHaveProperty("folder");
+  });
+
+  it("keeps an inner page whose line a rewrite leaves out, at the end, and moves it where its line is moved", async () => {
+    const parent = await mcp.call("create_page", { name: "Plan", markdown: "First.\n\nSecond." });
+    const inner = await mcp.call("create_page", { name: "Costs", inside: parent.id });
+    await mcp.call("write_page", { page: parent.id, markdown: "Rewritten.\n\nAgain." });
+    expect(await markdownOf(parent.id)).toBe("Rewritten.\n\nAgain.\n\n↳ [[Costs]]");
+    expect((await mcp.call("read_page", { page: inner.id })).inside).toBe(parent.id);
+    // Moving the line moves where the inner page sits.
+    await mcp.call("write_page", { page: parent.id, markdown: "↳ [[Costs]]\n\nRewritten.\n\nAgain." });
+    expect(await markdownOf(parent.id)).toBe("↳ [[Costs]]\n\nRewritten.\n\nAgain.");
+    // edit_page can move it too, and the line may name the page by its id.
+    await mcp.call("edit_page", { page: parent.id, find: "↳ [[Costs]]\n\n", replace: "" });
+    expect(await markdownOf(parent.id)).toBe("Rewritten.\n\nAgain.\n\n↳ [[Costs]]");
+    await mcp.call("write_page", { page: parent.id, markdown: `Rewritten.\n\n↳ [[${inner.id}]]\n\nAgain.` });
+    expect(await markdownOf(parent.id)).toBe("Rewritten.\n\n↳ [[Costs]]\n\nAgain.");
+  });
+
+  it("refuses a line for a page that is not inside, naming move_page and create_page", async () => {
+    const parent = await mcp.call("create_page", { name: "Lonely" });
+    await mcp.call("create_page", { name: "Elsewhere" });
+    const refused = await mcp.call("write_page", { page: parent.id, markdown: "Text.\n\n↳ [[Elsewhere]]" });
+    expect(refused.error).toMatch(/"Elsewhere" is not a page inside "Lonely"/);
+    expect(refused.error).toMatch(/move_page/);
+    expect(refused.error).toMatch(/create_page with "inside"/);
+    expect((await mcp.call("create_page", { name: "New", markdown: "↳ [[Elsewhere]]" })).error).toMatch(/move_page/);
+  });
+
+  it("names two inner pages of one name by their ids, so what is read can be written back", async () => {
+    const parent = await mcp.call("create_page", { name: "Twins" });
+    const one = await mcp.call("create_page", { name: "Notes", inside: parent.id });
+    const two = await mcp.call("create_page", { name: "Notes", inside: parent.id });
+    const read = await markdownOf(parent.id);
+    expect(read).toBe(`↳ [[${one.id}]]\n\n↳ [[${two.id}]]`);
+    await mcp.call("write_page", { page: parent.id, markdown: `Intro.\n\n${read}` });
+    expect(await markdownOf(parent.id)).toBe(`Intro.\n\n${read}`);
+    expect((await mcp.call("write_page", { page: parent.id, markdown: "↳ [[Notes]]" })).error).toMatch(/More than one page inside "Twins" is called "Notes"/);
+    // Both are found by their path only together, so the choices are given with their paths and ids.
+    const ambiguous = (await mcp.call("read_page", { page: "Twins/Notes" })).error as string;
+    expect(ambiguous).toContain(`"Twins/Notes" (${one.id})`);
+    expect(ambiguous).toContain(`"Twins/Notes" (${two.id})`);
+  });
+
+  it("moves a page to another parent and to the top level, and never inside itself or its own inner page", async () => {
+    const a = await mcp.call("create_page", { name: "Alpha" });
+    const b = await mcp.call("create_page", { name: "Beta", inside: a.id });
+    const c = await mcp.call("create_page", { name: "Gamma", inside: b.id });
+    const other = await mcp.call("create_page", { name: "Other" });
+    expect((await mcp.call("read_page", { page: "Alpha/Beta/Gamma" })).id).toBe(c.id);
+
+    expect((await mcp.call("move_page", { page: a.id, inside: a.id })).error).toMatch(/cannot go inside itself or inside a page that is inside it/);
+    expect((await mcp.call("move_page", { page: a.id, inside: c.id })).error).toMatch(/cannot go inside itself/);
+
+    // Beta moves with Gamma inside it.
+    expect(await mcp.call("move_page", { page: "Alpha/Beta", inside: "Other" })).toMatchObject({ id: b.id, inside: other.id, path: "Other/Beta" });
+    expect((await mcp.call("read_page", { page: c.id })).path).toBe("Other/Beta/Gamma");
+    expect(await markdownOf(a.id)).toBe("");
+    expect(await markdownOf(other.id)).toBe("↳ [[Beta]]");
+
+    expect(await mcp.call("move_page", { page: b.id })).toMatchObject({ inside: null, path: "Beta" });
+    expect(await markdownOf(other.id)).toBe("");
+    // A page by name is not a page in a folder: move_item says to use move_page.
+    expect((await mcp.call("move_item", { item: b.id, folder: "" })).error).toMatch(/move_page/);
+  });
+
+  it("files, moves and removes inner pages without a new version of the parent or a change to its revision", async () => {
+    const parent = await mcp.call("create_page", { name: "Busy", markdown: "Being typed in." });
+    const before = { revision: await revisionOf(parent.id), version: await versionOf(parent.id) };
+    const inner = await mcp.call("create_page", { name: "Filed", inside: parent.id });
+    const elsewhere = await mcp.call("create_page", { name: "Moved in" });
+    await mcp.call("move_page", { page: elsewhere.id, inside: parent.id });
+    await mcp.call("move_page", { page: inner.id });
+    expect({ revision: await revisionOf(parent.id), version: await versionOf(parent.id) }).toEqual(before);
+    expect(await markdownOf(parent.id)).toBe("Being typed in.\n\n↳ [[Moved in]]");
+    // So the owner, who read the parent before, can still save; the inner page is kept where it was.
+    const opened = await client.call<{ revision: number; content: { blocks: { type: string }[] } }>("GET", `/api/items/${parent.id}`);
+    const typed = [{ type: "paragraph", content: [{ type: "text", text: "Being typed in, still.", styles: {} }] }];
+    await client.call("PUT", `/api/items/${parent.id}/content`, { content: { markdown: "", blocks: typed }, revision: opened.revision });
+    expect(await markdownOf(parent.id)).toBe("Being typed in, still.\n\n↳ [[Moved in]]");
+    // A change to the parent's own text is a version, as before.
+    expect(await versionOf(parent.id)).toBe(before.version + 1);
+  });
+
+  it("deletes a page with the pages inside it, and says how many", async () => {
+    const top = await trusted.call("create_page", { name: "Old project" });
+    const holder = await trusted.call("create_page", { name: "Holder" });
+    const middle = await trusted.call("create_page", { name: "Old middle", inside: top.id });
+    await trusted.call("create_page", { name: "Old leaf", inside: middle.id });
+    await trusted.call("move_page", { page: top.id, inside: holder.id });
+    const deleted = await trusted.call("delete_item", { item: top.id });
+    expect(deleted).toMatchObject({ deleted: true, pagesInside: 2 });
+    expect(deleted.message).toBe('The page "Old project" was put in the Deleted list, with the 2 pages inside it. undelete_page brings it back.');
+    const names = ((await trusted.call("list_items")) as { name: string }[]).map((each) => each.name);
+    expect(names).not.toContain("Old middle");
+    expect(names).not.toContain("Old leaf");
+    // Its line has left the page it sat in.
+    expect(await markdownOf(holder.id)).toBe("");
+  });
+});
+
+describe("a page's emoji", () => {
+  it("accepts exactly one emoji, refuses anything else, and makes a version", async () => {
+    const page = await mcp.call("create_page", { name: "Emoji page" });
+    const set = await mcp.call("set_page_emoji", { page: page.id, emoji: "📘" });
+    expect(set).toMatchObject({ emoji: "📘", version: 2 });
+    for (const emoji of ["🇳🇴", "1️⃣", "👩🏽‍💻"]) expect((await mcp.call("set_page_emoji", { page: page.id, emoji })).emoji).toBe(emoji);
+    expect((await mcp.call("set_page_emoji", { page: page.id, emoji: "ab" })).error).toMatch(/more than one thing.*exactly one emoji/);
+    expect((await mcp.call("set_page_emoji", { page: page.id, emoji: "📘📗" })).error).toMatch(/exactly one emoji/);
+    expect((await mcp.call("set_page_emoji", { page: page.id, emoji: "a" })).error).toMatch(/is not an emoji/);
+    expect((await mcp.call("create_page", { name: "Bad", emoji: "xy" })).error).toMatch(/exactly one emoji/);
+    const cleared = await mcp.call("set_page_emoji", { page: page.id, emoji: "" });
+    expect(cleared.emoji).toBeNull();
+    // The first, then 📘, three more, and the one removing it: six versions, each holding its emoji.
+    expect(cleared.version).toBe(6);
+  });
+});
+
+describe("the agents' tools, as the requirements name them", () => {
+  it("offers the page tools and the slide tools, and answers each old name with the one to use", async () => {
+    const names = ((await mcp.rpc("tools/list")).tools as { name: string }[]).map((tool) => tool.name);
+    for (const name of ["create_page", "read_page", "write_page", "edit_page", "append_to_page", "move_page", "set_page_emoji", "read_page_connections", "add_slide", "change_slide", "delete_slide"]) {
+      expect(names).toContain(name);
+    }
+    const old = ["create_document", "read_document", "write_document", "edit_document", "append_to_document", "add_page", "change_page", "delete_page"];
+    // The calendar and email tools left with those places for the launch (owner, 29 November 2026): they are coming soon.
+    const comingSoon = ["list_calendar_events", "create_calendar_event", "change_calendar_event", "delete_calendar_event", "list_email_folders", "list_emails", "read_email", "write_email", "reply_to_email", "change_email_draft", "delete_email_draft", "send_email"];
+    expect(Object.keys(REMOVED_TOOLS).sort()).toEqual([...old, ...comingSoon].sort());
+    for (const name of comingSoon) {
+      expect(names).not.toContain(name);
+      expect((await mcp.call(name, {})).error, name).toMatch(/calendar and email are not in Catervas yet: they are coming soon/);
+    }
+    for (const name of old) {
+      expect(names).not.toContain(name);
+      const answer = await mcp.call(name, {});
+      expect(answer.error, name).toMatch(new RegExp(`^The tool ${name} no longer exists\\. (Use (create|read|write|edit|append_to)_page|To (add|change|delete) a slide)`));
+    }
+    // An agent that means a page and reaches for an old slides name is told the page tool too.
+    expect((await mcp.call("add_page", {})).error).toMatch(/use add_slide\. To make a page, use create_page\./);
+    expect((await mcp.call("change_page", {})).error).toMatch(/use change_slide\. To change a page, use edit_page or write_page/);
+    expect((await mcp.call("delete_page", {})).error).toMatch(/use delete_slide\. To delete a page, use delete_item: the page goes to the Deleted list, and undelete_page brings it back\./);
+    // Stage 4 added these.
+    for (const later of ["list_page_versions", "restore_page_version", "undelete_page"]) expect(names).toContain(later);
+  });
+
+  it("never says document, never says block, gives page only to page tools, and version only for pages", async () => {
+    const known = WORKSPACE_TEXT.tools() as readonly { name: string; description: string; inputSchema: unknown }[];
+    // The workspace's agent is served the goal's tools too (owner, 26 November 2026), so their words are checked as well.
+    const tools = (await mcp.rpc("tools/list")).tools as { name: string; description: string; inputSchema: unknown }[];
+    expect(tools.map((tool) => tool.name).sort()).toEqual(known.map((tool) => tool.name).sort());
+    expect(known.map((tool) => tool.name)).toEqual(expect.arrayContaining(["read_goal", "report_goal"]));
+    const instructions = WORKSPACE_TEXT.instructions();
+    const initialized = await mcp.rpc("initialize", { protocolVersion: "2025-06-18" });
+    expect(initialized.instructions).toBe(instructions);
+    expect(instructions).not.toMatch(/document/i);
+    expect(instructions).not.toMatch(/\bblocks?\b/i);
+    for (const tool of tools) {
+      const text = `${tool.name} ${tool.description} ${JSON.stringify(tool.inputSchema)}`;
+      expect(text, tool.name).not.toMatch(/document/i);
+      expect(text, tool.name).not.toMatch(/\bblocks?\b/i);
+      // Every tool for pages has "page" in its name, and no other tool does.
+      const forPages = /page/.test(tool.name);
+      if (!forPages) expect(tool.name).not.toMatch(/page/);
+      if (/version/i.test(text)) expect(tool.name, `${tool.name} speaks of versions`).toMatch(/page|rename_item/);
+    }
+    const pageTools = tools.filter((tool) => tool.name.includes("page")).map((tool) => tool.name).sort();
+    expect(pageTools).toEqual([
+      "append_to_page",
+      "create_page",
+      "edit_page",
+      "list_page_versions",
+      "move_page",
+      "read_page",
+      "read_page_connections",
+      "restore_page_version",
+      "search_pages",
+      "set_page_emoji",
+      "undelete_page",
+      "write_page",
+    ]);
+    // The slides tools speak of slides, not pages.
+    for (const tool of tools.filter((each) => /slide|pieces|design/.test(each.name))) {
+      expect(`${tool.description} ${JSON.stringify(tool.inputSchema)}`, tool.name).not.toMatch(/\bpages?\b/);
+    }
+  });
+
+  it("refuses create_page with a folder, saying pages do not go in folders", async () => {
+    await mcp.call("create_folder", { name: "Somewhere" });
+    expect((await mcp.call("create_page", { name: "Foldered", folder: "Somewhere" })).error).toMatch(/^Pages do not go in folders/);
+  });
+});
+
+describe("the changeover to pages", () => {
+  const homes: string[] = [];
+  afterEach(() => {
+    for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it("converts an old database's documents into pages at the top level, once, keeping their ids", () => {
+    const home = tempHome();
+    homes.push(home);
+    const file = path.join(home, "catervas.db");
+    const first = new Store(file);
+    first.saveGroup({ id: "grp_old", ownerId: "local", name: "Old", connectors: [], skills: [], github: null } as never);
+    first.insertFolder({ id: "fld_old", groupId: "grp_old", parentId: null, name: "Notes" }, "local");
+    first.close();
+    // A database from before stage 2: the step that renames the kind and makes page_parents has not run, and
+    // a document saved before stage 1 is still kept as Markdown in a folder.
+    const db = new Database(file);
+    db.exec(`DROP TABLE page_parents`);
+    // Back to before step 25, the step for pages inside pages. The steps after it, for the order of top-level
+    // pages, for links between pages, for the Deleted list and what the owner has seen, for jobs kept on their
+    // own and those that came later, only make tables and are left alone when they are there.
+    db.pragma(`user_version = 24`);
+    db.prepare(
+      `INSERT INTO workspace_items (id, owner_id, group_id, folder_id, kind, name, content, revision, updated_by, created_at, updated_at)
+       VALUES ('doc_old1', 'local', 'grp_old', 'fld_old', 'document', 'Minutes', ?, 3, 'alice', 1000, 2000)`,
+    ).run(JSON.stringify({ markdown: "# Minutes\n\nWe met.", blocks: null }));
+    db.close();
+
+    const store = new Store(file);
+    const items = new WorkspaceItems(store);
+    const read = items.readPage("grp_old", "doc_old1");
+    expect(read.markdown).toBe("# Minutes\n\nWe met.");
+    expect(read.item).toMatchObject({ id: "doc_old1", kind: "page", folderId: null, parentId: null, path: "Minutes", emoji: null });
+    expect(read.version).toBe(1);
+    // Folders are left as they are, even the ones that become empty.
+    expect(items.folders("grp_old").map((folder) => folder.path)).toEqual(["Notes"]);
+    store.close();
+
+    // Opened again, nothing is converted again.
+    fs.rmSync(`${file}.before-connected-pages`, { force: true });
+    const again = new Store(file);
+    expect(new WorkspaceItems(again).readPage("grp_old", "doc_old1").version).toBe(1);
+    again.close();
+    expect(fs.existsSync(`${file}.before-connected-pages`)).toBe(false);
+  });
+
+  it("moves pages converted at stage 1 out of their folders, and leaves spreadsheets in theirs", () => {
+    const home = tempHome();
+    homes.push(home);
+    const file = path.join(home, "catervas.db");
+    const first = new Store(file);
+    first.saveGroup({ id: "grp_s1", ownerId: "local", name: "Stage one", connectors: [], skills: [], github: null } as never);
+    first.insertFolder({ id: "fld_s1", groupId: "grp_s1", parentId: null, name: "Box" }, "local");
+    const items = new WorkspaceItems(first);
+    const page = items.createPage("grp_s1", "In a box", "alice", "Text.");
+    const sheet = items.create("grp_s1", "spreadsheet", "Sheet", "alice", "", undefined, undefined, "fld_s1");
+    first.close();
+    // As stage 1 left it: a page stored as blocks, of the kind "document", in a folder.
+    const db = new Database(file);
+    db.prepare(`UPDATE workspace_items SET kind = 'document', folder_id = 'fld_s1' WHERE id = ?`).run(page.id);
+    // Back to before stage 2, as above.
+    db.pragma(`user_version = 24`);
+    db.close();
+
+    const store = new Store(file);
+    const after = new WorkspaceItems(store);
+    expect(after.get(page.id)).toMatchObject({ kind: "page", folderId: null });
+    expect(after.readPage("grp_s1", page.id)).toMatchObject({ markdown: "Text.", version: 1 });
+    expect(after.get(sheet.id).folderId).toBe("fld_s1");
+    store.close();
+  });
+});

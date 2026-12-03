@@ -1,0 +1,166 @@
+# Adding a harness
+
+A harness is the program that wraps an AI model and gives it tools, such as Claude Code or Codex. Catervas can run any harness that meets two conditions:
+
+- It speaks the Agent Client Protocol (ACP), which is the common language Catervas uses to send a message to a harness and read its reply. Some harnesses speak it themselves; others have a small helper package that speaks it for them.
+- It can be told, through a variable in its environment, to keep its settings and state in a folder of Catervas's choosing. This is what lets two agents on the same harness share nothing.
+
+A harness like that needs no code. It needs one file that describes it, called a manifest.
+
+## Where the file goes
+
+Put a file ending in `.json` in the `manifests` folder inside Catervas's own folder, which is `~/.catervas/manifests` unless you moved it. Catervas reads the folder when it starts. A file it cannot read is skipped, and the reason is written to Catervas's log, `~/.catervas/logs/daemon.log`. The harness is then absent from the list that `catervas doctor` prints.
+
+The harnesses that come with Catervas are described the same way, in `packages/adapters/src/builtin.ts`. To add one for everybody, add its description there.
+
+## A complete example
+
+This describes an imaginary harness whose program is called `acme`, which speaks ACP when started as `acme acp`, and which keeps everything under the folder named by `ACME_HOME`.
+
+```json
+{
+  "id": "acme",
+  "displayName": "Acme Agent",
+  "binaries": ["acme"],
+  "versionArgs": ["--version"],
+  "launch": { "kind": "binary", "args": ["acp"] },
+  "env": { "ACME_HOME": "{{profile}}/.acme" },
+  "directories": ["{{profile}}/.acme"],
+  "skillsDir": "{{profile}}/.acme/skills",
+  "files": [
+    {
+      "path": "{{profile}}/.acme/INSTRUCTIONS.md",
+      "label": "Instructions",
+      "description": "What this agent is told at the start of every conversation."
+    },
+    {
+      "path": "{{profile}}/.acme/settings.json",
+      "label": "Settings",
+      "description": "Acme's own settings file for this agent.",
+      "format": "json"
+    }
+  ],
+  "keyEnv": "ACME_API_KEY",
+  "keyEnvFor": [{ "prefix": "acme-login-", "env": "ACME_LOGIN_TOKEN" }],
+  "keyHelp": "Paste an API key from your Acme account page.",
+  "askMode": { "option": "mode", "value": "ask" },
+  "briefing": "instructions",
+  "docker": {
+    "install": ["npm install -g acme-agent@{{version}}"],
+    "bin": "/usr/local/bin/acme"
+  },
+  "context": {
+    "source": "{{home}}/.acme",
+    "sourceEnv": "ACME_HOME",
+    "target": "{{profile}}/.acme",
+    "copy": [
+      { "path": "INSTRUCTIONS.md", "label": "instructions" },
+      { "path": "skills", "label": "skill" }
+    ],
+    "mcp": { "file": "{{home}}/.acme/mcp.json", "key": "mcpServers" }
+  }
+}
+```
+
+Only `id`, `displayName`, `binaries` and `launch` are required. Everything else adds a feature and can be left out.
+
+## What each part means
+
+| Part | Meaning |
+|---|---|
+| `id` | A short name for Catervas's own use: lower-case letters, digits and dashes. |
+| `displayName` | The name people see in the dashboard. |
+| `binaries` | The program names to look for on the machine. Catervas offers the harness only when it finds one of them. |
+| `versionArgs` | What to pass to the program to make it print its version. `["--version"]` when left out. |
+| `launch` | How to start a conversation partner that speaks ACP. See the next section. |
+| `env` | Variables given to the harness. This is where the harness is told to keep its settings and state inside the agent's own folder. |
+| `directories` | Folders to create before the harness starts, for harnesses that do not create their own. |
+| `skillsDir` | Where the harness looks for skills. Catervas copies an agent's skills there. |
+| `extraFilesDir` | A folder where the harness reads every Markdown file as more instructions, such as Claude Code's `{{profile}}/.claude/rules`. People add files there, such as `RULES.md`, from the agent's Customize tab. Leave it out when the harness reads only its one instructions file. |
+| `files` | The harness's own instructions and settings files. The agent's Settings show each one as text that can be changed, so nobody has to go and find a file. Give `"format": "json"` for a JSON file, and Catervas refuses to save text the harness could not read. Each file must be inside `{{profile}}`. |
+| `keyEnv` | The variable through which the harness accepts a key, for people who use one. With it, the agent's Settings offer a field for a key. |
+| `keyEnvFor` | For a harness that takes more than one kind of key in different variables, such as a pay-as-you-go key and a long-lived sign-in. Each entry gives how such a key begins and the variable it belongs in. A key that matches none goes in `keyEnv`. |
+| `keyHelp` | One sentence telling a person where to get a key. It is shown beside the field. |
+| `askMode` | For a harness that decides by itself what is safe to do unless told otherwise: the name of its own option that controls this, and the choice that makes it ask first. Catervas sets it for every agent whose approvals are not "Allow everything", so that "Ask every time" really asks. A person who picks the harness's mode themselves in the agent's Settings keeps their choice. |
+| `effort` | The effort levels a job's run can be given, from least to most, each with its value and its plain name, such as `[{ "value": "low", "label": "Low" }, { "value": "high", "label": "High" }]`. The harness must offer the same values in its own option of the kind "thought_level" when a conversation opens; Catervas sets it for each conversation a job's run opens, and the Jobs screen offers these levels. Leave it out when the harness has no effort to choose: its jobs then run as the agent is set. |
+| `briefing` | How Catervas tells the harness's agents that they run under Catervas, with a note it writes at every start (their name, folders, ports, workspace and accounts). `"session"` sends the note as a system prompt each time a conversation opens or is picked up again; use it only when the harness says in its opening handshake that it accepts one (the Agent Client Protocol's `sessionCapabilities.systemPrompt`). `"instructions"`, the default, puts the note at the top of the harness's instructions file, between two marker lines, in place of the note from the last start. |
+| `docker` | What a container needs in order to run the harness: the commands that install it, and where the program then is. Without it, agents on this harness can only run directly on the machine. |
+| `context` | Where a person's own setup of this harness lives, so that Catervas can offer to bring it into a new agent. See below. |
+| `unsupported` | A sentence explaining why the harness cannot be used yet. With it, the harness is listed but agents cannot be created on it. |
+| `install` | How to install the harness on this machine when Catervas does not find it: `{ "command": "...", "docs": "https://..." }`. The command is one fixed shell command, as the harness's makers publish it, and `docs` is their page about it. The first-run screen shows the command and runs it only when the person confirms; the dashboard never sends a command of its own. Leave it out and the screen links to nothing and offers no button. |
+
+## The two ways to start a harness
+
+When the harness speaks ACP itself, use the `binary` kind and give the arguments that put it in that mode:
+
+```
+"launch": { "kind": "binary", "args": ["acp"] }
+```
+
+When a helper package speaks ACP on the harness's behalf, use the `bridge` kind and name the package on npm and the exact version to use. Catervas fetches the helper once and keeps it in its own folder.
+
+```
+"launch": { "kind": "bridge", "package": "@agentclientprotocol/claude-agent-acp", "version": "0.102.0" }
+```
+
+## Places you can refer to
+
+Text in a manifest never contains a real path. It uses these names, which Catervas replaces for each agent:
+
+| Name | Replaced with |
+|---|---|
+| `{{profile}}` | The agent's own home folder. |
+| `{{workspace}}` | The folder the agent works in. |
+| `{{bin}}` | Where the harness's program was found on this machine. |
+| `{{version}}` | In `docker.install` only: the version found on this machine, so the container gets the same one. |
+| `{{home}}` | In `context` only: the real person's home folder. |
+
+## Bringing over a person's existing setup
+
+The `context` part lets Catervas ask "Bring over your existing setup?" when an agent is created on this harness.
+
+- `source` is the folder that holds the person's own setup. `sourceEnv` names a variable that, when the person has set it, points to that folder instead.
+- `target` is the matching folder inside the agent.
+- `copy` lists the files and folders to copy, each with a word for what it is. The word is used to tell the person what was found, for example "instructions, 2 skills".
+- `mcp` names a JSON file that lists the person's connectors, and the key they are listed under. Catervas turns each one into a connector of the agent and moves anything that looks like a key into its encrypted store.
+
+The copy happens once. Afterwards the agent's setup is its own, and nothing the agent does changes the person's own setup.
+
+## A form for the settings file
+
+A settings file in JSON can also list its most useful settings as a form. The dashboard then shows those settings as ordinary controls, with the whole file still editable under "Advanced". The form changes only the keys it lists; every other key in the file is kept exactly as it was.
+
+Add `form` to the file's entry. Each setting names its top-level key in the file, what to call it, an optional short line about it, and the kind of control:
+
+```json
+{
+  "path": "{{profile}}/.acme/settings.json",
+  "label": "Settings",
+  "description": "Acme's own settings file for this agent.",
+  "format": "json",
+  "form": [
+    { "key": "theme", "label": "Theme", "kind": "choice",
+      "choices": [{ "value": "dark", "label": "Dark" }, { "value": "light", "label": "Light" }] },
+    { "key": "verbose", "label": "Say more", "hint": "Longer replies.", "kind": "toggle" },
+    { "key": "language", "label": "Reply language", "kind": "text" },
+    { "key": "env", "label": "Environment variables", "kind": "pairs" }
+  ]
+}
+```
+
+| Kind | Control | Written to the file as |
+|---|---|---|
+| `toggle` | Harness default, On or Off | `true` or `false` |
+| `choice` | Harness default or one of `choices` | the chosen `value` |
+| `text` | a line of text | the text |
+| `pairs` | rows of names and values | an object of names and text values |
+
+Choosing "Harness default", or leaving text empty, removes the key from the file, so the harness's own default applies. Only list keys the harness documents, with the types it documents. Leave out anything Catervas already has its own control for, such as the model or the permission rules.
+
+## Checking your manifest
+
+1. Start Catervas again and run `catervas doctor`. The harness should be listed as installed, with its version.
+2. Create two agents on it in the dashboard and send each a message.
+3. Open the Terminal tab of each agent and confirm that the harness's settings folder is inside that agent's own home folder, and that neither agent can see the other's.
+
+If the two agents share anything, the variable in `env` is not the one the harness uses to move its state, and the manifest is not finished.

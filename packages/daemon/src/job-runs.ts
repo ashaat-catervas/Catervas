@@ -1,0 +1,1602 @@
+import { randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
+import {
+  checkWorkflow,
+  previousWake,
+  stepLabel,
+  type BoardScope,
+  type LinkExit,
+  type PermissionOption,
+  type StoredEvent,
+  type Workflow,
+  type WorkflowStep,
+} from "@catervas/core";
+import { CatervasError } from "./errors.js";
+import { timerWakeups, type Wakeups, type WakeupsFor } from "./wakeups.js";
+import {
+  DEFAULT_JOB_EFFORT,
+  type AgentRecord,
+  type JobRow,
+  type JobRunLoop,
+  type JobRunProgress,
+  type JobRunRecord,
+  type JobRunState,
+  type JobRunTrigger,
+  type JobStepReport,
+  type Store,
+} from "./store.js";
+
+/**
+ * Running jobs. A job is kept on its own, owned by a workspace or by an agent
+ * in no workspace, and may be drawn on a whiteboard or not; this file wakes
+ * each one up on its schedule and takes a run through its steps.
+ *
+ * In order: the scheduler notices that a job's wake-up time has come. The run
+ * makes sure its agent is running, starting it if it is stopped, and waits
+ * until the agent is not in the middle of a reply. It opens a conversation and
+ * sends the first step. The agent reports each step with the finish_step tool,
+ * and when its reply has ended the run follows the matching arrow: to the next
+ * step, to a question for a person, to a new pass, or to an End. How far a run
+ * has got is saved after every step, so a restarted Catervas goes on from there.
+ *
+ */
+
+/** The connection through which an agent reports a step. No library connector may take this name. */
+export const JOBS_CONNECTOR = "catervas-jobs";
+/** What the id of a question from a job's Ask a person step starts with. */
+export const JOB_QUESTION = "catervas-job-";
+/**
+ * How hard the agent thinks in a job's run when the job says nothing else,
+ * where its harness offers that choice. A run is routine work that nobody
+ * reads along with, so it is done at low effort, as the owner asked; each job
+ * can be given another level, and the agent's ordinary conversations keep its
+ * own setting.
+ */
+export const JOB_RUN_EFFORT = DEFAULT_JOB_EFFORT;
+/**
+ * The effort a loop is saved with to say that its rounds think as hard as the agent is set to. A loop does real
+ * work, such as the cards on the board, round after round, so it is not run at a job's low effort unless the person
+ * chooses that for it.
+ */
+export const AGENT_EFFORT = "agent";
+
+/** How many rounds, and how much work, a loop may do before it asks the person whether to go on. */
+export interface LoopLimits {
+  rounds: number;
+  workMs: number;
+}
+
+/** The effort levels an agent's harness offers, or null when it offers none. */
+export type EffortLevels = { value: string; label: string }[] | null;
+
+/**
+ * The effort a job's run is given: the job's own level where the agent's harness offers it, low where the harness
+ * offers effort but not that level, and null, to run as the agent is set, where it offers no effort at all.
+ */
+export function runEffort(effort: string, levels: EffortLevels): string | null {
+  if (!levels || levels.length === 0) return null;
+  if (levels.some((level) => level.value === effort)) return effort;
+  return levels.some((level) => level.value === JOB_RUN_EFFORT) ? JOB_RUN_EFFORT : null;
+}
+
+export interface JobLimits {
+  /** How many steps one pass may take, counting a step again each time the pass is sent back to it. */
+  stepsPerPass: number;
+  /** How many passes one run may take. */
+  passes: number;
+  /** How long the agent may work in one run, not counting waiting for a person. */
+  workMs: number;
+  /** How many times one Ask a person step may send a pass back for changes. */
+  changes: number;
+  /** How long a run waits for its agent to finish something else before it is skipped. */
+  busyWaitMs: number;
+  /** A wake-up missed by more than this while Catervas was off is not caught up on. */
+  catchUpMs: number;
+  /** How many times one step is sent again after the agent or Catervas was restarted. */
+  carryOns: number;
+  /** How long a run waits for an agent that is being restarted before it starts the agent itself. */
+  restartWaitMs: number;
+  /** How often the scheduler looks at the clock. */
+  tickMs: number;
+  /** How many runs of one job are kept in its history. */
+  history: number;
+}
+
+export const JOB_LIMITS: JobLimits = {
+  stepsPerPass: 30,
+  passes: 20,
+  workMs: 4 * 60 * 60_000,
+  changes: 3,
+  busyWaitMs: 60 * 60_000,
+  catchUpMs: 12 * 60 * 60_000,
+  carryOns: 3,
+  restartWaitMs: 2 * 60_000,
+  tickMs: 30_000,
+  history: 60,
+};
+
+/** What running jobs needs from the rest of Catervas. */
+export interface JobHost {
+  agent(agentId: string): AgentRecord | null;
+  /** The agents of a workspace, by id. */
+  members(groupId: string): string[];
+  /** The effort levels the agent's harness offers for a run, or null when it offers none. */
+  efforts(agentId: string): EffortLevels;
+  /** Start the agent if it is not running. Resolves once it is. */
+  start(agentId: string): Promise<unknown>;
+  /** Stop the agent, as a person would. */
+  stop(agentId: string): Promise<unknown>;
+  restart(agentId: string): Promise<unknown>;
+  /** Whether the agent, as it is running now, was given the finish_step tool. */
+  hasJobsTool(agentId: string): boolean;
+  /** Resolves once nothing is starting or stopping the agent, so that its state can be trusted. */
+  settled(agentId: string): Promise<void>;
+  /**
+   * Whether Catervas is in the middle of starting the agent again, or still
+   * owes one of its conversations a message to carry on. A run does not begin
+   * until that is over, because the agent is about to be busy or to go down.
+   */
+  unsettled(agentId: string): boolean;
+  /** Whether Catervas itself cut this conversation's reply short, to start the agent again. */
+  restarting(agentId: string, sessionId: string): boolean;
+  /** The conversations in which the agent is in the middle of a reply. */
+  busy(agentId: string): string[];
+  /**
+   * Whether a request in this conversation is still waiting for a person, on a host where the agent may sleep
+   * while it waits and is woken by the answer, as in the cloud. A reply ended by such a sleep was not cut short:
+   * the run waits for the answer. A host whose agents lose their questions when they stop leaves this out.
+   */
+  waitsForPerson?(agentId: string, sessionId: string): boolean;
+  /**
+   * Open a conversation. `effort` and `model` set the harness's effort and model for it alone, where the harness
+   * offers them. `connectors` names connectors from the shelf that this conversation alone is given, with the keys
+   * the job holds; a host that cannot give a conversation connectors of its own leaves them out.
+   */
+  newSession(agentId: string, choices?: SessionChoices): Promise<{ id: string }>;
+  /**
+   * Put the job's own skills where the agent can read them during one run, and say where each is, relative to the
+   * agent's project folder. A host without a shelf of skills leaves this out.
+   */
+  lendSkills?(agentId: string, runId: string, names: string[]): { name: string; path: string; description: string }[];
+  /** Take a run's skills away again when it ends. */
+  takeBackSkills?(agentId: string, runId: string): void;
+  titleSession(agentId: string, sessionId: string, title: string): void;
+  prompt(agentId: string, sessionId: string, text: string): Promise<void>;
+  endTurn(agentId: string, sessionId: string): Promise<void>;
+  /** Write a line of Catervas's own into a conversation, to say that a run failed or was stopped. */
+  say(agentId: string, sessionId: string | null, message: string): void;
+  /** Put a question to the person: it shows in the chat, the Inbox, Discord and Slack like an approval request. */
+  ask(agentId: string, sessionId: string | null, id: string, question: string, options: PermissionOption[]): void;
+  /** Whether that question is still shown as waiting. */
+  asking(agentId: string, id: string): boolean;
+  closeQuestion(agentId: string, sessionId: string | null, id: string, choice: string | null): void;
+  /** Answer an approval request of the harness's own. */
+  resolvePermission(agentId: string, id: string, optionId: string): Promise<void>;
+  /** The name of a tool call, by the harness's id for it. */
+  toolName(agentId: string, toolCallId: string): string | null;
+}
+
+/** What a conversation is opened with, on top of the agent's own choices. */
+export interface SessionChoices {
+  effort?: string;
+  model?: string;
+  connectors?: { jobId: string; names: string[] };
+}
+
+/** A run as the dashboard shows it. */
+export interface JobRunView {
+  id: string;
+  state: JobRunState;
+  reason: string | null;
+  trigger: JobRunTrigger;
+  dueAt: number | null;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  agentId: string | null;
+  pass: number;
+  /** The step it is on, while it is going. */
+  step: { id: string; label: string } | null;
+  /** The conversations it opened, one for each pass, oldest first. */
+  sessionIds: string[];
+  reports: JobStepReport[];
+}
+
+/** How one job stands: whether it is switched on, and its run that is going and the last that ended. */
+export interface JobStatus {
+  jobId: string;
+  /** The workspace it belongs to, or null for a job of an agent in no workspace. */
+  groupId: string | null;
+  /** The agent in no workspace it belongs to, or null. */
+  agentId: string | null;
+  /** The whiteboard it is drawn on, or null when it is drawn on none. */
+  scope: BoardScope | null;
+  /** The id of its frame on the whiteboard, which is the job's own id. */
+  workflowId: string;
+  enabled: boolean;
+  effort: string;
+  /** Whether the drawing passes the checks a job must pass before it can run. */
+  ready: boolean;
+  run: JobRunView | null;
+  last: JobRunView | null;
+}
+
+/** What is kept in memory about a run that is going. */
+interface Going {
+  /** True from the moment a step is sent until the reply to it has ended. */
+  turnOpen: boolean;
+  /** Counts the messages sent, so that word of an earlier reply ending is not taken for the current one. */
+  turn: number;
+  /** A message that could not be sent yet, because the person was being answered in the run's conversation. */
+  pending: string | null;
+  turnStartedAt: number;
+  /** The last error line in the run's conversation during the reply now open, if any. */
+  lastError: string | null;
+}
+
+/**
+ * Whether an error line says the model call was refused, so that sending the step again cannot help: no model
+ * key, a refused key, a spending limit, or the provider's own limit. The harness writes the provider's answer as
+ * "API Error: <status> <reason>", which Catervas's own cloud refusals share. Gives the reason in the provider's or
+ * Catervas's words, or null for anything else, such as an overloaded provider or a lost network, which may pass.
+ */
+export function modelRefusal(message: string): string | null {
+  const found = /API Error:\s*(\d{3})\b\s*(.*)$/s.exec(message);
+  if (found) {
+    const status = Number(found[1]);
+    if (![400, 401, 402, 403, 429].includes(status)) return null;
+    const rest = found[2]!.trim();
+    // A provider's own answer may be its JSON, whose message is the part a person reads.
+    try {
+      const said = (JSON.parse(rest) as { error?: { message?: unknown } }).error?.message;
+      if (typeof said === "string" && said.trim() !== "") return said.trim();
+    } catch {
+      // Plain words.
+    }
+    return rest === "" ? `The model provider refused the call (${status}).` : rest;
+  }
+  // Claude Code's own words for a key it was given and the provider refused.
+  if (/Invalid API key|Credit balance is too low/i.test(message)) return message.replace(/^Internal error:\s*/, "").trim();
+  return null;
+}
+
+const ACTIVE: ReadonlySet<JobRunState> = new Set(["waiting", "running", "asking"]);
+
+/** Whether an approval request is for Catervas's own finish_step tool, by both the connection's name and the tool's. */
+export function isFinishStep(...names: (string | null | undefined)[]): boolean {
+  return names.some((name) => typeof name === "string" && name.includes("finish_step") && name.includes(JOBS_CONNECTOR));
+}
+
+/** A loop's limit in words, such as "20 rounds or 2 hours". */
+export function loopLimitWords(limits: LoopLimits | JobRunLoop): string {
+  const minutes = Math.round(limits.workMs / 60_000);
+  const time = minutes % 60 === 0 ? (minutes === 60 ? "1 hour" : `${minutes / 60} hours`) : minutes === 1 ? "1 minute" : `${minutes} minutes`;
+  return `${limits.rounds === 1 ? "1 round" : `${limits.rounds} rounds`} or ${time}`;
+}
+
+function clip(text: string, limit: number): string {
+  const trimmed = text.trim();
+  return trimmed.length > limit ? `${trimmed.slice(0, limit - 1)}…` : trimmed;
+}
+
+/** A clock found to be this much behind where the scheduler last looked is taken to have been corrected, not to be wrong. */
+const CLOCK_CORRECTION_MS = 2 * 60 * 60_000;
+/** How long an agent that is going down takes to be seen as down. */
+const SETTLE_MS = 100;
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
+  private readonly runs = new Map<string, JobRunRecord>();
+  private readonly going = new Map<string, Going>();
+  private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly limits: JobLimits;
+  private readonly now: () => number;
+  /**
+   * When the scheduler is to look at the clock again ("tick"), and, for each run, when it reaches its limit of
+   * work ("work:<run id>"), when it gives up waiting for a busy agent ("wait:<run id>") and when it starts an
+   * agent that Catervas did not bring back in time ("restart:<run id>").
+   */
+  private readonly wakeups: Wakeups;
+  /** Keeps whatever runs the runner works on alive until it ends; on Node nothing is needed. */
+  private readonly keepAlive: (work: Promise<unknown>) => void;
+  private closed = false;
+
+  constructor(
+    private readonly store: Store,
+    private readonly host: JobHost,
+    options: {
+      limits?: Partial<JobLimits>;
+      now?: () => number;
+      wakeups?: WakeupsFor;
+      /**
+       * Keep the host running until a piece of work the runner started has ended. A host that puts its program
+       * away once a call has been answered, as Cloudflare does with an object, would otherwise drop it halfway.
+       */
+      keepAlive?: (work: Promise<unknown>) => void;
+    } = {},
+  ) {
+    super();
+    this.limits = { ...JOB_LIMITS, ...options.limits };
+    this.now = options.now ?? Date.now;
+    this.keepAlive = options.keepAlive ?? (() => undefined);
+    this.wakeups = (options.wakeups ?? timerWakeups(store))("jobs", (key) => this.woken(key), this.now);
+  }
+
+  // ---- starting and stopping with the daemon ----------------------------
+
+  /**
+   * Called when the daemon has started and its agents have been looked at.
+   * Runs that were going are picked up where they were, and the clock is
+   * looked at straight away, so that a wake-up which came while Catervas was off
+   * is caught up on.
+   */
+  boot(): void {
+    for (const run of this.store.activeRuns()) {
+      this.runs.set(run.id, run);
+      const agentId = run.agentId;
+      if (agentId === null) continue;
+      if (run.state === "running") {
+        const open = run.progress.sessionId !== null && this.host.busy(agentId).includes(run.progress.sessionId);
+        // A run waiting for a person's answer while its agent sleeps goes on waiting: the answer wakes the agent.
+        const waiting = run.progress.waitingForPerson === true;
+        this.memory(run).turnOpen = open || waiting;
+        this.memory(run).turnStartedAt = this.now();
+        if (open || waiting) this.armWorkTimer(run);
+        else void this.enqueue(agentId, () => this.resume(run));
+      } else if (run.state === "waiting" && run.dueAt !== null && this.now() - run.dueAt > this.limits.catchUpMs) {
+        // It never began before Catervas went down, and its wake-up is too old to catch up on now.
+        void this.enqueue(agentId, () => this.end(run, "missed", "Catervas was not running, and by the time it was back the wake-up was more than twelve hours old."));
+      } else if (run.state === "asking" && run.progress.answered) {
+        // The person had answered just before Catervas went down.
+        void this.enqueue(agentId, () => this.afterAnswer(run));
+      } else if (run.state === "asking" && run.progress.loop?.pause) {
+        void this.enqueue(agentId, async () => {
+          // A loop was asking whether to go on when Catervas went down: ask it again.
+          const questionId = run.progress.questionId;
+          if (questionId === null || !this.host.asking(agentId, questionId)) this.putLoopQuestion(run);
+        });
+      } else if (run.state === "asking") {
+        void this.enqueue(agentId, async () => {
+          // The question was closed when Catervas went down: ask it again.
+          const { questionId, stepId } = run.progress;
+          const step = run.workflow.steps.find((each) => each.id === stepId);
+          if (step && (questionId === null || !this.host.asking(agentId, questionId))) this.putQuestion(run, step);
+        });
+      }
+    }
+    for (const agentId of new Set([...this.runs.values()].map((run) => run.agentId))) if (agentId) this.pump(agentId);
+    // A run that was waiting for Catervas to bring its agent back has just been picked up above.
+    for (const key of this.wakeups.keys()) if (key.startsWith("restart:")) this.wakeups.clear(key);
+    // So has every run that was going. A wake-up kept for a run that has ended since has nothing to do.
+    for (const key of this.wakeups.keys()) {
+      const runId = key.slice(key.indexOf(":") + 1);
+      if (key !== "tick" && !this.runs.has(runId)) this.wakeups.clear(key);
+    }
+    this.tick();
+    this.wakeups.start();
+  }
+
+  close(): void {
+    this.closed = true;
+    this.wakeups.close();
+  }
+
+  /** A wake-up the runner asked for has come. */
+  private woken(key: string): void {
+    if (this.closed) return;
+    if (key === "tick") return this.tick();
+    const [kind, runId] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+    const run = this.runs.get(runId);
+    if (!run || run.agentId === null) return;
+    const agentId = run.agentId;
+    if (kind === "work") {
+      void this.enqueue(agentId, async () => {
+        const memory = this.going.get(run.id);
+        if (!this.runs.has(run.id) || run.state !== "running" || !(memory?.turnOpen || run.progress.waitingForPerson === true)) return;
+        if (run.progress.sessionId) await this.host.endTurn(agentId, run.progress.sessionId).catch(() => undefined);
+        if (run.progress.loop && this.runs.has(run.id) && run.state === "running") return this.loopLimitMidStep(run);
+        const hours = this.limits.workMs / 3_600_000;
+        await this.end(run, "stopped", `It reached the limit of ${hours >= 1 ? `${hours} hours` : "less than an hour"} of work in one run.`);
+      });
+    } else if (kind === "wait") {
+      void this.enqueue(agentId, async () => {
+        if (this.runs.has(run.id) && run.state === "waiting") {
+          await this.end(run, "skipped", `${this.agentName(agentId)} was busy with something else for the whole time the run could wait.`);
+        }
+      });
+    } else if (kind === "restart") {
+      void this.enqueue(agentId, async () => {
+        if (this.runs.has(run.id) && run.state === "running" && !this.going.get(run.id)?.turnOpen && run.progress.waitingForPerson !== true) await this.resume(run);
+      });
+    }
+  }
+
+  // ---- the scheduler ----------------------------------------------------
+
+  /**
+   * Look at the clock: start a run for every job that is switched on and whose
+   * wake-up time has come since the scheduler last looked. The time is in the
+   * computer's own zone. A wake-up that came while Catervas was off is run once,
+   * straight away, if it is less than twelve hours old; an older one is noted
+   * as missed.
+   */
+  tick(): void {
+    if (this.closed) return;
+    const now = this.now();
+    this.wakeups.set("tick", now + this.limits.tickMs);
+    let jobs: JobRow[];
+    try {
+      jobs = this.store.listJobs();
+    } catch (error) {
+      // The clock is looked at again in a moment; one bad reading must not stop the daemon.
+      console.error(`The jobs could not be read: ${(error as Error).message}`);
+      return;
+    }
+    for (const job of jobs) {
+      if (!job.enabled) continue;
+      try {
+        this.wake(job, now);
+      } catch (error) {
+        console.error(`The job "${job.workflow.name}" could not be looked at: ${(error as Error).message}`);
+      } finally {
+        // Noted last, so that a wake-up is not lost if Catervas goes down while it is being acted on.
+        // A clock that was set back a little, as when it is corrected, does not move the note back
+        // with it, or the same wake-up would come twice. A clock that was far ahead and is now
+        // right does, or the job would not wake again until that far time.
+        const ahead = job.checkedAt !== null && job.checkedAt > now && job.checkedAt - now < CLOCK_CORRECTION_MS;
+        this.store.setJobChecked(job.id, ahead ? job.checkedAt! : now);
+      }
+    }
+    // A run that is waiting for its agent looks again, in case nothing else has told it the agent is free.
+    for (const agentId of new Set([...this.runs.values()].filter((run) => run.state === "waiting").map((run) => run.agentId))) {
+      if (agentId) this.pump(agentId);
+    }
+  }
+
+  /** Act on one job's wake-up, if one has come since the scheduler last looked at it. */
+  private wake(job: JobRow, now: number): void {
+    const schedule = job.workflow.steps.find((step) => step.kind === "wake")?.schedule;
+    if (!schedule || job.checkedAt === null) return;
+    const last = previousWake(schedule, new Date(now));
+    if (!last || last.getTime() <= job.checkedAt) return;
+    const late = now - last.getTime();
+    const trigger: JobRunTrigger = late > 2 * this.limits.tickMs + 60_000 ? "catch-up" : "schedule";
+    const problems = this.problems(job);
+    if (problems.length > 0) {
+      this.note(job, "skipped", `The job was not ready to run: ${problems[0]}`, trigger, last.getTime());
+    } else if (late > this.limits.catchUpMs) {
+      this.note(job, "missed", "Catervas was not running at that time, and by the time it was back the wake-up was more than twelve hours old.", "catch-up", last.getTime());
+    } else {
+      try {
+        this.request(job, trigger, last.getTime());
+      } catch (error) {
+        this.note(job, "skipped", (error as Error).message, trigger, last.getTime());
+      }
+    }
+  }
+
+  /** What stops a job from running, in sentences. Empty when it is ready. */
+  private problems(job: JobRow): string[] {
+    const members = job.groupId === null ? null : this.host.members(job.groupId);
+    return checkWorkflow(job.workflow, { members }).map((problem) => problem.message);
+  }
+
+  /** The agent that runs a job: the agent whose own board it is on, or the one chosen for a workspace's job. */
+  private runnerOf(job: JobRow): string | null {
+    return job.agentId ?? job.workflow.runnerId;
+  }
+
+  private newRun(job: JobRow, state: JobRunState, reason: string | null, trigger: JobRunTrigger, dueAt: number | null, loop?: LoopLimits): JobRunRecord {
+    const now = this.now();
+    const agentId = this.runnerOf(job);
+    const effort = agentId === null || (job.loop !== null && job.effort === AGENT_EFFORT) ? null : runEffort(job.effort, this.host.efforts(agentId));
+    return {
+      id: `run_${now.toString(36)}${randomBytes(5).toString("hex")}`,
+      ownerId: job.ownerId,
+      jobId: job.id,
+      agentId,
+      name: job.workflow.name.trim() || "Untitled job",
+      state,
+      reason,
+      trigger,
+      dueAt,
+      createdAt: now,
+      startedAt: null,
+      endedAt: ACTIVE.has(state) ? null : now,
+      workflow: job.workflow,
+      progress: {
+        pass: 1,
+        stepId: null,
+        code: null,
+        message: null,
+        stepsInPass: 0,
+        result: null,
+        reminded: false,
+        carriedOn: 0,
+        changes: {},
+        reports: [],
+        sessionId: null,
+        sessionIds: [],
+        questionId: null,
+        startedAgent: false,
+        ownerChatted: false,
+        workMs: 0,
+        waitingSince: null,
+        effort,
+        model: job.extras.model,
+        connectors: job.extras.connectors,
+        skills: job.extras.skills,
+        ...(loop && { loop: { rounds: loop.rounds, workMs: loop.workMs, fromRound: 1, fromWorkMs: 0, stopAfterRound: false, pause: null } }),
+      },
+    };
+  }
+
+  /** Write down a wake-up that did not become a run, so the job's history says why. */
+  private note(job: JobRow, state: "skipped" | "missed", reason: string, trigger: JobRunTrigger, dueAt: number | null): void {
+    this.store.insertRun(this.newRun(job, state, reason, trigger, dueAt));
+    this.store.trimRuns(job.id, this.limits.history);
+    this.changed();
+  }
+
+  /**
+   * Make a run of a job and let it begin as soon as its agent is free. Two
+   * runs of one job never go at once: while one is going, a scheduled wake-up
+   * is skipped, and a run asked for by hand is refused.
+   */
+  private request(job: JobRow, trigger: JobRunTrigger, dueAt: number | null, loop?: LoopLimits): JobRunRecord {
+    const agentId = this.runnerOf(job);
+    if (agentId === null || !this.host.agent(agentId)) throw new CatervasError(409, "No agent is chosen to run this job.");
+    const going = [...this.runs.values()].find((run) => run.jobId === job.id);
+    if (going) {
+      throw new CatervasError(
+        409,
+        going.state === "asking"
+          ? "The run before it was still waiting for a person's answer."
+          : going.state === "waiting"
+            ? "A run of this job was already waiting to begin."
+            : "The run before it was still going.",
+      );
+    }
+    const run = this.newRun(job, "waiting", null, trigger, dueAt, loop);
+    this.store.insertRun(run);
+    this.store.trimRuns(job.id, this.limits.history);
+    this.runs.set(run.id, run);
+    this.changed();
+    this.pump(agentId);
+    return run;
+  }
+
+  // ---- what the dashboard and the agents' tools ask for -----------------
+
+  private job(jobId: string): JobRow {
+    const job = this.store.getJob(jobId);
+    if (!job) throw new CatervasError(404, "There is no job with that id.");
+    return job;
+  }
+
+  /** Switch a job on or off. A job that is off never wakes up by itself; a run that is going is not stopped. */
+  setEnabled(jobId: string, enabled: boolean): void {
+    const job = this.job(jobId);
+    if (job.enabled !== enabled) this.store.setJobEnabled(job.id, enabled, this.now());
+    this.changed();
+  }
+
+  isEnabled(jobId: string): boolean {
+    return this.store.getJob(jobId)?.enabled === true;
+  }
+
+  /** What stops a job from running, in sentences. Empty when it is ready. */
+  problemsOf(job: JobRow): string[] {
+    return this.problems(job);
+  }
+
+  /** The run of a job that is going, if one is. */
+  goingRun(jobId: string): JobRunView | null {
+    const run = [...this.runs.values()].find((each) => each.jobId === jobId);
+    return run ? this.view(run) : null;
+  }
+
+  /** Whether a run of a job is going now, or waiting to begin. */
+  isGoing(jobId: string): boolean {
+    return [...this.runs.values()].some((run) => run.jobId === jobId);
+  }
+
+  /** Start a run straight away, whatever the schedule says and whether or not the job is switched on. */
+  runNow(jobId: string): JobRunView {
+    const job = this.job(jobId);
+    const problems = this.problems(job);
+    if (problems.length > 0) throw new CatervasError(409, `This job is not ready to run yet: ${problems[0]}`);
+    try {
+      return this.view(this.request(job, "manual", null));
+    } catch (error) {
+      if (error instanceof CatervasError && /^The run before it|^A run of this job/.test(error.message)) {
+        throw new CatervasError(409, "A run of this job is already going. Wait for it to end, or stop it first.");
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Start a loop: a run that goes round after round, without a schedule, until its question is answered no. It asks
+   * the person whether to go on at the limits given, which are kept on the run.
+   */
+  runLoop(jobId: string, limits: LoopLimits): JobRunView {
+    const job = this.job(jobId);
+    if (job.loop === null) throw new CatervasError(404, "There is no such loop. It may have been deleted.");
+    const problems = this.problems(job);
+    if (problems.length > 0) throw new CatervasError(409, `This loop is not ready to start yet: ${problems[0]}`);
+    const agentId = job.loop.agentId;
+    const other = [...this.runs.values()].find((run) => run.agentId === agentId && run.progress.loop !== undefined);
+    if (other) {
+      throw new CatervasError(
+        409,
+        other.jobId === job.id
+          ? "This loop is already going. Stop it first to start it again."
+          : `${this.agentName(agentId)} is already running the loop "${other.name}". An agent runs one loop at a time: stop that one first.`,
+      );
+    }
+    return this.view(this.request(job, "manual", null, limits));
+  }
+
+  /**
+   * Stop a loop because the person asked. A round under way is finished first and the loop ends after it, unless
+   * `now` is true, when the reply is stopped at once. A loop that is waiting for the person, or for its agent, ends
+   * at once. Says which it did.
+   */
+  async stopLoop(runId: string, now = false): Promise<"stopped" | "after-round"> {
+    const run = this.runs.get(runId);
+    if (!run || !run.progress.loop) throw new CatervasError(404, "That loop is no longer going.");
+    if (!now && run.state === "running") {
+      run.progress.loop.stopAfterRound = true;
+      this.store.saveRun(run);
+      this.changed();
+      return "after-round";
+    }
+    await this.stopRun(runId);
+    return "stopped";
+  }
+
+  /** End a run because the person asked. The agent's reply, if one is being written, is stopped. */
+  async stopRun(runId: string): Promise<void> {
+    const run = this.runs.get(runId);
+    if (!run || run.agentId === null) throw new CatervasError(404, "That run is no longer going.");
+    const agentId = run.agentId;
+    await this.enqueue(agentId, async () => {
+      if (!this.runs.has(run.id)) return;
+      if (this.memory(run).turnOpen && run.progress.sessionId) {
+        await this.host.endTurn(agentId, run.progress.sessionId).catch(() => undefined);
+      }
+      await this.end(run, "stopped", "You stopped it.");
+    });
+  }
+
+  /** The runs of one job, newest first. */
+  history(jobId: string, limit = this.limits.history): JobRunView[] {
+    return this.store.runsOfJob(jobId, limit).map((run) => this.view(this.runs.get(run.id) ?? run));
+  }
+
+  /** The runs of one job as they are kept, newest first, with the steps each was made with. */
+  records(jobId: string, limit = this.limits.history): JobRunRecord[] {
+    return this.store.runsOfJob(jobId, limit).map((run) => this.runs.get(run.id) ?? run);
+  }
+
+  /** How every job stands. */
+  statuses(): JobStatus[] {
+    return this.store.listJobs().map((job) => {
+      const recent = this.store.runsOfJob(job.id, 8);
+      const going = [...this.runs.values()].find((run) => run.jobId === job.id);
+      const last = recent.find((run) => !ACTIVE.has(run.state));
+      return {
+        jobId: job.id,
+        groupId: job.groupId,
+        agentId: job.agentId,
+        scope: job.drawing?.scope ?? null,
+        workflowId: job.id,
+        enabled: job.enabled,
+        effort: job.effort,
+        ready: this.problems(job).length === 0,
+        run: going ? this.view(going) : null,
+        last: last ? this.view(last) : null,
+      };
+    });
+  }
+
+  /** A run as the dashboard shows it. */
+  view(run: JobRunRecord): JobRunView {
+    const step = ACTIVE.has(run.state) ? run.workflow.steps.find((each) => each.id === run.progress.stepId) : undefined;
+    return {
+      id: run.id,
+      state: run.state,
+      reason: run.reason,
+      trigger: run.trigger,
+      dueAt: run.dueAt,
+      createdAt: run.createdAt,
+      startedAt: run.startedAt,
+      endedAt: run.endedAt,
+      agentId: run.agentId,
+      pass: run.progress.pass,
+      step: step ? { id: step.id, label: stepLabel(step) } : null,
+      sessionIds: run.progress.sessionIds,
+      reports: run.progress.reports,
+    };
+  }
+
+  private changed(): void {
+    if (!this.closed && this.listenerCount("jobs") > 0) this.emit("jobs", this.statuses());
+  }
+
+  /** Tell open dashboards how the jobs stand, after something outside a run changed them, such as a saved whiteboard. */
+  refresh(): void {
+    this.changed();
+  }
+
+  /**
+   * The agent reports the step it was sent. The report is kept, and acted on
+   * when the agent's reply has ended, so that the next step is never sent into
+   * the middle of a reply. Throws a sentence for the agent when the report
+   * cannot be taken.
+   */
+  finishStep(agentId: string, args: { code: unknown; result: unknown; summary: unknown }): string {
+    const run = this.current(agentId);
+    if (!run || run.state !== "running" || run.progress.code === null) {
+      throw new CatervasError(409, "No job is waiting for a step from you right now, so nothing was recorded. finish_step is only for a step that Catervas has sent you as part of a job.");
+    }
+    if (typeof args.code !== "string" || args.code.trim() !== run.progress.code) {
+      throw new CatervasError(409, "That code belongs to an earlier step or an earlier run, so nothing was recorded. Use the code in the latest step Catervas sent you.");
+    }
+    const step = run.workflow.steps.find((each) => each.id === run.progress.stepId);
+    const result = typeof args.result === "string" ? args.result.trim().toLowerCase() : "";
+    const allowed = step?.kind === "check" ? ["yes", "no", "failed"] : ["done", "failed"];
+    if (!allowed.includes(result)) {
+      throw new CatervasError(
+        400,
+        step?.kind === "check"
+          ? 'This step is a yes-or-no question, so "result" must be "yes" or "no", or "failed" if you cannot tell. Call finish_step again.'
+          : 'For this step "result" must be "done", or "failed" if it could not be done. Call finish_step again.',
+      );
+    }
+    run.progress.result = { result: result as "done" | "yes" | "no" | "failed", summary: clip(typeof args.summary === "string" ? args.summary : "", 4000) };
+    this.store.saveRun(run);
+    // A report that arrives after the reply has ended is acted on at once.
+    const memory = this.memory(run);
+    const turn = memory.turn;
+    if (!memory.turnOpen) void this.enqueue(agentId, () => this.afterTurn(run, "done", turn));
+    return "Recorded. End your reply now. Catervas sends the next step, if there is one, as a new message.";
+  }
+
+  /** The person answered a job's question. `note` says what to change, for Ask for changes. */
+  answer(agentId: string, questionId: string, optionId: string | null, note?: string): void {
+    const run = [...this.runs.values()].find((each) => each.agentId === agentId && each.progress.questionId === questionId);
+    if (!run || run.state !== "asking") throw new CatervasError(404, "That question is no longer waiting.");
+    if (run.progress.loop?.pause) {
+      // A loop asking whether to go on: yes goes on, anything else stops it.
+      this.host.closeQuestion(agentId, run.progress.sessionId, questionId, optionId);
+      run.progress.questionId = null;
+      run.progress.answered = { exit: optionId === "approve" ? "approve" : "reject", note: "" };
+      this.store.saveRun(run);
+      this.changed();
+      void this.enqueue(agentId, () => this.afterAnswer(run));
+      return;
+    }
+    const step = run.workflow.steps.find((each) => each.id === run.progress.stepId);
+    const choice: LinkExit = optionId === "approve" ? "approve" : optionId === "changes" && step?.allowChanges ? "changes" : "reject";
+    this.host.closeQuestion(agentId, run.progress.sessionId, questionId, optionId);
+    run.progress.questionId = null;
+    const said = clip(note ?? "", 4000);
+    if (step) {
+      this.report(run, step, choice === "approve" ? "approved" : choice === "changes" ? "changes" : "rejected", said);
+    }
+    // The answer is saved before it is acted on, so that it is not asked for
+    // again if Catervas goes down in between.
+    run.progress.answered = { exit: choice, note: said };
+    this.store.saveRun(run);
+    this.changed();
+    void this.enqueue(agentId, () => this.afterAnswer(run));
+  }
+
+  /** Go on from a question the person has answered. */
+  private async afterAnswer(run: JobRunRecord): Promise<void> {
+    const answered = run.progress.answered;
+    if (!this.runs.has(run.id) || run.state !== "asking" || !answered) return;
+    if (run.progress.loop?.pause) return this.afterLoopAnswer(run, answered.exit === "approve");
+    const step = run.workflow.steps.find((each) => each.id === run.progress.stepId);
+    run.progress.answered = null;
+    run.state = "running";
+    run.reason = null;
+    if (!step) return this.end(run, "failed", "The step the question belonged to is no longer in the job.");
+    await this.follow(run, step, answered.exit, answered.exit === "changes" ? answered.note : undefined);
+  }
+
+  /** Whether a run of this agent is waiting for a person's answer. */
+  asks(agentId: string): boolean {
+    return [...this.runs.values()].some((run) => run.agentId === agentId && run.state === "asking");
+  }
+
+  /** Whether a conversation belongs to a run that is going. Such a conversation is carried on by the run itself. */
+  /** Whether a run of the agent is going or waiting to begin. */
+  runsFor(agentId: string): boolean {
+    return [...this.runs.values()].some((run) => run.agentId === agentId);
+  }
+
+  owns(agentId: string, sessionId: string): boolean {
+    return [...this.runs.values()].some((run) => run.agentId === agentId && run.progress.sessionIds.includes(sessionId));
+  }
+
+  // ---- what the rest of Catervas tells the runs -------------------------
+
+  /** Every event of every agent passes through here. */
+  onEvent(agentId: string, stored: StoredEvent): void {
+    const { event, sessionId } = stored;
+    if (event.type !== "turn.end" && event.type !== "turn.start" && event.type !== "permission.request" && event.type !== "error") return;
+    const run = this.current(agentId);
+    if (event.type === "error") {
+      // Kept for the reply's end, which tells a refused model call from a reply that was cut short.
+      if (run && run.state === "running" && sessionId !== null && sessionId === run.progress.sessionId && this.memory(run).turnOpen) {
+        this.memory(run).lastError = event.message;
+      }
+      return;
+    }
+    if (event.type === "turn.end") {
+      // A run waiting for a person's answer may have been put away and brought back meanwhile, which forgets that
+      // its reply is open; what it saved says so.
+      if (run && run.state === "running" && sessionId !== null && sessionId === run.progress.sessionId && (this.memory(run).turnOpen || run.progress.waitingForPerson === true)) {
+        if (run.progress.waitingForPerson === true) {
+          run.progress.waitingForPerson = false;
+          this.store.saveRun(run);
+          this.memory(run).turnOpen = true;
+        }
+        const reason = event.reason;
+        const turn = this.memory(run).turn;
+        void this.enqueue(agentId, () => this.afterTurn(run, reason, turn));
+      } else if (run && run.state === "running" && sessionId === run.progress.sessionId && this.memory(run).pending !== null) {
+        // The person's own reply in the run's conversation has ended: the step that was held back can go.
+        void this.enqueue(agentId, async () => {
+          const held = this.memory(run).pending;
+          this.memory(run).pending = null;
+          if (this.runs.has(run.id) && run.state === "running" && held !== null) await this.deliver(run, held);
+        });
+      } else if (!run) {
+        // The agent may be free now for a run that was waiting for it.
+        if (this.waiting(agentId).length > 0) this.pump(agentId);
+      }
+      return;
+    }
+    if (!run) return;
+    if (event.type === "turn.start") {
+      if (sessionId !== null && !run.progress.sessionIds.includes(sessionId) && !run.progress.ownerChatted) {
+        // The person is using the agent, so the run leaves it running when it ends.
+        run.progress.ownerChatted = true;
+        this.store.saveRun(run);
+      }
+      return;
+    }
+    // The agent's harness asks before it uses finish_step. Catervas answers yes
+    // itself, or every step would wait in the Inbox. Any other tool is left to
+    // the agent's own approval setting.
+    if (run.state !== "running" || sessionId === null || sessionId !== run.progress.sessionId) return;
+    const called = event.toolCallId ? this.host.toolName(agentId, event.toolCallId) : null;
+    if (!isFinishStep(event.toolName, event.tool, called)) return;
+    const allow = event.options.find((option) => option.kind === "allow_once") ?? event.options.find((option) => option.kind === "allow_always");
+    if (allow) void this.host.resolvePermission(agentId, event.id, allow.id).catch(() => undefined);
+  }
+
+  /** The agent has just started. A run that lost its reply when the agent went down goes on now. */
+  onStarted(agentId: string): void {
+    void this.enqueue(agentId, async () => {
+      const run = this.current(agentId);
+      // An agent woken by a person's answer goes on by itself; the run waits for its reply rather than send the step again.
+      if (run && run.state === "running" && !this.memory(run).turnOpen && run.progress.waitingForPerson !== true) await this.resume(run);
+    });
+    this.pump(agentId);
+  }
+
+  /** The person stopped the reply in a run's conversation, which ends the run. */
+  onCancelled(agentId: string, sessionId: string): void {
+    const run = this.current(agentId);
+    if (!run || run.progress.sessionId !== sessionId) return;
+    void this.enqueue(agentId, async () => {
+      if (this.runs.has(run.id)) await this.end(run, "stopped", "Its reply was stopped in the conversation.");
+    });
+  }
+
+  /**
+   * The person is deleting a conversation that a run opened. The run cannot go
+   * on without it, and a question asked in it would vanish with it, so the run
+   * ends. Called before the conversation is removed.
+   */
+  onSessionDeleted(agentId: string, sessionId: string): void {
+    const run = [...this.runs.values()].find((each) => each.agentId === agentId && each.progress.sessionIds.includes(sessionId));
+    if (!run || run.progress.sessionId !== sessionId) return;
+    // What the run still writes goes to the agent's history, not into a conversation that is gone.
+    if (run.progress.questionId !== null) this.host.closeQuestion(agentId, sessionId, run.progress.questionId, null);
+    run.progress.questionId = null;
+    run.progress.sessionId = null;
+    this.memory(run).turn += 1;
+    void this.enqueue(agentId, () => this.end(run, run.state === "waiting" ? "skipped" : "stopped", "Its conversation was deleted."));
+  }
+
+  /** The agent was deleted, and its runs end with it. */
+  onRemoved(agentId: string): void {
+    for (const run of [...this.runs.values()]) {
+      if (run.agentId !== agentId) continue;
+      void this.enqueue(agentId, () => this.end(run, run.state === "waiting" ? "skipped" : "stopped", "The agent that runs this job was deleted."));
+    }
+  }
+
+  // ---- one run ----------------------------------------------------------
+
+  /** One thing at a time for each agent, in the order it was asked for. */
+  private enqueue<T>(agentId: string, work: () => Promise<T>): Promise<T | undefined> {
+    const previous = this.queues.get(agentId) ?? Promise.resolve();
+    const next = previous.then(async () => {
+      if (this.closed) return undefined;
+      try {
+        return await work();
+      } catch (error) {
+        // Nothing a run meets may stop the runs behind it.
+        console.error(`A job run met an error: ${(error as Error).stack ?? error}`);
+        return undefined;
+      }
+    });
+    this.queues.set(agentId, next);
+    this.keepAlive(next);
+    void next.then(() => {
+      if (this.queues.get(agentId) === next) this.queues.delete(agentId);
+    });
+    return next;
+  }
+
+  private memory(run: JobRunRecord): Going {
+    let memory = this.going.get(run.id);
+    if (!memory) {
+      memory = { turnOpen: false, turn: 0, pending: null, turnStartedAt: this.now(), lastError: null };
+      this.going.set(run.id, memory);
+    }
+    return memory;
+  }
+
+  /** Forget every wake-up a run asked for. */
+  private clearTimers(runId: string): void {
+    for (const kind of ["work", "wait", "restart"]) this.wakeups.clear(`${kind}:${runId}`);
+  }
+
+  /** The run of this agent that has begun and not ended. An agent does one run at a time. */
+  private current(agentId: string): JobRunRecord | undefined {
+    return [...this.runs.values()].find((run) => run.agentId === agentId && (run.state === "running" || run.state === "asking"));
+  }
+
+  private waiting(agentId: string): JobRunRecord[] {
+    return [...this.runs.values()].filter((run) => run.agentId === agentId && run.state === "waiting").sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /** Let the oldest waiting run of this agent begin, if the agent is not already on a run. */
+  private pump(agentId: string): void {
+    void this.enqueue(agentId, async () => {
+      if (this.current(agentId)) return;
+      const next = this.waiting(agentId)[0];
+      if (next) await this.begin(next);
+    });
+  }
+
+  private agentName(agentId: string): string {
+    return this.host.agent(agentId)?.spec.name ?? "The agent";
+  }
+
+  /**
+   * Begin a run: wake its agent if it is not running, wait until it is free,
+   * and send the first step.
+   */
+  private async begin(run: JobRunRecord): Promise<void> {
+    const agentId = run.agentId!;
+    // Whatever is starting or stopping the agent finishes first, so that the
+    // run sees the agent as it really is: stopped, if the person just stopped it.
+    await this.host.settled(agentId);
+    if (!this.runs.has(run.id) || run.state !== "waiting") return;
+    const agent = this.host.agent(agentId);
+    if (!agent) return this.end(run, "failed", "The agent that runs this job has been deleted.");
+    const name = agent.spec.name;
+    if (agent.state !== "running") {
+      // An agent that is stopped, or that stopped with a problem, is started for
+      // the run. The run stops it again afterwards, so that it is left as it was found.
+      if (agent.state === "stopped" || agent.state === "error") run.progress.startedAgent = true;
+      run.reason = `Starting ${name}, which was not running.`;
+      this.store.saveRun(run);
+      this.changed();
+      try {
+        await this.host.start(agentId);
+      } catch (error) {
+        return this.end(run, "failed", `${name} was not running and could not be started: ${(error as Error).message}`);
+      }
+    }
+    // A loop is started by the person, who expects it to begin now, so it does not wait for the agent's other
+    // conversations: it opens a conversation of its own beside them (owner, 1 December 2026). It still waits when the
+    // agent must be started again to be given the tool it reports with, since that would cut those replies short.
+    const busy = this.host.busy(agentId).length > 0;
+    const loopBeside = run.progress.loop !== undefined && this.host.hasJobsTool(agentId);
+    if ((busy && !loopBeside) || this.host.unsettled(agentId)) {
+      // The agent is in the middle of a reply in another conversation, which
+      // works in the same files, or Catervas is about to start it again or to
+      // have it carry on such a reply. The run waits for it, for up to an hour.
+      run.progress.waitingSince ??= this.now();
+      run.reason = `${name} is in the middle of something else. The run begins when it is free.`;
+      this.store.saveRun(run);
+      this.changed();
+      this.wakeups.set(`wait:${run.id}`, run.progress.waitingSince + this.limits.busyWaitMs);
+      return;
+    }
+    if (!this.host.hasJobsTool(agentId)) {
+      // The agent was started before it could be given the tool a run reports
+      // through. It is idle, so it is started again to get it.
+      try {
+        await this.host.restart(agentId);
+      } catch (error) {
+        return this.end(run, "failed", `${name} could not be started again to be given the job tools: ${(error as Error).message}`);
+      }
+    }
+    this.wakeups.clear(`wait:${run.id}`);
+    run.state = "running";
+    run.reason = null;
+    run.startedAt = this.now();
+    this.store.saveRun(run);
+    this.changed();
+    const wake = run.workflow.steps.find((step) => step.kind === "wake");
+    const first = wake && run.workflow.links.find((link) => link.from === wake.id && link.exit === "next");
+    if (!first) return this.end(run, "failed", "The job has no step after Wake up.");
+    await this.toStep(run, first.to);
+  }
+
+  /** Go to a step: send it to the agent, ask the person, or finish at an End. */
+  private async toStep(run: JobRunRecord, stepId: string, note?: string): Promise<void> {
+    const step = run.workflow.steps.find((each) => each.id === stepId);
+    if (!step) return this.end(run, "failed", "An arrow of the job leads to a step that is not there.");
+    if (step.kind === "end") return this.end(run, "done", null);
+    const progress = run.progress;
+    progress.stepsInPass += 1;
+    if (progress.stepsInPass > this.limits.stepsPerPass) {
+      return this.end(run, "stopped", `It reached the limit of ${this.limits.stepsPerPass} steps in one pass.`);
+    }
+    progress.stepId = step.id;
+    progress.result = null;
+    progress.reminded = false;
+    progress.carriedOn = 0;
+    if (step.kind === "ask") {
+      progress.code = null;
+      progress.message = null;
+      run.state = "asking";
+      this.putQuestion(run, step);
+      return;
+    }
+    run.state = "running";
+    progress.code = randomBytes(4).toString("hex");
+    progress.message = this.stepMessage(run, step, progress.code, note);
+    this.store.saveRun(run);
+    await this.deliver(run, progress.message);
+  }
+
+  private reportWords(step: WorkflowStep, code: string): string {
+    return step.kind === "check"
+      ? `call the finish_step tool of the ${JOBS_CONNECTOR} connection with code "${code}", result "yes" or "no" (or "failed" if you cannot tell), and a short summary for the person of what you found`
+      : `call the finish_step tool of the ${JOBS_CONNECTOR} connection with code "${code}", result "done" (or "failed" if it could not be done), and a short summary for the person of what you did, with any link they need`;
+  }
+
+  private stepMessage(run: JobRunRecord, step: WorkflowStep, code: string, note?: string): string {
+    const lines: string[] = [];
+    if (note !== undefined) {
+      lines.push(
+        note === ""
+          ? "The person looked at the work and asked for changes, without saying which. Look at it again with a critical eye and improve it."
+          : `The person looked at the work and asked for changes: "${note}"`,
+        "",
+      );
+    }
+    const where = run.progress.loop ? `Round ${run.progress.pass} of the loop "${run.name}"` : `Step of the job "${run.name}"`;
+    lines.push(
+      step.kind === "check" ? `${where}: ${stepLabel(step)}. Answer this yes-or-no question.` : `${where}: ${stepLabel(step)}`,
+      "",
+      step.instructions.trim(),
+      "",
+      `When this step is finished, ${this.reportWords(step, code)}. Then end your reply.`,
+    );
+    return lines.join("\n");
+  }
+
+  /** What opens the conversation of a pass: what this is, and what earlier passes did. */
+  private preamble(run: JobRunRecord): string {
+    if (run.progress.loop) return this.loopPreamble(run);
+    const why =
+      run.trigger === "manual"
+        ? "because the person pressed Run now"
+        : run.trigger === "catch-up"
+          ? "to catch up on a wake-up that came while Catervas was off"
+          : run.trigger === "email"
+            ? "because an email arrived in the workspace's mailbox"
+            : "on its schedule";
+    const lines = [
+      `This conversation is a run of the job "${run.name}", which Catervas started ${why}. Catervas sends you the job's steps one at a time. Nobody may be reading along, so do not stop to ask a question: do each step as far as you can and report it with the finish_step tool. Do only what the step says, and nothing that a later step may be waiting for a person to approve.`,
+    ];
+    const earlier = run.progress.reports.filter((report) => report.summary !== "" || report.result === "rejected" || report.result === "approved");
+    if (run.progress.pass > 1 || earlier.length > 0) {
+      lines.push("", `This is pass ${run.progress.pass} of the run. Earlier in this run:`);
+      for (const report of earlier.slice(-40)) {
+        const who = report.result === "approved" || report.result === "rejected" || report.result === "changes" ? "the person" : "you";
+        const what = report.result === "changes" ? "asked for changes" : report.result;
+        lines.push(`- Pass ${report.pass}, "${report.label}": ${who} ${who === "you" ? "reported" : "answered"} ${what}${report.summary ? `. ${clip(report.summary, 600)}` : ""}`);
+      }
+    }
+    const skills = run.progress.skills ?? [];
+    if (skills.length > 0 && run.agentId !== null && this.host.lendSkills) {
+      const lent = this.host.lendSkills(run.agentId, run.id, skills);
+      if (lent.length > 0) {
+        lines.push("", "This job gives you these skills for this run alone. Before a step that one of them fits, read its SKILL.md and follow it:");
+        for (const skill of lent) lines.push(`- ${skill.name}: ${skill.path}${skill.description ? ` (${clip(skill.description, 200)})` : ""}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  private sessionTitle(run: JobRunRecord): string {
+    const date = new Date(run.createdAt);
+    // Every round of a loop is in the one conversation.
+    if (run.progress.loop) return `Loop · ${run.name} · ${date.getDate()} ${MONTHS[date.getMonth()]}`;
+    return `${run.name} · ${date.getDate()} ${MONTHS[date.getMonth()]} · ${run.progress.pass}`;
+  }
+
+  /**
+   * Send a message for the current step. The agent is started first if it is
+   * not running. When the pass's conversation cannot be written in any more,
+   * because the agent was restarted and its harness could not pick it up, the
+   * pass goes on in a new conversation that is told what was done so far.
+   */
+  private async deliver(run: JobRunRecord, body: string): Promise<void> {
+    const agentId = run.agentId!;
+    const progress = run.progress;
+    const memory = this.memory(run);
+    const agent = this.host.agent(agentId);
+    if (!agent) return this.end(run, "failed", "The agent that runs this job has been deleted.");
+    if (agent.state !== "running") {
+      try {
+        await this.host.start(agentId);
+      } catch (error) {
+        return this.end(run, "failed", `${agent.spec.name} was not running and could not be started: ${(error as Error).message}`);
+      }
+    }
+    for (let attempt = 0; ; attempt += 1) {
+      let opened = false;
+      try {
+        if (progress.sessionId === null) {
+          // A run from before efforts could be chosen has none noted, and runs at low effort, as it did then.
+          const effort = progress.effort === undefined ? JOB_RUN_EFFORT : progress.effort;
+          const choices: SessionChoices = effort === null ? {} : { effort };
+          if (progress.model) choices.model = progress.model;
+          if (progress.connectors && progress.connectors.length > 0) choices.connectors = { jobId: run.jobId, names: progress.connectors };
+          const session = await this.host.newSession(agentId, choices);
+          progress.sessionId = session.id;
+          progress.sessionIds.push(session.id);
+          this.store.addRunSession(agentId, session.id, run.id);
+          this.host.titleSession(agentId, session.id, this.sessionTitle(run));
+          opened = true;
+        }
+        if (!opened && this.host.busy(agentId).includes(progress.sessionId)) {
+          // The person wrote in the run's conversation and is being answered. The
+          // message waits for that reply to end.
+          memory.pending = body;
+          this.store.saveRun(run);
+          return;
+        }
+        memory.turn += 1;
+        memory.turnOpen = true;
+        memory.turnStartedAt = this.now();
+        memory.lastError = null;
+        this.store.saveRun(run);
+        await this.host.prompt(agentId, progress.sessionId, opened ? `${this.preamble(run)}\n\n${progress.message ?? body}` : body);
+        this.armWorkTimer(run);
+        this.changed();
+        return;
+      } catch (error) {
+        memory.turnOpen = false;
+        const status = error instanceof CatervasError ? error.status : 0;
+        if (attempt === 0 && !opened && (status === 404 || status === 409) && this.host.agent(agentId)?.state === "running") {
+          progress.sessionId = null;
+          continue;
+        }
+        // The agent may have gone down at that moment. If it has, the step is
+        // sent again once it is back, as for any reply that was cut short.
+        await pause(SETTLE_MS);
+        await this.host.settled(agentId);
+        if (!this.runs.has(run.id)) return;
+        const after = this.host.agent(agentId);
+        if (after && after.state !== "running" && progress.code !== null) return this.resume(run);
+        return this.end(run, "failed", `The step could not be sent to ${this.agentName(agentId)}: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  /** Stop the agent's reply when the run has used up the time it may work. */
+  private armWorkTimer(run: JobRunRecord): void {
+    const loop = run.progress.loop;
+    // A loop's limit of work is its own, counted from when the person last said to go on.
+    const left = loop ? Math.max(0, loop.fromWorkMs + loop.workMs - run.progress.workMs) : Math.max(0, this.limits.workMs - run.progress.workMs);
+    this.wakeups.set(`work:${run.id}`, this.now() + left);
+  }
+
+  /** The agent's reply to a step has ended. */
+  private async afterTurn(run: JobRunRecord, reason: "done" | "cancelled" | "error" | "limit", turn: number): Promise<void> {
+    if (!this.runs.has(run.id) || run.state !== "running") return;
+    const agentId = run.agentId!;
+    const memory = this.memory(run);
+    // Another message has been sent since: this is word of an earlier reply.
+    if (turn !== memory.turn) return;
+    if (memory.turnOpen) {
+      memory.turnOpen = false;
+      run.progress.workMs += Math.max(0, this.now() - memory.turnStartedAt);
+    }
+    this.wakeups.clear(`work:${run.id}`);
+    if (run.progress.result) return this.advance(run);
+    this.store.saveRun(run);
+    const interrupted = run.progress.sessionId !== null && this.host.restarting(agentId, run.progress.sessionId);
+    if (reason !== "done" && !interrupted) {
+      // A reply that did not end well may mean the agent is going down. Its
+      // state says so only a moment later, once Catervas has noticed.
+      await pause(SETTLE_MS);
+      await this.host.settled(agentId);
+      if (!this.runs.has(run.id) || run.state !== "running" || memory.turnOpen || turn !== memory.turn) return;
+      if (run.progress.result) return this.advance(run);
+    }
+    const agent = this.host.agent(agentId);
+    if (!agent) return this.end(run, "stopped", "The agent that runs this job was deleted.");
+    // The model call was refused: sending the step again would be refused the same way, so the run ends at once,
+    // with the reason. Found on staging, 22 November: a workspace with no model key ended "cut short 4 times".
+    const refused = reason === "error" && !interrupted && agent.state === "running" && memory.lastError !== null ? modelRefusal(memory.lastError) : null;
+    if (refused !== null) {
+      const step = run.workflow.steps.find((each) => each.id === run.progress.stepId);
+      return this.end(run, "failed", `${this.agentName(agentId)} could not work on "${step ? stepLabel(step) : "the step"}", because the model call was refused: ${refused}`);
+    }
+    // The agent went to sleep while a question in the step's conversation waits for a person, as an agent in the
+    // cloud does after a few quiet minutes. Its reply was not cut short: the answer wakes it and it goes on, so the
+    // run waits rather than send the step again. Found on staging, 22 November: the run sent the step again four
+    // times in 15 minutes and gave up "cut short 4 times", and an answer given just then collided with the repeat.
+    const sessionId = run.progress.sessionId;
+    if (reason === "cancelled" && !interrupted && sessionId !== null && agent.stoppedBy !== "person" && this.host.waitsForPerson?.(agentId, sessionId) === true) {
+      run.progress.waitingForPerson = true;
+      this.store.saveRun(run);
+      memory.turnOpen = true;
+      memory.turnStartedAt = this.now();
+      this.armWorkTimer(run);
+      this.changed();
+      return;
+    }
+    if (interrupted || agent.state !== "running" || reason === "error") {
+      if (agent.state !== "running" && agent.stoppedBy === "person") {
+        return this.end(run, "stopped", `${agent.spec.name} was stopped while the run was going.`);
+      }
+      if (interrupted || (agent.state !== "running" && agent.stoppedBy === "catervas")) {
+        // Catervas is starting the agent again, to give it a changed connection
+        // for example. The run goes on when it is back. If it does not come
+        // back in time, the run starts it itself.
+        this.wakeups.set(`restart:${run.id}`, this.now() + this.limits.restartWaitMs);
+        return;
+      }
+      return this.resume(run);
+    }
+    return this.remind(run);
+  }
+
+  /**
+   * Go on with a step whose reply was cut short, because the agent stopped,
+   * the computer restarted or Catervas itself was away. The agent is started
+   * if it is not running, and the step is sent again, at most a few times.
+   */
+  private async resume(run: JobRunRecord): Promise<void> {
+    this.wakeups.clear(`restart:${run.id}`);
+    const progress = run.progress;
+    if (progress.result) return this.advance(run);
+    const step = run.workflow.steps.find((each) => each.id === progress.stepId);
+    if (!step || progress.code === null || progress.message === null) {
+      // Catervas went down between two steps: begin the pass's step again from the drawing.
+      if (progress.stepId) {
+        progress.stepsInPass = Math.max(0, progress.stepsInPass - 1);
+        return this.toStep(run, progress.stepId);
+      }
+      const wake = run.workflow.steps.find((each) => each.kind === "wake");
+      const first = wake && run.workflow.links.find((link) => link.from === wake.id && link.exit === "next");
+      if (!first) return this.end(run, "failed", "The job has no step after Wake up.");
+      return this.toStep(run, first.to);
+    }
+    const agent = this.host.agent(run.agentId!);
+    if (agent && agent.state !== "running" && agent.stoppedBy === "person") {
+      return this.end(run, "stopped", `${agent.spec.name} was stopped while the run was going.`);
+    }
+    progress.carriedOn += 1;
+    if (progress.carriedOn > this.limits.carryOns) {
+      return this.end(run, "stopped", `${this.agentName(run.agentId!)} was cut short ${progress.carriedOn} times while working on "${stepLabel(step)}", so the run did not try again.`);
+    }
+    this.store.saveRun(run);
+    await this.deliver(
+      run,
+      `Your work on this step was cut short, because the agent or Catervas was restarted. Look at what is already done, carry on from there, and report the step when it is finished.\n\n${progress.message}`,
+    );
+  }
+
+  /** The agent ended its reply without reporting the step. It is reminded once; a second time ends the run. */
+  private async remind(run: JobRunRecord): Promise<void> {
+    const progress = run.progress;
+    const step = run.workflow.steps.find((each) => each.id === progress.stepId);
+    if (!step || progress.code === null) return this.end(run, "failed", "The run lost track of the step it was on.");
+    if (progress.reminded) {
+      return this.end(
+        run,
+        "stopped",
+        `${this.agentName(run.agentId!)} ended its reply twice without reporting the step "${stepLabel(step)}", so Catervas cannot tell how it went. Read the conversation to see what was done.`,
+      );
+    }
+    progress.reminded = true;
+    this.store.saveRun(run);
+    await this.deliver(run, `You ended your reply without reporting the step "${stepLabel(step)}". If it is finished, ${this.reportWords(step, progress.code)}. If it is not, finish it first.`);
+  }
+
+  private report(run: JobRunRecord, step: WorkflowStep, result: JobStepReport["result"], summary: string): void {
+    run.progress.reports.push({ pass: run.progress.pass, stepId: step.id, label: stepLabel(step), result, summary });
+    if (run.progress.reports.length > 200) run.progress.reports.splice(0, run.progress.reports.length - 200);
+  }
+
+  /** Act on what the agent reported for the current step. */
+  private async advance(run: JobRunRecord): Promise<void> {
+    const progress = run.progress;
+    const step = run.workflow.steps.find((each) => each.id === progress.stepId);
+    const reported = progress.result;
+    progress.result = null;
+    progress.code = null;
+    if (!step || !reported) return this.end(run, "failed", "The run lost track of the step it was on.");
+    this.report(run, step, reported.result, reported.summary);
+    if (reported.result === "failed" && progress.loop) {
+      // A round that could not be done is not tried again by itself: the loop waits for the person.
+      return this.pauseLoop(run, "failed", step.id, false, reported.summary);
+    }
+    if (reported.result === "failed") {
+      return this.end(run, "failed", `${this.agentName(run.agentId!)} could not do "${stepLabel(step)}"${reported.summary ? `: ${reported.summary}` : "."}`);
+    }
+    await this.follow(run, step, reported.result === "done" ? "next" : reported.result);
+  }
+
+  /** Follow the arrow that leaves a step by one of its ways out. */
+  private async follow(run: JobRunRecord, step: WorkflowStep, exit: LinkExit, note?: string): Promise<void> {
+    const progress = run.progress;
+    const link = run.workflow.links.find((each) => each.from === step.id && each.exit === exit);
+    if (!link) {
+      // A Reject with no arrow ends the run. Every other way out has one in a job that is ready.
+      if (exit === "reject") return this.end(run, "done", `You rejected "${stepLabel(step)}", which ends the run.`);
+      return this.end(run, "failed", `"${stepLabel(step)}" has no arrow for this way out.`);
+    }
+    if (exit === "changes") progress.changes[step.id] = (progress.changes[step.id] ?? 0) + 1;
+    if (link.repeat && progress.loop) {
+      // The end of a round of a loop. The next round goes on in the same conversation, unless the person pressed
+      // Stop or the loop has reached its limit, when it asks the person first.
+      const loop = progress.loop;
+      if (loop.stopAfterRound) return this.end(run, "stopped", `You stopped it after round ${progress.pass}.`);
+      if (progress.pass - loop.fromRound + 1 >= loop.rounds || progress.workMs - loop.fromWorkMs >= loop.workMs) {
+        return this.pauseLoop(run, "limit", link.to, false, this.lastSummary(run));
+      }
+      progress.pass += 1;
+      progress.stepsInPass = 0;
+      progress.changes = {};
+      return this.toStep(run, link.to, note);
+    }
+    if (link.repeat) {
+      // A Repeat arrow ends this pass. The next one starts in a new conversation.
+      if (progress.pass >= this.limits.passes) {
+        return this.end(run, "stopped", `It reached the limit of ${this.limits.passes} passes in one run.`);
+      }
+      progress.pass += 1;
+      progress.stepsInPass = 0;
+      progress.changes = {};
+      progress.sessionId = null;
+    }
+    await this.toStep(run, link.to, note);
+  }
+
+  // ---- loops --------------------------------------------------------------
+
+  /** What opens a loop's conversation. */
+  private loopPreamble(run: JobRunRecord): string {
+    const lines = [
+      `This conversation is the loop "${run.name}", which the person started from your Loops tab. A loop repeats one piece of work in rounds. Each round, Catervas sends you the work as a step, and then a yes-or-no question: whether the loop should go on. Answer "yes" while there is more of the work to do, and "no" once there is none, which ends the loop. Nobody may be reading along, so do not stop to ask a question: do each step as far as you can and report it with the finish_step tool.`,
+    ];
+    const skills = run.progress.skills ?? [];
+    if (skills.length > 0 && run.agentId !== null && this.host.lendSkills) {
+      const lent = this.host.lendSkills(run.agentId, run.id, skills);
+      if (lent.length > 0) {
+        lines.push("", "This loop gives you these skills while it runs. Before a step that one of them fits, read its SKILL.md and follow it:");
+        for (const skill of lent) lines.push(`- ${skill.name}: ${skill.path}${skill.description ? ` (${clip(skill.description, 200)})` : ""}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  /** The newest summary the agent wrote in this run, for a question to the person. */
+  private lastSummary(run: JobRunRecord): string {
+    return [...run.progress.reports].reverse().find((report) => report.summary !== "" && !["approved", "rejected", "changes"].includes(report.result))?.summary ?? "";
+  }
+
+  /** The loop's limit of work came while the agent was in the middle of a step: its reply was stopped, and the person is asked. */
+  private async loopLimitMidStep(run: JobRunRecord): Promise<void> {
+    const memory = this.memory(run);
+    if (memory.turnOpen) {
+      run.progress.workMs += Math.max(0, this.now() - memory.turnStartedAt);
+      memory.turnOpen = false;
+    }
+    // Word of the reply that was just stopped is not acted on.
+    memory.turn += 1;
+    run.progress.waitingForPerson = false;
+    if (run.progress.result) return this.advance(run);
+    if (run.progress.stepId === null) return this.end(run, "failed", "The run lost track of the step it was on.");
+    this.pauseLoop(run, "limit", run.progress.stepId, true, this.lastSummary(run));
+  }
+
+  /** Make a loop wait for the person: at its limit, or after a step that could not be done. */
+  private pauseLoop(run: JobRunRecord, kind: "limit" | "failed", stepId: string, midStep: boolean, summary: string): void {
+    const loop = run.progress.loop!;
+    loop.pause = { kind, stepId, midStep, summary: clip(summary, 1500) };
+    this.wakeups.clear(`work:${run.id}`);
+    run.state = "asking";
+    this.putLoopQuestion(run);
+  }
+
+  /** Ask the person whether a loop that is waiting should go on. */
+  private putLoopQuestion(run: JobRunRecord): void {
+    const agentId = run.agentId!;
+    const progress = run.progress;
+    const loop = progress.loop!;
+    const pause = loop.pause!;
+    progress.questionId = `${JOB_QUESTION}${randomBytes(6).toString("hex")}`;
+    const step = run.workflow.steps.find((each) => each.id === pause.stepId);
+    let question: string;
+    let options: PermissionOption[];
+    if (pause.kind === "limit") {
+      const rounds = progress.pass - loop.fromRound + 1;
+      const minutes = Math.round((progress.workMs - loop.fromWorkMs) / 60_000);
+      question = [
+        `ask you, for the loop "${run.name}": it has reached its limit, after ${rounds === 1 ? "1 round" : `${rounds} rounds`} and ${minutes === 1 ? "1 minute" : `${minutes} minutes`} of work${loop.fromRound > 1 ? " since you last said to go on" : ""}. Should it go on for up to ${loopLimitWords(loop)} more?`,
+        ...(pause.summary ? ["", `What it reported last: ${pause.summary}`] : []),
+      ].join("\n");
+      options = [
+        { id: "approve", label: "Go on", kind: "allow_once" },
+        { id: "reject", label: "Stop", kind: "reject_once" },
+      ];
+    } else {
+      question = [
+        `ask you, for the loop "${run.name}": in round ${progress.pass} it could not do "${step ? stepLabel(step) : "a step"}". Should it try that step again, or stop?`,
+        ...(pause.summary ? ["", `What it reported: ${pause.summary}`] : []),
+      ].join("\n");
+      options = [
+        { id: "approve", label: "Try again", kind: "allow_once" },
+        { id: "reject", label: "Stop", kind: "reject_once" },
+      ];
+    }
+    run.reason = "Waiting for your answer.";
+    this.store.saveRun(run);
+    this.host.ask(agentId, progress.sessionId, progress.questionId, question, options);
+    this.changed();
+  }
+
+  /** Go on from the person's answer to a loop that was waiting: go on, or stop. */
+  private async afterLoopAnswer(run: JobRunRecord, goOn: boolean): Promise<void> {
+    const progress = run.progress;
+    const loop = progress.loop!;
+    const pause = loop.pause!;
+    progress.answered = null;
+    loop.pause = null;
+    run.state = "running";
+    run.reason = null;
+    const step = run.workflow.steps.find((each) => each.id === pause.stepId);
+    if (!goOn) {
+      return this.end(
+        run,
+        "stopped",
+        pause.kind === "limit"
+          ? `You stopped it at its limit, after round ${progress.pass}.`
+          : `You stopped it after it could not do "${step ? stepLabel(step) : "a step"}" in round ${progress.pass}${pause.summary ? `: ${pause.summary}` : "."}`,
+      );
+    }
+    if (!step) return this.end(run, "failed", "The step the loop was to go on with is no longer in it.");
+    if (pause.kind === "limit") {
+      // A new stretch begins: as many rounds and as much work again.
+      loop.fromRound = pause.midStep ? progress.pass : progress.pass + 1;
+      loop.fromWorkMs = progress.workMs;
+    }
+    if (pause.midStep && progress.code !== null && progress.message !== null) {
+      this.store.saveRun(run);
+      return this.deliver(
+        run,
+        `The loop reached its limit of work while you were on this step, and the person said to go on. Look at what is already done, carry on from there, and report the step when it is finished.\n\n${progress.message}`,
+      );
+    }
+    if (pause.kind === "limit" && !pause.midStep) {
+      progress.pass += 1;
+      progress.stepsInPass = 0;
+      progress.changes = {};
+    } else {
+      progress.stepsInPass = Math.max(0, progress.stepsInPass - 1);
+    }
+    return this.toStep(run, step.id);
+  }
+
+  /** Put an Ask a person step's question to the person, and wait. */
+  private putQuestion(run: JobRunRecord, step: WorkflowStep): void {
+    const agentId = run.agentId!;
+    const progress = run.progress;
+    progress.questionId = `${JOB_QUESTION}${randomBytes(6).toString("hex")}`;
+    const mayChange =
+      step.allowChanges &&
+      run.workflow.links.some((link) => link.from === step.id && link.exit === "changes") &&
+      (progress.changes[step.id] ?? 0) < this.limits.changes;
+    const options: PermissionOption[] = [
+      { id: "approve", label: "Approve", kind: "allow_once" },
+      ...(mayChange ? [{ id: "changes", label: "Ask for changes", kind: "reject_once" as const }] : []),
+      { id: "reject", label: "Reject", kind: "reject_once" },
+    ];
+    const last = [...progress.reports].reverse().find((report) => report.pass === progress.pass && report.summary !== "" && !["approved", "rejected", "changes"].includes(report.result));
+    const question = [
+      `ask you, for the job "${run.name}": ${step.instructions.trim() || stepLabel(step)}`,
+      ...(last ? ["", `What it reported for "${last.label}": ${clip(last.summary, 1500)}`] : []),
+    ].join("\n");
+    run.reason = "Waiting for your answer.";
+    this.store.saveRun(run);
+    this.host.ask(agentId, progress.sessionId, progress.questionId, question, options);
+    this.changed();
+  }
+
+  /**
+   * End a run, and leave its agent as it was found: an agent the run started
+   * is stopped again, unless the person has used it meanwhile or another run
+   * of the agent is waiting to begin.
+   */
+  private async end(run: JobRunRecord, state: JobRunState, reason: string | null): Promise<void> {
+    if (!this.runs.has(run.id)) return;
+    const agentId = run.agentId;
+    const progress = run.progress;
+    this.clearTimers(run.id);
+    this.going.delete(run.id);
+    this.runs.delete(run.id);
+    const began = run.state !== "waiting";
+    if (progress.questionId !== null && agentId !== null && this.host.agent(agentId)) {
+      this.host.closeQuestion(agentId, progress.sessionId, progress.questionId, null);
+    }
+    progress.questionId = null;
+    progress.code = null;
+    progress.result = null;
+    run.state = state;
+    run.reason = reason;
+    run.endedAt = this.now();
+    this.store.saveRun(run);
+    this.store.trimRuns(run.jobId, this.limits.history);
+    if (agentId !== null && (progress.skills?.length ?? 0) > 0) this.host.takeBackSkills?.(agentId, run.id);
+    if (agentId !== null && this.host.agent(agentId)) {
+      if (began && (state === "failed" || state === "stopped") && reason) {
+        const what = progress.loop ? `The loop "${run.name}"` : `The run of the job "${run.name}"`;
+        this.host.say(agentId, progress.sessionId, `${what} ${state === "failed" ? "failed" : "was stopped"}. ${reason}`);
+      }
+      const jobsOnly = this.host.agent(agentId)?.spec.jobsOnly === true;
+      if (jobsOnly) {
+        // An agent that only runs jobs is stopped when its last run ends, whoever started it and whatever was said
+        // in the run's conversation, since it has no chat of its own to keep open.
+        if (this.waiting(agentId).length === 0 && this.host.agent(agentId)?.state === "running") await this.host.stop(agentId).catch(() => undefined);
+      } else if (progress.startedAgent) {
+        const next = this.waiting(agentId)[0];
+        if (next) {
+          // The next run takes over the duty of stopping the agent afterwards.
+          if (!progress.ownerChatted) {
+            next.progress.startedAgent = true;
+            this.store.saveRun(next);
+          }
+        } else if (!progress.ownerChatted && this.host.agent(agentId)?.state === "running") {
+          const others = this.host.busy(agentId).filter((sessionId) => !progress.sessionIds.includes(sessionId));
+          if (others.length === 0) await this.host.stop(agentId).catch(() => undefined);
+        }
+      }
+    }
+    this.changed();
+    if (agentId !== null) this.pump(agentId);
+  }
+}

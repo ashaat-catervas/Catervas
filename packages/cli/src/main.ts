@@ -1,0 +1,329 @@
+#!/usr/bin/env node
+/**
+ * The `catervas` command. It only starts and stops the daemon and reports on it;
+ * everything else is done in the dashboard.
+ */
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { catervasHome, daemonPaths } from "@catervas/core";
+import {
+  createBackup,
+  listBackups,
+  restoreBackup,
+  unlockExport,
+  type BackupInfo,
+  type ExportManifest,
+  type DaemonInfo,
+  type Finding,
+} from "@catervas/daemon";
+
+const paths = daemonPaths(catervasHome());
+const daemonEntry = fileURLToPath(import.meta.resolve("@catervas/daemon/main"));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function readInfo(): DaemonInfo | null {
+  try {
+    const info = JSON.parse(fs.readFileSync(paths.info, "utf8")) as DaemonInfo;
+    process.kill(info.pid, 0);
+    return info;
+  } catch {
+    return null;
+  }
+}
+
+async function healthy(port: number): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/api/health`);
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+function token(): string {
+  return (JSON.parse(fs.readFileSync(paths.auth, "utf8")) as { token: string }).token;
+}
+
+/** The dashboard's address, carrying the secret that lets this browser in. */
+function dashboardLink(port: number): string {
+  return `http://127.0.0.1:${port}/#token=${token()}`;
+}
+
+function openInBrowser(link: string): void {
+  const opener = process.platform === "darwin" ? "open" : "xdg-open";
+  try {
+    spawn(opener, [link], { detached: true, stdio: "ignore" })
+      .on("error", () => undefined)
+      .unref();
+  } catch {
+    // No browser to open here. The printed link still works.
+  }
+}
+
+function announce(port: number, open: boolean): void {
+  const link = dashboardLink(port);
+  console.log(`Open the dashboard: ${link}`);
+  if (open) openInBrowser(link);
+}
+
+async function start(foreground: boolean, open: boolean): Promise<void> {
+  const running = readInfo();
+  if (running) {
+    if (await healthy(running.port)) {
+      console.log("Catervas is already running.");
+      announce(running.port, open);
+      return;
+    }
+    // The process is there but does not answer, for example because it was told to stop
+    // and has not finished. Starting a second one beside it would only add to the trouble.
+    console.error(
+      `Catervas is running as process ${running.pid} but does not answer on port ${running.port}. ` +
+        `Run "catervas stop" and then start it again. If it still does not stop, end process ${running.pid}.`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  if (foreground) {
+    await import(daemonEntry);
+    return;
+  }
+  fs.mkdirSync(paths.logs, { recursive: true });
+  const log = fs.openSync(path.join(paths.logs, "daemon.log"), "a");
+  const child = spawn(process.execPath, [daemonEntry], {
+    detached: true,
+    stdio: ["ignore", log, log],
+  });
+  child.unref();
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const info = readInfo();
+    if (info && (await healthy(info.port))) {
+      console.log("Catervas is running.");
+      announce(info.port, open);
+      return;
+    }
+    await sleep(100);
+  }
+  console.error(`Catervas did not start. See ${path.join(paths.logs, "daemon.log")}.`);
+  process.exitCode = 1;
+}
+
+async function stop(): Promise<void> {
+  const info = readInfo();
+  if (!info) {
+    console.log("Catervas is not running.");
+    return;
+  }
+  process.kill(info.pid, "SIGTERM");
+  for (let attempt = 0; attempt < 100 && readInfo(); attempt++) await sleep(100);
+  if (readInfo()) {
+    console.error(`Catervas did not stop within 10 seconds. It is still running as process ${info.pid}.`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log("Catervas has stopped. Agents that were running keep running.");
+}
+
+async function status(): Promise<void> {
+  const info = readInfo();
+  if (!info || !(await healthy(info.port))) {
+    console.log("Catervas is not running.");
+    return;
+  }
+  console.log(`Catervas is running at http://127.0.0.1:${info.port}`);
+  const response = await fetch(`http://127.0.0.1:${info.port}/api/agents`, {
+    headers: { authorization: `Bearer ${token()}` },
+  });
+  const agents = (await response.json()) as { name: string; state: string; activity: string }[];
+  if (agents.length === 0) console.log("No agents yet.");
+  for (const agent of agents) {
+    const detail = agent.state === "running" ? `running, ${agent.activity}` : agent.state;
+    console.log(`  ${agent.name}: ${detail}`);
+  }
+}
+
+/** Look over the setup and say, in plain words, what is fine and what is not. */
+async function doctor(): Promise<void> {
+  const info = readInfo();
+  if (!info || !(await healthy(info.port))) {
+    const major = Number(process.versions.node.split(".")[0]);
+    console.log(
+      major >= 22
+        ? `✓ Node.js ${process.versions.node} is new enough.`
+        : `✗ Node.js ${process.versions.node} is too old. Catervas needs version 22 or newer.`,
+    );
+    console.log("✗ Catervas is not running, so the rest could not be checked. Start it with: catervas start");
+    process.exitCode = 1;
+    return;
+  }
+  console.log("✓ Catervas is running.");
+  const response = await fetch(`http://127.0.0.1:${info.port}/api/doctor`, {
+    headers: { authorization: `Bearer ${token()}` },
+  });
+  const findings = (await response.json()) as Finding[];
+  const mark = { ok: "✓", problem: "✗", note: "·" } as const;
+  for (const finding of findings) console.log(`${mark[finding.level]} ${finding.text}`);
+  const problems = findings.filter((finding) => finding.level === "problem").length;
+  console.log(
+    problems === 0
+      ? "\nNothing needs fixing."
+      : `\n${problems} thing${problems === 1 ? "" : "s"} need${problems === 1 ? "s" : ""} fixing, marked ✗ above.`,
+  );
+  if (problems > 0) process.exitCode = 1;
+}
+
+function megabytes(bytes: number): string {
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+function describe(backup: BackupInfo): string {
+  return `${backup.name}  (${megabytes(backup.bytes)})`;
+}
+
+async function backup(): Promise<void> {
+  if (!fs.existsSync(paths.db)) {
+    console.log("There is nothing to back up yet. Catervas has not been started on this machine.");
+    return;
+  }
+  const made = await createBackup(paths.home);
+  console.log(`Backup made: ${describe(made)}`);
+  console.log("It holds your agents, conversations, keys and sign-ins. Workspaces are not included.");
+}
+
+function backups(): void {
+  const found = listBackups(paths.home);
+  if (found.length === 0) console.log("There are no backups yet. Make one with: catervas backup");
+  for (const entry of found) console.log(describe(entry));
+}
+
+/** How many agents are running right now, judged by their supervisors being alive. */
+function agentsRunning(): number {
+  const agents = path.join(paths.home, "agents");
+  let running = 0;
+  try {
+    for (const agentId of fs.readdirSync(agents)) {
+      try {
+        const pids = JSON.parse(
+          fs.readFileSync(path.join(agents, agentId, "run", "runner.pid"), "utf8"),
+        ) as { runnerPid: number };
+        process.kill(pids.runnerPid, 0);
+        running++;
+      } catch {
+        // No supervisor for this agent, or it is no longer alive.
+      }
+    }
+  } catch {
+    // No agents yet.
+  }
+  return running;
+}
+
+function restore(name: string | undefined): void {
+  if (!name) {
+    console.log("Say which backup to put back, for example: catervas restore 20261110-0712");
+    backups();
+    process.exitCode = 1;
+    return;
+  }
+  if (readInfo()) {
+    console.log("Catervas is running. Stop it first with: catervas stop");
+    process.exitCode = 1;
+    return;
+  }
+  if (agentsRunning() > 0) {
+    console.log(
+      "Some agents are still running, and restoring would replace files they have open. " +
+        "Start Catervas, stop those agents in the dashboard, stop Catervas again, then restore.",
+    );
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    restoreBackup(paths.home, name);
+    console.log(`Backup ${name} has been put back. Start Catervas with: catervas start`);
+  } catch (error) {
+    console.log((error as Error).message);
+    process.exitCode = 1;
+  }
+}
+
+/**
+ * Open a locked workspace export that was copied from the company's storage into a folder on this computer, with
+ * its passphrase, read from the CATERVAS_EXPORT_PASSPHRASE setting so that it never shows in the list of commands.
+ * The opened files are written beside it, in a folder of the same name ending in "-opened".
+ */
+function unlock(folder: string | undefined): void {
+  const passphrase = process.env.CATERVAS_EXPORT_PASSPHRASE;
+  if (!folder || !passphrase) {
+    console.log('Copy the export\'s folder from your storage, then run: CATERVAS_EXPORT_PASSPHRASE="your passphrase" catervas unlock-export <folder>');
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(folder, "manifest.json"), "utf8")) as ExportManifest;
+    const files = new Map<string, Uint8Array>();
+    for (const entry of manifest.files) files.set(entry.path, fs.readFileSync(path.join(folder, entry.path)));
+    const opened = unlockExport(files, manifest, passphrase);
+    const out = `${folder.replace(/[\\/]+$/, "")}-opened`;
+    for (const [name, bytes] of opened) {
+      const target = path.join(out, name);
+      if (!path.resolve(target).startsWith(path.resolve(out) + path.sep)) throw new Error(`The export names a file outside its folder: ${name}`);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, bytes);
+    }
+    console.log(`Opened ${opened.size} files into ${out}`);
+  } catch (error) {
+    console.log((error as Error).message);
+    process.exitCode = 1;
+  }
+}
+
+const [command, ...flags] = process.argv.slice(2);
+switch (command) {
+  case "start":
+    await start(flags.includes("--foreground"), !flags.includes("--no-open"));
+    break;
+  case "open": {
+    const info = readInfo();
+    if (info) announce(info.port, !flags.includes("--no-open"));
+    else console.log("Catervas is not running. Start it with: catervas start");
+    break;
+  }
+  case "stop":
+    await stop();
+    break;
+  case "status":
+    await status();
+    break;
+  case "doctor":
+    await doctor();
+    break;
+  case "backup":
+    await backup();
+    break;
+  case "backups":
+    backups();
+    break;
+  case "restore":
+    restore(flags[0]);
+    break;
+  case "unlock-export":
+    unlock(flags[0]);
+    break;
+  default:
+    console.log(
+      [
+        "catervas start      Start Catervas and open the dashboard",
+        "catervas open       Open the dashboard again",
+        "catervas status     Say whether Catervas is running, and list the agents",
+        "catervas stop       Stop Catervas. Agents that are running keep running",
+        "catervas doctor     Check the setup and say what needs fixing",
+        "catervas backup     Make a backup",
+        "catervas backups    List the backups",
+        "catervas restore    Put a backup back (Catervas must be stopped)",
+        "catervas unlock-export <folder>   Open a workspace export locked with a passphrase",
+      ].join("\n"),
+    );
+    process.exitCode = command === undefined ? 0 : 1;
+}

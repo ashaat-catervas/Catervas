@@ -1,0 +1,1237 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist/wght.css";
+@import "@fontsource-variable/geist-mono/wght.css";
+@import "@fontsource-variable/schibsted-grotesk/wght.css";
+
+/*
+ * Design direction: the Catervas brand kit of 16 November 2026, described in
+ * docs/brand/BRAND_KIT.md and in the workspace folder "Brand kit".
+ *
+ * - Light by default: a white page and panels, a slightly grey sidebar
+ *   (#F7F7F5) as Notion and Linear have, and Ink text (#14161A); until
+ *   2026-11-25 the page was Paper (#F7F4EE). Dark is its partner, Ink with Paper text. The person picks
+ *   Light, Dark or Match my computer; the choice is a data-theme attribute on
+ *   the page, set by a tiny script in index.html before the first paint.
+ * - The main action is the strongest contrast on the page: an Ink button on
+ *   light, a Paper button on dark. Focus is a clear blue.
+ * - Bright colours each do one job. Catervas yellow (#FFC23D) is Catervas's
+ *   own: the small square of the logo and Cato where no agent is involved.
+ *   Cato's body takes the colour of an agent's program, and its tuft the
+ *   agent's own colour (mint, sky, lilac, lime or pink).
+ * - State colours are bright and plain: ready is mint, working sky blue,
+ *   waiting for the person pink, a problem red. State is always shown as a
+ *   word or a shape too, never by colour alone.
+ * - Four layers, never mixed: the canvas (level 0), panels and the sidebar
+ *   (level 1, a surface with a hairline border and no shadow), popovers and
+ *   menus (level 2, border plus one soft shadow) and notices that must be seen
+ *   first (level 3, a tinted band).
+ * - Three typefaces: Schibsted Grotesk for headings and the wordmark (since
+ *   2026-12-01, in place of Space Grotesk), Geist for
+ *   everything people read, Geist Mono for machine things (ids, commands,
+ *   versions, small labels).
+ * - Every pair below was measured: text at least 4.5 to 1 and meaningful
+ *   borders and marks at least 3 to 1, in both themes.
+ */
+@theme {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --font-display: "Schibsted Grotesk Variable", "Geist Variable", ui-sans-serif, sans-serif;
+
+  /* Brand radii: 12px for panels, 8px for controls. */
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  /*
+   * The dark rail of places on the left, dark in both themes (the owner's choice of 2026-11-22). Its quiet text
+   * reads 8.5 to 1 on the rail and its open place 15 to 1.
+   */
+  --color-rail: #14161a;
+  --color-rail-hover: #22262c;
+  --color-rail-active: #2c3138;
+  --color-rail-ink: #f7f4ee;
+  --color-rail-ink-3: #a9adb5;
+
+  /*
+   * Light is the default theme. Since 2026-11-25 (idea 13 on the page "Product Ideas") the page is white and the
+   * sidebar a slightly greyer white, as Notion and Linear are, in place of the warm Paper page of the brand kit.
+   * The greys are neutral, with no warm tint, so that they sit quietly beside the white.
+   */
+  --color-canvas: #ffffff;
+  --color-surface: #ffffff;
+  --color-panel: #ffffff;
+  --color-sidebar: #f7f7f5;
+  --color-sunken: #f7f7f5;
+  --color-input: #ffffff;
+  --color-hover: rgb(20 22 26 / 0.05);
+  --color-raised: #ffffff;
+  --color-active: #ececea;
+  --color-line: rgb(20 22 26 / 0.1);
+  --color-line-mid: #e3e3e0;
+  --color-line-strong: #7a7e86;
+  --color-ink: #14161a;
+  --color-ink-2: #3a3e45;
+  --color-ink-3: #575b63;
+
+  /* The main action: the strongest contrast on the page. */
+  --color-primary: #14161a;
+  --color-primary-hover: #2c3038;
+  --color-primary-ink: #f7f4ee;
+  /* Catervas's own colour, for small marks that need it without carrying text. */
+  --color-sage: #ffc23d;
+  --color-brand: #ffc23d;
+  /* The thin edge inside the logo's yellow square on a light page: 4.5 to 1 on Paper. */
+  --color-brand-edge: #9a6600;
+  --color-focus: #2450c8;
+
+  --color-run: #169b66;
+  --color-run-soft: #e1f6ec;
+  --color-run-ink: #0b5c3b;
+  --color-wait: #e0336e;
+  --color-wait-soft: #ffe5ee;
+  --color-wait-ink: #9c1846;
+  --color-work: #1a86cf;
+  --color-work-soft: #e0f1fc;
+  --color-work-ink: #0a5687;
+  /* The mark on a page someone else changed since the owner last looked (connected pages, stage 4). */
+  --color-changed: #1f6fd1;
+  --color-idle-soft: #efefed;
+  --color-idle-ink: #3a3e45;
+  --color-fail: #d63a2e;
+  --color-fail-soft: #fce6e3;
+  --color-fail-ink: #9e2218;
+
+  /* A pull request's state, in the colours GitHub gives it: open and merged. */
+  --color-pr-open: oklch(0.52 0.15 150);
+  --color-pr-merged: oklch(0.5 0.17 300);
+
+  /*
+   * Cato's colours. The body takes the agent program's colour, the tuft the
+   * agent's own. These are the same in both themes, so Cato looks like Cato
+   * everywhere, except Plum, which is lightened on a dark page.
+   *
+   * On a light page every Cato has an Umber edge around its body and tuft.
+   * The bright colours stand out only 1.1 to 2.9 to 1 from Paper, under the
+   * 3 to 1 a shape that carries meaning needs; the edge stands out 4.3 to 1
+   * from Paper and 4.8 from White. Hermes is stone and OpenClaw a deep red,
+   * so that Codex and Hermes, and Claude Code and OpenClaw, differ 1.7 to 1
+   * in brightness, not 1.25 and 1.02. Moss and Plum replaced Lime and Pink,
+   * which were too close to Mint and to Alert pink. The owner's decision on
+   * these colours is recorded in the workspace folder "Brand kit".
+   */
+  --color-cato-claude: #d97757;
+  --color-cato-codex: #ffffff;
+  --color-cato-hermes: #d0c3a8;
+  --color-cato-openclaw: #c8322a;
+  --color-cato-other: #c9c3b8;
+  --color-cato-eye: #14161a;
+  --color-cato-edge: #7a7262;
+  --color-agent-mint: #2ecf9a;
+  --color-agent-sky: #3fb6ff;
+  --color-agent-lilac: #9c7bff;
+  --color-agent-moss: #5e8c1f;
+  --color-agent-plum: #8e3b8f;
+
+  /*
+   * Workspace colours. Each workspace is given one when it is made (see
+   * WORKSPACE_COLOURS in packages/core), shown on its tile with a white letter
+   * and on the tufts of its agents' Cato. White letters stand out 4.7 to 7.1
+   * to 1 from each. They are deep, so that none looks like a state colour,
+   * and none is Catervas yellow. The tuft colours are the same on a light
+   * page and lightened on a dark one, below.
+   */
+  --color-ws-teal: #007f8a;
+  --color-ws-violet: #7951ca;
+  --color-ws-moss: #5b7f1d;
+  --color-ws-plum: #973787;
+  --color-ws-indigo: #3550b3;
+  --color-ws-ochre: #9b690b;
+  --color-ws-slate: #52657a;
+  --color-ws-clay: #93573b;
+  --color-tuft-teal: var(--color-ws-teal);
+  --color-tuft-violet: var(--color-ws-violet);
+  --color-tuft-moss: var(--color-ws-moss);
+  --color-tuft-plum: var(--color-ws-plum);
+  --color-tuft-indigo: var(--color-ws-indigo);
+  --color-tuft-ochre: var(--color-ws-ochre);
+  --color-tuft-slate: var(--color-ws-slate);
+  --color-tuft-clay: var(--color-ws-clay);
+
+  /*
+   * The symbol of each kind of thing a workspace keeps, as on the website:
+   * documents blue, spreadsheets green, whiteboards purple, slides and
+   * creatives orange, folders amber. Green, orange and amber are a shade
+   * deeper than the website's so that each symbol reads at 3 to 1 on a light
+   * panel; the dark theme has brighter partners below.
+   */
+  --color-kind-page: #3d7bf5;
+  --color-kind-spreadsheet: #15925e;
+  --color-kind-whiteboard: #8b5cf6;
+  --color-kind-design: #db6420;
+  --color-kind-folder: #b87c00;
+
+  /* Level 2: popovers and menus. The only shadow in the interface. */
+  --shadow-pop: 0 8px 24px rgb(20 22 26 / 0.12), 0 1px 3px rgb(20 22 26 / 0.08);
+
+  /*
+   * Motion. Three speeds and two curves, used everywhere, so that every
+   * movement in Catervas feels like it belongs to the same thing. "Out" starts
+   * quickly and settles gently, for things arriving or answering a press;
+   * "move" eases at both ends, for something sliding from one place to another.
+   * Colour changes on hover use the fast speed, and Tailwind's own
+   * transition-colors picks these up through the two defaults below.
+   */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-move: cubic-bezier(0.65, 0, 0.35, 1);
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 280ms;
+  --default-transition-duration: 120ms;
+  --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root {
+  color-scheme: light;
+}
+
+/* The dark theme: Ink with Paper text, and the same roles. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  /* A shade darker than the page, so the rail still reads as its own column. */
+  --color-rail: #0d0f12;
+  --color-rail-hover: #1c1f24;
+  --color-rail-active: #2c3138;
+  --color-canvas: #14161a;
+  --color-surface: #1c1f24;
+  --color-panel: #1c1f24;
+  --color-sidebar: #1c1f24;
+  --color-sunken: #14161a;
+  --color-input: #14161a;
+  --color-hover: rgb(247 244 238 / 0.05);
+  --color-raised: #24282e;
+  --color-active: #2c3138;
+  --color-line: rgb(247 244 238 / 0.08);
+  --color-line-mid: #363b43;
+  --color-line-strong: #757b84;
+  --color-ink: #f7f4ee;
+  --color-ink-2: #c4c1ba;
+  --color-ink-3: #9a9ea6;
+
+  --color-primary: #f7f4ee;
+  --color-primary-hover: #ffffff;
+  --color-primary-ink: #14161a;
+  --color-focus: #7fa6ff;
+
+  --color-run: #2ecf9a;
+  --color-run-soft: #16302a;
+  --color-run-ink: #7fe3bf;
+  --color-wait: #ff5c8a;
+  --color-wait-soft: #3a1c27;
+  --color-wait-ink: #ffa3bd;
+  --color-work: #3fb6ff;
+  --color-work-soft: #162a39;
+  --color-work-ink: #93d4ff;
+  --color-changed: #6aaeff;
+  --color-idle-soft: #24282e;
+  --color-idle-ink: #c4c1ba;
+  --color-fail: #ff6b5e;
+  --color-fail-soft: #3a1f1c;
+  --color-fail-ink: #ffa89f;
+  --color-pr-open: oklch(0.74 0.17 150);
+  --color-pr-merged: oklch(0.72 0.14 300);
+
+  --color-kind-page: #6fa0ff;
+  --color-kind-spreadsheet: #3dd68c;
+  --color-kind-whiteboard: #a98bff;
+  --color-kind-design: #ff9a5c;
+  --color-kind-folder: #f5c04a;
+
+  /*
+   * On a dark page Cato needs no edge, because every body stands out from Ink
+   * on its own. Plum is lightened, since the deep Plum stands out only 2.7 to
+   * 1 from Ink; the lighter one stands out 5.0 to 1. The eyes stay Ink.
+   */
+  --color-cato-edge: transparent;
+  --color-brand-edge: transparent;
+  --color-agent-plum: #b76bb8;
+  /* The deep workspace colours stand out only 2.5 to 3.9 to 1 from Ink, so a tuft takes a lighter one: 4.4 to 4.5. */
+  --color-tuft-teal: #1a8c96;
+  --color-tuft-violet: #8e6dd2;
+  --color-tuft-moss: #68892f;
+  --color-tuft-plum: #ae63a1;
+  --color-tuft-indigo: #657ac5;
+  --color-tuft-ochre: #a3751f;
+  --color-tuft-slate: #718192;
+  --color-tuft-clay: #a4725a;
+
+  --shadow-pop: 0 10px 28px rgb(0 0 0 / 0.55), 0 1px 3px rgb(0 0 0 / 0.45);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/*
+ * The dashboard fills the window and scrolls inside its own areas, never as a
+ * whole page. Until 2026-11-17 the page itself could scroll: words kept for
+ * screen readers in each sidebar row are placed out of sight, and far down a
+ * long list of agents they stretched the page, so turning the mouse wheel past
+ * the end of the sidebar moved the whole dashboard up and left a blank band.
+ */
+html,
+body {
+  overflow: hidden;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/*
+ * Page headings are set in the display face, tight, as in the brand kit.
+ * Documents keep their own headings in one face, so their h1 is left alone.
+ */
+h1:not(.catervas-doc h1) {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+/* Small uppercase labels are machine-like metadata: monospace, with air between the letters. */
+.label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-3);
+}
+
+/* Scroll bars take the theme's own greys instead of the browser's bright default. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-mid) transparent;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-focus) 35%, transparent);
+}
+
+/* Taps on a phone do not flash a grey box, and a double tap does not zoom. */
+button,
+a,
+label,
+summary {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* Counts line up and do not jump in width as they change. */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Motion, following the brand kit's motion principles: short entrances for
+ * sections, gentle feedback on hover and press, clear changes of state, and
+ * nothing that moves without saying something. Every movement is short
+ * (120 to 280ms), uses the speeds and curves set in @theme above, and is
+ * switched off for people who ask their computer for less motion. Colour
+ * changes on hover stay for them, because a fade of colour is not movement.
+ *
+ * One rule matters more than the rest: pages and tabs only fade, they never
+ * slide. The whiteboard and the terminal measure where they sit on screen,
+ * and a page that is moving while they measure puts their drawing and their
+ * text in the wrong place.
+ */
+
+/*
+ * Anything a person can press or point at changes colour gently instead of
+ * snapping. This is the quiet default; a component that sets its own
+ * transition keeps it, because these rules carry no weight of their own.
+ */
+@layer base {
+  :where(button, a, summary, label, select, [role="tab"], [role="option"], [role="menuitem"]) {
+    transition-property: color, background-color, border-color, outline-color, text-decoration-color, opacity, box-shadow;
+    transition-duration: var(--default-transition-duration);
+    transition-timing-function: var(--default-transition-timing-function);
+  }
+}
+
+/* Things that appear on request (menus, questions, confirmations): a short fade and lift. */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+/* A section or a new message arriving: it rises a few pixels into place. */
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+/* What a folded list shows when it is opened: it unrolls downwards from its heading. */
+@keyframes unfold {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+/* A small mark that means something new is waiting grows into place, so it is noticed. */
+@keyframes badge-in {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+/* An agent's settings slide in from the right edge. */
+@keyframes sheet-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+/* The sidebar, when it is brought back, comes in from the left edge. */
+@keyframes slide-from-left {
+  from {
+    transform: translateX(-8px);
+    opacity: 0;
+  }
+}
+/* A part of the state bar that is new grows from nothing. */
+@keyframes bar-grow {
+  from {
+    flex-grow: 0;
+  }
+}
+/* The two fragments of the logo arrive one after the other, as separate pieces. */
+@keyframes fragment-in {
+  from {
+    opacity: 0;
+    transform: translate(-6px, -6px);
+  }
+}
+@keyframes fragment-in-late {
+  from {
+    opacity: 0;
+    transform: translate(6px, 6px);
+  }
+}
+@keyframes pulse-dot {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pop:not([data-played]),
+  .pop-in:not([data-played]) {
+    animation: pop-in 140ms var(--ease-out);
+    transform-origin: top;
+  }
+  .fade-in {
+    animation: fade-in var(--motion-base) ease-out;
+  }
+  /* The loading mark only appears if loading takes long enough to notice. */
+  .fade-in-late {
+    animation: fade-in 300ms ease-out 400ms both;
+  }
+  .rise-in {
+    animation: rise-in var(--motion-slow) var(--ease-out) backwards;
+  }
+  .unfold:not([data-played]) {
+    animation: unfold var(--motion-base) var(--ease-out);
+    transform-origin: top;
+  }
+  .badge-in:not([data-played]) {
+    animation: badge-in var(--motion-base) var(--ease-out);
+  }
+  .slide-from-left {
+    animation: slide-from-left var(--motion-base) var(--ease-out);
+  }
+  .pulse {
+    animation: pulse-dot 1.4s ease-in-out infinite;
+  }
+
+  /*
+   * Sections of a page arrive one after another, 40ms apart, the first at
+   * once. Put "stagger" on the parent; its first eight children take part and
+   * any after that arrive with the eighth.
+   */
+  .stagger > * {
+    animation: rise-in var(--motion-slow) var(--ease-out) backwards;
+  }
+  .stagger > :nth-child(2) { animation-delay: 40ms; }
+  .stagger > :nth-child(3) { animation-delay: 80ms; }
+  .stagger > :nth-child(4) { animation-delay: 120ms; }
+  .stagger > :nth-child(5) { animation-delay: 160ms; }
+  .stagger > :nth-child(6) { animation-delay: 200ms; }
+  .stagger > :nth-child(7) { animation-delay: 240ms; }
+  .stagger > :nth-child(n + 8) { animation-delay: 280ms; }
+
+  /*
+   * Messages in a conversation rise into place as they arrive. Each message
+   * keeps its place while words stream into it, so this plays once per message.
+   */
+  .stream > :not([data-played]) {
+    animation: rise-in 220ms var(--ease-out);
+  }
+
+  /* What a folded detail holds unrolls when it is opened. */
+  details[open] > :not(summary) {
+    animation: unfold var(--motion-base) var(--ease-out);
+  }
+
+  /* A part of the state bar changes size smoothly when agents change state. */
+  .bar-part {
+    transition: flex-grow 500ms var(--ease-move);
+    animation: bar-grow 500ms var(--ease-move);
+  }
+
+  /*
+   * The logo mark as it appears while Catervas loads and on the first screen: the
+   * large fragment first, then the small one, each from its own side, which is
+   * the brand kit's idea of independent pieces.
+   */
+  .mark-fragment-a {
+    animation: fragment-in 420ms var(--ease-out) backwards;
+  }
+  .mark-fragment-b {
+    animation: fragment-in-late 420ms var(--ease-out) 140ms backwards;
+  }
+
+  /*
+   * The command bar and the agent's settings arrive and leave. The command bar
+   * stays on the page while it is closed, so the browser can play its way out
+   * as well as in. Browsers too old for this simply show and hide it at once.
+   */
+  dialog.command {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+    transition:
+      opacity 140ms var(--ease-out),
+      transform 140ms var(--ease-out),
+      overlay 140ms allow-discrete,
+      display 140ms allow-discrete;
+  }
+  dialog.command[open] {
+    opacity: 1;
+    transform: none;
+  }
+  @starting-style {
+    dialog.command[open] {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.98);
+    }
+  }
+  dialog.sheet[open] {
+    animation: sheet-in 220ms var(--ease-out);
+  }
+  dialog::backdrop {
+    transition:
+      opacity 160ms ease-out,
+      overlay 160ms allow-discrete,
+      display 160ms allow-discrete;
+    opacity: 0;
+  }
+  dialog[open]::backdrop {
+    opacity: 1;
+  }
+  @starting-style {
+    dialog[open]::backdrop {
+      opacity: 0;
+    }
+  }
+
+  /* The pill behind the chosen tab or choice slides to the one picked. */
+  .slide-pill {
+    transition:
+      transform 240ms var(--ease-out),
+      width 240ms var(--ease-out),
+      height 240ms var(--ease-out);
+  }
+
+  /* The theme changes by fading from one to the other instead of flashing. */
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 220ms;
+    animation-timing-function: ease-out;
+  }
+}
+
+/* Without motion, the theme simply changes. */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+/* A press on a button pushes it in a little, so the hand feels the click land. */
+@layer components {
+@media (prefers-reduced-motion: no-preference) {
+  .press {
+    transition-property: color, background-color, border-color, opacity, scale;
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--ease-out);
+  }
+  .press:active:not(:disabled) {
+    scale: 0.97;
+  }
+}
+}
+
+/*
+ * The pill behind the chosen tab is drawn only once it has been measured, so
+ * it never slides in from the corner when a page first opens.
+ */
+@layer components {
+.slide-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  border-radius: var(--radius-md);
+  background: var(--color-active);
+}
+.slide-pill:not([data-ready]) {
+  visibility: hidden;
+}
+.slide-pill[data-instant] {
+  transition: none;
+}
+}
+
+/* The message box shows focus on its frame, so the field inside needs no ring of its own. */
+.bare:focus-visible {
+  outline: none;
+}
+
+/* Level 1: a panel sits on the canvas. A surface, hairline border, no shadow. */
+.panel {
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+}
+/* Level 2: a popover or menu attached to what opened it. */
+.pop {
+  background: var(--color-raised);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+}
+/* The dark notice at the bottom after a page is deleted, with Undo (connected pages, stage 4). It is dark in both
+   looks, with the dark look's own colours inside it, so its buttons read as they do on a dark page. */
+/* Microsoft's "Sign in with Microsoft" button, in Microsoft's own colours: white with a grey edge, or dark grey in the dark theme. */
+.ms-sign-in {
+  background: #ffffff;
+  border-color: #8c8c8c;
+  color: #5e5e5e;
+  font-family: "Segoe UI", var(--font-sans, system-ui), sans-serif;
+}
+.ms-sign-in:hover {
+  background: #f3f3f3;
+}
+:root[data-theme="dark"] .ms-sign-in {
+  background: #2f2f2f;
+  border-color: #2f2f2f;
+  color: #ffffff;
+}
+:root[data-theme="dark"] .ms-sign-in:hover {
+  background: #3b3b3b;
+}
+
+.dark-notice {
+  background: #24282e;
+  border: 1px solid rgb(247 244 238 / 0.12);
+  color: #f7f4ee;
+  --color-ink: #f7f4ee;
+  --color-ink-2: #c4c1ba;
+  --color-ink-3: #9a9ea6;
+  --color-surface: #2c3138;
+  --color-panel: #2c3138;
+  --color-raised: #2c3138;
+  --color-hover: rgb(247 244 238 / 0.08);
+  --color-active: #363b43;
+  --color-line: rgb(247 244 238 / 0.14);
+  --color-line-mid: #4a5059;
+  --color-focus: #7fa6ff;
+}
+
+/* Level 3: a notice that must be seen before anything else. */
+.notice {
+  background: var(--color-wait-soft);
+  color: var(--color-wait-ink);
+  border: 1px solid var(--color-wait);
+  border-radius: 12px;
+}
+
+@layer components {
+/* Text fields, selects and text areas share one look: 32px tall, a neutral ring on focus. */
+  .field {
+    height: 32px;
+    width: 100%;
+    border: 1px solid var(--color-line-strong);
+    border-radius: 8px;
+    background: var(--color-input);
+    color: var(--color-ink);
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  textarea.field {
+    height: auto;
+    padding: 6px 10px;
+    /* Typed text shows as typed: "-->" stays three characters, not one arrow. */
+    font-variant-ligatures: none;
+  }
+  .field::placeholder {
+    color: var(--color-ink-3);
+  }
+  .field:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 0;
+    border-color: var(--color-focus);
+    border-radius: 8px;
+  }
+  .field:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  input[type="radio"],
+  input[type="checkbox"] {
+    accent-color: var(--color-primary);
+    width: 14px;
+    height: 14px;
+  }
+}
+
+/*
+ * The whiteboard (Whiteboard.tsx, built on React Flow). Everything on it is
+ * drawn in the brand's greys: colour is kept for state. A box can be drawn
+ * lighter or darker than plain, never coloured.
+ */
+.whiteboard .react-flow {
+  --xy-background-color: var(--color-canvas);
+  --xy-background-pattern-dots-color: var(--color-line-mid);
+  --xy-edge-stroke: var(--color-line-strong);
+  --xy-edge-stroke-selected: var(--color-ink);
+  --xy-edge-stroke-width: 1.5;
+  --xy-connectionline-stroke: var(--color-ink-2);
+  --xy-handle-background-color: var(--color-ink-2);
+  --xy-handle-border-color: var(--color-canvas);
+  --xy-selection-background-color: rgb(143 163 150 / 0.08);
+  --xy-selection-border: 1px dashed var(--color-line-strong);
+  --xy-resize-background-color: var(--color-ink-2);
+  --xy-minimap-background-color: var(--color-panel);
+  --xy-minimap-mask-background-color: rgb(0 0 0 / 0.35);
+  --xy-minimap-node-background-color: var(--color-line-mid);
+  --xy-controls-button-background-color: var(--color-panel);
+  --xy-controls-button-background-color-hover: var(--color-raised);
+  --xy-controls-button-color: var(--color-ink-2);
+  --xy-controls-button-color-hover: var(--color-ink);
+  --xy-controls-button-border-color: var(--color-line);
+  --xy-controls-box-shadow: var(--shadow-pop);
+  --xy-node-boxshadow-selected: none;
+  font-family: var(--font-sans);
+}
+:root[data-theme="light"] .whiteboard .react-flow {
+  --xy-minimap-mask-background-color: rgb(12 14 16 / 0.08);
+}
+.whiteboard .react-flow__minimap {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.whiteboard .react-flow__controls {
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.whiteboard .react-flow__controls-button svg {
+  fill: currentColor;
+}
+.whiteboard .react-flow__minimap {
+  bottom: 2.75rem;
+}
+
+/* The dots for drawing arrows show only on the box being pointed at or picked. */
+.whiteboard .react-flow__handle {
+  width: 9px;
+  height: 9px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.whiteboard .react-flow__node:hover .react-flow__handle,
+.whiteboard .react-flow__node.selected .react-flow__handle,
+.whiteboard .react-flow.connecting .react-flow__handle {
+  opacity: 1;
+}
+.whiteboard-linking .react-flow__node {
+  cursor: crosshair;
+}
+.whiteboard .react-flow__resize-control.handle {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  border: 1px solid var(--color-canvas);
+}
+.whiteboard .react-flow__resize-control.line {
+  border-color: transparent;
+}
+.board-arrow-selected {
+  stroke-width: 2;
+}
+
+/* How dark a box is drawn: lighter, plain or darker, in both themes. */
+.board-tone-plain {
+  background: var(--color-raised);
+  color: var(--color-ink);
+}
+.board-tone-light {
+  background: #2a3138;
+  color: var(--color-ink);
+}
+.board-tone-dark {
+  background: var(--color-sunken);
+  color: var(--color-ink);
+}
+:root[data-theme="light"] .board-tone-plain {
+  background: #eceae5;
+}
+:root[data-theme="light"] .board-tone-light {
+  background: #f7f6f3;
+}
+:root[data-theme="light"] .board-tone-dark {
+  background: #d6d3cc;
+}
+.board-shape {
+  stroke: var(--color-line-strong);
+}
+.board-shape-plain {
+  fill: var(--color-raised);
+}
+.board-shape-light {
+  fill: #2a3138;
+}
+.board-shape-dark {
+  fill: var(--color-sunken);
+}
+:root[data-theme="light"] .board-shape-plain {
+  fill: #eceae5;
+}
+:root[data-theme="light"] .board-shape-light {
+  fill: #f7f6f3;
+}
+:root[data-theme="light"] .board-shape-dark {
+  fill: #d6d3cc;
+}
+/* A group is a faint area behind its boxes, so that they read as belonging together. */
+.board-area-plain {
+  background: rgb(255 255 255 / 0.025);
+}
+.board-area-light {
+  background: rgb(255 255 255 / 0.05);
+}
+.board-area-dark {
+  background: rgb(0 0 0 / 0.18);
+}
+:root[data-theme="light"] .board-area-plain {
+  background: rgb(0 0 0 / 0.025);
+}
+:root[data-theme="light"] .board-area-light {
+  background: rgb(255 255 255 / 0.5);
+}
+:root[data-theme="light"] .board-area-dark {
+  background: rgb(0 0 0 / 0.06);
+}
+/* A note's words use the chat's formatting, sized down to fit a box. */
+.board-markdown > * > :first-child {
+  margin-top: 0;
+}
+.board-markdown h1,
+.board-markdown h2,
+.board-markdown h3 {
+  font-size: 14px;
+}
+.whiteboard .react-flow__attribution {
+  background: transparent;
+  font-size: 10px;
+}
+.whiteboard .react-flow__attribution a {
+  color: var(--color-ink-3);
+}
+
+/* A workflow's frame: a quiet panel behind its steps, with a title bar. */
+.board-frame {
+  background: rgb(230 228 223 / 0.025);
+}
+.board-frame-head {
+  background: var(--color-panel);
+}
+:root[data-theme="light"] .board-frame {
+  background: rgb(12 14 16 / 0.025);
+}
+/* A Repeat arrow is dashed; an arrow or step with something to fix is drawn in the problem colour. */
+.board-link-repeat {
+  stroke-dasharray: 6 4;
+}
+.board-link-flagged {
+  stroke: var(--color-fail);
+}
+.board-shape-flagged {
+  stroke: var(--color-fail);
+}
+/* The words on arrows stay readable above the lines and boxes of a workflow. */
+.whiteboard .react-flow__edgelabel-renderer {
+  z-index: 1001;
+}
+
+/*
+ * Documents. BlockNote's menus are drawn with the colour names of the shadcn
+ * kit (popover, muted, accent and so on); here they are given Catervas's own
+ * colours, so the editor follows the brand kit and both themes. The editor
+ * itself reads the --bn-colors-* settings.
+ */
+@source "../node_modules/@blocknote/shadcn/dist";
+
+@theme inline {
+  --color-background: var(--color-canvas);
+  --color-foreground: var(--color-ink);
+  --color-card: var(--color-panel);
+  --color-card-foreground: var(--color-ink);
+  --color-popover: var(--color-raised);
+  --color-popover-foreground: var(--color-ink);
+  --color-primary-foreground: var(--color-primary-ink);
+  --color-secondary: var(--color-active);
+  --color-secondary-foreground: var(--color-ink);
+  --color-muted: var(--color-hover);
+  --color-muted-foreground: var(--color-ink-3);
+  --color-accent: var(--color-hover);
+  --color-accent-foreground: var(--color-ink);
+  --color-destructive: var(--color-fail);
+  --color-border: var(--color-line);
+  --color-ring: var(--color-focus);
+}
+
+.catervas-doc .bn-root.bn-container,
+.catervas-doc .bn-root.bn-container.dark {
+  --bn-colors-editor-text: var(--color-ink);
+  --bn-colors-editor-background: transparent;
+  --bn-colors-menu-text: var(--color-ink);
+  --bn-colors-menu-background: var(--color-raised);
+  --bn-colors-tooltip-text: var(--color-ink);
+  --bn-colors-tooltip-background: var(--color-raised);
+  --bn-colors-hovered-text: var(--color-ink);
+  --bn-colors-hovered-background: var(--color-hover);
+  --bn-colors-selected-text: var(--color-ink);
+  --bn-colors-selected-background: var(--color-active);
+  --bn-colors-disabled-text: var(--color-ink-3);
+  --bn-colors-disabled-background: transparent;
+  --bn-colors-shadow: rgb(0 0 0 / 0.35);
+  --bn-colors-border: var(--color-line);
+  --bn-colors-side-menu: var(--color-ink-3);
+  --bn-font-family: var(--font-sans);
+  font-size: 16px;
+}
+
+/*
+ * A page widens with the space it has, so its lines are not cut short on a
+ * large screen. It takes 88% of the space beside the menus, never less than
+ * 760px (or the whole space, when there is less than that) and never more
+ * than 1150px, because lines longer than that are hard to follow. The owner
+ * asked for this on 2026-11-15; before, every page was 760px wide.
+ */
+.catervas-doc-page {
+  max-width: clamp(760px, 88%, 1150px);
+}
+
+/*
+ * A page that begins with a page inside opened with that line boxed in blue, because the editor starts with its
+ * first block selected and draws a selected block that way. The box is shown only while the person is in the
+ * editor, so a page opens calm and still shows what is selected while it is being edited (2026-11-19).
+ */
+.catervas-doc .bn-editor:not(:focus) .ProseMirror-selectednode > .bn-block-content > ::after,
+.catervas-doc .bn-editor:not(:focus) .bn-block-content.ProseMirror-selectednode > ::after {
+  display: none;
+}
+.catervas-doc .bn-editor.bn-default-styles {
+  padding-inline: 54px 16px;
+  font-family: var(--font-sans);
+}
+
+/*
+ * The calm look of a Notion page, measured on a public Notion page on 2026-11-19: no frame around the text, a 78px
+ * icon about 96px below the top bar, a 40px bold title on a 48px line in the same typeface as the text, and text of
+ * 16px on 24px lines. The top of a page starts where the text starts (54px in, past the handles that move a block),
+ * so the emoji, the title and the first line make one straight edge. On a phone there is no room for the handles, so
+ * everything starts 20px in.
+ */
+.catervas-page-hero {
+  padding: 72px 16px 4px 54px;
+}
+/* The page's title uses the text's own typeface, as Notion's does, not the display face of other headings. */
+.catervas-page-hero .catervas-page-title {
+  font-family: var(--font-sans);
+  font-size: 40px;
+  line-height: 48px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--color-ink);
+}
+.catervas-doc .bn-block-content {
+  line-height: 1.5;
+}
+/* Headings in the text at Notion's sizes (30, 24 and 20 points), smaller than the page's 40-point title, with
+   room above so that each starts a section. The editor's own sizes made a first heading larger than the title. */
+.catervas-doc .bn-block-content[data-content-type="heading"] {
+  --level: 1.875em;
+  padding-top: 24px;
+  line-height: 1.3;
+}
+.catervas-doc .bn-block-content[data-content-type="heading"][data-level="2"] {
+  --level: 1.5em;
+  padding-top: 18px;
+}
+.catervas-doc .bn-block-content[data-content-type="heading"][data-level="3"] {
+  --level: 1.25em;
+  padding-top: 12px;
+}
+@media (max-width: 767px) {
+  .catervas-page-hero {
+    padding: 28px 16px 4px 20px;
+  }
+  .catervas-page-hero .catervas-page-title {
+    font-size: 30px;
+    line-height: 38px;
+  }
+  .catervas-doc .bn-editor.bn-default-styles {
+    padding-inline: 20px 16px;
+  }
+}
+
+/* Headings in a page read like Notion's: large, tight, with room above. */
+.catervas-doc .bn-block-content[data-content-type="heading"] {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.catervas-doc code,
+.catervas-doc pre {
+  font-family: var(--font-mono);
+}
+
+.catervas-doc .bn-editor table td,
+.catervas-doc .bn-editor table th {
+  border-color: var(--color-line-mid);
+}
+
+/*
+ * An agent's page uses Catervas's own colours, like every other page. From 2026-11-14 to 2026-11-25 each agent's
+ * page took the colours of the program behind it (a cream page for Claude Code, charcoal for Codex, stone for
+ * Hermes, red-tinted for OpenClaw); the owner asked on 2026-11-25 for the agent's page to match the rest of the
+ * site once the light theme turned white. The program still shows as the chip beside the agent's name and in the
+ * colour of its Cato.
+ */
+
+/*
+ * Cato, the Catervas character, drawn by Cato in ui.tsx. Its body takes the
+ * colour of the agent's program and its tuft the agent's own colour. These
+ * colours are the same on every page and in both themes, so an agent's Cato
+ * never changes look. The edge around the body and the tuft shows on a light
+ * page and not on a dark one. Its width is set by Cato in ui.tsx, so that it
+ * stays at least about a pixel wide at the smallest sizes.
+ */
+.cato .cato-body,
+.cato .cato-tuft {
+  stroke: var(--color-cato-edge);
+  stroke-linejoin: round;
+}
+.cato .cato-body {
+  fill: var(--color-cato-other);
+  stroke-width: var(--cato-edge-width, 3);
+}
+.cato .cato-tuft {
+  /* The tuft is drawn at 0.36 of its size, so its edge is drawn wider to match. */
+  stroke-width: calc(var(--cato-edge-width, 3) / 0.36);
+}
+.cato[data-program="brand"] .cato-body { fill: var(--color-brand); }
+.cato[data-program="claude"] .cato-body { fill: var(--color-cato-claude); }
+.cato[data-program="codex"] .cato-body { fill: var(--color-cato-codex); }
+.cato[data-program="hermes"] .cato-body { fill: var(--color-cato-hermes); }
+.cato[data-program="openclaw"] .cato-body { fill: var(--color-cato-openclaw); }
+.cato .cato-eyes { fill: var(--color-cato-eye); }
+.cato .cato-tuft { fill: var(--color-ink); }
+.cato[data-colour="mint"] .cato-tuft { fill: var(--color-agent-mint); }
+.cato[data-colour="sky"] .cato-tuft { fill: var(--color-agent-sky); }
+.cato[data-colour="lilac"] .cato-tuft { fill: var(--color-agent-lilac); }
+.cato[data-colour="moss"] .cato-tuft { fill: var(--color-agent-moss); }
+.cato[data-colour="plum"] .cato-tuft { fill: var(--color-agent-plum); }
+/* An agent in a workspace wears the workspace's colour on its tuft. */
+.cato[data-workspace-colour="teal"] .cato-tuft { fill: var(--color-tuft-teal); }
+.cato[data-workspace-colour="violet"] .cato-tuft { fill: var(--color-tuft-violet); }
+.cato[data-workspace-colour="moss"] .cato-tuft { fill: var(--color-tuft-moss); }
+.cato[data-workspace-colour="plum"] .cato-tuft { fill: var(--color-tuft-plum); }
+.cato[data-workspace-colour="indigo"] .cato-tuft { fill: var(--color-tuft-indigo); }
+.cato[data-workspace-colour="ochre"] .cato-tuft { fill: var(--color-tuft-ochre); }
+.cato[data-workspace-colour="slate"] .cato-tuft { fill: var(--color-tuft-slate); }
+.cato[data-workspace-colour="clay"] .cato-tuft { fill: var(--color-tuft-clay); }
+
+/*
+ * A Cato shown large on its own breathes slowly and blinks now and then, and
+ * its tuft sways a little. Small Catos beside names stay still, so that a list
+ * of agents is calm. All of it stops for people who ask for less motion.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .cato-alive .cato-figure {
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+    animation: cato-breathe 3.6s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+  }
+  .cato-alive .cato-eyes {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: cato-blink 5s infinite;
+  }
+  .cato-alive .cato-tuft {
+    transform-box: fill-box;
+    transform-origin: 80% 100%;
+    animation: cato-sway 3.6s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+  }
+}
+@keyframes cato-breathe {
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.025, 0.97) translateY(1px); }
+}
+@keyframes cato-blink {
+  0%, 46%, 50%, 100% { transform: scaleY(1); }
+  48% { transform: scaleY(0.08); }
+}
+@keyframes cato-sway {
+  0%, 100% { transform: rotate(0); }
+  50% { transform: rotate(-6deg); }
+}
+
+/*
+ * A workspace's board of cards ("Board"), drawn by Kanban.tsx. It follows
+ * ClickUp's board view in shape and the brand kit in colour: columns are a
+ * faint tint of the page with neutral headings, cards are panels, and labels
+ * are quiet chips. Colour on the board means what it means everywhere else:
+ * a state, a Cato, or an overdue day.
+ */
+.kanban-column {
+  background: color-mix(in oklab, var(--color-ink) 4%, var(--color-canvas));
+}
+.kanban-card {
+  cursor: grab;
+}
+.kanban-card:active {
+  cursor: grabbing;
+}
+/* Where a dragged card would land. */
+.kanban-drop {
+  height: 3px;
+  margin: 2px 4px;
+  border-radius: 999px;
+  background: var(--color-focus);
+  list-style: none;
+}
+.kanban-label {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: var(--color-active);
+  color: var(--color-ink-2);
+  font-size: 11px;
+  font-weight: 500;
+}
+/* The owner on a card or a comment: "You" on a small neutral tile. */
+.kanban-you {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--color-line-mid);
+  color: var(--color-ink-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sheet-in {
+    animation: sheet-in 220ms var(--ease-out);
+  }
+}
+
+/*
+ * Inside a panel that clips what overflows, a ring drawn outside a full-width
+ * row was cut off, so a keyboard user could not see where they were. There the
+ * ring is drawn just inside the row.
+ */
+.panel :focus-visible {
+  outline-offset: -2px;
+}
+
+/*
+ * A row of tabs that scrolls sideways on a phone fades at its right edge, so
+ * a person can see there is more to the right. Until 2026-11-17 the Settings
+ * sections and a workspace's tabs scrolled with no sign, which hid Safety and
+ * Manage, where Delete is. The padding lets the last tab scroll clear of the fade.
+ */
+@media (max-width: 639px) {
+  .scroll-hint {
+    mask-image: linear-gradient(to right, black calc(100% - 32px), transparent);
+    padding-right: 32px;
+  }
+}
+
+/*
+ * The whiteboard's symbols are pictures with their words under them (shapes.tsx). A paler tone draws the picture
+ * faded, for a part that is planned but not built yet. A technology's logo sits on a white tile in both themes, as
+ * app icons do, so that black logos such as Rust's still read on the dark board.
+ */
+.board-picture-light .board-picture {
+  opacity: 0.45;
+}
+.board-logo-tile {
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.1);
+}
+:root[data-theme="light"] .board-logo-tile {
+  box-shadow: 0 0 0 1px var(--color-line-mid);
+}
+/* A logo on a symbol's corner is ringed in the board's colour, so it reads as set on top of the picture. */
+.board-logo-badge.board-logo-tile {
+  box-shadow: 0 0 0 2px var(--color-canvas);
+}
+.whiteboard .react-flow__handle.board-dot-hidden {
+  opacity: 0;
+  pointer-events: none;
+}

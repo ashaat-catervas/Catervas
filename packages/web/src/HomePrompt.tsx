@@ -1,0 +1,337 @@
+import { ArrowUp, Timer, ChevronDown, FileText, SquareKanban, MessageSquare, Plus, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import type { AgentView } from "@catervas/daemon";
+import { acceptedExtensions, acceptedKinds, attachmentSize } from "@catervas/core";
+import { allUploaded, chooseFiles, dragHoldsFiles, droppedFiles, forAnotherAgent, uploadChosen, type Attached } from "./attach";
+import { FileChip } from "./FileChip";
+import {
+  greetingFor,
+  HOME_MODES,
+  type HomeMode,
+  messageFor,
+  offeredAgent,
+  placeholderFor,
+  promptableAgents,
+  rememberAgent,
+  rememberedAgent,
+} from "./homePrompt";
+import { store, useCatervas } from "./store";
+import { Button, LogoMark, Seal } from "./ui";
+import { sleepsWhenIdle } from "./wake";
+
+const MODE_ICON: Record<HomeMode, typeof MessageSquare> = { ask: MessageSquare, page: FileText, job: Timer, card: SquareKanban };
+
+/**
+ * The top of a workspace's Home, as in the owner's design of 25 November 2026 ("Catervas Home redesign: message box
+ * first"): the mark, a greeting, four choices of what to do, and the message box, in the middle of the page. Where
+ * there is no agent to write to, only the greeting shows.
+ */
+export function HomeHero({ agents, workspaceName }: { agents: AgentView[]; workspaceName: string }) {
+  return (
+    <section aria-label="Start something" className="mx-auto flex w-full max-w-5xl flex-col items-center pt-4 pb-2 md:pt-10">
+      <LogoMark size={48} className="text-ink" />
+      <h2 className="mt-5 text-center text-[24px] leading-tight font-semibold tracking-tight text-balance md:text-[30px]">
+        {greetingFor(new Date().getHours())}. What should happen in {workspaceName}?
+      </h2>
+      <div className="mt-6 w-full max-w-3xl empty:hidden">
+        <HomePrompt agents={agents} />
+      </div>
+    </section>
+  );
+}
+
+/**
+ * A message box at the top of Home, so that the person can write to an agent without opening it first (idea 13 on
+ * the page "Product Ideas", 25 November 2026). The person picks the agent beside the Send button; a stopped agent
+ * is started first. The message opens a new conversation with that agent, and Catervas then shows it.
+ *
+ * Files go with the message as they do in a chat (owner, 26 November 2026): press + to choose them, or drag them
+ * from the computer anywhere onto the page while Home shows. Each is uploaded for the chosen agent as soon as it
+ * is attached, and uploaded again when another agent is picked, because Catervas keeps an upload for one agent.
+ */
+export function HomePrompt({ agents }: { agents: AgentView[] }) {
+  const { offers } = useCatervas();
+  const candidates = promptableAgents(agents);
+  const [chosen, setChosen] = useState<string | null>(rememberedAgent);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState<null | "starting" | "sending">(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [mode, setMode] = useState<HomeMode>("ask");
+  const [attached, setAttached] = useState<Attached[]>([]);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // How many dragged things are over the page: leaving a child element counts as leaving once more.
+  const [over, setOver] = useState(0);
+  const boxId = useId();
+  const pickId = useId();
+  const chooser = useRef<HTMLInputElement>(null);
+  // The files themselves stay in the browser while the page is open, so that they can be uploaded again when
+  // the person picks another agent.
+  const fileOf = useRef(new Map<string, File>());
+  const agent = offeredAgent(candidates, chosen);
+  const active = offers.agents && agent !== null;
+  const agentId = active ? agent.id : null;
+
+  const upload = (chosen: { attached: Attached; file: File }[], forAgent: string) =>
+    uploadChosen(chosen, (file) => store.uploadAttachment(forAgent, file), {
+      done: (key, id) => setAttached((current) => current.map((each) => (each.key === key ? { ...each, id } : each))),
+      failed: (key, sentence) => {
+        setAttached((current) => current.filter((each) => each.key !== key));
+        setRefusal((current) => (current ? `${current} ${sentence}` : sentence));
+      },
+    });
+  const takeChosen = (files: File[]) => {
+    if (agentId === null) return;
+    const { chosen, refused } = chooseFiles(files, attached);
+    for (const each of chosen) fileOf.current.set(each.attached.key, each.file);
+    setAttached((current) => [...current, ...chosen.map((each) => each.attached)]);
+    setRefusal(refused.length > 0 ? refused.join(" ") : null);
+    void upload(chosen, agentId);
+  };
+  // Hold the newest version for the listeners on the window, which are set up once.
+  const takeLatest = useRef(takeChosen);
+  takeLatest.current = takeChosen;
+  const busy = useRef(false);
+  busy.current = sending !== null;
+
+  // Picking another agent uploads the files in the box again, for that agent.
+  const uploadedFor = useRef(agentId);
+  useEffect(() => {
+    if (agentId === null || uploadedFor.current === agentId) return;
+    uploadedFor.current = agentId;
+    if (attached.length === 0) return;
+    const { attached: next, again } = forAnotherAgent(attached, (key) => fileOf.current.get(key));
+    fileOf.current = new Map(again.map((each) => [each.attached.key, each.file]));
+    setAttached(next);
+    void upload(again, agentId);
+    // Only a change of agent uploads again, not every change to the box.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentId]);
+
+  // Files dragged from the computer can be dropped anywhere on the page while Home shows. A place on the page that
+  // takes a drop of its own keeps it.
+  useEffect(() => {
+    if (agentId === null) return;
+    const carriesFiles = (event: DragEvent) => !event.defaultPrevented && dragHoldsFiles(event.dataTransfer?.types);
+    const enter = (event: DragEvent) => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      setOver((count) => count + 1);
+    };
+    const hover = (event: DragEvent) => {
+      if (!carriesFiles(event)) return;
+      // Without this the browser would open the file instead of letting it be dropped.
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = busy.current ? "none" : "copy";
+    };
+    const leave = (event: DragEvent) => {
+      if (!dragHoldsFiles(event.dataTransfer?.types)) return;
+      setOver((count) => Math.max(0, count - 1));
+    };
+    const drop = (event: DragEvent) => {
+      if (!carriesFiles(event)) {
+        setOver(0);
+        return;
+      }
+      event.preventDefault();
+      setOver(0);
+      if (!busy.current) takeLatest.current(droppedFiles(event.dataTransfer));
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragover", hover);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragover", hover);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+      setOver(0);
+    };
+  }, [agentId]);
+
+  if (!active) return null;
+  const canSend = (text.trim() !== "" || attached.length > 0) && allUploaded(attached) && sending === null;
+
+  async function send() {
+    if (!agent || !canSend) return;
+    setProblem(null);
+    setRefusal(null);
+    setSending("sending");
+    const failed = await store.promptFromHome(agent.id, messageFor(mode, text.trim()), () => setSending("starting"), attached);
+    setSending(null);
+    if (failed === null) {
+      setText("");
+      setAttached([]);
+      fileOf.current = new Map();
+    } else setProblem(failed);
+  }
+
+  return (
+    <div>
+      {over > 0 && sending === null && (
+        <div
+          role="status"
+          className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-focus bg-surface/90 px-6 text-center text-[15px] font-medium text-ink"
+        >
+          Drop files here to send them to {agent.name}: {acceptedKinds()}
+        </div>
+      )}
+      <div role="radiogroup" aria-label="What to do" className="mb-2 flex flex-wrap justify-center gap-1">
+        {HOME_MODES.map((each) => {
+          const Icon = MODE_ICON[each.id];
+          const chosen = mode === each.id;
+          return (
+            <button
+              key={each.id}
+              type="button"
+              role="radio"
+              aria-checked={chosen}
+              disabled={sending !== null}
+              onClick={() => setMode(each.id)}
+              className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-[13px] font-medium transition-colors pointer-coarse:h-11 ${
+                chosen ? "border-line-mid bg-surface text-ink shadow-xs" : "border-transparent text-ink-3 hover:bg-hover hover:text-ink"
+              }`}
+            >
+              <Icon size={15} aria-hidden />
+              {each.label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="rounded-[1.4rem] bg-sunken p-1.5">
+    <form
+      aria-label="Write to an agent"
+      className="home-prompt rounded-2xl border border-line-mid bg-surface px-4 pt-3.5 pb-2.5 transition-colors focus-within:border-line-strong"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void send();
+      }}
+    >
+      {attached.length > 0 && (
+        <ul aria-label="Attached files" className="mb-2 flex flex-wrap gap-1.5">
+          {attached.map((file) => (
+            <FileChip
+              key={file.key}
+              name={file.name}
+              size={attachmentSize(file.bytes)}
+              group={file.group}
+              sending={file.id === null}
+              after={
+                <button
+                  type="button"
+                  className="shrink-0 rounded-md p-0.5 text-ink-3 hover:text-ink"
+                  aria-label={`Remove ${file.name}`}
+                  title="Remove it, so it is not sent"
+                  disabled={sending !== null}
+                  onClick={() => {
+                    setAttached((current) => current.filter((each) => each.key !== file.key));
+                    fileOf.current.delete(file.key);
+                    setRefusal(null);
+                  }}
+                >
+                  <X size={13} aria-hidden />
+                </button>
+              }
+            />
+          ))}
+        </ul>
+      )}
+      <label htmlFor={boxId} className="sr-only">
+        Message to {agent.name}
+      </label>
+      <textarea
+        id={boxId}
+        rows={3}
+        value={text}
+        maxLength={20000}
+        disabled={sending !== null}
+        placeholder={placeholderFor(mode, agent.name)}
+        className="bare block max-h-60 min-h-18 w-full resize-none bg-transparent text-[16px] leading-6 outline-none placeholder:text-ink-3 [field-sizing:content]"
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            void send();
+          }
+        }}
+      />
+      <div className="mt-1 flex items-center gap-2">
+        <input
+          ref={chooser}
+          type="file"
+          multiple
+          hidden
+          aria-label="Choose files to attach"
+          accept={acceptedExtensions()}
+          onChange={(event) => {
+            takeChosen(Array.from(event.target.files ?? []));
+            // So that choosing the same file again, after removing it, is noticed.
+            event.target.value = "";
+          }}
+        />
+        <Button
+          iconOnly
+          variant="quiet"
+          aria-label="Attach a file"
+          title={`Attach a file: ${acceptedKinds()}. You can also drag one onto the page.`}
+          disabled={sending !== null}
+          onClick={() => chooser.current?.click()}
+        >
+          <Plus size={16} aria-hidden />
+        </Button>
+        <label htmlFor={pickId} className="sr-only">
+          Which agent
+        </label>
+        <span className="relative inline-flex h-8 items-center gap-2 rounded-lg pr-7 pl-1.5 text-[13px] font-medium text-ink-2 hover:bg-hover">
+          <Seal agent={agent} size={20} />
+          <span className="max-w-48 truncate">{agent.name}</span>
+          <ChevronDown size={14} aria-hidden className="pointer-events-none absolute right-2 text-ink-3" />
+          {/* The real choice is the browser's own list, laid invisibly over the agent's name. */}
+          <select
+            id={pickId}
+            value={agent.id}
+            disabled={sending !== null}
+            className="absolute inset-0 cursor-pointer opacity-0"
+            onChange={(event) => {
+              setChosen(event.target.value);
+              rememberAgent(event.target.value);
+            }}
+          >
+            {candidates.map((each) => (
+              <option key={each.id} value={each.id}>
+                {each.name}
+                {each.state === "running" ? "" : sleepsWhenIdle(each) ? " (asleep)" : " (stopped)"}
+              </option>
+            ))}
+          </select>
+        </span>
+        <p role="status" className="min-w-0 flex-1 truncate text-[12px] text-ink-3">
+          {sending === "starting"
+            ? `Starting ${agent.name}…`
+            : sending === "sending"
+              ? "Sending…"
+              : problem === null && agent.state !== "running"
+                ? sleepsWhenIdle(agent)
+                  ? `${agent.name} is asleep. Your message wakes it.`
+                  : `${agent.name} is stopped. Sending starts it.`
+                : ""}
+        </p>
+        <Button type="submit" variant="primary" iconOnly aria-label={`Send to ${agent.name}`} title="Send the message" disabled={!canSend}>
+          <ArrowUp size={16} aria-hidden />
+        </Button>
+      </div>
+      {refusal && (
+        <p role="alert" className="mt-1 text-[12px] text-wait-ink">
+          {refusal}
+        </p>
+      )}
+      {problem && (
+        <p role="alert" className="mt-1 text-[12px] text-fail-ink">
+          {problem}
+        </p>
+      )}
+    </form>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import { buttonTitle, conversationGroups, isWorking, shownSessions, type ListedSession } from "../src/conversationMenu.js";
+
+const now = new Date(2026, 10, 25, 15, 0);
+const at = (day: number, hour = 12) => new Date(2026, 10, day, hour).getTime();
+const session = (id: string, createdAt: number, status: ListedSession["status"] = "done", title: string | null = id): ListedSession => ({
+  id,
+  title,
+  createdAt,
+  status,
+});
+
+describe("the menu of an agent's conversations", () => {
+  it("puts the conversations the agent is busy in at the top, newest first", () => {
+    const groups = conversationGroups(
+      [session("old-work", at(20), "working"), session("asks", at(25, 9), "waiting"), session("done", at(25, 10))],
+      "",
+      now,
+    );
+    expect(groups.working.map((each) => each.id)).toEqual(["asks", "old-work"]);
+  });
+
+  it("does not show a conversation at the top a second time under its day", () => {
+    const groups = conversationGroups([session("busy", at(25), "working"), session("quiet", at(25))], "", now);
+    expect(groups.bands).toEqual([{ band: "Today", items: [expect.objectContaining({ id: "quiet" })] }]);
+  });
+
+  it("puts every other conversation under its day heading, leaving out empty headings", () => {
+    const groups = conversationGroups([session("a", at(25)), session("b", at(24)), session("c", at(1)), session("d", at(25, 8), undefined)], "", now);
+    expect(groups.working).toEqual([]);
+    expect(groups.bands.map((group) => [group.band, group.items.map((each) => each.id)])).toEqual([
+      ["Today", ["a", "d"]],
+      ["Yesterday", ["b"]],
+      ["Earlier", ["c"]],
+    ]);
+  });
+
+  it("orders the finished conversations by when they were last written in, under that day's heading", () => {
+    const groups = conversationGroups(
+      [
+        session("started-today", at(25, 9)),
+        { ...session("started-yesterday", at(24, 9)), lastActiveAt: at(25, 14) },
+        { ...session("started-today-early", at(25, 8)), lastActiveAt: at(25, 10) },
+        { ...session("started-last-week", at(18)), lastActiveAt: at(24, 20) },
+      ],
+      "",
+      now,
+    );
+    expect(groups.bands.map((group) => [group.band, group.items.map((each) => each.id)])).toEqual([
+      ["Today", ["started-yesterday", "started-today-early", "started-today"]],
+      ["Yesterday", ["started-last-week"]],
+    ]);
+  });
+
+  it("keeps the conversations the agent is busy in by when they were started", () => {
+    const groups = conversationGroups(
+      [{ ...session("old", at(20), "working"), lastActiveAt: at(25, 14) }, { ...session("new", at(25, 9), "working"), lastActiveAt: at(25, 9) }],
+      "",
+      now,
+    );
+    expect(groups.working.map((each) => each.id)).toEqual(["new", "old"]);
+  });
+
+  it("keeps only the conversations whose title holds the searched words, at the top and below", () => {
+    const groups = conversationGroups(
+      [session("1", at(25), "working", "Fix the Login page"), session("2", at(25), "done", "login emails"), session("3", at(25), "done", "Board")],
+      "  LOGIN ",
+      now,
+    );
+    expect(groups.working.map((each) => each.id)).toEqual(["1"]);
+    expect(groups.bands.flatMap((group) => group.items.map((each) => each.id))).toEqual(["2"]);
+  });
+
+  it("searches an untitled conversation by the words shown for it", () => {
+    const groups = conversationGroups([session("x", at(25), "done", null)], "new conv", now);
+    expect(groups.bands[0]?.items.map((each) => each.id)).toEqual(["x"]);
+  });
+
+  it("counts a conversation waiting for the person's answer as one the agent is busy in, and a finished one not", () => {
+    expect(isWorking({ status: "waiting" })).toBe(true);
+    expect(isWorking({ status: "working" })).toBe(true);
+    expect(isWorking({ status: "done" })).toBe(false);
+    expect(isWorking({ status: undefined })).toBe(false);
+  });
+});
+
+describe("which conversations an agent lists", () => {
+  const all = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  it("lists all of them for an agent that chats", () => {
+    expect(shownSessions(all, false, [])).toEqual(all);
+  });
+  it("lists only the conversations of runs that are going for an agent that only runs jobs", () => {
+    expect(shownSessions(all, true, ["b"])).toEqual([{ id: "b" }]);
+  });
+});
+
+describe("the words on the button that opens the menu", () => {
+  it("names the open conversation", () => {
+    expect(buttonTitle([session("a", at(25), "done", "Deploy notes")], "a")).toBe("Deploy notes");
+  });
+  it("says New conversation for one without a title yet, or when none is open", () => {
+    expect(buttonTitle([session("a", at(25), "done", null)], "a")).toBe("New conversation");
+    expect(buttonTitle([session("a", at(25))], null)).toBe("New conversation");
+  });
+});

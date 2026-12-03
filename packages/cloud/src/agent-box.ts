@@ -1,0 +1,111 @@
+/**
+ * What an agent's object needs of the container its agent runs in: start it, reach the program that holds it and
+ * the runner inside, and stop it. On Cloudflare this is the object's own container (`CloudflareBox`); the tests
+ * plug in a stand-in that runs in the same process, because Cloudflare's local runner has no containers.
+ */
+export interface AgentBox {
+  /** Whether the container is running now. */
+  readonly running: boolean;
+  /** Start the container at a size, from the shared image or from a snapshot of an earlier disk. */
+  start(options: BoxStart): Promise<void>;
+  /** A call to the program that holds the container, on its own port. */
+  call(path: string, init?: RequestInit): Promise<Response>;
+  /** Open a WebSocket to the runner, which listens inside the container on this port. */
+  openRunner(port: number): Promise<WebSocket>;
+  /**
+   * Open a command line in the container, as a WebSocket speaking the daemon's terminal messages. With "claude",
+   * Claude Code's own sign-in to a Claude subscription runs in it instead.
+   */
+  openTerminal(cols: number, rows: number, program?: "claude"): Promise<WebSocket>;
+  /** Stop the container at once. What was not saved is lost. */
+  destroy(): Promise<void>;
+  /** Send a signal to the program that holds the container, such as Cloudflare's warning before a stop. */
+  signal(signal: number): void;
+  /** Resolves or rejects when the container ends, for whatever reason. */
+  ended(): Promise<{ exitCode: number | null; error: string | null }>;
+  /** A snapshot of the whole disk, where this box can take one; null otherwise. */
+  snapshot(name: string): Promise<{ id: string } | null>;
+}
+
+/** The sizes of Cloudflare's containers, smallest first, as the hosting plan steps an agent up through them. */
+export const SIZES = ["standard-1", "standard-2", "standard-3", "standard-4"] as const;
+export type BoxSize = (typeof SIZES)[number];
+
+/** The size after this one, or null at the largest. */
+export function nextSize(size: BoxSize): BoxSize | null {
+  return SIZES[SIZES.indexOf(size) + 1] ?? null;
+}
+
+export interface BoxStart {
+  size: BoxSize;
+  env: Record<string, string>;
+  labels: Record<string, string>;
+  /** A snapshot of an earlier disk to start from, in place of the shared image. */
+  snapshot?: { id: string } | null;
+  /** False to give the container no internet, but for the addresses handed to code outside it. */
+  internet?: boolean;
+}
+
+/** An agent's own container on Cloudflare: `ctx.container` of its object, in the "durable_object" mode. */
+export class CloudflareBox implements AgentBox {
+  private watch: Promise<{ exitCode: number | null; error: string | null }> | null = null;
+
+  constructor(
+    private readonly container: Container,
+    /** The name of the shared image among the container's images. */
+    private readonly image = "base",
+  ) {}
+
+  get running(): boolean {
+    return this.container.running;
+  }
+
+  async start(options: BoxStart): Promise<void> {
+    if (this.container.running) return;
+    const common = { instance: options.size, enableInternet: options.internet ?? true, env: options.env, labels: options.labels };
+    if (options.snapshot) this.container.start({ ...common, containerSnapshot: { id: options.snapshot.id } });
+    else {
+      const image = this.container.images[this.image] ?? Object.values(this.container.images)[0];
+      if (!image) throw new Error("This deployment gives its agents' containers no image.");
+      this.container.start({ ...common, image });
+    }
+    this.watch = null;
+  }
+
+  call(path: string, init?: RequestInit): Promise<Response> {
+    return this.container.getTcpPort(8080).fetch(`http://box${path}`, init);
+  }
+
+  async openRunner(port: number): Promise<WebSocket> {
+    const answer = await this.container.getTcpPort(port).fetch("http://runner/", { headers: { Upgrade: "websocket" } });
+    if (!answer.webSocket) throw new Error(`The agent's runner did not take a WebSocket (it answered ${answer.status}).`);
+    return answer.webSocket;
+  }
+
+  async openTerminal(cols: number, rows: number, program?: "claude"): Promise<WebSocket> {
+    const answer = await this.container.getTcpPort(8080).fetch(`http://box/terminal?cols=${cols}&rows=${rows}${program ? `&program=${program}` : ""}`, { headers: { Upgrade: "websocket" } });
+    if (!answer.webSocket) throw new Error(`The agent's container did not open a terminal (it answered ${answer.status}).`);
+    return answer.webSocket;
+  }
+
+  async destroy(): Promise<void> {
+    if (this.container.running) await this.container.destroy();
+  }
+
+  signal(signal: number): void {
+    this.container.signal(signal);
+  }
+
+  ended(): Promise<{ exitCode: number | null; error: string | null }> {
+    this.watch ??= this.container.monitor().then(
+      () => ({ exitCode: 0, error: null }),
+      (error: { exitCode?: number; message?: string }) => ({ exitCode: error?.exitCode ?? null, error: String(error?.message ?? error) }),
+    );
+    return this.watch;
+  }
+
+  async snapshot(name: string): Promise<{ id: string } | null> {
+    const taken = await this.container.snapshotContainer({ name });
+    return { id: taken.id };
+  }
+}

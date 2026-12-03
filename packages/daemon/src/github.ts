@@ -1,0 +1,481 @@
+import { CatervasError } from "./errors.js";
+import { newId } from "./names.js";
+import { stateFrom, type PullRequestState } from "./remote.js";
+import type { Secrets } from "./vault.js";
+
+/**
+ * Signing in to GitHub without anyone handling a token. Catervas shows a short
+ * code, the user confirms it on github.com, and GitHub hands Catervas the sign-in.
+ * This is GitHub's "device flow", the same one the `gh` command uses.
+ *
+ * A sign-in belongs to an account, and an account can be given to any number
+ * of agents: ten agents on one GitHub account cost one approval, not ten.
+ */
+export interface GitHubAccount {
+  id: string;
+  login: string;
+  name: string;
+  email: string;
+}
+
+export interface GitHubConfig {
+  /**
+   * The public ID of the OAuth app the person registered with GitHub, read each time it is needed, because the
+   * person can register one from the dashboard while Catervas runs.
+   */
+  clientId: string | null | (() => string | null);
+  /** True where the person can register an app of their own from the dashboard, as on their own computer. */
+  settable?: boolean;
+  /** Ask again where the ID comes from before a sign-in begins, such as Catervas's sign-in relay. */
+  refresh?: () => Promise<unknown>;
+  /**
+   * True while the sign-in uses Catervas's own GitHub app, which everyone shares. GitHub gives that app 50 sign-in
+   * codes an hour for everyone together, so this copy of Catervas starts only a few (owner, 27 November 2026).
+   */
+  sharedApp?: () => boolean;
+  /**
+   * Renew a sign-in that GitHub is about to end, made with the app whose public ID is given. GitHub ends a sign-in
+   * through a GitHub App eight hours after it was made and hands over a renewal key with it, but renewing needs the
+   * app's secret, which only Catervas's sign-in relay holds. Answers with the relay's reply, marked with who answered,
+   * or with nothing when that app cannot be renewed here.
+   */
+  renew?: (clientId: string, refreshToken: string) => Promise<Response | null>;
+  /** Overridable so the tests can stand in for GitHub. */
+  webUrl: string;
+  apiUrl: string;
+  now?: () => number;
+}
+
+/** How many GitHub sign-ins this copy of Catervas starts with Catervas's own app, in any hour and in any 24 hours. */
+export const SHARED_GITHUB_SIGN_INS = { perHour: 3, perDay: 5 };
+
+export interface SignInAttempt {
+  id: string;
+  /** The code the user types on GitHub's page. */
+  userCode: string;
+  verificationUri: string;
+  status: "waiting" | "done" | "failed";
+  account?: GitHubAccount;
+  error?: string;
+}
+
+const SCOPES = "repo read:user user:email";
+
+/** How long before GitHub ends a sign-in Catervas renews it, so that a push started just before the end still works. */
+export const RENEW_BEFORE_MS = 10 * 60_000;
+
+/**
+ * How long Catervas waits before it tries to renew an account's sign-in again, after a try that changed nothing, such
+ * as when catervas.com could not be reached. Every try counts towards what catervas.com allows this copy of Catervas
+ * each day, shared with the Microsoft and Google sign-ins, so a busy agent must not ask at every push.
+ */
+export const RENEW_PAUSE_MS = 5 * 60_000;
+
+/** Who answered a renewal: GitHub itself, whose refusal ends the renewal key, or the relay, whose trouble never does. */
+const ANSWERED_BY = "x-catervas-relay";
+
+/** How many pages of a hundred repositories are read at most, so that a very large account still answers soon. */
+const REPOSITORY_PAGES = 10;
+
+/** What GitHub said about one repository the person chose. */
+export type RepositoryCheck =
+  | { fullName: string; ok: true; private: boolean }
+  | { fullName: string; ok: false; reason: string };
+
+export interface AccountStore {
+  listAccounts(): GitHubAccount[];
+  saveAccount(account: GitHubAccount): void;
+  deleteAccount(id: string): void;
+}
+
+export class GitHub {
+  private readonly attempts = new Map<string, SignInAttempt>();
+  /** When each sign-in with Catervas's own app started, in the last 24 hours. */
+  private readonly sharedStarts: number[] = [];
+  /**
+   * Renewals on their way, by account. GitHub replaces the renewal key each time it is used and refuses the old one,
+   * so several agents asking at once wait for one renewal instead of each sending the same key.
+   */
+  private readonly renewing = new Map<string, Promise<string | undefined>>();
+  /** Until when each account's renewal is not tried again, after a try that changed nothing. */
+  private readonly held = new Map<string, number>();
+
+  constructor(
+    private readonly config: GitHubConfig,
+    private readonly store: AccountStore,
+    private readonly vault: Secrets,
+  ) {}
+
+  private clientId(): string | null {
+    const { clientId } = this.config;
+    return typeof clientId === "function" ? clientId() : clientId;
+  }
+
+  get available(): boolean {
+    return this.clientId() !== null;
+  }
+
+  /** True when GitHub sign-in is shown: there is an app, or the person can register one first. */
+  get offered(): boolean {
+    return this.config.settable === true || this.available;
+  }
+
+  accounts(): GitHubAccount[] {
+    return this.store.listAccounts();
+  }
+
+  account(id: string): GitHubAccount {
+    const account = this.accounts().find((candidate) => candidate.id === id);
+    if (!account) throw new CatervasError(404, "There is no GitHub account with that id.");
+    return account;
+  }
+
+  /**
+   * The account's sign-in, renewed first when GitHub ends it within ten minutes or has already ended it. A sign-in
+   * that cannot be renewed is answered as it is, and GitHub's refusal of it then asks the person to sign in again.
+   */
+  async token(accountId: string): Promise<string | undefined> {
+    const token = this.vault.get(`account/${accountId}/token`);
+    if (!token) return undefined;
+    const ends = Number(this.vault.get(`account/${accountId}/ends`));
+    if (!Number.isFinite(ends) || ends <= 0 || ends - this.now() > RENEW_BEFORE_MS) return token;
+    const refresh = this.vault.get(`account/${accountId}/refresh`);
+    const app = this.vault.get(`account/${accountId}/app`);
+    if (!refresh || !app || !this.config.renew) return token;
+    if ((this.held.get(accountId) ?? 0) > this.now()) return token;
+    let renewal = this.renewing.get(accountId);
+    if (!renewal) {
+      renewal = this.renew(accountId, token, app, refresh).finally(() => this.renewing.delete(accountId));
+      this.renewing.set(accountId, renewal);
+    }
+    return renewal;
+  }
+
+  private now(): number {
+    return (this.config.now ?? Date.now)();
+  }
+
+  private async renew(accountId: string, token: string, app: string, refresh: string): Promise<string> {
+    let answer: Response | null;
+    try {
+      answer = await this.config.renew!(app, refresh);
+    } catch {
+      answer = null;
+    }
+    // Nothing but GitHub's own answer changes anything: when the relay could not be reached or was in trouble, the
+    // sign-in and its renewal key are kept, and Catervas tries again after a pause, or after as long as catervas.com
+    // asked it to wait, for at most an hour.
+    if (!answer || answer.headers.get(ANSWERED_BY) !== "provider") {
+      const said =
+        answer && (answer.status === 429 || answer.status === 403)
+          ? ((await answer.json().catch(() => null)) as { retryAfter?: unknown } | null)
+          : null;
+      const wait = typeof said?.retryAfter === "number" && said.retryAfter > 0 ? Math.min(said.retryAfter * 1000, 3_600_000) : RENEW_PAUSE_MS;
+      this.held.set(accountId, this.now() + Math.max(wait, RENEW_PAUSE_MS));
+      return token;
+    }
+    const body = (await answer.json().catch(() => null)) as Record<string, unknown> | null;
+    if (typeof body?.access_token === "string" && body.access_token.length > 0) {
+      this.held.delete(accountId);
+      this.keep(accountId, body, app);
+      return body.access_token;
+    }
+    this.held.set(accountId, this.now() + RENEW_PAUSE_MS);
+    // GitHub no longer renews with this key: withdrawn on github.com, unused for six months, or used already. The
+    // sign-in itself is answered until GitHub refuses it, and then the person is asked to sign in again.
+    if (body?.error === "bad_refresh_token") {
+      this.vault.removePrefix(`account/${accountId}/refresh`);
+      this.vault.removePrefix(`account/${accountId}/ends`);
+    }
+    return token;
+  }
+
+  /**
+   * Keep a sign-in GitHub handed over, with its renewal key and when it ends when GitHub gave them. A sign-in through
+   * an OAuth app comes without either and lasts until it is withdrawn; anything kept from an earlier sign-in is
+   * forgotten, so that it is never sent with the new one.
+   */
+  private keep(accountId: string, answer: Record<string, unknown>, app: string): void {
+    const key = (name: string) => `account/${accountId}/${name}`;
+    this.vault.set(key("token"), String(answer.access_token));
+    const lifetime = Number(answer.expires_in);
+    if (typeof answer.refresh_token === "string" && answer.refresh_token.length > 0 && Number.isFinite(lifetime) && lifetime > 0) {
+      this.vault.set(key("refresh"), answer.refresh_token);
+      this.vault.set(key("ends"), String(this.now() + lifetime * 1000));
+      this.vault.set(key("app"), app);
+    } else {
+      this.vault.removePrefix(key("refresh"));
+      this.vault.removePrefix(key("ends"));
+      this.vault.removePrefix(key("app"));
+    }
+  }
+
+  remove(accountId: string): void {
+    this.account(accountId);
+    this.vault.removePrefix(`account/${accountId}/`);
+    this.store.deleteAccount(accountId);
+  }
+
+  /**
+   * Count a sign-in with Catervas's own app, or refuse it when this copy of Catervas has started its share. Everyone
+   * else who uses Catervas signs in to GitHub with the same app, and GitHub's limit is for all of them together.
+   */
+  private countSharedStart(): void {
+    const now = this.now();
+    while (this.sharedStarts.length > 0 && this.sharedStarts[0]! <= now - 24 * 60 * 60_000) this.sharedStarts.shift();
+    const lastHour = this.sharedStarts.filter((at) => at > now - 60 * 60_000);
+    const full =
+      lastHour.length >= SHARED_GITHUB_SIGN_INS.perHour
+        ? { count: SHARED_GITHUB_SIGN_INS.perHour, span: "hour", from: lastHour[0]! + 60 * 60_000 }
+        : this.sharedStarts.length >= SHARED_GITHUB_SIGN_INS.perDay
+          ? { count: SHARED_GITHUB_SIGN_INS.perDay, span: "24 hours", from: this.sharedStarts[0]! + 24 * 60 * 60_000 }
+          : null;
+    if (full) {
+      throw new CatervasError(
+        429,
+        `Catervas has started ${full.count} GitHub sign-ins in the last ${full.span}, which is its limit, because GitHub allows only a few for everyone who signs in with Catervas's app. You can start another from ${new Date(full.from).toISOString().slice(11, 16)} UTC, or use an app of your own with GitHub under Settings, Your own apps.`,
+      );
+    }
+    this.sharedStarts.push(now);
+  }
+
+  /** Begin a sign-in. The returned code is shown to the user; Catervas waits for GitHub in the background. */
+  async begin(): Promise<SignInAttempt> {
+    await this.config.refresh?.();
+    const clientId = this.clientId();
+    if (clientId === null) {
+      throw new CatervasError(
+        400,
+        "GitHub sign-in needs an app of your own with GitHub first. Press Connect GitHub to see the steps.",
+      );
+    }
+    if (this.config.sharedApp?.()) this.countSharedStart();
+    const response = await this.post(`${this.config.webUrl}/login/device/code`, {
+      client_id: clientId,
+      scope: SCOPES,
+    });
+    if (!response?.device_code) {
+      // GitHub's answers when the app the person registered is not set up as the steps say.
+      if (response?.error === "device_flow_disabled") {
+        throw new CatervasError(
+          400,
+          "GitHub refused, because Device Flow is not switched on for your app. Open the app on GitHub, tick Enable Device Flow, and press Update application.",
+        );
+      }
+      // An ID GitHub does not know is answered with "Not Found" (tried on 27 November 2026).
+      if (response?.error === "Not Found" || response?.error === "unauthorized_client" || response?.error === "incorrect_client_credentials") {
+        throw new CatervasError(400, "GitHub does not know that Client ID. Check it in Settings, under Your own apps.");
+      }
+      throw new CatervasError(502, "GitHub did not start the sign-in. Try again in a moment.");
+    }
+    const attempt: SignInAttempt = {
+      id: newId("gh"),
+      userCode: response.user_code,
+      verificationUri: response.verification_uri,
+      status: "waiting",
+    };
+    this.attempts.set(attempt.id, attempt);
+    void this.wait(attempt, clientId, response.device_code, response.interval ?? 5, response.expires_in ?? 900);
+    return attempt;
+  }
+
+  attempt(id: string): SignInAttempt {
+    const attempt = this.attempts.get(id);
+    if (!attempt) throw new CatervasError(404, "That sign-in is no longer in progress.");
+    return attempt;
+  }
+
+  private async wait(
+    attempt: SignInAttempt,
+    clientId: string,
+    deviceCode: string,
+    intervalSeconds: number,
+    expiresInSeconds: number,
+  ): Promise<void> {
+    const deadline = Date.now() + expiresInSeconds * 1000;
+    let interval = intervalSeconds * 1000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, interval));
+      const response = await this.post(`${this.config.webUrl}/login/oauth/access_token`, {
+        client_id: clientId,
+        device_code: deviceCode,
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      });
+      if (response?.access_token) {
+        try {
+          attempt.account = await this.remember(response, clientId);
+          attempt.status = "done";
+        } catch (error) {
+          attempt.status = "failed";
+          attempt.error = (error as Error).message;
+        }
+        return;
+      }
+      if (response?.error === "authorization_pending") continue;
+      if (response?.error === "slow_down") {
+        interval += 5000;
+        continue;
+      }
+      attempt.status = "failed";
+      attempt.error =
+        response?.error === "access_denied"
+          ? "The sign-in was refused on GitHub."
+          : "The code expired before it was confirmed. Start again.";
+      return;
+    }
+    attempt.status = "failed";
+    attempt.error = "The code expired before it was confirmed. Start again.";
+  }
+
+  /** Find out whose sign-in this is, and keep it. Signing in again as the same person updates it. */
+  private async remember(answer: Record<string, unknown>, clientId: string): Promise<GitHubAccount> {
+    const token = String(answer.access_token);
+    const user = (await this.get("/user", token)).body;
+    if (!user?.login) throw new Error("GitHub did not say whose account this is.");
+    const existing = this.accounts().find((account) => account.login === user.login);
+    const account: GitHubAccount = {
+      id: existing?.id ?? newId("acc"),
+      login: user.login,
+      name: user.name ?? user.login,
+      // GitHub gives every account an address that keeps the real one private.
+      email: user.email ?? `${user.id}+${user.login}@users.noreply.github.com`,
+    };
+    this.store.saveAccount(account);
+    this.keep(account.id, answer, clientId);
+    return account;
+  }
+
+  /**
+   * The repositories an account can reach, most recently changed first. GitHub hands them out a hundred at a time,
+   * so the pages are read one after another, up to ten of them.
+   */
+  async repositories(accountId: string): Promise<{ fullName: string; private: boolean }[]> {
+    const token = await this.signedIn(accountId);
+    const found: { fullName: string; private: boolean }[] = [];
+    for (let page = 1; page <= REPOSITORY_PAGES; page++) {
+      const answer = await this.get(`/user/repos?per_page=100&sort=pushed&page=${page}`, token);
+      this.refuseLostSignIn(answer.status);
+      const repos = answer.body;
+      if (!Array.isArray(repos)) {
+        const said = typeof repos?.message === "string" ? ` GitHub said: ${repos.message}` : "";
+        throw new CatervasError(502, `GitHub did not list the repositories.${said}`);
+      }
+      found.push(...repos.map((repo: any) => ({ fullName: String(repo.full_name), private: repo.private === true })));
+      if (repos.length < 100) break;
+    }
+    return found;
+  }
+
+  /**
+   * Ask GitHub whether the account can work on one repository: see it, and push to it. The answer says why not in
+   * words for the person, such as a repository that GitHub does not show to this account.
+   */
+  async checkRepository(accountId: string, fullName: string): Promise<RepositoryCheck> {
+    const token = await this.signedIn(accountId);
+    const login = this.account(accountId).login;
+    const answer = await this.get(`/repos/${fullName}`, token);
+    this.refuseLostSignIn(answer.status);
+    if (answer.status === 200 && answer.body && typeof answer.body === "object") {
+      const name = typeof answer.body.full_name === "string" ? answer.body.full_name : fullName;
+      if (answer.body.archived === true) {
+        return { fullName: name, ok: false, reason: "It is archived on GitHub, so nothing can be pushed to it." };
+      }
+      // GitHub says what this account may do there; an answer without it is taken as allowed, as GitHub Enterprise
+      // can leave it out.
+      if (answer.body.permissions && answer.body.permissions.push !== true) {
+        return { fullName: name, ok: false, reason: `${login} can read it but not change it on GitHub.` };
+      }
+      return { fullName: name, ok: true, private: answer.body.private === true };
+    }
+    if (answer.status === 404 || answer.status === 403) {
+      return {
+        fullName,
+        ok: false,
+        reason: this.isAppSignIn(token)
+          ? `GitHub does not show it to ${login} through Catervas's app. It may not exist, or the app has not been given this repository on GitHub.`
+          : `GitHub does not show it to ${login}. It may not exist, or ${login} has no access to it.`,
+      };
+    }
+    return { fullName, ok: false, reason: "GitHub did not answer about it. Try again in a moment." };
+  }
+
+  /**
+   * Where on github.com the person gives Catervas's GitHub app more repositories, when the account signed in through a
+   * GitHub App. Such a sign-in reaches only the repositories the app was given, whatever the person can reach
+   * themselves. Nothing for a sign-in through an OAuth app, which reaches all of them.
+   */
+  async appSettingsUrl(accountId: string): Promise<string | null> {
+    const token = await this.token(accountId);
+    if (!token || !this.isAppSignIn(token)) return null;
+    const answer = await this.get("/user/installations", token);
+    const installations = Array.isArray(answer.body?.installations) ? answer.body.installations : [];
+    const slug = installations.find((each: any) => typeof each?.app_slug === "string")?.app_slug;
+    return typeof slug === "string" ? `${this.config.webUrl}/apps/${encodeURIComponent(slug)}/installations/new` : null;
+  }
+
+  /** A sign-in through a GitHub App starts "ghu_"; one through an OAuth app starts "gho_". */
+  private isAppSignIn(token: string): boolean {
+    return token.startsWith("ghu_");
+  }
+
+  private async signedIn(accountId: string): Promise<string> {
+    const token = await this.token(accountId);
+    if (!token) throw new CatervasError(409, "This GitHub account needs to be signed in again.");
+    return token;
+  }
+
+  private refuseLostSignIn(status: number | null): void {
+    // GitHub refuses a sign-in it no longer accepts: one withdrawn on github.com,
+    // or one that ran out. A sign-in through a GitHub App runs out after eight
+    // hours unless the app's owner has turned that off in the app's settings, and
+    // Catervas renews it first when it can (see token()).
+    if (status === 401) {
+      throw new CatervasError(409, "GitHub no longer accepts this account's sign-in. Sign in to GitHub again.");
+    }
+    if (status === null) throw new CatervasError(502, "Catervas could not reach GitHub. Try again in a moment.");
+  }
+
+  /**
+   * Ask GitHub what state a pull request is in. Returns nothing when GitHub
+   * cannot be reached or does not show the pull request to this account.
+   */
+  async pullRequestState(accountId: string, repo: string, number: number): Promise<PullRequestState | null> {
+    const token = await this.token(accountId);
+    if (!token) return null;
+    const answer = await this.get(`/repos/${repo}/pulls/${number}`, token);
+    if (answer.status !== 200 || answer.body === null || typeof answer.body !== "object") return null;
+    return stateFrom(answer.body);
+  }
+
+  private async post(url: string, body: Record<string, string>): Promise<any | null> {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
+      });
+      return await response.json();
+    } catch {
+      return null;
+    }
+  }
+
+  /** Ask GitHub, keeping its answer. The status is null when GitHub could not be reached at all. */
+  private async get(route: string, token: string): Promise<{ status: number | null; body: any }> {
+    try {
+      const response = await fetch(`${this.config.apiUrl}${route}`, {
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: `Bearer ${token}`,
+          "user-agent": "catervas",
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = await response.json().catch(() => null);
+      return { status: response.status, body };
+    } catch {
+      return { status: null, body: null };
+    }
+  }
+}

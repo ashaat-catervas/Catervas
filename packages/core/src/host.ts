@@ -1,0 +1,85 @@
+/**
+ * What a host of Catervas offers the dashboard. Each host says it, in `GET /api/host`, and the dashboard reads
+ * it and shows only what is offered. Nothing in the dashboard or the daemon asks which host it runs on: a part
+ * of Catervas that one host does not offer is simply not offered there. See section 16 of the page "Plan" in the Catervas workspace.
+ */
+export interface HostOffers {
+  /** Making and running agents, with their harnesses, toolchains, runtimes and saved harness accounts. */
+  agents: boolean;
+  /** This Catervas's own shelf of connectors and skills, and the catalogs to add from. */
+  shelf: boolean;
+  /**
+   * The Ecosystems section of "Connectors and skills": ready-made bundles of connectors and skills given to an
+   * agent in one step. A host that offers it without the shelf shows that page with this section only.
+   */
+  ecosystems: boolean;
+  /** Signing in to GitHub from this Catervas. */
+  github: boolean;
+  /** A Discord bot for this Catervas. */
+  discord: boolean;
+  /** Voice typing. */
+  voice: boolean;
+  /** Jobs that wake up on a schedule. */
+  jobs: boolean;
+  /** Loops on an agent's Loops tab, which repeat a piece of work round after round, and their limits in Settings. */
+  loops: boolean;
+  /** A workspace's export on a schedule into storage the company owns, which an Owner sets on the workspace's settings. */
+  exports: boolean;
+  /** The first-use question and its checklist. */
+  firstUse: boolean;
+  /** This Catervas's own settings: backups and the health check. */
+  settings: boolean;
+  /** One live connection, `/api/stream`, that sends every change as it happens. Without it, changes show on reload. */
+  live: boolean;
+  /**
+   * One live connection for each workspace, `/api/groups/<id>/stream`, that sends what changes in that workspace
+   * as it happens. The cloud host offers this in place of the single connection, because each workspace there is
+   * kept apart from the others.
+   */
+  workspaceLive: boolean;
+  /** The workspace's own model key and monthly spending limit, which only the cloud host keeps. */
+  workspaceKeys: boolean;
+  /**
+   * Agents that the host runs on its own machines, as the cloud does: each is made in a workspace, there is no
+   * choice of where it runs, and none is made from a saved file.
+   */
+  hostedAgents: boolean;
+  /**
+   * A sign-in of its own in front of the host, as the cloud has, which a person can end from the dashboard. A
+   * Catervas on a person's own machine has no people to sign in or out.
+   */
+  signOut: boolean;
+  /** A new workspace made with its own agent, named after it, and a page called "Welcome". */
+  workspaceStarter: boolean;
+  /**
+   * Apps of the person's own with Microsoft, Google, Slack and GitHub, which they register by numbered steps the
+   * dashboard shows when they first press a sign-in button. A Catervas on a person's own machine carries no app of
+   * its own with those services; the cloud keeps Catervas's own instead, and offers none of this.
+   */
+  ownApps: boolean;
+}
+
+/** What a Catervas on a person's own machine offers: everything. */
+export const EVERYTHING_OFFERED: HostOffers = {
+  agents: true,
+  shelf: true,
+  ecosystems: true,
+  github: true,
+  discord: true,
+  voice: true,
+  jobs: true,
+  loops: true,
+  exports: true,
+  firstUse: true,
+  settings: true,
+  live: true,
+  // Everything is on the one connection above.
+  workspaceLive: false,
+  // A Catervas on a person's own machine uses the person's own model account, so it has no workspace key or limit.
+  workspaceKeys: false,
+  // A person's own machine runs agents on that machine, where the person chooses how.
+  hostedAgents: false,
+  signOut: false,
+  workspaceStarter: true,
+  ownApps: true,
+};

@@ -1,0 +1,447 @@
+import { catervasOpening, withoutWorkspaceNote, notionLinks, type OutsideLink, personOpening, type CatervasOpening, type ChatAnswer, type ChatQuestion, readAttachmentNote, type NotedAttachment, type PermissionOption, type PlanStep, type StoredEvent, type ToolKind } from "@catervas/core";
+import { readNewJobMessage } from "./newJobChat";
+
+/** One thing shown in a conversation. Built from the stream of events for one session. */
+export type ChatItem =
+  | {
+      kind: "user";
+      key: number;
+      text: string;
+      /** Set once the message has ended, when Catervas wrote it for the agent and the person did not type it. */
+      fromCatervas?: CatervasOpening;
+      /** The person who wrote it, when Catervas knows: kept since several people could share a workspace. */
+      author?: { personId: string; name: string };
+      /** What Catervas added under a person's message for the agent, such as who the workspace's people are. */
+      note?: string;
+      /** The files the person attached, as Catervas noted them under the message. */
+      files?: NotedAttachment[];
+      /** For a message New job on the Schedule page sent, the job's settings Catervas wrote above the person's words. */
+      jobSettings?: string;
+    }
+  | { kind: "assistant"; key: number; text: string }
+  | { kind: "thought"; key: number; text: string }
+  | {
+      kind: "tool";
+      key: number;
+      id: string;
+      name: string;
+      toolKind: ToolKind;
+      status: "waiting" | "running" | "ok" | "failed" | "unfinished";
+      input?: unknown;
+      output?: unknown;
+    }
+  | {
+      kind: "permission";
+      key: number;
+      id: string;
+      tool: string;
+      options: PermissionOption[];
+      /**
+       * For a request to change the harness's mode, such as leaving plan mode:
+       * the text that comes with it, which is the plan to be approved.
+       */
+      detail?: string;
+      /** undefined while it waits; the chosen option id, or null if it was withdrawn. */
+      choice?: string | null;
+      /** The person who answered it, when a person did. */
+      answeredBy?: { personId: string; name: string };
+    }
+  | { kind: "plan"; key: number; steps: PlanStep[] }
+  | {
+      kind: "error";
+      key: number;
+      message: string;
+      /** The harness refused because it was not signed in. */
+      signIn: boolean;
+      /** The agent replied after it, so the problem has been dealt with since. */
+      resolved: boolean;
+    }
+  | { kind: "notice"; key: number; text: string }
+  /**
+   * A file the agent gave the person with give_file, shown as a card to download under the agent's reply. A
+   * picture is also shown in the card itself, so that the person sees it without downloading it.
+   */
+  | { kind: "file"; key: number; groupId: string; fileId: string; name: string; bytes: number; note: string | null; picture: boolean }
+  /**
+   * A question the agent put on Waiting on you with ask_the_person from this conversation, shown here too under
+   * its reply. The board's card holds the question and its answer, so the chat reads the card as it is now.
+   */
+  | { kind: "asked-card"; key: number; groupId: string; cardId: string }
+  /**
+   * A page, spreadsheet, slides or creative of the workspace the agent made or changed during its reply, shown under
+   * the reply as a card that opens it. One card for each item in a reply, however often it was changed.
+   */
+  | { kind: "item"; key: number; groupId: string; itemId: string; name: string; itemKind: "page" | "spreadsheet" | "slides" | "creative"; made: boolean }
+  /** A page in another service, such as Notion, that the agent made or changed with a connector during its reply. */
+  | { kind: "outside"; key: number; link: OutsideLink }
+  /**
+   * Questions the agent asked inside the chat with ask_in_chat, shown as a card to answer under its reply.
+   * Waiting on you lists them too until they are answered.
+   */
+  | {
+      kind: "questions";
+      key: number;
+      id: string;
+      questions: ChatQuestion[];
+      /** undefined while the card waits for its answers. */
+      answers?: ChatAnswer[];
+      /** The person who answered, in a workspace of several people. */
+      answeredBy?: string;
+      /** True once the person wrote in the chat after it without using the card, which then takes no answer. */
+      passed?: boolean;
+    };
+
+export interface Transcript {
+  items: ChatItem[];
+  /** True while the agent is in the middle of a turn in this conversation. */
+  busy: boolean;
+}
+
+/**
+ * Turn a session's events into what the chat shows: pieces of a message are
+ * joined into one message, a tool call and its later updates become one row,
+ * and an approval request carries its answer.
+ */
+/** Whether an error says the harness is not signed in. */
+export function isSignInError(message: string): boolean {
+  return /authentication|not (signed|logged) in|log ?in/i.test(message);
+}
+
+/**
+ * Whether the agent's program last refused a message because it is not signed
+ * in, and no key or saved account has been given since. A reply after the
+ * refusal means it has been signed in another way, such as in its Terminal tab.
+ */
+export function needsSignIn(events: StoredEvent[], account: { hasKey: boolean; saved: unknown }): boolean {
+  if (account.hasKey || account.saved !== null) return false;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const { event } = events[index]!;
+    if (event.type === "message.delta" && event.role === "assistant") return false;
+    if (event.type === "error") return isSignInError(event.message);
+  }
+  return false;
+}
+
+export function buildTranscript(events: StoredEvent[], sessionId: string): Transcript {
+  const items: ChatItem[] = [];
+  const tools = new Map<string, Extract<ChatItem, { kind: "tool" }>>();
+  const permissions = new Map<string, Extract<ChatItem, { kind: "permission" }>>();
+  const modeRequests: { permission: Extract<ChatItem, { kind: "permission" }>; toolCallId: string }[] = [];
+  let busy = false;
+  // A turn beginning or ending starts a new bubble, so that two messages from
+  // the person, with an agent turn between them that said nothing, are not
+  // shown glued together as one.
+  let newBubble = false;
+  // The person who wrote the next message, as Catervas noted just before it was sent.
+  let nextAuthor: { personId: string; name: string } | null = null;
+  // Files the agent gave during its reply. They are shown together under the reply, once it has been written,
+  // and not in the middle of it where the call happened to be made.
+  let given: Extract<ChatItem, { kind: "file" | "questions" | "asked-card" | "item" | "outside" }>[] = [];
+  const cards = new Map<string, Extract<ChatItem, { kind: "questions" }>>();
+  const showGiven = () => {
+    items.push(...given);
+    given = [];
+  };
+
+  for (const stored of events) {
+    if (stored.sessionId !== sessionId) continue;
+    const { event, seq } = stored;
+    const last = items[items.length - 1];
+    switch (event.type) {
+      case "message.delta":
+        // A reply from the agent shows that any earlier error has been dealt with,
+        // such as signing the harness in after it said authentication was required.
+        if (event.role === "assistant") {
+          for (const item of items) if (item.kind === "error") item.resolved = true;
+        }
+        // A message from the person begins after the files the agent gave before it.
+        if (event.role === "user" && given.length > 0) showGiven();
+        // A card the person did not use before writing in the chat is passed by: an old click would answer a
+        // conversation that has moved on. The answers sent from a card come in just before the card is marked.
+        if (event.role === "user") for (const card of cards.values()) if (card.answers === undefined) card.passed = true;
+        const latest = items[items.length - 1];
+        if (latest && latest.kind === event.role && !newBubble) latest.text += event.text;
+        else if (event.role === "user" && nextAuthor) {
+          items.push({ kind: "user", key: seq, text: event.text, author: nextAuthor });
+          nextAuthor = null;
+        } else items.push({ kind: event.role, key: seq, text: event.text });
+        newBubble = false;
+        break;
+      case "message.author":
+        nextAuthor = { personId: event.personId, name: event.name };
+        newBubble = true;
+        break;
+      case "permission.answered": {
+        const answered = items.find((item) => item.kind === "permission" && item.id === event.id);
+        if (answered && answered.kind === "permission") answered.answeredBy = { personId: event.personId, name: event.name };
+        break;
+      }
+      case "thought.delta":
+        if (last && last.kind === "thought") last.text += event.text;
+        else items.push({ kind: "thought", key: seq, text: event.text });
+        break;
+      case "tool.call": {
+        const tool: Extract<ChatItem, { kind: "tool" }> = {
+          kind: "tool",
+          key: seq,
+          id: event.id,
+          name: event.name,
+          toolKind: event.kind,
+          status: "waiting",
+          input: event.input,
+        };
+        tools.set(event.id, tool);
+        items.push(tool);
+        break;
+      }
+      case "tool.update": {
+        const tool = tools.get(event.id);
+        if (!tool) break;
+        tool.status = event.status;
+        if (event.name !== undefined) tool.name = event.name;
+        if (event.input !== undefined) tool.input = event.input;
+        if (event.output !== undefined) tool.output = event.output;
+        // A Notion page the call made or changed is shown under the reply, as a Catervas page is.
+        if (event.status === "ok" && event.output !== undefined) {
+          for (const link of notionLinks(tool.name, event.output, tool.input)) {
+            if (!given.some((each) => each.kind === "outside" && each.link.url === link.url)) given.push({ kind: "outside", key: seq, link });
+          }
+        }
+        break;
+      }
+      case "plan.update": {
+        const existing = items.find((item) => item.kind === "plan");
+        if (existing && existing.kind === "plan") existing.steps = event.steps;
+        else items.push({ kind: "plan", key: seq, steps: event.steps });
+        break;
+      }
+      case "permission.request": {
+        const permission: Extract<ChatItem, { kind: "permission" }> = {
+          kind: "permission",
+          key: seq,
+          id: event.id,
+          tool: event.tool,
+          options: event.options,
+        };
+        if (event.toolKind === "switch_mode" && event.toolCallId !== undefined) {
+          modeRequests.push({ permission, toolCallId: event.toolCallId });
+        }
+        permissions.set(event.id, permission);
+        items.push(permission);
+        break;
+      }
+      case "permission.resolved": {
+        const permission = permissions.get(event.id);
+        if (permission) permission.choice = event.choice;
+        permissions.delete(event.id);
+        break;
+      }
+      case "question.asked": {
+        // Shown under the reply, as a given file is, since the agent asks at the end of what it says.
+        const card: Extract<ChatItem, { kind: "questions" }> = { kind: "questions", key: seq, id: event.id, questions: event.questions };
+        cards.set(event.id, card);
+        given.push(card);
+        break;
+      }
+      case "card.asked":
+        // Under the reply, as for ask_in_chat: the agent asks at the end of what it says.
+        given.push({ kind: "asked-card", key: seq, groupId: event.groupId, cardId: event.cardId });
+        break;
+      case "question.answered": {
+        const card = cards.get(event.id);
+        if (card) {
+          card.answers = event.answers;
+          if (event.name !== null) card.answeredBy = event.name;
+        }
+        break;
+      }
+      case "item.changed": {
+        // Under the reply, once for each item: an item made and then changed in the same reply was made.
+        const shown = given.find((each) => each.kind === "item" && each.itemId === event.itemId);
+        if (shown && shown.kind === "item") {
+          shown.name = event.name;
+          shown.made ||= event.made;
+        } else {
+          given.push({ kind: "item", key: seq, groupId: event.groupId, itemId: event.itemId, name: event.name, itemKind: event.kind, made: event.made });
+        }
+        break;
+      }
+      case "turn.start":
+        busy = true;
+        newBubble = true;
+        break;
+      case "file.given":
+        given.push({
+          kind: "file",
+          key: seq,
+          groupId: event.groupId,
+          fileId: event.fileId,
+          name: event.name,
+          bytes: event.bytes,
+          note: event.note,
+          // Catervas keeps a given file only when its bytes match a kind it accepts, so a picture here is a
+          // checked PNG, JPEG, WebP or GIF, never a drawing that could hold a script.
+          picture: event.fileType.startsWith("image/"),
+        });
+        break;
+      case "turn.end":
+        busy = false;
+        newBubble = true;
+        showGiven();
+        // A tool still waiting or running when its turn is over will not finish.
+        for (const tool of tools.values()) {
+          if (tool.status === "waiting" || tool.status === "running") tool.status = "unfinished";
+        }
+        if (event.reason === "cancelled") {
+          items.push({ kind: "notice", key: seq, text: "Stopped." });
+        } else if (event.reason === "limit") {
+          items.push({
+            kind: "notice",
+            key: seq,
+            text: "The agent reached its limit for one turn. Send another message to continue.",
+          });
+        }
+        break;
+      case "error":
+        items.push({
+          kind: "error",
+          key: seq,
+          message: event.message,
+          signIn: isSignInError(event.message),
+          resolved: false,
+        });
+        break;
+      case "usage":
+      case "raw":
+      // The harness's list of commands is offered in the message box, not shown here.
+      case "title.update":
+      case "commands.update":
+        break;
+    }
+  }
+  showGiven();
+  // A message Catervas wrote for the agent, such as that it was given a card, is told apart from what the person typed.
+  for (const item of items) {
+    if (item.kind !== "user") continue;
+    // The note on what is going on in the workspace, which Catervas adds to a conversation's first message, is for the
+    // agent: it is taken off before anything else reads the message.
+    const workspace = withoutWorkspaceNote(item.text);
+    item.text = workspace.body;
+    const fromCatervas = catervasOpening(item.text);
+    if (fromCatervas) {
+      // A message Catervas wrote shows what it added for the agent under it, the workspace note included.
+      if (workspace.note) fromCatervas.note = [fromCatervas.note, workspace.note].filter((each) => each !== "").join("\n\n");
+      item.fromCatervas = fromCatervas;
+    }
+    // The line naming the writer is for the agent; the chat shows the name beside the message instead.
+    const opening = personOpening(item.text);
+    if (opening) item.text = opening.body;
+    const added = [opening?.note ?? "", workspace.note ?? ""].filter((each) => each !== "").join("\n\n");
+    if (added !== "") item.note = added;
+    // New job's message shows the person's words, with the settings written for the agent folded under them.
+    const newJob = fromCatervas ? null : readNewJobMessage(item.text);
+    if (newJob) {
+      item.text = newJob.words;
+      item.jobSettings = newJob.settings;
+    }
+    // The note naming the attached files is for the agent; the chat shows each file as a chip instead.
+    if (!fromCatervas) {
+      const noted = readAttachmentNote(item.text);
+      if (noted.files.length > 0) {
+        item.text = noted.body;
+        item.files = noted.files;
+      }
+    }
+  }
+  // The plan comes with the tool call the request belongs to, in what went in or what came back.
+  for (const { permission, toolCallId } of modeRequests) {
+    const tool = tools.get(toolCallId);
+    const detail = tool ? (textOf(tool.input) ?? textOf(tool.output)) : null;
+    if (detail) permission.detail = detail;
+  }
+  return { items, busy };
+}
+
+/** The readable text in a tool's input or output: a plan given as text, or the text blocks of its content. */
+function textOf(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as { plan?: unknown; content?: unknown };
+  if (typeof record.plan === "string" && record.plan.trim() !== "") return record.plan;
+  if (!Array.isArray(record.content)) return null;
+  const texts: string[] = [];
+  for (const entry of record.content as unknown[]) {
+    const block = (entry as { type?: string; content?: unknown })?.type === "content"
+      ? (entry as { content?: unknown }).content
+      : entry;
+    const text = (block as { type?: string; text?: unknown })?.type === "text" ? (block as { text?: unknown }).text : null;
+    if (typeof text === "string" && text.trim() !== "") texts.push(text);
+  }
+  return texts.length > 0 ? texts.join("\n\n") : null;
+}
+
+/** Two letters and a hue that stay the same for an agent, so it is recognisable everywhere. */
+export function seal(name: string, id: string): { letters: string; hue: number } {
+  const words = name.split(/[^a-zA-Z0-9]+/).filter(Boolean);
+  const letters =
+    words.length >= 2 ? `${words[0]![0]}${words[1]![0]}` : (words[0] ?? name).slice(0, 2);
+  let hash = 0;
+  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  // Multiplying by the golden angle spreads similar ids across the colour wheel.
+  return { letters: letters.toUpperCase(), hue: Math.round((hash * 137.508) % 360) };
+}
+
+/** Conversations are listed under these headings, newest first. */
+export const BANDS = ["Today", "Yesterday", "This week", "Earlier"] as const;
+
+/** Which heading a conversation started at `time` goes under, seen from `now`, by the calendar days of this computer. */
+export function bandOf(time: number, now: Date): (typeof BANDS)[number] {
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOf = (daysAgo: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo).getTime();
+  if (time >= startOfToday) return "Today";
+  if (time >= startOf(1)) return "Yesterday";
+  if (time >= startOf(6)) return "This week";
+  return "Earlier";
+}
+
+/**
+ * The last message the person sent, if the harness refused it: the conversation
+ * ends with that message followed only by errors, with no reply and no work done.
+ * This is how a harness that is not signed in answers, after Catervas has accepted the message.
+ */
+export function refusedMessage(items: ChatItem[]): string | null {
+  let index = items.length - 1;
+  let errors = 0;
+  while (index >= 0 && (items[index]!.kind === "error" || items[index]!.kind === "notice")) {
+    if (items[index]!.kind === "error") errors += 1;
+    index -= 1;
+  }
+  const sent = items[index];
+  return errors > 0 && sent?.kind === "user" ? sent.text : null;
+}
+
+/**
+ * Whether the agent has taken up the last message the person sent: it replied,
+ * thought, used a tool or asked for permission after it. Once it has, the
+ * message got through and is never put back in the message box.
+ */
+export function answeredMessage(items: ChatItem[]): string | null {
+  let index = items.length - 1;
+  let answered = false;
+  while (index >= 0 && items[index]!.kind !== "user") {
+    if (items[index]!.kind !== "error" && items[index]!.kind !== "notice") answered = true;
+    index -= 1;
+  }
+  const sent = items[index];
+  return answered && sent?.kind === "user" ? sent.text : null;
+}
+
+/**
+ * What the message box holds after a message could not be sent. The message
+ * goes back in, so it need not be typed again. If the person has already started
+ * typing something new, the unsent message is put before it, and nothing is lost.
+ */
+export function afterFailedSend(unsent: string, current: string): string {
+  if (current.trim() === "") return unsent;
+  return `${unsent}\n${current}`;
+}

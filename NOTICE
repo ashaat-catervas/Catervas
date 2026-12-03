@@ -1,0 +1,115 @@
+Catervas
+Copyright 2026 Catervas LLC
+
+This product is licensed under the MIT License, which is in the LICENSE file.
+
+Ready-made skills
+-----------------
+The skills under packages/daemon/assets/skill-catalog/skills were written by
+others and are included under their own licences, not under this product's.
+Each skill's folder carries its licence file, and
+packages/daemon/assets/skill-catalog/catalog.json names each skill's source and
+licence. docs/LIBRARY.md lists them all.
+
+- The reference material in the security-review skill comes from the OWASP
+  Cheat Sheet Series (https://cheatsheetseries.owasp.org/), by the OWASP
+  Foundation, under the Creative Commons Attribution-ShareAlike 4.0
+  International licence. That material stays under that licence.
+- The playwright skill carries a NOTICE of its own, crediting Microsoft.
+
+The agents' soul
+----------------
+The soul every agent is given, in packages/core/src/soul.ts, is refined from
+the SOUL.md of Hermes Agent (https://github.com/NousResearch/hermes-agent),
+used under the MIT License:
+
+  Copyright (c) 2025 Nous Research
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+Logos
+-----
+The logos of connected services in packages/web/src/logos.ts are outlines from
+Simple Icons (https://simpleicons.org), which are dedicated to the public
+domain under CC0 1.0. The marks of Tavily and Close come from those companies'
+own brand kits, under the terms quoted in docs/LIBRARY.md.
+
+Every logo and name of another product or company is a trademark of its owner.
+Catervas is not connected with, sponsored by or endorsed by any of them, and
+shows a mark only to say which service a connection reaches.
+
+Packages bundled in the installable package
+-------------------------------------------
+The installable package carries THIRD_PARTY_NOTICES.md, which gives the
+licence of every package bundled into it.
+
+Whiteboard logos
+----------------
+The technology logos on whiteboards, in packages/web/public/logos, are made
+by scripts/whiteboard-logos.mjs from two collections. Each logo is a
+trademark of its maker and is shown only to name that maker's technology;
+showing it does not mean the maker supports Catervas.
+
+- Devicon (https://devicon.dev), used under the MIT License:
+
+  Copyright (c) 2015 konpa
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+- Simple Icons (https://simpleicons.org), dedicated to the public domain under
+  CC0 1.0 Universal.
+
+Connector logos in brand colours
+--------------------------------
+The library shows some connectors' logos in their brand colours, from files in
+packages/web/public/logos. Most are the Simple Icons outlines listed above,
+filled with the brand colour that Simple Icons records. The Playwright logo,
+playwright.svg, is the official logo from playwright.dev, published by the
+Playwright project under the Apache License 2.0. Each logo is a trademark of
+its maker and is shown only to name that maker's service.
+The Model Context Protocol logo in mcp-tile.svg is taken from the protocol's
+repository (https://github.com/modelcontextprotocol/modelcontextprotocol),
+published under the MIT License and the Apache License 2.0.
+The logos of DBHub (dbhub.svg), Apify (apify.svg) and monday.com (monday.svg)
+are taken from each company's own repository on GitHub (bytebase/dbhub,
+apify/apify-mcp-server and mondaycom/mcp), each published under the MIT License.
+The logos of Ramp (ramp.svg) and Honeycomb (honeycomb-tile.svg) are taken from
+each company's own repository on GitHub: ramp-public/skills, under the MIT
+License, and honeycombio/helm-charts, under the Apache License 2.0.
+The logos of Axiom (axiom.svg, from axiomhq/axiom-grafana, Apache License 2.0),
+ZoomInfo (zoominfo.svg, from Zoominfo/zoominfo-mcp-plugin, MIT), Customer.io
+(customerio.svg, from customerio/claude-plugin, MIT), Exa (exa.svg, from
+exa-labs/n8n-integration, MIT) and Tavily (tavily-tile.svg, from tavily-ai/tavily-hermes-plugin,
+MIT) are taken from each company's own repository on GitHub.

@@ -1,0 +1,152 @@
+import { describe, expect, it } from "vitest";
+import { listNumbers, parseBlocks, parseInline } from "../src/markdown.js";
+
+describe("reading the formatting inside a line", () => {
+  it("recognises code, bold, italic and links", () => {
+    expect(parseInline("Run `npm test` and **wait**, then *read* [the docs](https://example.com).")).toEqual([
+      { kind: "text", text: "Run " },
+      { kind: "code", text: "npm test" },
+      { kind: "text", text: " and " },
+      { kind: "bold", children: [{ kind: "text", text: "wait" }] },
+      { kind: "text", text: ", then " },
+      { kind: "italic", children: [{ kind: "text", text: "read" }] },
+      { kind: "text", text: " " },
+      {
+        kind: "link",
+        href: "https://example.com",
+        children: [{ kind: "text", text: "the docs" }],
+      },
+      { kind: "text", text: "." },
+    ]);
+  });
+
+  it("turns a bare web address into a link, without its trailing full stop", () => {
+    expect(parseInline("See https://example.com/a.")).toEqual([
+      { kind: "text", text: "See " },
+      {
+        kind: "link",
+        href: "https://example.com/a",
+        children: [{ kind: "text", text: "https://example.com/a" }],
+      },
+      { kind: "text", text: "." },
+    ]);
+  });
+
+  it("does not follow a link that could run code", () => {
+    expect(parseInline("[click](javascript:alert(1))")[0]).toMatchObject({ kind: "text" });
+  });
+
+  it("leaves underscores inside names alone", () => {
+    expect(parseInline("the file my_long_name.txt")).toEqual([
+      { kind: "text", text: "the file my_long_name.txt" },
+    ]);
+  });
+
+  it("leaves a multiplication alone", () => {
+    expect(parseInline("2 * 3 * 4")).toEqual([{ kind: "text", text: "2 * 3 * 4" }]);
+  });
+});
+
+describe("reading the blocks of a reply", () => {
+  it("recognises headings, paragraphs, lists and code", () => {
+    const blocks = parseBlocks(
+      ["# Plan", "", "First line", "second line", "", "- one", "  - nested", "- two", "", "```ts", "const a = 1;", "```"].join(
+        "\n",
+      ),
+    );
+    expect(blocks.map((block) => block.kind)).toEqual(["heading", "paragraph", "list", "code"]);
+    expect(blocks[0]).toMatchObject({ level: 1 });
+    expect(blocks[2]).toMatchObject({
+      items: [
+        { depth: 0, ordered: false },
+        { depth: 1, ordered: false },
+        { depth: 0, ordered: false },
+      ],
+    });
+    expect(blocks[3]).toEqual({ kind: "code", language: "ts", text: "const a = 1;" });
+  });
+
+  it("keeps formatting marks inside a code block as they are", () => {
+    const [code] = parseBlocks("```\n**not bold** # not a heading\n```");
+    expect(code).toEqual({ kind: "code", language: "", text: "**not bold** # not a heading" });
+  });
+
+  it("shows a code block that is still being written", () => {
+    expect(parseBlocks("```py\nprint(1)")).toEqual([{ kind: "code", language: "py", text: "print(1)" }]);
+  });
+
+  it("recognises numbered lists, quotes and rules", () => {
+    const blocks = parseBlocks("1. first\n2. second\n\n> a quote\n> continued\n\n---");
+    expect(blocks.map((block) => block.kind)).toEqual(["list", "quote", "rule"]);
+    expect(blocks[0]).toMatchObject({ items: [{ ordered: true }, { ordered: true }] });
+  });
+
+  it("keeps a bulleted note under a numbered step apart from the numbering", () => {
+    const [list] = parseBlocks("1. first\n   - a note\n2. second");
+    expect(list).toMatchObject({
+      items: [
+        { depth: 0, ordered: true },
+        { depth: 1, ordered: false },
+        { depth: 0, ordered: true },
+      ],
+    });
+  });
+
+  it("recognises a table", () => {
+    const [table] = parseBlocks("| Name | State |\n|---|---|\n| a | ready |\n| b | stopped |");
+    expect(table).toMatchObject({ kind: "table" });
+    if (table?.kind !== "table") throw new Error("not a table");
+    expect(table.header).toHaveLength(2);
+    expect(table.rows).toHaveLength(2);
+  });
+
+  it("treats a line with a bar but no divider as ordinary text", () => {
+    expect(parseBlocks("a | b")[0]).toMatchObject({ kind: "paragraph" });
+  });
+});
+
+describe("marks inside words and numbers", () => {
+  const text = (source: string) => parseInline(source);
+
+  it("leaves names and sums as they were written", () => {
+    expect(text("call __init__ first")).toEqual([{ kind: "text", text: "call __init__ first" }]);
+    expect(text("2*3*4 is 24")).toEqual([{ kind: "text", text: "2*3*4 is 24" }]);
+    expect(text("use snake_case_names here")).toEqual([{ kind: "text", text: "use snake_case_names here" }]);
+    expect(text("a**b**c")).toEqual([{ kind: "text", text: "a**b**c" }]);
+  });
+
+  it("still makes bold and italic where the marks stand around words", () => {
+    expect(text("this is **bold** and *slanted* and _also_ and __two words__")).toEqual([
+      { kind: "text", text: "this is " },
+      { kind: "bold", children: [{ kind: "text", text: "bold" }] },
+      { kind: "text", text: " and " },
+      { kind: "italic", children: [{ kind: "text", text: "slanted" }] },
+      { kind: "text", text: " and " },
+      { kind: "italic", children: [{ kind: "text", text: "also" }] },
+      { kind: "text", text: " and " },
+      { kind: "bold", children: [{ kind: "text", text: "two words" }] },
+    ]);
+    expect(text("(**note**)")).toEqual([
+      { kind: "text", text: "(" },
+      { kind: "bold", children: [{ kind: "text", text: "note" }] },
+      { kind: "text", text: ")" },
+    ]);
+  });
+});
+
+describe("the numbers before list items", () => {
+  const numbers = (source: string) => {
+    const [list] = parseBlocks(source);
+    return list?.kind === "list" ? listNumbers(list.items) : [];
+  };
+
+  it("begin where they were written, also after bullets", () => {
+    expect(numbers("- a\n- b\n1. one\n2. two")).toEqual([0, 0, 1, 2]);
+    expect(numbers("6. six\n7. seven")).toEqual([6, 7]);
+    expect(numbers("1. one\n1. again\n1. and again")).toEqual([1, 2, 3]);
+  });
+
+  it("are counted per level, so a note under a step does not use up a number", () => {
+    expect(numbers("1. one\n  - note\n2. two")).toEqual([1, 0, 2]);
+  });
+});

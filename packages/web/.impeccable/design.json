@@ -1,0 +1,1166 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-14T14:33:12+00:00",
+  "title": "Design System: Catervas dashboard",
+  "extensions": {
+    "colorMeta": {
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Ink Black",
+        "canonical": "#0c0e10",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Graphite",
+        "canonical": "#161a1e",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised Graphite",
+        "canonical": "#1e2328",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "active": {
+        "role": "neutral",
+        "displayName": "Active Graphite",
+        "canonical": "#252b31",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "input": {
+        "role": "neutral",
+        "displayName": "Field Fill",
+        "canonical": "#0c0e10",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Hover Veil",
+        "canonical": "rgb(230 228 223 / 0.05)",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "rgb(230 228 223 / 0.08)",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "line-mid": {
+        "role": "neutral",
+        "displayName": "Steel Rule",
+        "canonical": "#303840",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Field Rule",
+        "canonical": "#6e7880",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Bone",
+        "canonical": "#e6e4df",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Ink 2",
+        "canonical": "#b5b8b9",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "ink-3": {
+        "role": "neutral",
+        "displayName": "Ash",
+        "canonical": "#89939b",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "primary": {
+        "role": "primary",
+        "displayName": "Mock-up Sage",
+        "canonical": "#8fa396",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "Mock-up Sage hover",
+        "canonical": "#a3b5a8",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "primary-ink": {
+        "role": "primary",
+        "displayName": "Mock-up Sage ink",
+        "canonical": "#0c0e10",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "sage": {
+        "role": "primary",
+        "displayName": "Brand Sage",
+        "canonical": "#697c70",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "focus": {
+        "role": "primary",
+        "displayName": "Focus Sage",
+        "canonical": "#8fa396",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "run": {
+        "role": "secondary",
+        "displayName": "Ready Sage",
+        "canonical": "#8fa396",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "run-soft": {
+        "role": "secondary",
+        "displayName": "Ready Sage soft",
+        "canonical": "#1f2a24",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "run-ink": {
+        "role": "secondary",
+        "displayName": "Ready Sage ink",
+        "canonical": "#a9bcae",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "wait": {
+        "role": "secondary",
+        "displayName": "Waiting Amber",
+        "canonical": "oklch(0.78 0.1 78)",
+        "tonalRamp": [
+          "oklch(0.15 0.02 78)",
+          "oklch(0.25 0.04 78)",
+          "oklch(0.35 0.06 78)",
+          "oklch(0.45 0.08 78)",
+          "oklch(0.55 0.1 78)",
+          "oklch(0.68 0.074 78)",
+          "oklch(0.82 0.046 78)",
+          "oklch(0.95 0.02 78)"
+        ]
+      },
+      "wait-soft": {
+        "role": "secondary",
+        "displayName": "Waiting Amber soft",
+        "canonical": "#2b2519",
+        "tonalRamp": [
+          "oklch(0.15 0.02 78)",
+          "oklch(0.25 0.04 78)",
+          "oklch(0.35 0.06 78)",
+          "oklch(0.45 0.08 78)",
+          "oklch(0.55 0.1 78)",
+          "oklch(0.68 0.074 78)",
+          "oklch(0.82 0.046 78)",
+          "oklch(0.95 0.02 78)"
+        ]
+      },
+      "wait-ink": {
+        "role": "secondary",
+        "displayName": "Waiting Amber ink",
+        "canonical": "#d9b97a",
+        "tonalRamp": [
+          "oklch(0.15 0.02 78)",
+          "oklch(0.25 0.04 78)",
+          "oklch(0.35 0.06 78)",
+          "oklch(0.45 0.08 78)",
+          "oklch(0.55 0.1 78)",
+          "oklch(0.68 0.074 78)",
+          "oklch(0.82 0.046 78)",
+          "oklch(0.95 0.02 78)"
+        ]
+      },
+      "work": {
+        "role": "secondary",
+        "displayName": "Working Slate",
+        "canonical": "oklch(0.72 0.035 245)",
+        "tonalRamp": [
+          "oklch(0.15 0.007 245)",
+          "oklch(0.25 0.014 245)",
+          "oklch(0.35 0.021 245)",
+          "oklch(0.45 0.028 245)",
+          "oklch(0.55 0.035 245)",
+          "oklch(0.68 0.026 245)",
+          "oklch(0.82 0.016 245)",
+          "oklch(0.95 0.007 245)"
+        ]
+      },
+      "work-soft": {
+        "role": "secondary",
+        "displayName": "Working Slate soft",
+        "canonical": "#1f2329",
+        "tonalRamp": [
+          "oklch(0.15 0.007 245)",
+          "oklch(0.25 0.014 245)",
+          "oklch(0.35 0.021 245)",
+          "oklch(0.45 0.028 245)",
+          "oklch(0.55 0.035 245)",
+          "oklch(0.68 0.026 245)",
+          "oklch(0.82 0.016 245)",
+          "oklch(0.95 0.007 245)"
+        ]
+      },
+      "work-ink": {
+        "role": "secondary",
+        "displayName": "Working Slate ink",
+        "canonical": "#a9b4c0",
+        "tonalRamp": [
+          "oklch(0.15 0.007 245)",
+          "oklch(0.25 0.014 245)",
+          "oklch(0.35 0.021 245)",
+          "oklch(0.45 0.028 245)",
+          "oklch(0.55 0.035 245)",
+          "oklch(0.68 0.026 245)",
+          "oklch(0.82 0.016 245)",
+          "oklch(0.95 0.007 245)"
+        ]
+      },
+      "idle-soft": {
+        "role": "secondary",
+        "displayName": "Idle Grey soft",
+        "canonical": "#1e2328",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "idle-ink": {
+        "role": "secondary",
+        "displayName": "Idle Grey ink",
+        "canonical": "#b5b8b9",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "fail": {
+        "role": "secondary",
+        "displayName": "Problem Red",
+        "canonical": "oklch(0.68 0.13 27)",
+        "tonalRamp": [
+          "oklch(0.15 0.026 27)",
+          "oklch(0.25 0.052 27)",
+          "oklch(0.35 0.078 27)",
+          "oklch(0.45 0.104 27)",
+          "oklch(0.55 0.13 27)",
+          "oklch(0.68 0.096 27)",
+          "oklch(0.82 0.06 27)",
+          "oklch(0.95 0.026 27)"
+        ]
+      },
+      "fail-soft": {
+        "role": "secondary",
+        "displayName": "Problem Red soft",
+        "canonical": "oklch(0.27 0.05 27)",
+        "tonalRamp": [
+          "oklch(0.15 0.026 27)",
+          "oklch(0.25 0.052 27)",
+          "oklch(0.35 0.078 27)",
+          "oklch(0.45 0.104 27)",
+          "oklch(0.55 0.13 27)",
+          "oklch(0.68 0.096 27)",
+          "oklch(0.82 0.06 27)",
+          "oklch(0.95 0.026 27)"
+        ]
+      },
+      "fail-ink": {
+        "role": "secondary",
+        "displayName": "Problem Red ink",
+        "canonical": "oklch(0.84 0.08 27)",
+        "tonalRamp": [
+          "oklch(0.15 0.026 27)",
+          "oklch(0.25 0.052 27)",
+          "oklch(0.35 0.078 27)",
+          "oklch(0.45 0.104 27)",
+          "oklch(0.55 0.13 27)",
+          "oklch(0.68 0.096 27)",
+          "oklch(0.82 0.06 27)",
+          "oklch(0.95 0.026 27)"
+        ]
+      },
+      "canvas-light": {
+        "role": "neutral",
+        "displayName": "Ink Black (light theme)",
+        "canonical": "#e6e4df",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "surface-light": {
+        "role": "neutral",
+        "displayName": "Graphite (light theme)",
+        "canonical": "#f2f0ec",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "raised-light": {
+        "role": "neutral",
+        "displayName": "Raised Graphite (light theme)",
+        "canonical": "#f7f6f3",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "active-light": {
+        "role": "neutral",
+        "displayName": "Active Graphite (light theme)",
+        "canonical": "#dad8d2",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "input-light": {
+        "role": "neutral",
+        "displayName": "Field Fill (light theme)",
+        "canonical": "#f7f6f3",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "hover-light": {
+        "role": "neutral",
+        "displayName": "Hover Veil (light theme)",
+        "canonical": "rgb(12 14 16 / 0.05)",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "line-light": {
+        "role": "neutral",
+        "displayName": "Hairline (light theme)",
+        "canonical": "rgb(12 14 16 / 0.1)",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "line-mid-light": {
+        "role": "neutral",
+        "displayName": "Steel Rule (light theme)",
+        "canonical": "#c9c7c1",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "line-strong-light": {
+        "role": "neutral",
+        "displayName": "Field Rule (light theme)",
+        "canonical": "#6f767d",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "ink-light": {
+        "role": "neutral",
+        "displayName": "Bone (light theme)",
+        "canonical": "#0c0e10",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "ink-2-light": {
+        "role": "neutral",
+        "displayName": "Ink 2 (light theme)",
+        "canonical": "#3a4148",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "ink-3-light": {
+        "role": "neutral",
+        "displayName": "Ash (light theme)",
+        "canonical": "#4a545c",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "primary-light": {
+        "role": "primary",
+        "displayName": "Mock-up Sage (light theme)",
+        "canonical": "#4a5d51",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "primary-hover-light": {
+        "role": "primary",
+        "displayName": "Mock-up Sage hover (light theme)",
+        "canonical": "#3d4e43",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "primary-ink-light": {
+        "role": "primary",
+        "displayName": "Mock-up Sage ink (light theme)",
+        "canonical": "#f2f0ec",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "sage-light": {
+        "role": "primary",
+        "displayName": "Brand Sage (light theme)",
+        "canonical": "#4a5d51",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "focus-light": {
+        "role": "primary",
+        "displayName": "Focus Sage (light theme)",
+        "canonical": "#4a5d51",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "run-light": {
+        "role": "secondary",
+        "displayName": "Ready Sage (light theme)",
+        "canonical": "oklch(0.55 0.06 155)",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "run-soft-light": {
+        "role": "secondary",
+        "displayName": "Ready Sage soft (light theme)",
+        "canonical": "oklch(0.92 0.025 155)",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "run-ink-light": {
+        "role": "secondary",
+        "displayName": "Ready Sage ink (light theme)",
+        "canonical": "oklch(0.38 0.05 155)",
+        "tonalRamp": [
+          "oklch(0.15 0.01 155)",
+          "oklch(0.25 0.02 155)",
+          "oklch(0.35 0.03 155)",
+          "oklch(0.45 0.04 155)",
+          "oklch(0.55 0.05 155)",
+          "oklch(0.68 0.037 155)",
+          "oklch(0.82 0.023 155)",
+          "oklch(0.95 0.01 155)"
+        ]
+      },
+      "wait-light": {
+        "role": "secondary",
+        "displayName": "Waiting Amber (light theme)",
+        "canonical": "oklch(0.58 0.11 70)",
+        "tonalRamp": [
+          "oklch(0.15 0.02 78)",
+          "oklch(0.25 0.04 78)",
+          "oklch(0.35 0.06 78)",
+          "oklch(0.45 0.08 78)",
+          "oklch(0.55 0.1 78)",
+          "oklch(0.68 0.074 78)",
+          "oklch(0.82 0.046 78)",
+          "oklch(0.95 0.02 78)"
+        ]
+      },
+      "wait-soft-light": {
+        "role": "secondary",
+        "displayName": "Waiting Amber soft (light theme)",
+        "canonical": "oklch(0.93 0.04 85)",
+        "tonalRamp": [
+          "oklch(0.15 0.02 78)",
+          "oklch(0.25 0.04 78)",
+          "oklch(0.35 0.06 78)",
+          "oklch(0.45 0.08 78)",
+          "oklch(0.55 0.1 78)",
+          "oklch(0.68 0.074 78)",
+          "oklch(0.82 0.046 78)",
+          "oklch(0.95 0.02 78)"
+        ]
+      },
+      "wait-ink-light": {
+        "role": "secondary",
+        "displayName": "Waiting Amber ink (light theme)",
+        "canonical": "oklch(0.42 0.09 65)",
+        "tonalRamp": [
+          "oklch(0.15 0.02 78)",
+          "oklch(0.25 0.04 78)",
+          "oklch(0.35 0.06 78)",
+          "oklch(0.45 0.08 78)",
+          "oklch(0.55 0.1 78)",
+          "oklch(0.68 0.074 78)",
+          "oklch(0.82 0.046 78)",
+          "oklch(0.95 0.02 78)"
+        ]
+      },
+      "work-light": {
+        "role": "secondary",
+        "displayName": "Working Slate (light theme)",
+        "canonical": "oklch(0.52 0.04 245)",
+        "tonalRamp": [
+          "oklch(0.15 0.007 245)",
+          "oklch(0.25 0.014 245)",
+          "oklch(0.35 0.021 245)",
+          "oklch(0.45 0.028 245)",
+          "oklch(0.55 0.035 245)",
+          "oklch(0.68 0.026 245)",
+          "oklch(0.82 0.016 245)",
+          "oklch(0.95 0.007 245)"
+        ]
+      },
+      "work-soft-light": {
+        "role": "secondary",
+        "displayName": "Working Slate soft (light theme)",
+        "canonical": "oklch(0.91 0.012 245)",
+        "tonalRamp": [
+          "oklch(0.15 0.007 245)",
+          "oklch(0.25 0.014 245)",
+          "oklch(0.35 0.021 245)",
+          "oklch(0.45 0.028 245)",
+          "oklch(0.55 0.035 245)",
+          "oklch(0.68 0.026 245)",
+          "oklch(0.82 0.016 245)",
+          "oklch(0.95 0.007 245)"
+        ]
+      },
+      "work-ink-light": {
+        "role": "secondary",
+        "displayName": "Working Slate ink (light theme)",
+        "canonical": "oklch(0.38 0.04 245)",
+        "tonalRamp": [
+          "oklch(0.15 0.007 245)",
+          "oklch(0.25 0.014 245)",
+          "oklch(0.35 0.021 245)",
+          "oklch(0.45 0.028 245)",
+          "oklch(0.55 0.035 245)",
+          "oklch(0.68 0.026 245)",
+          "oklch(0.82 0.016 245)",
+          "oklch(0.95 0.007 245)"
+        ]
+      },
+      "idle-soft-light": {
+        "role": "secondary",
+        "displayName": "Idle Grey soft (light theme)",
+        "canonical": "#dad8d2",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "idle-ink-light": {
+        "role": "secondary",
+        "displayName": "Idle Grey ink (light theme)",
+        "canonical": "#3a4148",
+        "tonalRamp": [
+          "#0c0e10",
+          "#161a1e",
+          "#1e2328",
+          "#303840",
+          "#6e7880",
+          "#89939b",
+          "#c9c7c1",
+          "#e6e4df"
+        ]
+      },
+      "fail-light": {
+        "role": "secondary",
+        "displayName": "Problem Red (light theme)",
+        "canonical": "oklch(0.55 0.16 27)",
+        "tonalRamp": [
+          "oklch(0.15 0.026 27)",
+          "oklch(0.25 0.052 27)",
+          "oklch(0.35 0.078 27)",
+          "oklch(0.45 0.104 27)",
+          "oklch(0.55 0.13 27)",
+          "oklch(0.68 0.096 27)",
+          "oklch(0.82 0.06 27)",
+          "oklch(0.95 0.026 27)"
+        ]
+      },
+      "fail-soft-light": {
+        "role": "secondary",
+        "displayName": "Problem Red soft (light theme)",
+        "canonical": "oklch(0.93 0.03 27)",
+        "tonalRamp": [
+          "oklch(0.15 0.026 27)",
+          "oklch(0.25 0.052 27)",
+          "oklch(0.35 0.078 27)",
+          "oklch(0.45 0.104 27)",
+          "oklch(0.55 0.13 27)",
+          "oklch(0.68 0.096 27)",
+          "oklch(0.82 0.06 27)",
+          "oklch(0.95 0.026 27)"
+        ]
+      },
+      "fail-ink-light": {
+        "role": "secondary",
+        "displayName": "Problem Red ink (light theme)",
+        "canonical": "oklch(0.45 0.15 27)",
+        "tonalRamp": [
+          "oklch(0.15 0.026 27)",
+          "oklch(0.25 0.052 27)",
+          "oklch(0.35 0.078 27)",
+          "oklch(0.45 0.104 27)",
+          "oklch(0.55 0.13 27)",
+          "oklch(0.68 0.096 27)",
+          "oklch(0.82 0.06 27)",
+          "oklch(0.95 0.026 27)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The two-line first-run headline; full-page notices use the same face at 28px."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Title of a top-level page, in Space Grotesk."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Header of a side sheet such as an agent's Settings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "All running text, rows, menus and fields."
+      },
+      "body-strong": {
+        "displayName": "Body strong",
+        "purpose": "Agent names in lists, button labels, the open row."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Sentence-case section headings, column headings, counts and status pills."
+      },
+      "label-mono": {
+        "displayName": "Mono label",
+        "purpose": "Short machine-like metadata in uppercase Geist Mono; defined, not yet used on a screen."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Code, commands, sign-in and pairing codes, seal initials."
+      }
+    },
+    "shadows": [
+      {
+        "name": "pop",
+        "value": "0 10px 28px rgb(0 0 0 / 0.55), 0 1px 3px rgb(0 0 0 / 0.45)",
+        "purpose": "Dark theme. Every floating layer: popovers, menus, the command bar, the Settings sheet, the overlaid conversation column."
+      },
+      {
+        "name": "pop-light",
+        "value": "0 8px 24px rgb(12 14 16 / 0.14), 0 1px 3px rgb(12 14 16 / 0.1)",
+        "purpose": "Light theme equivalent of pop."
+      }
+    ],
+    "motion": [
+      {
+        "name": "pop-in",
+        "value": "140ms cubic-bezier(0.2, 0.8, 0.2, 1); from opacity 0, translateY(-4px) scale(0.98)",
+        "purpose": "Menus, popovers, the command bar and inline confirmations arriving."
+      },
+      {
+        "name": "sheet-in",
+        "value": "200ms cubic-bezier(0.16, 1, 0.3, 1); from translateX(24px), opacity 0",
+        "purpose": "An agent's Settings sheet sliding in from the right."
+      },
+      {
+        "name": "fade-in",
+        "value": "180ms ease-out",
+        "purpose": "Content appearing; dialog backdrops use 160ms."
+      },
+      {
+        "name": "fade-in-late",
+        "value": "300ms ease-out after a 400ms delay",
+        "purpose": "Loading marks, shown only when loading is slow enough to notice."
+      },
+      {
+        "name": "pulse",
+        "value": "1.4s ease-in-out infinite, opacity to 0.35 at the midpoint",
+        "purpose": "Working, starting and stopping marks."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animation: none",
+        "purpose": "All of the above switch off under prefers-reduced-motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px",
+        "purpose": "Below this, icon-only controls grow to a 44px hit area."
+      },
+      {
+        "name": "md",
+        "value": "768px",
+        "purpose": "From here up, sidebar and page sit side by side and page padding is 24px; below it the sidebar is a screen of its own."
+      },
+      {
+        "name": "column",
+        "value": "1100px",
+        "purpose": "The conversation column sits beside the chat; below it, it floats over."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action of a view or panel, in sage.",
+      "html": "<button class=\"ds-btn-primary\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg>New agent</button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:0;border-radius:8px;background:var(--color-primary);color:var(--color-primary-ink);font:500 13px/1 var(--font-sans);white-space:nowrap;cursor:pointer;transition:background-color .15s}.ds-btn-primary:hover{background:var(--color-primary-hover)}.ds-btn-primary:active{filter:brightness(.9)}.ds-btn-primary:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}"
+    },
+    {
+      "name": "Plain Button",
+      "kind": "button",
+      "refersTo": "button-plain",
+      "description": "Ordinary actions beside the primary.",
+      "html": "<button class=\"ds-btn-plain\">Details</button>",
+      "css": ".ds-btn-plain{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--color-line-mid);background:var(--color-active);color:var(--color-ink);font:500 13px/1 var(--font-sans);cursor:pointer;transition:background-color .15s}.ds-btn-plain:hover{background:var(--color-hover)}.ds-btn-plain:active{background:var(--color-line-mid)}.ds-btn-plain:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}"
+    },
+    {
+      "name": "Quiet Button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Low-weight actions in rows, headers and menus.",
+      "html": "<button class=\"ds-btn-quiet\">Cancel</button>",
+      "css": ".ds-btn-quiet{display:inline-flex;align-items:center;height:32px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:var(--color-ink-2);font:500 13px/1 var(--font-sans);cursor:pointer;transition:background-color .15s,color .15s}.ds-btn-quiet:hover{background:var(--color-hover);color:var(--color-ink)}.ds-btn-quiet:active{background:var(--color-active)}.ds-btn-quiet:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Actions that destroy something, shown after the confirm question.",
+      "html": "<button class=\"ds-btn-danger\">Remove notion</button>",
+      "css": ".ds-btn-danger{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:8px;border:1px solid color-mix(in oklab,var(--color-fail) 50%,transparent);background:var(--color-surface);color:var(--color-fail-ink);font:500 13px/1 var(--font-sans);cursor:pointer;transition:background-color .15s}.ds-btn-danger:hover{background:var(--color-fail-soft)}.ds-btn-danger:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}"
+    },
+    {
+      "name": "Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Text fields, selects and text areas share one look.",
+      "html": "<input class=\"ds-field\" placeholder=\"Find an agent...\">",
+      "css": ".ds-field{height:32px;width:280px;border:1px solid var(--color-line-strong);border-radius:8px;background:var(--color-input);color:var(--color-ink);padding:0 10px;font:400 13px var(--font-sans)}.ds-field::placeholder{color:var(--color-ink-3)}.ds-field:focus-visible{outline:2px solid var(--color-focus);outline-offset:0;border-color:var(--color-focus)}"
+    },
+    {
+      "name": "Sidebar Rows",
+      "kind": "nav",
+      "refersTo": "row",
+      "description": "Places in the sidebar; the open one on an active-graphite pill, the Inbox count in amber.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-row ds-row-active\" href=\"#\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linejoin=\"round\"><path d=\"M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/></svg>Home</a><a class=\"ds-row\" href=\"#\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linejoin=\"round\"><path d=\"M22 12h-6l-2 3h-4l-2-3H2\"/><path d=\"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\"/></svg><span style=\"flex:1\">Inbox</span><span class=\"ds-count\">1</span></a></nav>",
+      "css": ".ds-nav{width:240px;padding:8px;background:var(--color-surface);border-right:1px solid var(--color-line);display:flex;flex-direction:column;gap:2px}.ds-row{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:8px;font:400 13px var(--font-sans);color:var(--color-ink-2);text-decoration:none;transition:background-color .15s,color .15s}.ds-row:hover{background:var(--color-hover);color:var(--color-ink)}.ds-row:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}.ds-row-active{background:var(--color-active);color:var(--color-ink);font-weight:500}.ds-count{display:inline-flex;align-items:center;justify-content:center;height:20px;min-width:20px;padding:0 6px;border-radius:5px;background:var(--color-wait-soft);color:var(--color-wait-ink);font:500 11px var(--font-sans);font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Status Pills",
+      "kind": "chip",
+      "refersTo": "status-pill-wait",
+      "description": "A state as a word on its soft tint; heads each state group on Home.",
+      "html": "<span class=\"ds-pill ds-wait\">Waiting for you</span> <span class=\"ds-pill ds-work\">Working</span> <span class=\"ds-pill ds-run\">Ready</span> <span class=\"ds-pill ds-fail\">Stopped with a problem</span> <span class=\"ds-pill ds-idle\">Stopped</span>",
+      "css": ".ds-pill{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:5px;font:500 12px var(--font-sans);white-space:nowrap}.ds-wait{background:var(--color-wait-soft);color:var(--color-wait-ink)}.ds-work{background:var(--color-work-soft);color:var(--color-work-ink)}.ds-run{background:var(--color-run-soft);color:var(--color-run-ink)}.ds-fail{background:var(--color-fail-soft);color:var(--color-fail-ink)}.ds-idle{background:var(--color-idle-soft);color:var(--color-idle-ink)}"
+    },
+    {
+      "name": "Agent Row with Seal and Status Mark",
+      "kind": "custom",
+      "refersTo": "row",
+      "description": "Signature: an agent's neutral seal with its initials, its name, and a status shape in the state's colour.",
+      "html": "<div class=\"ds-agent\"><span class=\"ds-seal\">BB</span><span class=\"ds-agent-name\">billing-bot</span><svg class=\"ds-mark-wait\" width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/></svg></div><div class=\"ds-agent\"><span class=\"ds-seal\">SB</span><span class=\"ds-agent-name\">site-builder</span><svg class=\"ds-mark-run\" width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><circle cx=\"12\" cy=\"12\" r=\"10\"/></svg></div>",
+      "css": ".ds-agent{display:flex;align-items:center;gap:8px;height:32px;width:240px;padding:0 8px;border-radius:8px;color:var(--color-ink-2);font:400 13px var(--font-sans);transition:background-color .15s,color .15s}.ds-agent:hover{background:var(--color-hover);color:var(--color-ink)}.ds-agent-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ds-seal{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:8px;border:1px solid var(--color-line-mid);background:var(--color-raised);color:var(--color-ink-2);font:500 7.6px var(--font-mono)}.ds-mark-wait{color:var(--color-wait)}.ds-mark-run{color:var(--color-run)}"
+    },
+    {
+      "name": "Workspace Tile with Waiting Dot",
+      "kind": "custom",
+      "refersTo": "workspace-mark",
+      "description": "Signature: a neutral letter tile; the amber dot shows waiting has climbed to a folded workspace.",
+      "html": "<span class=\"ds-tile-wrap\"><span class=\"ds-tile\">B</span><span class=\"ds-dot\"></span></span>",
+      "css": ".ds-tile-wrap{position:relative;display:inline-flex;padding:6px;background:var(--color-surface)}.ds-tile{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:5px;border:1px solid var(--color-line-mid);background:var(--color-active);color:var(--color-ink-2);font:600 10px var(--font-sans)}.ds-dot{position:absolute;top:2px;right:2px;width:8px;height:8px;border-radius:9999px;background:var(--color-wait);box-shadow:0 0 0 2px var(--color-surface)}"
+    },
+    {
+      "name": "Menu",
+      "kind": "custom",
+      "refersTo": "popover",
+      "description": "The level-2 popover opened by every item's \"⋯\" button.",
+      "html": "<div class=\"ds-menu\" role=\"menu\"><button class=\"ds-mi\">Open settings</button><button class=\"ds-mi\">Stop</button><div class=\"ds-sep\"></div><button class=\"ds-mi ds-mi-danger\">Delete agent</button></div>",
+      "css": ".ds-menu{width:224px;padding:4px;background:var(--color-raised);border:1px solid var(--color-line);border-radius:12px;box-shadow:var(--shadow-pop)}.ds-mi{display:flex;align-items:center;width:100%;height:32px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--color-ink);font:400 13px var(--font-sans);text-align:left;cursor:pointer}.ds-mi:hover,.ds-mi:focus-visible{background:var(--color-hover);outline:none}.ds-mi-danger{color:var(--color-fail-ink)}.ds-sep{margin:4px;border-top:1px solid var(--color-line)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Workbench",
+    "overview": "Catervas is a ClickUp-shaped workbench in the colours of brand kit v2: a cool near-black page, charcoal panels, warm off-white text and one restrained sage accent. The chrome (sidebar, headers, tabs, menus) stays in those neutrals and recedes. Sage is kept for the one main action of a view, for the keyboard focus ring and for switches that are on. The only other colours are muted state colours, and the loudest of them is an agent waiting for an answer. Facts about an agent (harness, account, connectors) sit one click away in Details rather than on the surface, so a screen of ten agents reads as ten names, ten sets of initials and ten status marks.\n\nDensity is that of a working tool: 13px body text, 32px rows and controls, a 256px sidebar tree, and panels on the near-black canvas separated by hairlines rather than shadows. Dark is the default. The light theme is the brand kit's inverse, Ink on Bone: a Bone page with warm off-white panels and the same roles. The person chooses Dark, Light or Match my computer.\n\nAgents are told apart by their names and their initials, not by colour. Each agent's seal is a quiet neutral tile with its initials in monospace, and workspaces get neutral letter tiles too, so that colour on the screen always means either the main action or a state.",
+    "keyCharacteristics": [
+      "Neutral chrome from the brand palette, one sage accent, and muted colours that only ever mean a state.",
+      "Four depth levels, never mixed: canvas, panel, popover, notice.",
+      "One shadow token, used only for things floating over the page.",
+      "Space Grotesk for page headings and the wordmark, Geist for everything people read, Geist Mono for machine things.",
+      "8px controls, 12px panels, 5px chips.",
+      "Attention travels upward: a waiting mark climbs from the agent to its folded workspace, the Inbox count, the hidden sidebar's strip and the browser tab."
+    ],
+    "rules": [
+      {
+        "name": "The One Accent Rule",
+        "body": "Sage is the only accent. It marks the one main action of a view, the focus ring and switches that are on, and nothing decorative. Navigation, tabs, headings and the open row stay neutral.",
+        "section": "colors"
+      },
+      {
+        "name": "The State Colour Rule",
+        "body": "Beyond sage, a colour appears only to say what an agent is doing, or to warn that an action destroys something. Seals and workspace tiles never carry a colour, because agents are told apart by name and initials.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sentence-Case Rule",
+        "body": "Every heading, button and section name is in sentence case. Tracked capitals belong only to short machine-like metadata set in Geist Mono.",
+        "section": "typography"
+      },
+      {
+        "name": "The Four Layers Rule",
+        "body": "Canvas, panel, popover, notice. A panel never gets a shadow, a popover always does, and layers are not stacked into new in-between levels.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep one primary button per view or panel, and make it the action the person most likely came for.",
+      "Do show every state as a shape or a word, never as a colour alone.",
+      "Do reference colours by role (`ink-2`, `surface`, `wait-soft`); the light theme swaps every role's value on the page's theme attribute, so a surface built on roles works in both themes. The `-light` keys record those swapped values.",
+      "Do keep motion short and functional: menus and the command bar arrive in 140ms with a 4px lift, sheets slide 24px from the right in 200ms, and all of it switches off for people who ask for less motion.",
+      "Do give every icon-only control a name and a hit area of 32px, 44px on a phone.",
+      "Do tell agents apart by name and initials; the seal stays neutral."
+    ],
+    "donts": [
+      "Don't give a colour to navigation, tabs, headings or the open row; sage is for the main action and focus, and other colours are for state.",
+      "Don't give a seal or a workspace tile a colour of its own.",
+      "Don't put a shadow on a panel, a row or a button; the pop shadow is for floating layers only.",
+      "Don't add a colour accent, a shadow or an outline to the logo mark, and don't stretch, rotate or redraw it; it is Bone on Ink or Ink on Bone.",
+      "Don't put small uppercase tracked labels above headings inside the app; section names are 12px sentence case in `ink-3`. The one exception is the first-run screen, whose headline opens with the `Eyebrow` pill (Geist Mono capitals and the mark in `ink-3`, inside a thin rounded outline), as the brand kit's editorial pages and the website do.",
+      "Don't let \"Always allow\" look like the default; only the one-time yes is primary."
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "name": "@catervas/daemon",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./main": "./dist/main.js"
+  },
+  "dependencies": {
+    "@catervas/adapters": "workspace:*",
+    "@catervas/core": "workspace:*",
+    "@catervas/runtimes": "workspace:*",
+    "@fastify/static": "^10.1.10",
+    "@fastify/websocket": "^11.3.7",
+    "better-sqlite3": "^13.0.3",
+    "discord.js": "^14.28.1",
+    "fastify": "^5.12.8",
+    "image-size": "^2.1.0",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm": "3.1.0",
+    "mdast-util-to-markdown": "2.2.3",
+    "micromark-extension-gfm": "3.0.0",
+    "pptxgenjs": "^4.0.1",
+    "rxjs": "7.8.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/mdast": "^4.0.4",
+    "@types/ws": "^8.18.2",
+    "ws": "^8.22.2"
+  }
+}

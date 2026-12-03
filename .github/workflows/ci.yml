@@ -1,0 +1,41 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Lets an agent or the owner start a run by hand with `gh workflow run CI --ref <branch>`.
+  workflow_dispatch:
+jobs:
+  # The repository holds no PNG pictures. A screenshot for a pull request is linked from the
+  # pull request instead.
+  no-png:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse PNG pictures
+        run: |
+          found=$(git ls-files | grep -i '\.png$' || true)
+          if [ -n "$found" ]; then
+            echo "This repository keeps no PNG pictures. Remove these and link them from the pull request instead:"
+            echo "$found"
+            exit 1
+          fi
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The container tests leave themselves out where Docker is missing. Here they must run,
+      # because they prove on every change that agents in containers are kept apart.
+      - run: pnpm test
+        env:
+          CATERVAS_REQUIRE_DOCKER: "1"
+      # Builds the public website, which also fails on any broken link between its pages.
+      - run: pnpm --filter @catervas/site build
+      # Installs the finished package into an empty folder and runs an agent from it.
+      - run: node scripts/check-package.mjs

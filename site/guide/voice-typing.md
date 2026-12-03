@@ -1,0 +1,25 @@
+# Voice typing
+
+You can speak to any agent instead of typing.
+
+## How to use it
+
+1. Press the microphone beside **Send**, or press `Ctrl+Shift+Space`.
+2. Speak. The words appear in the message box as you talk.
+3. Press the microphone again to stop.
+4. Check the words, then press **Send**. Press Escape to throw them away instead.
+
+Nothing is sent to the agent until you press **Send**.
+
+## Which speech recognition is used
+
+By default, your browser's own speech recognition writes the words, with no key and nothing to set up. It works in Chrome, Edge and Safari, but not in Firefox. The browser sends your voice to its maker to be recognised.
+
+For better accuracy, choose a speech service on the **Voice typing** page in the sidebar:
+
+| Service | What you need | Where your voice goes |
+| --- | --- | --- |
+| Your browser (default) | Nothing | To the browser's maker |
+| OpenAI | Your own OpenAI key | To OpenAI |
+| Groq | Your own Groq key | To Groq |
+| A Whisper server on your computer | A running Whisper server | Nowhere: it stays on your computer |

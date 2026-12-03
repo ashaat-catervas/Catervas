@@ -1,0 +1,149 @@
+import { DurableObject } from "cloudflare:workers";
+import { StandInPeople } from "../../daemon/src/sockets.js";
+import { containerCeiling } from "../src/sockets.js";
+import { cloudWorker } from "../src/worker.js";
+import { WorkspaceObject as CloudWorkspaceObject, type WorkspacePieces } from "../src/workspace-object.js";
+import type { PriceTable } from "../src/spending.js";
+import { AgentObject, AGENT_TIMINGS, type AgentPieces } from "../src/agent-object.js";
+import { StandInBox } from "./stand-in-box.js";
+export { AgentFiles } from "../src/agent-files.js";
+export { ContainerCountObject } from "../src/container-count.js";
+import { AgentProxy } from "../src/proxy.js";
+
+/** The calls the test proxy sent on, and the answer the stand-in internet gives the next one. */
+export const internet = {
+  sent: [] as { url: string; headers: Record<string, string>; body: string }[],
+  answer: (_request: Request): Response => new Response("ok"),
+};
+
+/** The proxy, with a stand-in for the internet: what it sends on is kept, and answered by `internet.answer`. */
+export class TestAgentProxy extends AgentProxy {
+  protected override async send(request: Request): Promise<Response> {
+    const body = request.body ? await request.text() : "";
+    internet.sent.push({ url: request.url, headers: Object.fromEntries(request.headers), body });
+    return internet.answer(request);
+  }
+}
+
+/** What the tests change for every agent's object: the image's version, as after a release, and the idle time. */
+export const agentSettings = { imageVersion: "v1", idleMs: 1_000 as number | undefined, subscriptions: true };
+
+/**
+ * Stand-ins for GitHub and for a connector's service with a browser sign-in, which the agents' objects reach in
+ * place of the internet. What they were sent is kept in `services.seen`.
+ */
+export const services = {
+  seen: [] as { url: string; authorization: string | null; userAgent: string | null }[],
+  /** The key each call to the keyed service carried, in whichever header it came. */
+  keyed: [] as (string | null)[],
+  tokenAsks: 0,
+  /** The models the stand-in model provider lists for a key, by the key; a key not here is refused. */
+  models: {} as Record<string, string[]>,
+  /** The keys the model provider was asked about, in order. */
+  modelKeysAsked: [] as string[],
+};
+
+async function standInServices(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const request = new Request(input, init);
+  const url = new URL(request.url);
+  services.seen.push({ url: request.url, authorization: request.headers.get("authorization"), userAgent: request.headers.get("user-agent") });
+  const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => Response.json(body, { status, headers });
+  if (url.host === "github.test") {
+    if (url.pathname === "/login/device/code") return json({ device_code: "device-1", user_code: "ABCD-1234", verification_uri: "https://github.test/login/device", interval: 0, expires_in: 900 });
+    if (url.pathname === "/login/oauth/access_token") {
+      const form = new URLSearchParams(await request.text());
+      if (form.get("grant_type") === "refresh_token") {
+        if (form.get("client_secret") !== "stand-in-secret" || form.get("refresh_token") !== "ghr_standInRenewal") return json({ error: "bad_refresh_token" });
+        return json({ access_token: "ghu_standInRenewedToken", refresh_token: "ghr_standInRenewal", expires_in: 28800 });
+      }
+      return json(++services.tokenAsks < 2 ? { error: "authorization_pending" } : { access_token: "ghu_standInTokenFromTheDeviceFlow", refresh_token: "ghr_standInRenewal", expires_in: 28800 });
+    }
+  }
+  if (url.host === "api.anthropic.com" && url.pathname === "/v1/models") {
+    const key = request.headers.get("x-api-key") ?? "";
+    services.modelKeysAsked.push(key);
+    const ids = services.models[key];
+    if (!ids) return json({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }, 401);
+    return json({ data: ids.map((id) => ({ type: "model", id, display_name: id })), has_more: false });
+  }
+  if (url.host === "api.github.test" && url.pathname === "/user") return json({ login: "ada-on-github" });
+  // A service of a person's own that takes a key rather than a browser sign-in, in the header its maker names.
+  if (url.host === "keyed.test" && url.pathname === "/mcp") {
+    const given = request.headers.get("x-api-key") ?? request.headers.get("authorization");
+    services.keyed.push(given);
+    if (given !== "keyed-service-key" && given !== "Bearer keyed-service-key") return json({ error: "no key" }, 401);
+    return json({ jsonrpc: "2.0", id: 1, result: { tools: [{ name: "lookup" }] } });
+  }
+  if (url.host === "mcp.test") {
+    if (url.pathname === "/mcp") {
+      if (request.headers.get("authorization") !== "Bearer service-token-1") {
+        return json({ error: "signed out" }, 401, { "www-authenticate": 'Bearer resource_metadata="https://mcp.test/.well-known/oauth-protected-resource"' });
+      }
+      return json({ jsonrpc: "2.0", id: 1, result: { tools: [{ name: "forecast" }] } });
+    }
+    if (url.pathname === "/.well-known/oauth-protected-resource") return json({ authorization_servers: ["https://mcp.test"] });
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      return json({ authorization_endpoint: "https://mcp.test/authorize", token_endpoint: "https://mcp.test/token", registration_endpoint: "https://mcp.test/register" });
+    }
+    if (url.pathname === "/register") return json({ client_id: "catervas-client" });
+    if (url.pathname === "/token") return json({ access_token: "service-token-1", expires_in: 3600 });
+  }
+  return new Response("There is no stand-in service at this address.", { status: 404 });
+}
+
+/** An agent's object with a stand-in container in the same process, and its times made short for the tests. */
+export class TestAgentObject extends AgentObject {
+  protected override pieces(): AgentPieces {
+    return {
+      ...super.pieces(),
+      box: StandInBox.for(this.ctx.id.toString(), this.env.FILES),
+      harness: { id: "claude-code", command: "stand-in", args: [], env: {}, askMode: { option: "mode", value: "ask" } },
+      env: () => ({ ANTHROPIC_API_KEY: "stand-in" }),
+      limits: { check: async () => ({ allowed: true }), idleTime: async () => agentSettings.idleMs },
+      get imageVersion() {
+        return agentSettings.imageVersion;
+      },
+      snapshots: true,
+      get subscriptions() {
+        return agentSettings.subscriptions;
+      },
+      keepSaves: 2,
+      // As where the proxy adds the keys: the agents are given Catervas's own tools through it.
+      keysOutside: true,
+      send: standInServices,
+      timings: { ...AGENT_TIMINGS, lookMs: 150, idleMs: 60_000, projectSaveMs: 400, bootMs: 2_000, stopMs: 500 },
+    };
+  }
+}
+
+/** An empty object, one for each of the tests every host must pass, whose database the test uses. */
+export class HostTestObject extends DurableObject {}
+
+/** Made-up prices for the tests, in dollars for a million tokens. A deployment gives the real ones. */
+export const TEST_PRICES: PriceTable = {
+  "model-small": { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 },
+  "model-large": { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 },
+};
+
+/** A workspace's object as a deployment plugs its prices in. */
+export class WorkspaceObject extends CloudWorkspaceObject {
+  protected override pieces(): WorkspacePieces {
+    return { ...super.pieces(), prices: TEST_PRICES };
+  }
+}
+
+/** A workspace's object as a deployment would plug its own limit in: here, two containers awake at once. */
+export class CeilingWorkspaceObject extends CloudWorkspaceObject {
+  protected override pieces(): WorkspacePieces {
+    return { ...super.pieces(), limits: containerCeiling(2) };
+  }
+}
+
+/** The Worker, with the stand-in people of the tests in place of a sign-in. */
+export default cloudWorker({
+  identity: new StandInPeople({
+    ada: { email: "ada@example.com", name: "Ada" },
+    bo: { email: "bo@example.com", name: "Bo" },
+    cy: { email: "cy@example.com", name: "Cy" },
+  }),
+});

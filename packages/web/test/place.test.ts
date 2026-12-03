@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import type { GroupView } from "@catervas/daemon";
+import { EVERYTHING_OFFERED, type HostOffers } from "@catervas/core";
+import { placeToOpen, readPlace, shownPlace, writePlace, type Whereabouts } from "../src/place";
+
+// A reload opens the place that was open, on every host (decided 21 November 2026), and Home when that place is gone.
+const shown = (over: Partial<Whereabouts>): Whereabouts => ({
+  page: "home",
+  selectedAgentId: null,
+  selectedSession: {},
+  selectedGroupId: null,
+  workspaceTab: "overview",
+  selectedItem: null,
+  selectedBoardId: null,
+  ...over,
+});
+const group = { id: "grp_1", name: "Research", boards: [{ id: "brd_1" }], items: [{ id: "page_1" }] } as unknown as GroupView;
+const known = { agents: [{ id: "ag_1" }], groups: [group], offers: EVERYTHING_OFFERED };
+
+/** A stand-in for the browser's storage of one tab. */
+function tabStorage() {
+  const kept = new Map<string, string>();
+  return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
+}
+
+describe("a reload opens the place that was open", () => {
+  it("opens the same agent's chat, in the same conversation", () => {
+    const place = shownPlace(shown({ page: "agents", selectedAgentId: "ag_1", selectedSession: { ag_1: "ses_2" } }));
+    expect(place).toEqual({ page: "agents", agentId: "ag_1", sessionId: "ses_2" });
+    expect(placeToOpen(place, known)).toEqual({ page: "agents", selectedAgentId: "ag_1" });
+  });
+
+  it("opens the same workspace on the same tab", () => {
+    const place = shownPlace(shown({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "keys" }));
+    expect(placeToOpen(place, known)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "keys" });
+  });
+
+  it("opens the goal from an address kept when it was on the tab of the team", () => {
+    expect(placeToOpen({ page: "groups", groupId: "grp_1", tab: "goal" }, known)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "goal" });
+    expect(placeToOpen({ page: "groups", groupId: "grp_1", tab: "team" }, known)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "goal" });
+    // Where agents are not offered there is no goal tab, and the workspace opens on its overview.
+    const noAgents = { ...known, offers: { ...known.offers, agents: false } };
+    expect(placeToOpen({ page: "groups", groupId: "grp_1", tab: "goal" }, noAgents)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "overview" });
+  });
+
+  it("opens the same page, spreadsheet or design, and the same whiteboard", () => {
+    const item = shownPlace(shown({ page: "item", selectedItem: { groupId: "grp_1", itemId: "page_1" } }));
+    expect(placeToOpen(item, known)).toEqual({ page: "item", selectedGroupId: "grp_1", selectedItem: { groupId: "grp_1", itemId: "page_1" } });
+    const board = shownPlace(shown({ page: "board", selectedBoardId: "brd_1" }));
+    expect(placeToOpen(board, known)).toEqual({ page: "board", selectedGroupId: "grp_1", selectedBoardId: "brd_1" });
+  });
+
+  it("opens a page of its own, such as Waiting on you", () => {
+    expect(placeToOpen(shownPlace(shown({ page: "waiting" })), known)).toEqual({ page: "waiting" });
+  });
+});
+
+describe("a reload opens Home, without an error, when the place is gone", () => {
+  it("when the agent was deleted", () => {
+    expect(placeToOpen({ page: "agents", agentId: "ag_gone", sessionId: null }, known)).toBeNull();
+  });
+
+  it("when the workspace was deleted, or the person was removed from it and no longer sees it", () => {
+    expect(placeToOpen({ page: "groups", groupId: "grp_gone", tab: "overview" }, known)).toBeNull();
+    expect(placeToOpen({ page: "item", groupId: "grp_gone", itemId: "page_1" }, known)).toBeNull();
+  });
+
+  it("when the page or the whiteboard was deleted", () => {
+    expect(placeToOpen({ page: "item", groupId: "grp_1", itemId: "page_gone" }, known)).toBeNull();
+    expect(placeToOpen({ page: "board", boardId: "brd_gone" }, known)).toBeNull();
+  });
+
+  it("when the page is one this Catervas does not offer, such as Settings in the cloud", () => {
+    const neither = { ...EVERYTHING_OFFERED, settings: false, shelf: false, ecosystems: false } as HostOffers;
+    expect(placeToOpen({ page: "settings" }, { ...known, offers: neither })).toBeNull();
+    expect(placeToOpen({ page: "library" }, { ...known, offers: neither })).toBeNull();
+    // The cloud has no shelf but offers the Ecosystems section, so the page "Connectors and skills" opens again.
+    const cloud = { ...neither, ecosystems: true } as HostOffers;
+    expect(placeToOpen({ page: "library" }, { ...known, offers: cloud })).toEqual({ page: "library" });
+  });
+
+  it("when nothing was kept, or what was kept cannot be read", () => {
+    expect(placeToOpen(null, known)).toBeNull();
+    const storage = tabStorage();
+    expect(readPlace(storage)).toBeNull();
+    storage.setItem("catervas.place", "{not json");
+    expect(readPlace(storage)).toBeNull();
+  });
+});
+
+describe("where the place is kept", () => {
+  it("is this tab's own storage in the browser, read back as it was written", () => {
+    const storage = tabStorage();
+    writePlace({ page: "agents", agentId: "ag_1", sessionId: null }, storage);
+    expect(readPlace(storage)).toEqual({ page: "agents", agentId: "ag_1", sessionId: null });
+    writePlace(null, storage);
+    expect(readPlace(storage)).toBeNull();
+  });
+
+  it("is nothing at all where the browser refuses storage, and no error is raised", () => {
+    const refusing = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); }, removeItem: () => undefined };
+    expect(() => writePlace({ page: "waiting" }, refusing)).not.toThrow();
+    expect(readPlace(refusing)).toBeNull();
+  });
+});

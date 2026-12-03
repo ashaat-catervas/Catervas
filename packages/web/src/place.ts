@@ -1,0 +1,173 @@
+import type { AgentView, GroupView } from "@catervas/daemon";
+import type { HostOffers } from "@catervas/core";
+import { itemsOf } from "./workspaceItems";
+import { offersLibrary } from "./hostOffers";
+import { agentTabsFor, type AgentTab } from "./agentTabs";
+import type { GlobalSection } from "./globalSettings";
+
+/**
+ * Where the person is in the dashboard. It is kept in the browser's own storage for this tab, so that a reload opens
+ * the same place instead of Home (decided 21 November 2026, for every host), and since 25 November 2026 it is also the
+ * address in the browser's address bar (`address.ts`), so that Back and Forward move between screens and a link opens
+ * the screen it names. The address, with the ids in it, reaches the host when the page is loaded from it.
+ */
+export type Place =
+  | { page: "agents"; agentId: string; sessionId: string | null; tab?: AgentTab }
+  | { page: "agent-list" }
+  | { page: "groups"; groupId: string; tab: string }
+  | { page: "item"; groupId: string; itemId: string }
+  | { page: "board"; boardId: string }
+  | { page: "deleted"; groupId?: string }
+  | { page: "settings"; section?: GlobalSection }
+  /** The question "What would you like Catervas to help with first?". */
+  | { page: "start" }
+  | { page: "home" | "waiting" | "library" | "discord" | "voice" };
+
+/** The parts of the dashboard's state that say where the person is. */
+export interface Whereabouts {
+  page: string;
+  selectedAgentId: string | null;
+  selectedSession: Record<string, string | null>;
+  selectedGroupId: string | null;
+  workspaceTab: string;
+  selectedItem: { groupId: string; itemId: string } | null;
+  selectedBoardId: string | null;
+  agentTab?: AgentTab;
+  globalSection?: GlobalSection;
+  /** What decides whether the first-use question covers the page, as `App.tsx` decides it. */
+  firstUse?: { asked: boolean } | null;
+  askingFirstUse?: boolean;
+  agents?: unknown[];
+  groups?: unknown[];
+}
+
+/** Every tab a workspace's page can have, as `WorkspaceTab` in `store.ts` lists them. */
+const WORKSPACE_TABS = ["overview", "list", "goal", "board", "jobs", "pages", "files", "whiteboards", "items", "access", "members", "keys", "settings"];
+
+const PAGES_ALONE = new Set(["home", "waiting", "library", "discord", "voice"]);
+
+/** Whether the first-use question covers the page: before anything exists and it was never answered, or when asked for again. */
+export function questionShown(state: Pick<Whereabouts, "firstUse" | "askingFirstUse" | "agents" | "groups">): boolean {
+  if (!state.firstUse) return false;
+  if (state.askingFirstUse) return true;
+  return !state.firstUse.asked && (state.agents?.length ?? 0) === 0 && (state.groups?.length ?? 0) === 0;
+}
+
+/** The place the state shows, or null where there is nothing worth coming back to. */
+export function shownPlace(state: Whereabouts): Place | null {
+  if (questionShown(state)) return { page: "start" };
+  if (state.page === "agents") {
+    if (!state.selectedAgentId) {
+      // With no agent at all, the Agents place is the Welcome page, which Home shows too.
+      if (state.agents && state.agents.length === 0) return { page: "home" };
+      return state.agents ? { page: "agent-list" } : null;
+    }
+    const sessionId = state.selectedSession[state.selectedAgentId] ?? null;
+    const tab = state.agentTab;
+    return { page: "agents", agentId: state.selectedAgentId, sessionId, ...(tab && tab !== "chat" && { tab }) };
+  }
+  if (state.page === "groups") return state.selectedGroupId ? { page: "groups", groupId: state.selectedGroupId, tab: state.workspaceTab } : null;
+  if (state.page === "item") return state.selectedItem ? { page: "item", ...state.selectedItem } : null;
+  if (state.page === "board") return state.selectedBoardId ? { page: "board", boardId: state.selectedBoardId } : null;
+  if (state.page === "deleted") return state.selectedGroupId ? { page: "deleted", groupId: state.selectedGroupId } : { page: "deleted" };
+  if (state.page === "settings") {
+    const section = state.globalSection;
+    return { page: "settings", ...(section && section !== "appearance" && { section }) };
+  }
+  if (PAGES_ALONE.has(state.page)) return { page: state.page as "home" };
+  return null;
+}
+
+/** Which pages of their own a host offers; a place on one it does not offer is not returned to. */
+function offered(page: string, offers: HostOffers): boolean {
+  switch (page) {
+    case "library":
+      return offersLibrary(offers);
+    case "discord":
+      return offers.discord;
+    case "voice":
+      return offers.voice;
+    default:
+      return true;
+  }
+}
+
+/**
+ * The state that opens a saved place again, or null when it can no longer be shown: the agent, the workspace, the
+ * page or the whiteboard is gone, or the person may no longer see it. Then the dashboard opens as it always does.
+ */
+export function placeToOpen(
+  place: Place | null,
+  known: { agents: (Pick<AgentView, "id"> & Partial<Pick<AgentView, "group">>)[]; groups: GroupView[]; offers: HostOffers },
+): (Partial<Whereabouts> & { askingFirstUse?: boolean }) | null {
+  if (!place) return null;
+  switch (place.page) {
+    case "agents": {
+      const agent = known.agents.find((each) => each.id === place.agentId);
+      if (!agent) return null;
+      // A tab the agent does not have, such as Jobs for an agent in a workspace, opens the chat instead.
+      const tab = place.tab && agentTabsFor({ group: agent.group ?? null }, known.offers).includes(place.tab) ? place.tab : undefined;
+      return { page: "agents", selectedAgentId: place.agentId, ...(tab && { agentTab: tab }) };
+    }
+    case "agent-list":
+      return known.offers.agents ? { page: "agents", selectedAgentId: null } : null;
+    case "groups": {
+      if (!known.groups.some((group) => group.id === place.groupId)) return null;
+      // A tab that is not one, as in a mistyped address, opens the workspace's overview, and so does a tab of a part
+      // the host does not offer, such as the goal on a host without agents. The Calendar and Email tabs left on 29 November
+      // 2026, so an old address to either opens the overview too.
+      // The goal had its place on the tab "team" until workspaces held one agent (26 November 2026); an old address opens it.
+      const tab = place.tab === "team" ? "goal" : place.tab;
+      const offeredTab =
+        WORKSPACE_TABS.includes(tab) &&
+        (tab !== "goal" || known.offers.agents);
+      return { page: "groups", selectedGroupId: place.groupId, workspaceTab: offeredTab ? tab : "overview" };
+    }
+    case "item": {
+      const group = known.groups.find((each) => each.id === place.groupId);
+      const items = group ? itemsOf(group) : null;
+      if (!items?.some((item) => item.id === place.itemId)) return null;
+      return { page: "item", selectedGroupId: place.groupId, selectedItem: { groupId: place.groupId, itemId: place.itemId } };
+    }
+    case "board": {
+      const group = known.groups.find((each) => each.boards.some((board) => board.id === place.boardId));
+      return group ? { page: "board", selectedGroupId: group.id, selectedBoardId: place.boardId } : null;
+    }
+    case "deleted": {
+      // A place kept before 25 November 2026 has no workspace, and opens on the workspace that was last on screen.
+      if (place.groupId === undefined) return { page: "deleted" };
+      return known.groups.some((group) => group.id === place.groupId) ? { page: "deleted", selectedGroupId: place.groupId } : null;
+    }
+    case "settings":
+      if (!known.offers.settings) return null;
+      return { page: "settings", ...(place.section && { globalSection: place.section }) };
+    case "start":
+      return { page: "home", askingFirstUse: true };
+    default:
+      return offered(place.page, known.offers) ? { page: place.page } : null;
+  }
+}
+
+const KEY = "catervas.place";
+
+/** The place saved for this tab, or null when there is none or it cannot be read. */
+export function readPlace(storage: Pick<Storage, "getItem"> | undefined = globalThis.sessionStorage): Place | null {
+  try {
+    const saved = storage?.getItem(KEY);
+    if (!saved) return null;
+    const place = JSON.parse(saved) as Place;
+    return place && typeof place === "object" && typeof place.page === "string" ? place : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keep the place for this tab. A browser that refuses storage simply does not keep it. */
+export function writePlace(place: Place | null, storage: Pick<Storage, "setItem" | "removeItem"> | undefined = globalThis.sessionStorage): void {
+  try {
+    if (place) storage?.setItem(KEY, JSON.stringify(place));
+    else storage?.removeItem(KEY);
+  } catch {
+    // Private windows and full storage refuse; the next reload then opens Home, as before.
+  }
+}

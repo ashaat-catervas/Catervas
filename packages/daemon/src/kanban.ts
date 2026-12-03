@@ -1,0 +1,1424 @@
+import { EventEmitter } from "node:events";
+import { DEFAULT_KANBAN_RULES, DEFAULT_OWNER, type KanbanRules, type Role } from "@catervas/core";
+import { CatervasError } from "./errors.js";
+import { newId } from "./names.js";
+import type {
+  KanbanAskKind,
+  KanbanAskRecord,
+  KanbanCardFileRecord,
+  KanbanCardRecord,
+  KanbanColumnRecord,
+  KanbanCommentRecord,
+  KanbanHistoryRecord,
+  KanbanPriority,
+  Store,
+} from "./store.js";
+import { NO_KANBAN_MATCH, type KanbanMatch } from "./store-workspace.js";
+
+export type { KanbanPriority } from "./store.js";
+
+/** The priorities a card can have, from the most urgent. */
+export const KANBAN_PRIORITIES: readonly KanbanPriority[] = ["urgent", "high", "normal", "low"];
+
+/*
+ * A workspace's board of cards. People see it as "Board"; the code calls it the
+ * kanban board, because "board" already means the whiteboard.
+ *
+ * A board is a row of columns, such as "To do", "Doing" and "Done", each
+ * holding cards in an order. A card is a piece of work with a title, a
+ * description, labels, a start day and a due day, a priority, comments, files,
+ * and someone it is given to: the owner, one agent of the workspace, or nobody.
+ *
+ * A card may hold sub-cards, one level deep. A sub-card is a card like any
+ * other, with its own column, person and comments, but it sits inside its
+ * parent rather than in a column of the board. The database itself guards the
+ * rules of sub-cards (store.ts); this module checks them first, so that the
+ * words of a refusal are plain.
+ *
+ * This module is the only way in. The dashboard, the agents' tools and, later,
+ * a link to an outside board service all go through it, and it is the only
+ * caller of the board's methods in store.ts. Every change emits "changed" with
+ * the workspace's id, which the dashboard's live updates and an outside link
+ * both listen to. Whoever makes a change is named by `by`: an agent's name, the
+ * name of an outside service, or null for the owner.
+ */
+
+/**
+ * Who a card is given to, as the dashboard and the agents see it: "the person", which means the workspace's
+ * Owners; one agent; or one named person of the workspace. A named person is kept as "person:<their id>".
+ */
+export type KanbanAssignee = { kind: "owner" } | { kind: "agent"; id: string; name: string } | { kind: "person"; id: string; name: string };
+
+/** A person of a workspace, whom a card can be given to. */
+export interface KanbanPerson {
+  id: string;
+  name: string;
+  role: Role;
+}
+
+/** How a card given to a named person is kept. */
+export const personAssignee = (personId: string) => `person:${personId}`;
+
+export interface KanbanColumnView {
+  id: string;
+  name: string;
+  /** Its place from the left, starting at 0. */
+  position: number;
+  /** How many cards it holds. */
+  count: number;
+  updatedAt: number;
+  updatedBy: string | null;
+}
+
+export interface KanbanCardView {
+  id: string;
+  columnId: string;
+  title: string;
+  description: string;
+  assignee: KanbanAssignee | null;
+  /** The day it is due, as "YYYY-MM-DD", or null. */
+  dueDate: string | null;
+  labels: string[];
+  /** Its place in its column from the top, starting at 0. */
+  position: number;
+  revision: number;
+  commentCount: number;
+  createdAt: number;
+  createdBy: string | null;
+  updatedAt: number;
+  updatedBy: string | null;
+  /** The person who made it, and who changed it last, when a person did and Catervas knew who. */
+  createdByPerson: { id: string; name: string } | null;
+  updatedByPerson: { id: string; name: string } | null;
+  /** The card it sits inside, for a sub-card; null for a card of the board. */
+  parentId: string | null;
+  /** The day work on it starts, as "YYYY-MM-DD", or null. */
+  startDate: string | null;
+  /** How urgent it is, or null for none chosen. */
+  priority: KanbanPriority | null;
+  /** For a card that holds sub-cards, how many it holds and how many of them are in the board's finished column; else null. */
+  subCards: { total: number; done: number } | null;
+  /** How many files are attached to it. */
+  fileCount: number;
+  /**
+   * The question on the card for the person, when an agent asked one with ask_the_person, or the record that the
+   * person marked an ordinary card done on Waiting on you (kind "none"); null for neither.
+   */
+  ask: KanbanAskView | null;
+  /**
+   * For a card given to a person that an agent asked or made: the agent told about the person's answer, reply or
+   * "done". It is that agent while it is in the workspace ("asked" or "made"). When it has left, it is the
+   * workspace's agent ("agent"). Null when no agent made the card, or the workspace has no agent left.
+   */
+  answerGoesTo: { id: string; name: string; because: "asked" | "made" | "agent" } | null;
+}
+
+/** A question on a card for the person, and its answer once given. */
+export interface KanbanAskView {
+  /** What kind of answer it wants: the person's own words, one or more choices, yes or no, or a task they report done. */
+  kind: KanbanAskKind;
+  /** The choices offered, for "choice"; "Yes" and "No" for "yes-no". */
+  choices: string[];
+  /** Whether several choices may be picked. */
+  multiple: boolean;
+  /** The words on the button for "action". */
+  button: string | null;
+  /** The agent that asked, when an agent did. */
+  askedBy: { id: string; name: string } | null;
+  answer: { text: string; choices: string[]; at: number; person: { id: string; name: string } | null } | null;
+}
+
+/** What an agent asks the person on a card. */
+export interface NewKanbanAsk {
+  /** The question itself, which is the card's title. */
+  question: string;
+  /** What the person needs to know to answer, in Markdown. */
+  details?: string;
+  kind: Exclude<KanbanAskKind, "none">;
+  choices?: string[];
+  multiple?: boolean;
+  button?: string | null;
+  /** "owner" for the workspace's Owners, or "person:<id>" for one person. */
+  assignee?: string;
+  columnId?: string;
+  dueDate?: string | null;
+  labels?: string[];
+}
+
+/** The person's answer to a card's question; for an ordinary card, a note as it is marked done. */
+export interface KanbanAnswer {
+  choices?: string[];
+  text?: string;
+}
+
+export interface KanbanComment {
+  id: string;
+  /** The agent that wrote it, by id and name; null when a person wrote it. */
+  author: { id: string; name: string } | null;
+  /** The person who wrote it, when a person did and Catervas knew who. */
+  person: { id: string; name: string } | null;
+  body: string;
+  createdAt: number;
+}
+
+/** A line of a card's history, such as "moved it from To do to Doing". */
+export interface KanbanHistoryLine {
+  id: number;
+  /** What happened, said of the card: "moved it from To do to Doing". */
+  what: string;
+  /** Who did it: an agent or outside service by name, a person, or null for the person when Catervas did not know who. */
+  by: { kind: "agent"; name: string } | { kind: "person"; id: string; name: string } | null;
+  at: number;
+}
+
+/** A file attached to a card. */
+export interface KanbanCardFile {
+  id: string;
+  name: string;
+  type: string;
+  bytes: number;
+  addedBy: string | null;
+  addedAt: number;
+}
+
+export interface KanbanCardDetail extends KanbanCardView {
+  comments: KanbanComment[];
+  /** The card it sits inside, for a sub-card. */
+  parent: { id: string; title: string } | null;
+  /** Its sub-cards, in order. */
+  subCardList: KanbanCardView[];
+  /** What changed on it, oldest first. */
+  history: KanbanHistoryLine[];
+  files: KanbanCardFile[];
+}
+
+export interface KanbanBoard {
+  groupId: string;
+  /** How this workspace's board hands out work, as the person chose. */
+  rules: KanbanRules;
+  columns: KanbanColumnView[];
+  /**
+   * Every card, in column order and then from the top of each column. On a board read a page at a time
+   * (Kanban.boardPage), only the cards of each column's page, with their sub-cards.
+   */
+  cards: KanbanCardView[];
+  /** The people of the workspace, whom a card can be given to. */
+  people: KanbanPerson[];
+  /**
+   * On a board read a page at a time: how many cards a page holds, and for each column by its id, where its page
+   * starts from the newest card and how many of its cards match the search and the "whose cards" choice.
+   */
+  pages?: { size: number; columns: Record<string, { offset: number; matching: number }> };
+  /**
+   * On a board read a page at a time: every card given to the Owners or a person that is not finished or answered,
+   * newest first, whichever page it is on, so that Waiting on you finds them all.
+   */
+  waiting?: KanbanCardView[];
+}
+
+/** How many cards of a column the dashboard shows at a time, from the newest. */
+export const KANBAN_PAGE_SIZE = 20;
+
+/** Which page of each column to read, and how the board's search and its "whose cards" choice narrow the cards. */
+export interface KanbanPageQuery {
+  /** Where each column's page starts, counted from its newest card, by the column's id; 0 when left out. */
+  offsets?: Record<string, number>;
+  /** The words of the board's search. */
+  search?: string;
+  /**
+   * Whose cards to show: how cards keep the holders wanted ("owner", "person:<id>", an agent's id), or "agents"
+   * for the cards given to any agent. Left out, everyone's.
+   */
+  heldBy?: string[] | "agents";
+}
+
+/**
+ * The page query of the dashboard's address for a board, as the routes of the installed product and the cloud
+ * both read it: `offsets` as "column:offset" pairs joined by commas, `search` as words, and `held` as "agents" or
+ * the holders wanted joined by commas. Anything else is left out.
+ */
+export function kanbanPageQuery(query: unknown): KanbanPageQuery {
+  const raw = (query ?? {}) as Record<string, unknown>;
+  const words = (value: unknown) => (typeof value === "string" ? value.slice(0, 2_000) : "");
+  const offsets: Record<string, number> = {};
+  for (const pair of words(raw.offsets).split(",").slice(0, 40)) {
+    const at = pair.lastIndexOf(":");
+    const offset = Number(pair.slice(at + 1));
+    if (at > 0 && Number.isInteger(offset) && offset >= 0) offsets[pair.slice(0, at)] = offset;
+  }
+  const held = words(raw.held).trim();
+  return {
+    offsets,
+    search: words(raw.search).slice(0, 200),
+    ...(held !== "" && { heldBy: held === "agents" ? ("agents" as const) : held.split(",").filter(Boolean).slice(0, 20) }),
+  };
+}
+
+/** Where a moved card goes in its column: a place from the top, or just before or after another card of the column. */
+export type KanbanPlace = number | { before: string } | { after: string };
+
+/** What a new card may say. Only the title is needed. */
+export interface NewKanbanCard {
+  title: string;
+  /** The column it goes in; the first column when left out. */
+  columnId?: string;
+  description?: string;
+  /** "owner", an agent's id, or null for nobody. */
+  assignee?: string | null;
+  dueDate?: string | null;
+  labels?: string[];
+  /** Its place from the top of the column, or among its parent's sub-cards; the bottom when left out. */
+  index?: number;
+  /** The card it sits inside, which makes it a sub-card; left out, a card of the board. */
+  parentId?: string | null;
+  startDate?: string | null;
+  priority?: KanbanPriority | null;
+}
+
+/** A change to a card's own fields. Fields left out stay as they are. */
+export interface KanbanCardChange {
+  title?: string;
+  description?: string;
+  assignee?: string | null;
+  dueDate?: string | null;
+  labels?: string[];
+  startDate?: string | null;
+  priority?: KanbanPriority | null;
+  /** The card to put it inside, or null to make a sub-card a card of the board. */
+  parentId?: string | null;
+}
+
+/** The limits of one board, so that a runaway agent cannot fill the database. */
+export const KANBAN_LIMITS = {
+  columns: 20,
+  /** Every card of the board, sub-cards included. */
+  cards: 10_000,
+  columnName: 60,
+  title: 200,
+  description: 20_000,
+  labels: 10,
+  label: 32,
+  /** A comment the person writes on a card. */
+  comment: 10_000,
+  /** The choices of a question, and each choice. */
+  choices: 10,
+  choice: 120,
+  button: 60,
+  /** The person's written answer to a question. */
+  answer: 10_000,
+  /**
+   * A comment an agent writes: the result or the question, in a few lines.
+   * A longer account goes into a page or a pull request it names.
+   */
+  agentComment: 600,
+  /** The files attached to one card. */
+  files: 50,
+} as const;
+
+/** The columns a new board starts with. */
+export const KANBAN_FIRST_COLUMNS = ["To do", "Doing", "Done"] as const;
+
+/** One member of a workspace, which a card can be given to. */
+export interface KanbanMember {
+  id: string;
+  name: string;
+  /** True for an agent that only runs jobs, which has no chat of its own and so never hears about a card in place of another. */
+  jobsOnly?: boolean;
+}
+
+/**
+ * The workspace as the board needs it: the rules the person chose for telling
+ * its agent about cards, and a way to tell the agent about a card, through
+ * Catervas's notices (notices.ts).
+ */
+export interface KanbanNotices {
+  /** How the workspace's board tells its agent about work. */
+  rulesIn(groupId: string): KanbanRules;
+  /**
+   * Hand an agent a notice about a card; `shown` is the short line kept with the notice. It goes to the
+   * card's own conversation in that agent, or, with `continues`, to the conversation of that earlier card.
+   * `by` is the agent that gave the card or wrote about it, if an agent did.
+   */
+  tellAboutCard(groupId: string, agentId: string, words: string, shown: string, about: { cardId: string; continues?: string | null; by?: string | null }): void;
+  /**
+   * An agent asked the person something on a card, or gave the person a card: what is said about it later goes to
+   * the conversation it did so from, `conversation` when the call named one.
+   */
+  followCard?(agentId: string, cardId: string, conversation: string | null): void;
+}
+
+/**
+ * Something Catervas itself does when the person answers a card's question, such as the change to an Outlook
+ * calendar an agent asked for (calendar-writes.ts). It returns true when it takes the answer over: then it tells
+ * the agent the outcome itself, and the board does not tell it that the question was answered.
+ */
+export interface KanbanAnswerAction {
+  answered(groupId: string, card: KanbanCardDetail, answer: { choices: string[]; text: string; person: string | null; writer: string | null }): boolean;
+}
+
+export class Kanban extends EventEmitter<{ changed: [groupId: string] }> {
+  /** What runs on an answer, such as the calendar's and the mailbox's waiting writes, each asked in turn. */
+  private readonly actions: KanbanAnswerAction[] = [];
+
+  constructor(
+    private readonly store: Store,
+    /** The agents of a workspace, which its cards can be given to. */
+    private readonly members: (groupId: string) => KanbanMember[],
+    /** What tells the workspace's agent about cards. Without it, nobody is told. */
+    private readonly notices?: KanbanNotices,
+    /** The people of a workspace, whom its cards can be given to too. Without it, none. */
+    private readonly people: (groupId: string) => KanbanPerson[] = () => [],
+  ) {
+    super();
+  }
+
+  /** Have something act on the person's answers to cards' questions. */
+  onAnswer(action: KanbanAnswerAction): void {
+    this.actions.push(action);
+  }
+
+  /**
+   * Write a note on a card in Catervas's own name, such as how a change the person allowed went. Nobody is told
+   * about it: it is there for whoever reads the card.
+   */
+  note(groupId: string, cardId: string, text: string): void {
+    const record = this.cardRecord(groupId, cardId);
+    this.store.insertKanbanComment({ id: newId("kcmt"), cardId: record.id, author: null, authorName: "Catervas", body: text.slice(0, KANBAN_LIMITS.comment), authorPerson: null }, null);
+    this.changed(groupId);
+  }
+
+  /** The whole board of a workspace. A board that was never opened gets its first columns now. */
+  board(groupId: string): KanbanBoard {
+    const columns = this.columns(groupId);
+    const records = this.store.listKanbanCards(groupId);
+    const comments = this.store.countKanbanComments(groupId);
+    const files = this.store.countKanbanFiles(groupId);
+    const names = this.memberNames(groupId);
+    const asks = this.store.listKanbanAsks(groupId);
+    const counts = subCardCounts(records, columns);
+    const cards = inBoardOrder(records, columns)
+      .map((record) => this.withHearer(groupId, view(record, comments.get(record.id) ?? 0, names, asks.get(record.id), counts.get(record.id), files.get(record.id) ?? 0)));
+    return {
+      groupId,
+      rules: this.rules(groupId),
+      columns: columns.map((column) => ({
+        id: column.id,
+        name: column.name,
+        position: column.position,
+        count: records.filter((card) => card.columnId === column.id && !card.parentId).length,
+        updatedAt: column.updatedAt,
+        updatedBy: column.updatedBy,
+      })),
+      cards,
+      people: this.people(groupId),
+    };
+  }
+
+  /**
+   * The board as the dashboard shows it: for each column, one page of its cards of the board, newest first, with
+   * their sub-cards, read from the database so that the rest are never loaded. Each column counts all its cards,
+   * and `pages` says where each page starts and how many cards match. `waiting` holds the cards Waiting on you
+   * shows, from every page.
+   */
+  boardPage(groupId: string, query: KanbanPageQuery = {}): KanbanBoard {
+    const columns = this.columns(groupId);
+    const names = this.memberNames(groupId);
+    const match = matchOf(query, names);
+    const all = this.store.countKanbanTopCards(groupId);
+    const matching = match === NO_KANBAN_MATCH ? all : this.store.countKanbanTopCards(groupId, match);
+    const finished = finishedColumn(columns)?.id ?? null;
+    const pages: Record<string, { offset: number; matching: number }> = {};
+    const top: KanbanCardRecord[] = [];
+    for (const column of columns) {
+      const count = matching.get(column.id) ?? 0;
+      const wanted = Math.max(0, Math.floor(query.offsets?.[column.id] ?? 0));
+      // A page starts at a multiple of the page's size, and a page past the end shows the last one.
+      const last = count === 0 ? 0 : Math.floor((count - 1) / KANBAN_PAGE_SIZE) * KANBAN_PAGE_SIZE;
+      const offset = Math.min(Math.floor(wanted / KANBAN_PAGE_SIZE) * KANBAN_PAGE_SIZE, last);
+      pages[column.id] = { offset, matching: count };
+      if (count > 0) top.push(...this.store.listKanbanColumnPage(column.id, offset, KANBAN_PAGE_SIZE, match));
+    }
+    const subs = this.store.listKanbanSubCardsOf(top.filter((card) => !card.parentId).map((card) => card.id));
+    const waiting = this.store.listKanbanCardsForPeople(groupId, finished);
+    const ids = [...new Set([...top, ...subs, ...waiting].map((card) => card.id))];
+    const facts = this.store.kanbanCardFacts(ids, finished);
+    const toView = (record: KanbanCardRecord) =>
+      this.withHearer(groupId, view(record, facts.comments.get(record.id) ?? 0, names, facts.asks.get(record.id), facts.subCards.get(record.id), facts.files.get(record.id) ?? 0));
+    return {
+      groupId,
+      rules: this.rules(groupId),
+      columns: columns.map((column) => ({
+        id: column.id,
+        name: column.name,
+        position: column.position,
+        count: all.get(column.id) ?? 0,
+        updatedAt: column.updatedAt,
+        updatedBy: column.updatedBy,
+      })),
+      cards: inBoardOrder([...top, ...subs], columns).map(toView),
+      people: this.people(groupId),
+      pages: { size: KANBAN_PAGE_SIZE, columns: pages },
+      waiting: waiting.map(toView),
+    };
+  }
+
+  /** One card with its comments, oldest first, its sub-cards, its history and its files. */
+  card(groupId: string, cardId: string): KanbanCardDetail {
+    const record = this.cardRecord(groupId, cardId);
+    const names = this.memberNames(groupId);
+    const comments = this.store.listKanbanComments(record.id);
+    const columns = this.store.listKanbanColumns(groupId);
+    const files = this.store.listKanbanFiles(record.id);
+    // Only this card, its parent and its sub-cards are read, never the rest of the board.
+    const parent = record.parentId ? this.store.getKanbanCard(record.parentId) : undefined;
+    const subs = this.store.listKanbanSubCardsOf([record.id]);
+    const facts = this.store.kanbanCardFacts([record.id, ...subs.map((sub) => sub.id)], finishedColumn(columns)?.id ?? null);
+    return {
+      ...this.withHearer(groupId, view(record, comments.length, names, facts.asks.get(record.id), facts.subCards.get(record.id), files.length)),
+      comments: comments.map(commentView),
+      parent: parent ? { id: parent.id, title: parent.title } : null,
+      subCardList: subs.map((sub) => this.withHearer(groupId, view(sub, facts.comments.get(sub.id) ?? 0, names, facts.asks.get(sub.id), undefined, facts.files.get(sub.id) ?? 0))),
+      history: this.store.listKanbanHistory(record.id).map((line) => historyView(line, names)),
+      files: files.map(fileView),
+    };
+  }
+
+  /* ---------- Columns ---------- */
+
+  addColumn(groupId: string, name: string, by: string | null): KanbanBoard {
+    const columns = this.columns(groupId);
+    if (columns.length >= KANBAN_LIMITS.columns) {
+      throw new CatervasError(400, `A board can have at most ${KANBAN_LIMITS.columns} columns.`);
+    }
+    const clean = columnName(name);
+    if (columns.some((column) => column.name.toLowerCase() === clean.toLowerCase())) {
+      throw new CatervasError(409, `This board already has a column called "${clean}".`);
+    }
+    this.store.insertKanbanColumns(groupId, [{ id: newId("kcol"), name: clean }], by, DEFAULT_OWNER);
+    this.changed(groupId);
+    return this.boardPage(groupId);
+  }
+
+  renameColumn(groupId: string, columnId: string, name: string, by: string | null): KanbanBoard {
+    const column = this.column(groupId, columnId);
+    const clean = columnName(name);
+    if (this.columns(groupId).some((other) => other.id !== column.id && other.name.toLowerCase() === clean.toLowerCase())) {
+      throw new CatervasError(409, `This board already has a column called "${clean}".`);
+    }
+    this.store.renameKanbanColumn(column.id, clean, by);
+    this.changed(groupId);
+    return this.boardPage(groupId);
+  }
+
+  /** Move a column to a place from the left. */
+  moveColumn(groupId: string, columnId: string, index: number, by: string | null): KanbanBoard {
+    const column = this.column(groupId, columnId);
+    const order = this.columns(groupId).map((each) => each.id).filter((id) => id !== column.id);
+    order.splice(clampIndex(index, order.length), 0, column.id);
+    this.store.orderKanbanColumns(groupId, order, by);
+    this.changed(groupId);
+    return this.boardPage(groupId);
+  }
+
+  /**
+   * Delete a column. Its cards move to the bottom of the column on its left,
+   * or of the next one when it was the first, so that no card is lost. The
+   * last column cannot be deleted.
+   */
+  removeColumn(groupId: string, columnId: string, by: string | null): KanbanBoard {
+    const column = this.column(groupId, columnId);
+    const columns = this.columns(groupId);
+    if (columns.length === 1) throw new CatervasError(400, "A board needs at least one column, so its last column cannot be deleted.");
+    const index = columns.findIndex((each) => each.id === column.id);
+    const moveTo = columns[index > 0 ? index - 1 : 1]!;
+    this.store.deleteKanbanColumn(column.id, moveTo.id, by);
+    this.changed(groupId);
+    return this.boardPage(groupId);
+  }
+
+  /* ---------- Cards ---------- */
+
+  /** Make a card. `person` is the person who made it, when a person did and `by` is null. */
+  addCard(groupId: string, input: NewKanbanCard, by: string | null, continues: string | null = null, person: string | null = null): KanbanCardDetail {
+    const columns = this.columns(groupId);
+    if (this.store.countKanbanCards(groupId) >= KANBAN_LIMITS.cards) {
+      throw new CatervasError(400, `A board can hold at most ${KANBAN_LIMITS.cards.toLocaleString("en-US")} cards, sub-cards included. Delete finished ones to make room.`);
+    }
+    const parent = input.parentId ? this.parentFor(groupId, input.parentId, null) : null;
+    const columnId = input.columnId === undefined ? columns[0]!.id : this.column(groupId, input.columnId).id;
+    const given = this.assignee(groupId, input.assignee ?? null);
+    this.mayHandOut(groupId, given, by);
+    if (continues !== null) this.cardRecord(groupId, continues);
+    const id = newId("kcard");
+    this.store.insertKanbanCard(
+      {
+        id,
+        groupId,
+        columnId,
+        title: title(input.title),
+        description: description(input.description ?? ""),
+        assignee: given,
+        dueDate: dueDate(input.dueDate ?? null),
+        labels: labels(input.labels ?? []),
+        createdBy: by,
+        parentId: parent?.id ?? null,
+        startDate: dueDate(input.startDate ?? null, "start"),
+        priority: priority(input.priority ?? null),
+      },
+      input.index === undefined ? null : Math.max(0, Math.floor(input.index)),
+      DEFAULT_OWNER,
+    );
+    this.store.noteKanbanPerson(id, by === null ? person : null, true);
+    if (parent) this.store.addKanbanHistory(parent.id, `added the sub-card "${title(input.title)}"`, by, by === null ? person : null);
+    this.changed(groupId);
+    const made = this.card(groupId, id);
+    this.tellAboutGiving(groupId, made, null, by, true, continues, person);
+    return made;
+  }
+
+  /**
+   * Change a card's own fields. With `baseRevision`, the change is refused
+   * when someone else changed the card since that revision was read.
+   */
+  changeCard(
+    groupId: string,
+    cardId: string,
+    change: KanbanCardChange,
+    by: string | null,
+    baseRevision?: number,
+    continues: string | null = null,
+    person: string | null = null,
+  ): KanbanCardDetail {
+    const record = this.cardRecord(groupId, cardId);
+    if (baseRevision !== undefined && baseRevision !== record.revision) {
+      throw new CatervasError(409, "Someone else changed this card a moment ago. Its latest version is shown; make your change again.");
+    }
+    const given = change.assignee === undefined ? record.assignee : this.assignee(groupId, change.assignee);
+    if (given !== record.assignee) this.mayHandOut(groupId, given, by);
+    if (continues !== null) this.cardRecord(groupId, continues);
+    const parentBefore = record.parentId ?? null;
+    const parent = change.parentId === undefined ? undefined : change.parentId === null || change.parentId === "" ? null : this.parentFor(groupId, change.parentId, record);
+    const next = {
+      title: change.title === undefined ? record.title : title(change.title),
+      description: change.description === undefined ? record.description : description(change.description),
+      assignee: given,
+      dueDate: change.dueDate === undefined ? record.dueDate : dueDate(change.dueDate),
+      labels: change.labels === undefined ? record.labels : labels(change.labels),
+      startDate: change.startDate === undefined ? (record.startDate ?? null) : dueDate(change.startDate, "start"),
+      priority: change.priority === undefined ? (record.priority ?? null) : priority(change.priority),
+    };
+    const who = by === null ? person : null;
+    guarded(() => {
+      this.store.updateKanbanCard(record.id, next, by);
+      if (parent !== undefined && (parent?.id ?? null) !== parentBefore) this.store.setKanbanParent(record.id, parent?.id ?? null, by);
+    });
+    this.store.noteKanbanPerson(record.id, who);
+    const names = this.memberNames(groupId);
+    for (const line of changeLines(record, next, names)) this.store.addKanbanHistory(record.id, line, by, who);
+    if (parent !== undefined && (parent?.id ?? null) !== parentBefore) {
+      const before = parentBefore ? this.store.getKanbanCard(parentBefore) : undefined;
+      if (parent) {
+        this.store.addKanbanHistory(record.id, `put it inside "${parent.title}"`, by, who);
+        this.store.addKanbanHistory(parent.id, `added the sub-card "${next.title}"`, by, who);
+      } else {
+        this.store.addKanbanHistory(record.id, `took it out of "${before?.title ?? "its card"}", making it a card of the board`, by, who);
+      }
+      if (before) this.store.addKanbanHistory(before.id, `took out the sub-card "${next.title}"`, by, who);
+    }
+    this.changed(groupId);
+    const changed = this.card(groupId, record.id);
+    if (given !== record.assignee) this.tellAboutGiving(groupId, changed, record.assignee, by, false, continues, person);
+    return changed;
+  }
+
+  /**
+   * Move a card to a place in a column, which may be its own: a place from the top, or just before or after
+   * another card of that column, as the dashboard says when it shows only a page of the column. Without a place it
+   * goes to the bottom.
+   */
+  moveCard(groupId: string, cardId: string, columnId: string, place: KanbanPlace | null, by: string | null, person: string | null = null): KanbanCardDetail {
+    const record = this.cardRecord(groupId, cardId);
+    const column = this.column(groupId, columnId);
+    const size = (this.store.countKanbanTopCards(groupId).get(column.id) ?? 0) - (record.columnId === column.id && !record.parentId ? 1 : 0);
+    let index: number;
+    if (place === null) index = size;
+    else if (typeof place === "number") index = clampIndex(place, size);
+    else {
+      const anchorId = "before" in place ? place.before : place.after;
+      const anchor = this.store.getKanbanCard(anchorId);
+      if (!anchor || anchor.groupId !== groupId || anchor.columnId !== column.id || anchor.parentId || anchor.id === record.id) {
+        throw new CatervasError(400, `The card "${anchorId}" is not another card of the column "${column.name}", so the card cannot be put beside it.`);
+      }
+      index = clampIndex(this.store.kanbanPlaceInColumn(anchor, record.id) + ("after" in place ? 1 : 0), size);
+    }
+    this.store.moveKanbanCard(record.id, column.id, index, by);
+    this.store.noteKanbanPerson(record.id, by === null ? person : null);
+    if (column.id !== record.columnId) {
+      const from = this.store.getKanbanColumn(record.columnId)?.name ?? "another column";
+      this.store.addKanbanHistory(record.id, `moved it from ${from} to ${column.name}`, by, by === null ? person : null);
+    }
+    // An ordinary card the person marked done, moved back out of the finished column, waits on them again.
+    const marked = this.store.getKanbanAsk(record.id);
+    if (marked?.kind === "none" && column.id !== record.columnId && finishedColumn(this.columns(groupId))?.id !== column.id) this.store.deleteKanbanAsk(record.id);
+    this.changed(groupId);
+    return this.card(groupId, record.id);
+  }
+
+  /** Delete a card, with its sub-cards. The dashboard says first how many sub-cards go with it. */
+  removeCard(groupId: string, cardId: string, by: string | null = null, person: string | null = null): KanbanBoard {
+    const record = this.cardRecord(groupId, cardId);
+    this.store.deleteKanbanCard(record.id);
+    if (record.parentId) this.store.addKanbanHistory(record.parentId, `deleted the sub-card "${record.title}"`, by, by === null ? person : null);
+    this.changed(groupId);
+    return this.boardPage(groupId);
+  }
+
+  /* ---------- Files on cards ---------- */
+
+  /** Attach a file the workspace already keeps to a card. */
+  attachFile(groupId: string, cardId: string, fileId: string, by: string | null, person: string | null = null): KanbanCardDetail {
+    const record = this.cardRecord(groupId, cardId);
+    const file = this.store.getFile(fileId);
+    if (!file || file.groupId !== groupId) throw new CatervasError(404, `There is no file with the id "${fileId}" in this workspace.`);
+    if (this.store.listKanbanFiles(record.id).length >= KANBAN_LIMITS.files) throw new CatervasError(400, `A card can hold at most ${KANBAN_LIMITS.files} files.`);
+    this.store.attachKanbanFile(record.id, file.id, by, by === null ? person : null);
+    this.store.addKanbanHistory(record.id, `attached the file "${file.name}"`, by, by === null ? person : null);
+    this.changed(groupId);
+    return this.card(groupId, record.id);
+  }
+
+  /** Take a file off a card. The file stays in the workspace. */
+  detachFile(groupId: string, cardId: string, fileId: string, by: string | null, person: string | null = null): KanbanCardDetail {
+    const record = this.cardRecord(groupId, cardId);
+    const name = this.store.listKanbanFiles(record.id).find((each) => each.fileId === fileId)?.name;
+    if (!this.store.detachKanbanFile(record.id, fileId)) throw new CatervasError(404, "That file is not attached to this card.");
+    this.store.addKanbanHistory(record.id, `took the file "${name ?? "a file"}" off it`, by, by === null ? person : null);
+    this.changed(groupId);
+    return this.card(groupId, record.id);
+  }
+
+  /** Add a comment to a card. `author` is the agent writing it, or null for a person: `person`, when known. */
+  comment(groupId: string, cardId: string, body: string, author: KanbanMember | null, person: string | null = null): KanbanCardDetail {
+    const record = this.cardRecord(groupId, cardId);
+    const text = body.trim();
+    if (text === "") throw new CatervasError(400, "A comment needs some words.");
+    if (author === null && text.length > KANBAN_LIMITS.comment) {
+      throw new CatervasError(400, `A comment can be at most ${KANBAN_LIMITS.comment.toLocaleString("en-US")} characters long.`);
+    }
+    if (author !== null && text.length > KANBAN_LIMITS.agentComment) {
+      throw new CatervasError(
+        400,
+        `This comment is ${text.length.toLocaleString("en-US")} characters long, and an agent's comment can be at most ${KANBAN_LIMITS.agentComment}. Write the result or the question in a few lines, put the detail in a page of the workspace or a pull request, and name that page or pull request in the comment.`,
+      );
+    }
+    const writer = author === null && person !== null ? this.namedPerson(groupId, person) : null;
+    this.store.insertKanbanComment(
+      {
+        id: newId("kcmt"),
+        cardId: record.id,
+        author: author?.id ?? null,
+        authorName: author?.name ?? writer ?? "Owner",
+        body: text,
+        authorPerson: author === null ? person : null,
+      },
+      author?.name ?? null,
+    );
+    this.changed(groupId);
+    const card = this.card(groupId, record.id);
+    this.tellAboutComment(groupId, card, text, author, writer);
+    return card;
+  }
+
+  /**
+   * An agent asks the person something: a card given to the person, with the question as its title, the details
+   * as its description, and the kind of answer it wants. The person answers it on Waiting on you, and the answer
+   * goes back to the conversation the agent asked from, `conversation` when the call named one.
+   */
+  ask(groupId: string, input: NewKanbanAsk, asker: KanbanMember, conversation: string | null = null): KanbanCardDetail {
+    const kind = input.kind;
+    if (!["text", "choice", "yes-no", "action"].includes(kind)) {
+      throw new CatervasError(400, 'The kind of answer is "text", "choice", "yes-no" or "action".');
+    }
+    const choices = kind === "choice" ? choiceList(input.choices ?? []) : [];
+    const button = kind === "action" ? (input.button ?? "").replace(/\s+/g, " ").trim() || "Done" : null;
+    if (button !== null && button.length > KANBAN_LIMITS.button) throw new CatervasError(400, `The button's words can be at most ${KANBAN_LIMITS.button} characters long.`);
+    const assignee = input.assignee ?? "owner";
+    if (assignee !== "owner" && !assignee.startsWith("person:")) throw new CatervasError(400, "A question is asked of the person, or of one of the workspace's people by name.");
+    // The card is made, and its question kept, before anyone is told, so that the person never sees a bare card.
+    const made = this.store.countKanbanCards(groupId);
+    if (made >= KANBAN_LIMITS.cards) throw new CatervasError(400, `A board can hold at most ${KANBAN_LIMITS.cards} cards. Delete finished ones to make room.`);
+    const columns = this.columns(groupId);
+    const columnId = input.columnId === undefined ? columns[0]!.id : this.column(groupId, input.columnId).id;
+    const id = newId("kcard");
+    this.store.insertKanbanCard(
+      {
+        id,
+        groupId,
+        columnId,
+        title: title(input.question),
+        description: description(input.details ?? ""),
+        assignee: this.assignee(groupId, assignee),
+        dueDate: dueDate(input.dueDate ?? null),
+        labels: labels(input.labels ?? []),
+        createdBy: asker.name,
+      },
+      null,
+      DEFAULT_OWNER,
+    );
+    this.store.saveKanbanAsk({ cardId: id, kind, choices, multiple: kind === "choice" && input.multiple === true, button, asker: asker.id, askerName: asker.name, conversation });
+    this.notices?.followCard?.(asker.id, id, conversation);
+    this.changed(groupId);
+    return this.card(groupId, id);
+  }
+
+  /**
+   * The person answers a card's question on Waiting on you, or marks an ordinary card given to them done, with a
+   * note if they wrote one. The answer is kept on the card and written on it as a comment, the card goes to the
+   * board's finished column, and the agent that asked, or made the card, is told in the conversation it asked
+   * from. A question takes one answer: a second, as from another Owner a moment later, is refused.
+   */
+  answer(groupId: string, cardId: string, input: KanbanAnswer, person: string | null = null): KanbanCardDetail {
+    const record = this.cardRecord(groupId, cardId);
+    const ask = this.store.getKanbanAsk(record.id) ?? null;
+    if (ask?.answer) throw new CatervasError(409, `This question was already answered${ask.answer.personName ? ` by ${ask.answer.personName}` : ""}.`);
+    const text = (input.text ?? "").trim();
+    if (text.length > KANBAN_LIMITS.answer) throw new CatervasError(400, `An answer can be at most ${KANBAN_LIMITS.answer.toLocaleString("en-US")} characters long.`);
+    const kind = ask?.kind ?? "none";
+    const offered = kind === "yes-no" ? ["Yes", "No"] : (ask?.choices ?? []);
+    const picked = [...new Set(input.choices ?? [])];
+    if (kind === "choice" || kind === "yes-no") {
+      if (picked.length === 0) throw new CatervasError(400, "Pick an answer.");
+      if (picked.some((choice) => !offered.includes(choice))) throw new CatervasError(400, "That answer is not one of the choices offered.");
+      if (picked.length > 1 && !(kind === "choice" && ask?.multiple)) throw new CatervasError(400, "Pick one answer.");
+    } else if (picked.length > 0) {
+      throw new CatervasError(400, "This card offers no choices.");
+    }
+    if (kind === "text" && text === "") throw new CatervasError(400, "Write an answer.");
+    const name = person !== null ? this.personName(groupId, person) : null;
+    const kept = { text, choices: picked, personId: person, personName: name };
+    if (ask === null) {
+      this.store.saveKanbanAsk({ cardId: record.id, kind: "none", choices: [], multiple: false, button: null, asker: null, askerName: null, conversation: null });
+    }
+    if (!this.store.answerKanbanAsk(record.id, kept)) throw new CatervasError(409, "This question was already answered.");
+    // The answer is written on the card too, so that the board shows it and agents reading the card find it.
+    const said = answerWords(kind, ask?.button ?? null, picked, text);
+    const writer = person !== null ? this.namedPerson(groupId, person) : null;
+    this.store.insertKanbanComment(
+      { id: newId("kcmt"), cardId: record.id, author: null, authorName: writer ?? name ?? "Owner", body: said, authorPerson: person },
+      null,
+    );
+    const done = finishedColumn(this.columns(groupId));
+    if (done && done.id !== record.columnId) {
+      const size = this.store.countKanbanTopCards(groupId).get(done.id) ?? 0;
+      this.store.moveKanbanCard(record.id, done.id, size, null);
+      const from = this.store.getKanbanColumn(record.columnId)?.name ?? "another column";
+      this.store.addKanbanHistory(record.id, `moved it from ${from} to ${done.name}`, null, person);
+    }
+    this.store.noteKanbanPerson(record.id, person);
+    this.changed(groupId);
+    const card = this.card(groupId, record.id);
+    // Catervas acts on some answers itself, and then tells the agent the outcome instead.
+    if (this.actions.some((action) => action.answered(groupId, card, { choices: picked, text, person, writer }) === true)) return card;
+    this.tellAboutAnswer(groupId, card, ask, said, writer);
+    return card;
+  }
+
+  /**
+   * A person left a workspace: the cards given to them go back to nobody, each with a comment that names who
+   * held it, so that the work is not lost from view. The comment is written by `by`, the person who removed them.
+   */
+  forgetPerson(groupId: string, personId: string, name: string, by: string | null): void {
+    const cards = this.store.kanbanCardsGivenTo(groupId, personAssignee(personId));
+    for (const card of cards) {
+      this.store.updateKanbanCard(card.id, { ...card, assignee: null }, null);
+      this.store.noteKanbanPerson(card.id, by);
+      this.store.insertKanbanComment(
+        {
+          id: newId("kcmt"),
+          cardId: card.id,
+          author: null,
+          authorName: by ? this.personName(groupId, by) ?? "Owner" : "Owner",
+          body: `${name} held this card and has left the workspace, so it is now given to nobody.`,
+          authorPerson: by,
+        },
+        null,
+      );
+    }
+    if (cards.length > 0) this.emit("changed", groupId);
+  }
+
+  /** An agent was deleted: the cards given to it go back to nobody. */
+  forgetAgent(agentId: string): void {
+    for (const groupId of this.store.unassignKanbanCards(agentId)) this.emit("changed", groupId);
+  }
+
+  /* ---------- Finding things by the words an agent uses ---------- */
+
+  /** A column by its id, or else by its name, ignoring capitals. */
+  findColumn(groupId: string, idOrName: string): KanbanColumnView {
+    const board = this.board(groupId);
+    const wanted = idOrName.trim();
+    const column =
+      board.columns.find((each) => each.id === wanted) ??
+      board.columns.find((each) => each.name.toLowerCase() === wanted.toLowerCase());
+    if (!column) {
+      const names = board.columns.map((each) => `"${each.name}"`).join(", ");
+      throw new CatervasError(404, `This board has no column called "${wanted}". Its columns are ${names}.`);
+    }
+    return column;
+  }
+
+  /** A card by its id, or else by its exact title when only one card has it. */
+  findCard(groupId: string, idOrTitle: string): KanbanCardView {
+    const board = this.board(groupId);
+    const wanted = idOrTitle.trim();
+    const byId = board.cards.find((card) => card.id === wanted);
+    if (byId) return byId;
+    const byTitle = board.cards.filter((card) => card.title.toLowerCase() === wanted.toLowerCase());
+    if (byTitle.length === 1) return byTitle[0]!;
+    if (byTitle.length > 1) {
+      throw new CatervasError(409, `More than one card is called "${wanted}"; name it by its id: ${byTitle.map((card) => card.id).join(", ")}.`);
+    }
+    throw new CatervasError(404, `This board has no card with the id or title "${wanted}". Use read_task_board to see its cards.`);
+  }
+
+  /**
+   * Who a card is given to, from the words an agent uses: "owner", "the person" or "the Owners" for the
+   * workspace's Owners, an agent's name or id, a person's name or email address, or "" or "nobody" for no one.
+   * `self` is the agent asking, so that it can say "me".
+   */
+  assigneeFromWords(groupId: string, words: string, self?: KanbanMember): string | null {
+    const text = words.trim().toLowerCase();
+    if (text === "" || text === "nobody" || text === "no one" || text === "none") return null;
+    if (["owner", "the owner", "owners", "the owners", "person", "the person", "you"].includes(text)) return "owner";
+    if (self && (text === "me" || text === "myself")) return self.id;
+    const member = this.members(groupId).find((each) => each.id.toLowerCase() === text || each.name.toLowerCase() === text);
+    if (member) return member.id;
+    const person = this.people(groupId).find((each) => each.name.toLowerCase() === text || each.id.toLowerCase() === text);
+    if (person) return personAssignee(person.id);
+    const agents = this.members(groupId).map((each) => `"${each.name}"`).join(", ");
+    const people = this.people(groupId).map((each) => `"${each.name}"`).join(", ");
+    throw new CatervasError(
+      404,
+      `This workspace has no agent or person called "${words.trim()}". A card can be given to the person, to one of its agents: ${agents || "it has none"}${people ? `, or to one of its people: ${people}` : ""}.`,
+    );
+  }
+
+  /* ---------- Handing out cards ---------- */
+
+  /** The workspace's rules for telling its agent about cards; the usual ones when there is no workspace to ask. */
+  rules(groupId: string): KanbanRules {
+    return this.notices?.rulesIn(groupId) ?? DEFAULT_KANBAN_RULES;
+  }
+
+  /** The rules changed: an open board is sent again. */
+  refresh(groupId: string): void {
+    this.emit("changed", groupId);
+  }
+
+  /** Who may give cards to agents on this board, in the words an agent reads. */
+  handOutWords(_groupId: string): string {
+    return "Only the person gives cards to agents. An agent may take a card itself, or give it to the person or to nobody.";
+  }
+
+  /**
+   * Whether this giver may give a card to this agent. The person always may.
+   * An agent may take a card itself, or give it to a person or to nobody, but
+   * never to another agent: a workspace holds one agent that the person talks
+   * to, and agents do not hand each other work. A change from an outside
+   * service, which is no agent of the workspace, is never held back.
+   */
+  private mayHandOut(groupId: string, assignee: string | null, by: string | null): void {
+    // People are never held back, and anyone may give a card to a person.
+    if (by === null || assignee === null || assignee === "owner" || assignee.startsWith("person:")) return;
+    const giver = this.members(groupId).find((member) => member.name === by);
+    if (!giver || assignee === giver.id) return;
+    throw new CatervasError(
+      403,
+      "Only the person gives cards to agents. Take the card yourself, or give it to the person or to nobody, and say in your reply who you think should have it.",
+    );
+  }
+
+  /**
+   * Tell an agent it was given a card, unless it gave the card to itself or the
+   * person switched these messages off.
+   */
+  private tellAboutGiving(
+    groupId: string,
+    card: KanbanCardDetail,
+    before: string | null,
+    by: string | null,
+    _isNew: boolean,
+    continues: string | null = null,
+    person: string | null = null,
+  ): void {
+    if (!this.notices) return;
+    // A person named on the board is named to the agent too; otherwise it is "the person", as before.
+    const personWords = (by === null && person !== null ? this.namedPerson(groupId, person) : null) ?? "The person";
+    const rules = this.rules(groupId);
+    const column = this.store.getKanbanColumn(card.columnId)?.name ?? "the board";
+    const facts = [
+      `"${card.title}" (card ${card.id}), in the column ${column}`,
+      card.dueDate ? `, due ${card.dueDate}` : "",
+      card.labels.length > 0 ? `, labelled ${card.labels.join(", ")}` : "",
+      ".",
+    ].join("");
+    const description = card.description.trim() === "" ? [] : ["", "What it says:", card.description.trim().slice(0, 2000)];
+    const giver = by === null ? personWords : by;
+    if (card.assignee?.kind === "agent" && card.assignee.id !== before && card.assignee.name !== by) {
+      if (!rules.tellAssignee) return;
+      const words = [
+        `${giver} gave you a card on the workspace's board: ${facts}`,
+        ...description,
+        "",
+        "Read it in full with read_board_card. Move it to Doing with move_board_card when you start, write what you did or what you need on it with comment_on_board_card, and move it to Done when it is finished.",
+      ];
+      this.notices.tellAboutCard(groupId, card.assignee.id, words.join("\n"), `Card "${card.title}" was given to ${card.assignee.name}.`, {
+        cardId: card.id,
+        continues,
+        by,
+      });
+    }
+  }
+
+  /**
+   * Tell the agent a card is given to that someone else wrote on it, in the card's own conversation, so that
+   * a correction or an answer reaches the work it is about. What the agent writes on its own card is not
+   * sent back to it, and moving a card between columns is not told, for it would only add noise.
+   */
+  private tellAboutComment(groupId: string, card: KanbanCardDetail, text: string, author: KanbanMember | null, writer: string | null): void {
+    if (!this.notices) return;
+    if (card.assignee?.kind !== "agent" && author === null) {
+      // A person wrote on a card given to a person: the agent that asked it, or made it, is told, so that a reply
+      // written on Waiting on you or on the board reaches the work it answers.
+      const hearer = card.answerGoesTo;
+      if (!hearer) return;
+      const who = writer ?? "The person";
+      const words = [
+        hearer.because === "asked" || hearer.because === "made"
+          ? `${who} wrote on the card "${card.title}" (card ${card.id}), which you gave to the person:`
+          : `${who} wrote on the card "${card.title}" (card ${card.id}). ${this.insteadWords(card, hearer.because)}`,
+        "",
+        text.slice(0, 2000),
+        ...this.cardFacts(card, hearer.because),
+        "",
+        hearer.because === "asked" || hearer.because === "made"
+          ? "Take it into account in this work. Answer on the card with comment_on_board_card if they need an answer."
+          : "Take it up: read the card with read_board_card, do what it now needs, and answer the person on the card with comment_on_board_card.",
+      ];
+      this.notices.tellAboutCard(groupId, hearer.id, words.join("\n"), `${who} wrote on card "${card.title}"; ${hearer.name} was told.`, { cardId: card.id });
+      return;
+    }
+    if (card.assignee?.kind !== "agent" || card.assignee.id === author?.id) return;
+    if (!this.rules(groupId).tellAssignee) return;
+    const who = author === null ? (writer ?? "The person") : author.name;
+    const words = [
+      `${who} wrote on your card "${card.title}" (card ${card.id}):`,
+      "",
+      text.slice(0, 2000),
+      "",
+      "Take it into account in this card's work. Answer on the card with comment_on_board_card.",
+    ];
+    this.notices.tellAboutCard(groupId, card.assignee.id, words.join("\n"), `${who} wrote on card "${card.title}".`, { cardId: card.id, by: author?.name ?? null });
+  }
+
+  /**
+   * Tell the agent that asked a card's question, or made the ordinary card, what the person answered, in the
+   * conversation it asked from. The message repeats the question and the details, because it may open a new
+   * conversation when the old one is gone. When that agent has left the workspace, the answer stays on the card.
+   */
+  private tellAboutAnswer(groupId: string, card: KanbanCardDetail, ask: KanbanAskRecord | null, said: string, writer: string | null): void {
+    if (!this.notices) return;
+    const hearer = card.answerGoesTo;
+    if (!hearer) return;
+    const who = writer ?? "The person";
+    const own = hearer.because === "asked" || hearer.because === "made";
+    const details = card.description.trim() === "" ? [] : ["", own ? "What you wrote with it:" : "What was written with it:", card.description.trim().slice(0, 2000)];
+    const words = own
+      ? ask
+        ? [`${who} answered the question you asked on Waiting on you, "${card.title}" (card ${card.id}):`, "", said, ...details, "", "Go on with the work it was for. The card is now finished, so do not ask it again."]
+        : [`${who} marked the card you gave them, "${card.title}" (card ${card.id}), as done:`, "", said, ...details, "", "Go on with the work it was for."]
+      : [
+          `${who} ${ask ? "answered the question" : "marked as done the card"} "${card.title}" (card ${card.id}). ${this.insteadWords(card, hearer.because)}`,
+          "",
+          said,
+          ...details,
+          "",
+          "Take it up: carry on the work it was for. The card is finished, so do not ask the person again.",
+        ];
+    this.notices.tellAboutCard(groupId, hearer.id, words.join("\n"), `${who} answered card "${card.title}"; ${hearer.name} was told.`, { cardId: card.id });
+  }
+
+  /**
+   * A card with the agent that hears what the person does on it filled in. Only a card given to a person that an
+   * agent asked or made has one: that agent while it is in the workspace, or else the workspace's agent, so that an
+   * answer never goes to nobody because the agent that asked has left.
+   */
+  private withHearer<T extends KanbanCardView>(groupId: string, card: T): T {
+    if (card.assignee?.kind === "agent") return card;
+    const asked = card.ask?.askedBy ?? null;
+    const maker = asked ? null : card.createdBy;
+    if (asked === null && (maker === null || /^owner$/i.test(maker))) return card;
+    const members = this.members(groupId);
+    const own = asked ? members.find((member) => member.id === asked.id) : members.find((member) => member.name === maker);
+    if (own) return { ...card, answerGoesTo: { id: own.id, name: own.name, because: asked ? "asked" : "made" } };
+    // The workspace's agent: the oldest one that does not only run jobs.
+    const first = members.find((member) => member.jobsOnly !== true);
+    return first ? { ...card, answerGoesTo: { id: first.id, name: first.name, because: "agent" } } : card;
+  }
+
+  /** Why this agent hears about a card another agent asked or made, which has left the workspace. */
+  private insteadWords(card: KanbanCardView, _because: "asked" | "made" | "agent"): string {
+    const gone = card.ask?.askedBy?.name ?? card.createdBy ?? "The agent that made it";
+    return `${card.ask && card.ask.kind !== "none" ? `${gone} asked it` : `${gone} made it`} and is no longer in the workspace, so it comes to you as the workspace's agent.`;
+  }
+
+  /** For an agent hearing about a card it did not make: the question's kind and choices, so it knows what was asked. */
+  private cardFacts(card: KanbanCardView, because: "asked" | "made" | "agent"): string[] {
+    if (because === "asked" || because === "made") return [];
+    return card.description.trim() === "" ? [] : ["", "What the card says:", card.description.trim().slice(0, 2000)];
+  }
+
+  /** An agent made a card given to the person: what the person writes on it goes to the conversation it made it from. */
+  follow(agentId: string, cardId: string, conversation: string | null): void {
+    this.notices?.followCard?.(agentId, cardId, conversation);
+  }
+
+  /* ---------- Inside ---------- */
+
+  /** The columns of a board, in order. A board that was never opened gets its first columns now. */
+  private columns(groupId: string): KanbanColumnRecord[] {
+    const columns = this.store.listKanbanColumns(groupId);
+    if (columns.length > 0) return columns;
+    this.store.insertKanbanColumns(
+      groupId,
+      KANBAN_FIRST_COLUMNS.map((name) => ({ id: newId("kcol"), name })),
+      null,
+      DEFAULT_OWNER,
+    );
+    return this.store.listKanbanColumns(groupId);
+  }
+
+  private column(groupId: string, columnId: string): KanbanColumnRecord {
+    const column = this.store.getKanbanColumn(columnId);
+    if (!column || column.groupId !== groupId) throw new CatervasError(404, `There is no column with the id "${columnId}" on this board.`);
+    return column;
+  }
+
+  private cardRecord(groupId: string, cardId: string): KanbanCardRecord {
+    const card = this.store.getKanbanCard(cardId);
+    if (!card || card.groupId !== groupId) throw new CatervasError(404, `There is no card with the id "${cardId}" on this board.`);
+    return card;
+  }
+
+  /**
+   * The card a card is to sit inside, checked against the rules of sub-cards, in plain words: it is a card of this
+   * workspace, not a sub-card itself, not the card itself, and the card going in holds no sub-cards of its own. The
+   * database checks the same again.
+   */
+  private parentFor(groupId: string, parentId: string, card: KanbanCardRecord | null): KanbanCardRecord {
+    const parent = this.store.getKanbanCard(parentId);
+    if (!parent || parent.groupId !== groupId) throw new CatervasError(404, `There is no card with the id "${parentId}" on this board to put it inside.`);
+    if (card && parent.id === card.id) throw new CatervasError(400, "A card cannot sit inside itself.");
+    if (parent.parentId) throw new CatervasError(400, `"${parent.title}" is itself a sub-card, and sub-cards cannot hold sub-cards of their own. Put it inside "${this.store.getKanbanCard(parent.parentId)?.title ?? "its card"}" instead.`);
+    if (card && this.store.kanbanHasSubCards(card.id)) {
+      throw new CatervasError(400, `"${card.title}" holds sub-cards, so it cannot go inside another card. Take its sub-cards out first.`);
+    }
+    return parent;
+  }
+
+  /** "owner", the id of one of the workspace's agents, "person:" and the id of one of its people, or null. Anything else is refused. */
+  private assignee(groupId: string, value: string | null): string | null {
+    if (value === null || value === "") return null;
+    if (value === "owner") return value;
+    if (value.startsWith("person:") && this.people(groupId).some((person) => personAssignee(person.id) === value)) return value;
+    if (!this.members(groupId).some((member) => member.id === value)) {
+      throw new CatervasError(400, "A card can only be given to the Owners, to a person in this workspace or to one of its agents.");
+    }
+    return value;
+  }
+
+  /** The name to show for a person of a workspace, or null when they are not in it. */
+  private personName(groupId: string, personId: string): string | null {
+    return this.people(groupId).find((person) => person.id === personId)?.name ?? null;
+  }
+
+  /**
+   * A person's name for what agents are told and what a comment says, in a workspace of several people. In a
+   * workspace of one, null, so that the words are "the person", as before people could share a workspace.
+   */
+  private namedPerson(groupId: string, personId: string): string | null {
+    return this.people(groupId).length > 1 ? this.personName(groupId, personId) : null;
+  }
+
+  /** The names of the agents and the people a card can be given to, by how a card keeps them. */
+  private memberNames(groupId: string): Map<string, string> {
+    return new Map([
+      ...this.members(groupId).map((member) => [member.id, member.name] as const),
+      ...this.people(groupId).map((person) => [personAssignee(person.id), person.name] as const),
+    ]);
+  }
+
+  private changed(groupId: string): void {
+    this.emit("changed", groupId);
+  }
+}
+
+/** Cards in the board's order: by column, then from the top of each column; each card's sub-cards right after it, in their own order. */
+function inBoardOrder(records: KanbanCardRecord[], columns: KanbanColumnRecord[]): KanbanCardRecord[] {
+  const place = new Map(columns.map((column) => [column.id, column.position]));
+  const parentPlace = new Map(records.map((record) => [record.id, record]));
+  const key = (record: KanbanCardRecord) => {
+    const top = record.parentId ? (parentPlace.get(record.parentId) ?? record) : record;
+    return [place.get(top.columnId) ?? 0, top.position, record.parentId ? 1 : 0, record.parentId ? record.position : 0] as const;
+  };
+  return [...records].sort((a, b) => {
+    const [ka, kb] = [key(a), key(b)];
+    return ka[0] - kb[0] || ka[1] - kb[1] || (ka[1] === kb[1] && a.parentId !== b.parentId ? (a.parentId ?? a.id).localeCompare(b.parentId ?? b.id) : 0) || ka[2] - kb[2] || ka[3] - kb[3];
+  });
+}
+
+/**
+ * The board's search and "whose cards" choice as the database reads them. A word of the search also finds the
+ * cards held by someone whose name holds it, as the dashboard's own search did: the Owners answer to "you" and
+ * "owner". At most six words are used, each with at most six holders, and at most 20 holders are kept, so that a
+ * query stays under the 100 values the cloud's database takes.
+ */
+function matchOf(query: KanbanPageQuery, names: Map<string, string>): KanbanMatch {
+  const words = (query.search ?? "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
+  const heldBy = query.heldBy === undefined ? null : query.heldBy === "agents" ? "agents" : query.heldBy.slice(0, 20);
+  if (words.length === 0 && heldBy === null) return NO_KANBAN_MATCH;
+  const holders = [["owner", "you owner"] as const, ...[...names].map(([key, name]) => [key, name.toLowerCase()] as const)];
+  return {
+    words: words.map((text) => ({ text, holders: holders.filter(([, name]) => name.includes(text)).map(([key]) => key).slice(0, 6) })),
+    heldBy,
+  };
+}
+
+function view(
+  record: KanbanCardRecord,
+  commentCount: number,
+  names: Map<string, string>,
+  ask?: KanbanAskRecord,
+  subCards?: { total: number; done: number },
+  fileCount = 0,
+): KanbanCardView {
+  let assignee: KanbanAssignee | null = null;
+  if (record.assignee === "owner") assignee = { kind: "owner" };
+  else if (record.assignee !== null) {
+    const name = names.get(record.assignee);
+    // A card given to an agent or a person that has since left the workspace shows as given to nobody.
+    if (name !== undefined) {
+      assignee = record.assignee.startsWith("person:")
+        ? { kind: "person", id: record.assignee.slice("person:".length), name }
+        : { kind: "agent", id: record.assignee, name };
+    }
+  }
+  const person = (id: string | null | undefined) => (id ? { id, name: names.get(personAssignee(id)) ?? "Someone who has left" } : null);
+  return {
+    id: record.id,
+    columnId: record.columnId,
+    title: record.title,
+    description: record.description,
+    assignee,
+    dueDate: record.dueDate,
+    labels: record.labels,
+    position: record.position,
+    revision: record.revision,
+    commentCount,
+    createdAt: record.createdAt,
+    createdBy: record.createdBy,
+    updatedAt: record.updatedAt,
+    updatedBy: record.updatedBy,
+    createdByPerson: person(record.createdByPerson),
+    updatedByPerson: person(record.updatedByPerson),
+    parentId: record.parentId ?? null,
+    startDate: record.startDate ?? null,
+    priority: record.priority ?? null,
+    subCards: subCards ?? null,
+    fileCount,
+    ask: ask ? askView(ask) : null,
+    answerGoesTo: null,
+  };
+}
+
+/** For each card that holds sub-cards, how many it holds and how many sit in the board's finished column. */
+function subCardCounts(records: KanbanCardRecord[], columns: KanbanColumnRecord[]): Map<string, { total: number; done: number }> {
+  const finished = finishedColumn(columns)?.id ?? null;
+  const counts = new Map<string, { total: number; done: number }>();
+  for (const record of records) {
+    if (!record.parentId) continue;
+    const count = counts.get(record.parentId) ?? { total: 0, done: 0 };
+    count.total += 1;
+    if (record.columnId === finished) count.done += 1;
+    counts.set(record.parentId, count);
+  }
+  return counts;
+}
+
+function historyView(line: KanbanHistoryRecord, names: Map<string, string>): KanbanHistoryLine {
+  const by: KanbanHistoryLine["by"] = line.byName !== null
+    ? { kind: "agent", name: line.byName }
+    : line.byPerson
+      ? { kind: "person", id: line.byPerson, name: names.get(personAssignee(line.byPerson)) ?? "Someone who has left" }
+      : null;
+  return { id: line.id, what: line.what, by, at: line.createdAt };
+}
+
+function fileView(file: KanbanCardFileRecord): KanbanCardFile {
+  return { id: file.fileId, name: file.name, type: file.type, bytes: file.bytes, addedBy: file.addedBy, addedAt: file.createdAt };
+}
+
+/** The lines of history a change to a card's own fields writes, such as "set its priority to High". */
+function changeLines(
+  before: KanbanCardRecord,
+  after: { title: string; assignee: string | null; dueDate: string | null; startDate: string | null; priority: KanbanPriority | null },
+  names: Map<string, string>,
+): string[] {
+  const lines: string[] = [];
+  if (after.title !== before.title) lines.push(`renamed it from "${before.title}" to "${after.title}"`);
+  if (after.assignee !== before.assignee) {
+    const whom = after.assignee === null ? null : after.assignee === "owner" ? "the Owners" : (names.get(after.assignee) ?? "someone");
+    lines.push(whom === null ? "gave it to nobody" : `gave it to ${whom}`);
+  }
+  if (after.startDate !== (before.startDate ?? null)) lines.push(after.startDate ? `set its start day to ${after.startDate}` : "took away its start day");
+  if (after.dueDate !== before.dueDate) lines.push(after.dueDate ? `set its due day to ${after.dueDate}` : "took away its due day");
+  if (after.priority !== (before.priority ?? null)) lines.push(after.priority ? `set its priority to ${priorityName(after.priority)}` : "took away its priority");
+  return lines;
+}
+
+/** A priority as people read it. */
+export function priorityName(value: KanbanPriority): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+/** A priority, from the words a person or an agent uses, or null for none. */
+function priority(value: string | null): KanbanPriority | null {
+  if (value === null || value.trim() === "" || value.trim().toLowerCase() === "none") return null;
+  const clean = value.trim().toLowerCase() as KanbanPriority;
+  if (!KANBAN_PRIORITIES.includes(clean)) throw new CatervasError(400, `"${value.trim()}" is not a priority. A card's priority is Urgent, High, Normal or Low, or none.`);
+  return clean;
+}
+
+/**
+ * Run a change the database may refuse under the rules of sub-cards, and give its refusal as a fault the person or
+ * the agent reads. The checks before it say the same in plainer words, so this is only reached by a race.
+ */
+function guarded(work: () => void): void {
+  try {
+    work();
+  } catch (error) {
+    const message = (error as Error).message ?? "";
+    const rule = ["A sub-card must sit inside", "A sub-card cannot hold", "A card cannot sit inside itself", "A card that holds sub-cards"].find((words) => message.includes(words));
+    if (rule) throw new CatervasError(400, message.slice(message.indexOf(rule)));
+    throw error;
+  }
+}
+
+function askView(ask: KanbanAskRecord): KanbanAskView {
+  return {
+    kind: ask.kind,
+    choices: ask.kind === "yes-no" ? ["Yes", "No"] : ask.choices,
+    multiple: ask.multiple,
+    button: ask.button,
+    askedBy: ask.asker !== null ? { id: ask.asker, name: ask.askerName ?? "An agent" } : null,
+    answer: ask.answer
+      ? {
+          text: ask.answer.text,
+          choices: ask.answer.choices,
+          at: ask.answer.at,
+          person: ask.answer.personId ? { id: ask.answer.personId, name: ask.answer.personName ?? "Someone" } : null,
+        }
+      : null,
+  };
+}
+
+/** The column a finished card goes to: the first called "Done", "Finished" or "Complete(d)", or none. */
+function finishedColumn(columns: KanbanColumnRecord[]): KanbanColumnRecord | null {
+  return columns.find((column) => /^(done|finished|complete(d)?)$/i.test(column.name.trim())) ?? null;
+}
+
+/** The choices of a question: without blanks or repeats, each short, two at least and ten at most. */
+function choiceList(values: string[]): string[] {
+  const clean: string[] = [];
+  for (const value of values) {
+    const choice = value.replace(/\s+/g, " ").trim();
+    if (choice === "") continue;
+    if (choice.length > KANBAN_LIMITS.choice) throw new CatervasError(400, `A choice can be at most ${KANBAN_LIMITS.choice} characters long.`);
+    if (!clean.some((each) => each.toLowerCase() === choice.toLowerCase())) clean.push(choice);
+  }
+  if (clean.length < 2) throw new CatervasError(400, 'A question of the kind "choice" needs at least two different choices, in "choices".');
+  if (clean.length > KANBAN_LIMITS.choices) throw new CatervasError(400, `A question can offer at most ${KANBAN_LIMITS.choices} choices.`);
+  return clean;
+}
+
+function commentView(record: KanbanCommentRecord): KanbanComment {
+  return {
+    id: record.id,
+    author: record.author === null ? null : { id: record.author, name: record.authorName },
+    // The name kept with the comment, so that a person who has left is still named on what they wrote.
+    person: record.author === null && record.authorPerson ? { id: record.authorPerson, name: record.authorName } : null,
+    body: record.body,
+    createdAt: record.createdAt,
+  };
+}
+
+/** The person's answer in the words written on the card and told to the agent. */
+function answerWords(kind: KanbanAskKind, button: string | null, choices: string[], text: string): string {
+  const note = text === "" ? "" : text;
+  if (kind === "text") return `Answer: ${note}`;
+  if (kind === "choice" || kind === "yes-no") return `Answer: ${choices.join(", ")}${note ? `\n\nNote: ${note}` : ""}`;
+  if (kind === "action") return `Done: ${button ?? "Done"}${note ? `\n\nNote: ${note}` : ""}`;
+  return `Marked as done${note ? `\n\nNote: ${note}` : "."}`;
+}
+
+function clampIndex(index: number, size: number): number {
+  if (!Number.isFinite(index)) return size;
+  return Math.max(0, Math.min(Math.floor(index), size));
+}
+
+function columnName(name: string): string {
+  const clean = name.replace(/\s+/g, " ").trim();
+  if (clean === "") throw new CatervasError(400, "A column needs a name.");
+  if (clean.length > KANBAN_LIMITS.columnName) throw new CatervasError(400, `A column's name can be at most ${KANBAN_LIMITS.columnName} characters long.`);
+  return clean;
+}
+
+function title(text: string): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean === "") throw new CatervasError(400, "A card needs a title.");
+  if (clean.length > KANBAN_LIMITS.title) throw new CatervasError(400, `A card's title can be at most ${KANBAN_LIMITS.title} characters long.`);
+  return clean;
+}
+
+function description(text: string): string {
+  if (text.length > KANBAN_LIMITS.description) {
+    throw new CatervasError(400, `A card's description can be at most ${KANBAN_LIMITS.description} characters long.`);
+  }
+  return text;
+}
+
+/** A due day, or a start day, as "YYYY-MM-DD", checked to be a real day of the calendar, or null. */
+function dueDate(value: string | null, kind: "due" | "start" = "due"): string | null {
+  if (value === null || value.trim() === "") return null;
+  const text = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  const day = match ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))) : null;
+  if (!match || !day || day.getUTCDate() !== Number(match[3]) || day.getUTCMonth() !== Number(match[2]) - 1) {
+    throw new CatervasError(400, `"${text}" is not a day. Give a ${kind} day as year, month and day, such as 2026-12-31.`);
+  }
+  return text;
+}
+
+/** Labels without repeats or blanks, each short. */
+function labels(values: string[]): string[] {
+  const clean: string[] = [];
+  for (const value of values) {
+    const label = value.replace(/\s+/g, " ").trim();
+    if (label === "") continue;
+    if (label.length > KANBAN_LIMITS.label) throw new CatervasError(400, `A label can be at most ${KANBAN_LIMITS.label} characters long.`);
+    if (!clean.some((each) => each.toLowerCase() === label.toLowerCase())) clean.push(label);
+  }
+  if (clean.length > KANBAN_LIMITS.labels) throw new CatervasError(400, `A card can have at most ${KANBAN_LIMITS.labels} labels.`);
+  return clean;
+}

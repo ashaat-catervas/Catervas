@@ -1,0 +1,223 @@
+import fs from "node:fs";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { startDaemon, type AgentView, type SlackStatus } from "../src/index.js";
+import { slackSurface } from "../src/slack.js";
+import { toSlack } from "../src/slack-format.js";
+import { FakeSlack, type FakeApp } from "./slack-fake.js";
+import { Client, sleep, tempHome } from "./helpers.js";
+
+let home: string;
+let client: Client;
+let slack: FakeSlack;
+
+const start = async () =>
+  new Client(await startDaemon({ home, port: 0, slack: slackSurface({ apiBase: `${slack.url}/api` }), loadTimeoutMs: 3000 }));
+
+async function until(done: () => boolean, what: string, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`);
+    await sleep(20);
+  }
+}
+
+const status = (agent: AgentView) => client.call<SlackStatus>("GET", `/api/agents/${agent.id}/slack`);
+const connect = (agent: AgentView, app: FakeApp) =>
+  client.call<SlackStatus>("PUT", `/api/agents/${agent.id}/slack`, { appToken: app.appToken, botToken: app.botToken });
+const shows = (app: FakeApp, user: string, text: string) =>
+  until(() => slack.said(app, user).some((each) => each.includes(text)), `"${text}" from ${app.botName} to ${user}`);
+
+/** Connect an agent's app and pair it with "owner". */
+async function paired(agent: AgentView, app: FakeApp): Promise<void> {
+  const connected = await connect(agent, app);
+  slack.dm(app, "owner", connected.pairingCode!);
+  await shows(app, "owner", "Paired.");
+}
+
+beforeAll(async () => {
+  slack = new FakeSlack();
+  await slack.start();
+  home = tempHome();
+  client = await start();
+});
+
+afterAll(async () => {
+  await client.destroyAll();
+  await client.daemon.close();
+  await slack.stop();
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+describe("Slack's way of writing", () => {
+  it("turns the agent's Markdown into Slack's, and leaves code alone", () => {
+    expect(toSlack("## Plan\n**Do** this, ~~not~~ that: [docs](https://x.dev/a)")).toBe(
+      "*Plan*\n*Do* this, ~not~ that: <https://x.dev/a|docs>",
+    );
+    expect(toSlack("Call `f(**kwargs)` then\n```py\ndef f(**kwargs): return a < b\n```")).toBe(
+      "Call `f(**kwargs)` then\n```py\ndef f(**kwargs): return a &lt; b\n```",
+    );
+  });
+
+  it("writes the three characters Slack treats as markup as entities", () => {
+    expect(toSlack("a < b & c > d")).toBe("a &lt; b &amp; c &gt; d");
+  });
+});
+
+describe("an agent's own Slack app", () => {
+  it("is off until connected, and offers Slack's page that makes the app, filled in", async () => {
+    const agent = await client.createAgent({ name: "billing" });
+    const off = await status(agent);
+    expect(off.state).toBe("off");
+    const manifest = JSON.parse(decodeURIComponent(off.createUrl.split("manifest_json=")[1]!));
+    expect(manifest.display_information.name).toBe("billing (Catervas)");
+    expect(manifest.settings.socket_mode_enabled).toBe(true);
+    expect(manifest.settings.event_subscriptions.bot_events).toEqual(["message.im"]);
+  });
+
+  it("refuses tokens of the wrong kind before asking Slack, and says where the right one is", async () => {
+    const agent = await client.createAgent();
+    await expect(
+      client.call("PUT", `/api/agents/${agent.id}/slack`, { appToken: "xoxb-1", botToken: "xoxb-2" }),
+    ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("App-Level Tokens") });
+  });
+
+  it("says plainly when Slack refuses a token, and keeps nothing", async () => {
+    const agent = await client.createAgent();
+    await expect(
+      client.call("PUT", `/api/agents/${agent.id}/slack`, { appToken: "xapp-wrong", botToken: "xoxb-wrong" }),
+    ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("Slack did not accept the token") });
+    expect((await status(agent)).state).toBe("off");
+  });
+
+  it("waits to be paired, and obeys only the first person to send the code", async () => {
+    const agent = await client.createAgent({ name: "pairing-test" });
+    const app = slack.addApp("pairing-test");
+    const connected = await connect(agent, app);
+    expect(connected).toMatchObject({ state: "pairing", botName: "pairing-test", teamName: "Acme" });
+    expect(connected.pairingCode).toMatch(/^\d{6}$/);
+
+    slack.dm(app, "stranger", "000000x");
+    await shows(app, "stranger", "waiting to be paired");
+    slack.dm(app, "owner", connected.pairingCode!);
+    await shows(app, "owner", "Paired.");
+    expect(await status(agent)).toMatchObject({ state: "on", ownerName: "Person owner", pairingCode: null });
+
+    // From then on the stranger is not answered at all, even with the code.
+    const before = slack.messages.length;
+    slack.dm(app, "stranger", connected.pairingCode!);
+    slack.dm(app, "stranger", "hello");
+    await sleep(500);
+    expect(slack.messages.length).toBe(before);
+  });
+
+  it("acknowledges every message Slack sends, so Slack does not send it again", async () => {
+    const agent = await client.createAgent();
+    const app = slack.addApp("acks");
+    await connect(agent, app);
+    const id = slack.dm(app, "someone", "hi");
+    await until(() => slack.acks.has(id), "the acknowledgement");
+  });
+
+  it("carries the owner's message to the agent and its reply back", async () => {
+    const agent = await client.createAgent({ name: "echo" });
+    const app = slack.addApp("echo");
+    await paired(agent, app);
+    slack.dm(app, "owner", "hello there");
+    await shows(app, "owner", "echo: hello there");
+    // The message reached the agent as an ordinary conversation, visible in the dashboard.
+    const sessions = await client.call<{ title: string | null }[]>("GET", `/api/agents/${agent.id}/sessions`);
+    expect(sessions.some((session) => session.title === "hello there")).toBe(true);
+  });
+
+  it("understands the commands, and says which there are", async () => {
+    const agent = await client.createAgent({ name: "commands" });
+    const app = slack.addApp("commands");
+    await paired(agent, app);
+    slack.dm(app, "owner", "!status");
+    await shows(app, "owner", "*commands* is running");
+    slack.dm(app, "owner", "!new");
+    await shows(app, "owner", "A new conversation with commands has begun");
+    slack.dm(app, "owner", "!dance");
+    await shows(app, "owner", "Send !help");
+    slack.dm(app, "owner", "!stop");
+    await shows(app, "owner", "commands is stopped.");
+    slack.dm(app, "owner", "are you there");
+    await shows(app, "owner", "Send !start to start it");
+  });
+
+  it("asks for approval with buttons that only the owner can answer", async () => {
+    const agent = await client.createAgent({ name: "careful" });
+    const app = slack.addApp("careful");
+    await paired(agent, app);
+    slack.dm(app, "owner", "tool");
+    await until(
+      () => slack.messages.some((each) => each.by === app.botToken && each.blocks?.some((block) => block.type === "actions")),
+      "the question with buttons",
+    );
+    const question = slack.messages.find((each) => each.by === app.botToken && each.blocks?.some((block) => block.type === "actions"))!;
+    expect(question.text).toContain("*careful asks to use:*");
+    const allow = question.blocks!.find((block) => block.type === "actions").elements[0];
+    expect(allow.style).toBe("primary");
+
+    slack.press(app, "stranger", question, allow.action_id);
+    await sleep(400);
+    expect((await client.agent(agent.id)).pendingPermissions).toHaveLength(1);
+
+    slack.press(app, "owner", question, allow.action_id);
+    await until(() => question.text.includes("Answered:"), "the question to say it was answered");
+    expect(question.blocks).toEqual([]);
+    expect((await client.agent(agent.id)).pendingPermissions).toHaveLength(0);
+  });
+
+  it("keeps two agents' Slack apps apart", async () => {
+    const first = await client.createAgent({ name: "first" });
+    const second = await client.createAgent({ name: "second" });
+    const one = slack.addApp("first");
+    const two = slack.addApp("second");
+    await paired(first, one);
+    await paired(second, two);
+    slack.dm(one, "owner", "for the first");
+    await shows(one, "owner", "echo: for the first");
+    expect(slack.said(two, "owner").some((each) => each.includes("for the first"))).toBe(false);
+    const sessions = await client.call<{ title: string | null }[]>("GET", `/api/agents/${second.id}/sessions`);
+    expect(sessions.some((session) => session.title === "for the first")).toBe(false);
+  });
+
+  it("reconnects when Slack refreshes the connection", async () => {
+    const agent = await client.createAgent({ name: "refresh" });
+    const app = slack.addApp("refresh");
+    await paired(agent, app);
+    slack.refresh(app);
+    await sleep(300);
+    await until(() => slack.connected(app), "the new connection");
+    slack.dm(app, "owner", "still here");
+    await shows(app, "owner", "echo: still here");
+  });
+
+  it("comes back connected and paired after Catervas restarts", async () => {
+    const agent = await client.createAgent({ name: "lasting" });
+    const app = slack.addApp("lasting");
+    await paired(agent, app);
+    await client.daemon.close();
+    client = await start();
+    await until(() => slack.connected(app), "the connection after the restart");
+    const deadline = Date.now() + 10_000;
+    while ((await status(agent)).state !== "on" && Date.now() < deadline) await sleep(50);
+    expect(await status(agent)).toMatchObject({ state: "on", ownerName: "Person owner" });
+    await client.call("POST", `/api/agents/${agent.id}/start`);
+    slack.dm(app, "owner", "after the restart");
+    await shows(app, "owner", "echo: after the restart");
+  });
+
+  it("forgets the app and its owner when disconnected, and when the agent is deleted", async () => {
+    const agent = await client.createAgent({ name: "leaving" });
+    const app = slack.addApp("leaving");
+    await paired(agent, app);
+    expect((await client.call<SlackStatus>("DELETE", `/api/agents/${agent.id}/slack`)).state).toBe("off");
+    await until(() => !slack.connected(app), "the connection to close");
+    // Connecting again asks for pairing again: the old owner was forgotten.
+    expect((await connect(agent, app)).state).toBe("pairing");
+    await client.call("DELETE", `/api/agents/${agent.id}`);
+    await until(() => !slack.connected(app), "the connection to close after deleting");
+  });
+});

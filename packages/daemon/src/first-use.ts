@@ -1,0 +1,122 @@
+import { EventEmitter } from "node:events";
+import type { StoredEvent } from "@catervas/core";
+import { CatervasError } from "./errors.js";
+import type { Secrets } from "./vault.js";
+
+/**
+ * The first-use question and the checklist it leads to. The first time a person
+ * opens Catervas, it asks what they want to use it for, and their answer picks a
+ * short checklist that takes them to a first finished piece of work.
+ *
+ * The answer is kept here, by Catervas, and not by the browser, so that the
+ * checklist also shows on a phone and survives a change of browser. Words the
+ * person types instead of picking a choice are kept too, in their own words,
+ * so that Catervas remembers what they want it for (owner's decision,
+ * 2026-11-19). They stay in this computer's vault, are never sent anywhere,
+ * and the person can change or remove them in Settings.
+ *
+ * Most steps tick themselves from what the dashboard already knows, such as a
+ * workspace existing. Two things only Catervas sees are recorded here: when an
+ * agent last finished a reply, because a conversation is not always open in a
+ * browser, and the time each step was first seen done, so that a step such as
+ * "give it a first task with that account" counts only a reply after the
+ * account was connected.
+ */
+
+/** The five uses offered on first use, in the order they are shown. */
+export const FIRST_USES = ["writing", "tools", "schedule", "software", "explore"] as const;
+export type FirstUseChoice = (typeof FIRST_USES)[number];
+
+export interface FirstUseView {
+  /** The use chosen, or null when the question has not been answered or was skipped. */
+  use: FirstUseChoice | null;
+  /** What the person wrote in their own words, or null when they picked a choice or removed it. */
+  words: string | null;
+  /** True once the person has answered or skipped the question. */
+  asked: boolean;
+  /** True when the person hid the checklist. */
+  hidden: boolean;
+  /** When each step was first seen done, by the step's name, in milliseconds since 1970. */
+  ticks: Record<string, number>;
+  /** When each agent last finished a reply, by the agent's id, while the checklist was in use. */
+  replies: Record<string, number>;
+}
+
+export interface FirstUseChange {
+  use?: FirstUseChoice | null;
+  /** The person's own words, or null to remove them. */
+  words?: string | null;
+  asked?: boolean;
+  hidden?: boolean;
+  /** Names of steps the dashboard has just seen done. A step already ticked keeps its first time. */
+  ticked?: string[];
+}
+
+const KEY = "first-use";
+
+const EMPTY: FirstUseView = { use: null, words: null, asked: false, hidden: false, ticks: {}, replies: {} };
+
+export class FirstUse extends EventEmitter<{ changed: [FirstUseView] }> {
+  constructor(private readonly vault: Secrets) {
+    super();
+  }
+
+  view(): FirstUseView {
+    const saved = this.vault.get(KEY);
+    if (!saved) return { ...EMPTY, ticks: {}, replies: {} };
+    const parsed = JSON.parse(saved) as Partial<FirstUseView>;
+    return {
+      // A use that is no longer offered, such as a team of agents, counts as none chosen.
+      use: parsed.use && (FIRST_USES as readonly string[]).includes(parsed.use) ? parsed.use : null,
+      words: parsed.words ?? null,
+      asked: parsed.asked ?? false,
+      hidden: parsed.hidden ?? false,
+      ticks: parsed.ticks ?? {},
+      replies: parsed.replies ?? {},
+    };
+  }
+
+  change(input: FirstUseChange): FirstUseView {
+    if (input.use !== undefined && input.use !== null && !FIRST_USES.includes(input.use)) {
+      throw new CatervasError(400, "That is not one of the uses Catervas offers.");
+    }
+    const view = this.view();
+    const next: FirstUseView = {
+      ...view,
+      ...(input.use !== undefined && { use: input.use }),
+      ...(input.words !== undefined && { words: input.words?.trim() || null }),
+      ...(input.asked !== undefined && { asked: input.asked }),
+      ...(input.hidden !== undefined && { hidden: input.hidden }),
+    };
+    // A new answer starts a new checklist, so the old one's ticks no longer apply.
+    if (input.use !== undefined && input.use !== view.use) next.ticks = {};
+    const now = Date.now();
+    for (const step of input.ticked ?? []) {
+      if (!/^[a-z-]{1,40}$/.test(step)) throw new CatervasError(400, "That is not the name of a step.");
+      next.ticks[step] ??= now;
+    }
+    return this.save(next);
+  }
+
+  /** Called for every event an agent sends. Only a reply that has text in it counts. */
+  observe(agentId: string, stored: StoredEvent): void {
+    const { event } = stored;
+    if (event.type !== "message.delta" || event.role !== "assistant") return;
+    const view = this.view();
+    // Replies matter only while there is a checklist to tick.
+    if (!view.asked || view.use === null || view.hidden) return;
+    const now = Date.now();
+    // A reply comes in many small pieces, so it is written at most once a minute,
+    // unless a step has been ticked since: then this reply is the first after it.
+    const last = view.replies[agentId] ?? 0;
+    const lastTick = Math.max(0, ...Object.values(view.ticks));
+    if (now - last < 60_000 && last >= lastTick) return;
+    this.save({ ...view, replies: { ...view.replies, [agentId]: now } });
+  }
+
+  private save(view: FirstUseView): FirstUseView {
+    this.vault.set(KEY, JSON.stringify(view));
+    this.emit("changed", view);
+    return view;
+  }
+}

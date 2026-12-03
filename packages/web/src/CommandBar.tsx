@@ -1,0 +1,300 @@
+import { FileText, MessagesSquare, Moon, Play, Search, Settings as SettingsIcon, Settings2, Sheet, Square, Sun, Layers, Mic, RotateCw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createElement } from "react";
+import { iconFor, toneFor } from "./itemIcon";
+import { itemHits, matchesQuery, queryRank, type ItemSection } from "./itemSearch";
+import { PageMark } from "./PageTree";
+import { WorkspaceMark } from "./Rail";
+import { store, useCatervas } from "./store";
+import { setThemeChoice, useThemeChoice } from "./theme";
+import { Seal, StatusDot, statusOf } from "./ui";
+import { foldersOf, itemsOf } from "./workspaceItems";
+import { openDirectory } from "./Directory";
+import { HomeSymbol, LibrarySymbol, WaitingSymbol } from "./placeSymbols";
+
+interface Entry {
+  id: string;
+  label: string;
+  /** Words that find it besides its label, such as its workspace's name. */
+  also?: string;
+  /** Where it is, shown quietly after the label. */
+  where?: string;
+  icon: ReactNode;
+  section: "Go to" | "Agents" | "Workspaces" | ItemSection | "Actions";
+  /** Shown only once something has been typed, so the empty list stays short. */
+  onlyWhenSearching?: boolean;
+  run: () => void;
+}
+
+const SECTIONS: Entry["section"][] = ["Agents", "Go to", "Workspaces", "Pages", "Spreadsheets, slides and creatives", "Actions"];
+
+/** The command bar: type to go to any screen, agent, workspace or page, or to start and stop agents. */
+export function CommandBar({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const state = useCatervas();
+  const theme = useThemeChoice();
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (open && !element.open) {
+      setQuery("");
+      setActive(0);
+      element.showModal();
+    } else if (!open && element.open) element.close();
+  }, [open]);
+
+  const entries = useMemo<Entry[]>(() => {
+    const list: Entry[] = [];
+    const waitingFirst = [...state.agents].sort(
+      (a, b) => b.pendingPermissions.length - a.pendingPermissions.length,
+    );
+    for (const agent of waitingFirst) {
+      list.push({
+        id: `agent-${agent.id}`,
+        label: agent.name,
+        also: agent.group?.name,
+        where: agent.group?.name,
+        icon: <Seal agent={agent} size={18} />,
+        section: "Agents",
+        run: () => void store.selectAgent(agent.id),
+      });
+      const running = agent.state === "running";
+      // An agent that is starting or stopping is offered neither, until it has finished.
+      const changing = ["starting", "stopping", "provisioning"].includes(agent.state);
+      if (!changing) {
+        list.push({
+          id: `toggle-${agent.id}`,
+          label: `${running ? "Stop" : "Start"} ${agent.name}`,
+          icon: running ? <Square size={12} fill="currentColor" /> : <Play size={13} fill="currentColor" />,
+          section: "Actions",
+          onlyWhenSearching: true,
+          run: () => void store.lifecycle(agent.id, running ? "stop" : "start"),
+        });
+      }
+      if (running) {
+        list.push({
+          id: `restart-${agent.id}`,
+          label: `Restart ${agent.name}`,
+          icon: <RotateCw size={14} />,
+          section: "Actions",
+          onlyWhenSearching: true,
+          run: () => void store.lifecycle(agent.id, "restart"),
+        });
+      }
+      list.push({
+        id: `settings-${agent.id}`,
+        label: `Settings of ${agent.name}`,
+        icon: <Settings2 size={14} />,
+        section: "Actions",
+        onlyWhenSearching: true,
+        run: () => store.openSettings(agent.id, "general"),
+      });
+    }
+    list.push(
+      { id: "home", label: "Home", icon: <HomeSymbol size={15} />, section: "Go to", run: () => store.showPage("home") },
+      { id: "waiting", label: "Waiting on you", icon: <WaitingSymbol size={15} />, section: "Go to", run: () => store.showPage("waiting") },
+      { id: "workspaces", label: "Workspaces", icon: <Layers size={15} />, section: "Go to", run: () => store.showGroup(null) },
+      { id: "voice", label: "Voice typing", icon: <Mic size={15} />, section: "Go to", run: () => store.showPage("voice") },
+      {
+        id: "library",
+        label: "Library",
+        also: "connectors skills mcp",
+        icon: <LibrarySymbol size={15} />,
+        section: "Go to",
+        run: openDirectory,
+      },
+      {
+        id: "discord",
+        label: "Discord",
+        icon: <MessagesSquare size={15} />,
+        section: "Go to",
+        run: () => store.showPage("discord"),
+      },
+      {
+        id: "settings",
+        label: "Settings",
+        // The sections have entries of their own, so a search for one of them leads straight there.
+        also: "preferences options appearance",
+        where: "For all of Catervas",
+        icon: <SettingsIcon size={15} />,
+        section: "Go to",
+        run: () => store.showGlobalSettings(),
+      },
+      {
+        id: "settings-accounts",
+        label: "Saved accounts",
+        also: "model keys github sign-ins forget",
+        where: "Settings",
+        icon: <SettingsIcon size={15} />,
+        section: "Go to",
+        onlyWhenSearching: true,
+        run: () => store.showGlobalSettings("accounts"),
+      },
+      {
+        id: "settings-backups",
+        label: "Backups",
+        also: "backup restore copy",
+        where: "Settings",
+        icon: <SettingsIcon size={15} />,
+        section: "Go to",
+        onlyWhenSearching: true,
+        run: () => store.showGlobalSettings("backups"),
+      },
+      {
+        id: "settings-check",
+        label: "Setup check",
+        also: "doctor health problems",
+        where: "Settings",
+        icon: <SettingsIcon size={15} />,
+        section: "Go to",
+        onlyWhenSearching: true,
+        run: () => store.showGlobalSettings("check"),
+      },
+    );
+    for (const group of state.groups) {
+      list.push({
+        id: `group-${group.id}`,
+        label: group.name,
+        icon: <WorkspaceMark name={group.name} logo={group.logo} colour={group.colour} size={18} />,
+        section: "Workspaces",
+        run: () => store.showGroup(group.id),
+      });
+      // Where each is, so that two of the same name can be told apart: a page by the pages it sits inside, and
+      // anything else by its folder. Both find it too.
+      const items = itemsOf(group) ?? [];
+      for (const hit of itemHits(group.name, items, foldersOf(group))) {
+        const item = items.find((each) => each.id === hit.itemId)!;
+        list.push({
+          id: `item-${item.id}`,
+          label: hit.label,
+          also: hit.also,
+          where: hit.where,
+          icon: item.kind === "page" ? <PageMark page={item} /> : createElement(iconFor(item), { size: 15, className: toneFor(item) }),
+          section: hit.section,
+          run: () => store.showItem(group.id, item.id),
+        });
+      }
+    }
+    const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    list.push({
+      id: "theme",
+      label: dark ? "Use the light theme" : "Use the dark theme",
+      also: "theme appearance",
+      icon: dark ? <Sun size={14} /> : <Moon size={14} />,
+      section: "Actions",
+      onlyWhenSearching: true,
+      run: () => setThemeChoice(dark ? "light" : "dark"),
+    });
+    return list;
+  }, [state.agents, state.groups, theme]);
+
+  const searching = query.trim() !== "";
+  const shown = entries.filter((entry) => (searching ? matchesQuery(entry, query) : !entry.onlyWhenSearching));
+  // While searching, the best matches come first within each section, and the section holding the best match
+  // comes first. So typing a page's whole name opens that page, not a screen that only mentions the words.
+  const groupsOf = SECTIONS.map((section) => {
+    const inSection = shown.filter((entry) => entry.section === section);
+    return searching ? [...inSection].sort((a, b) => queryRank(a, query) - queryRank(b, query)) : inSection;
+  });
+  const best = (entries: Entry[]) => (entries.length === 0 ? 99 : queryRank(entries[0]!, query));
+  const ordered = (searching ? [...groupsOf].sort((a, b) => best(a) - best(b)) : groupsOf).flat();
+  const pick = Math.min(active, Math.max(0, ordered.length - 1));
+  // The highlighted entry is kept in view, so Enter never runs one the person cannot see.
+  useEffect(() => {
+    const id = ordered[pick]?.id;
+    if (id) document.getElementById(`command-${id}`)?.scrollIntoView({ block: "nearest" });
+  }, [pick, ordered]);
+
+  const run = (entry: Entry | undefined) => {
+    if (!entry) return;
+    onClose();
+    entry.run();
+  };
+
+  return (
+    <dialog
+      ref={dialog}
+      aria-label="Go to or do something"
+      onClose={onClose}
+      onClick={(event) => {
+        // A click on the dimmed backdrop, outside the box, closes the bar.
+        if (event.target === dialog.current) onClose();
+      }}
+      className="command m-0 mx-auto mt-[12vh] w-[min(560px,calc(100vw-2rem))] max-w-none bg-transparent p-0 text-ink backdrop:bg-black/50"
+    >
+      <div className="pop overflow-hidden !rounded-xl">
+        <div className="flex items-center gap-2.5 border-b border-line px-3.5">
+          <Search size={16} aria-hidden className="shrink-0 text-ink-3" />
+          <input
+            autoFocus
+            value={query}
+            role="combobox"
+            aria-expanded
+            aria-controls="command-results"
+            aria-activedescendant={ordered[pick] ? `command-${ordered[pick].id}` : undefined}
+            placeholder="Go to an agent, workspace or page…"
+            spellCheck={false}
+            autoComplete="off"
+            className="bare h-12 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-ink-3"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActive(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                setActive((pick + step + ordered.length) % Math.max(1, ordered.length));
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                run(ordered[pick]);
+              }
+            }}
+          />
+          <kbd className="shrink-0 rounded-[5px] border border-line px-1.5 py-0.5 font-sans text-[11px] text-ink-3">Esc</kbd>
+        </div>
+        <ul id="command-results" role="listbox" aria-label="Results" className="max-h-[min(420px,60vh)] overflow-y-auto p-1.5">
+          {ordered.length === 0 && (
+            <li className="px-3 py-6 text-center text-[13px] text-ink-3">Nothing matches “{query.trim()}”.</li>
+          )}
+          {ordered.map((entry, index) => {
+            const first = index === 0 || ordered[index - 1]!.section !== entry.section;
+            const agent = entry.id.startsWith("agent-")
+              ? state.agents.find((each) => `agent-${each.id}` === entry.id)
+              : undefined;
+            return (
+              <li key={entry.id} role="presentation">
+                {first && <p className="px-2.5 pt-2 pb-1 text-[12px] font-medium text-ink-3">{entry.section}</p>}
+                <div
+                  id={`command-${entry.id}`}
+                  role="option"
+                  aria-selected={index === pick}
+                  className={`flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px] ${
+                    index === pick ? "bg-active text-ink" : "text-ink-2"
+                  }`}
+                  onMouseMove={() => index !== pick && setActive(index)}
+                  onClick={() => run(entry)}
+                >
+                  <span aria-hidden className="flex w-[18px] shrink-0 items-center justify-center text-ink-3">
+                    {entry.icon}
+                  </span>
+                  <span className="min-w-0 truncate">{entry.label}</span>
+                  {entry.where && <span className="min-w-0 truncate text-[12px] text-ink-3">{entry.where}</span>}
+                  {agent && (
+                    <span className="ml-auto flex items-center gap-1.5 text-[12px] text-ink-3">
+                      <StatusDot status={statusOf(agent)} />
+                      {statusOf(agent).label}
+                    </span>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </dialog>
+  );
+}

@@ -1,0 +1,610 @@
+import { execFile } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import pty from "node-pty";
+import { NODE_COMMAND, type LaunchSpec } from "@catervas/adapters";
+import {
+  agentPaths,
+  type AgentPaths,
+  type AgentSpec,
+  type RunnerAddress,
+  type RunnerLaunch,
+} from "@catervas/core";
+import { runnerBundlePath } from "@catervas/runner";
+import type { AgentTerminal, AgentUsage, RuntimeDriver, StartOptions, TerminalOptions } from "./types.js";
+
+/** Where things are inside an agent's container. The same for every agent. */
+const HOME = "/home/agent";
+const WORKSPACE = "/workspace";
+const RUN = "/catervas/run";
+const LOGS = "/catervas/logs";
+const RUNNER = "/catervas/runner.cjs";
+const RUNNER_PORT = 7700;
+
+const BASE_IMAGE = "node:22-slim";
+/** What every agent's image has, whatever the harness. */
+const BASE_PACKAGES = ["git", "ca-certificates", "curl", "lsof", "procps", "openssh-client"];
+const BUILD_TIMEOUT_MS = 20 * 60_000;
+const START_TIMEOUT_MS = 30_000;
+const PROXY_VARIABLES = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"];
+
+interface Result {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** How many bytes one unit of memory is, as Docker writes units ("MiB") and as limits are given ("m"). */
+function unitBytes(unit: string): number {
+  const scale = "kmgt".indexOf(unit[0]!.toLowerCase());
+  return scale < 0 ? 1 : 1024 ** (scale + 1);
+}
+
+function docker(args: string[], timeout = 60_000): Promise<Result> {
+  return new Promise((resolve) => {
+    execFile("docker", args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+      const code = error ? ((error as { code?: number | string }).code ?? null) : 0;
+      resolve({ code: typeof code === "number" ? code : null, stdout, stderr });
+    });
+  });
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as net.AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+/**
+ * Whether the agent's runner answers on its published port. Docker accepts a connection on a published port
+ * before the program inside listens, and then drops it, so a connection alone proves nothing: the runner is
+ * ready once it greets a connection that gave its secret.
+ */
+function runnerAnswers(port: number, token: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: "127.0.0.1", port });
+    const done = (answered: boolean) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(answered);
+    };
+    const timer = setTimeout(() => done(false), 2_000);
+    socket.once("connect", () => socket.write(JSON.stringify({ t: "auth", token }) + "\n"));
+    socket.once("data", () => done(true));
+    socket.once("error", () => done(false));
+    socket.once("close", () => done(false));
+  });
+}
+
+/** Every port on this machine that one line of `docker ps --format {{.Ports}}` says is published. */
+export function publishedPorts(line: string): number[] {
+  const ports: number[] = [];
+  // Each entry reads like "127.0.0.1:21000-21019->21000-21019/tcp" or "[::]:8080->80/tcp"; the part before "->" is this machine's.
+  for (const match of line.matchAll(/:(\d+)(?:-(\d+))?->/g)) {
+    const start = Number(match[1]);
+    const end = match[2] === undefined ? start : Number(match[2]);
+    for (let port = start; port <= end; port++) ports.push(port);
+  }
+  return ports;
+}
+
+function isLoopback(url: string): boolean {
+  try {
+    return ["127.0.0.1", "localhost", "::1", "[::1]"].includes(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The range from which an agent's network takes a small block of addresses when
+ * Docker's own ranges are used up: 1,024 blocks of 64 addresses each.
+ */
+const AGENT_RANGE_PREFIX = "10.213";
+const BLOCK_SIZE = 64;
+
+/** Whether Docker refused to make a network because its own address ranges are used up. */
+export function addressRangesUsedUp(stderr: string): boolean {
+  return /non-overlapping ipv4 address pool|all predefined address pools have been fully subnetted/i.test(stderr);
+}
+
+function overlaps(a: string, b: string): boolean {
+  const parse = (cidr: string): [number, number] | null => {
+    const match = /^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/.exec(cidr.trim());
+    if (!match) return null;
+    const ip = match.slice(1, 5).reduce((sum, part) => sum * 256 + Number(part), 0);
+    const size = 2 ** (32 - Number(match[5]));
+    const start = Math.floor(ip / size) * size;
+    return [start, start + size];
+  };
+  const x = parse(a);
+  const y = parse(b);
+  return !!x && !!y && x[0] < y[1] && y[0] < x[1];
+}
+
+/** The first block of Catervas's range that no network on this machine uses, or null when all are taken. */
+export function freeSubnet(inUse: string[]): string | null {
+  for (let block = 0; block < (256 * 256) / BLOCK_SIZE; block++) {
+    const third = Math.floor((block * BLOCK_SIZE) / 256);
+    const fourth = (block * BLOCK_SIZE) % 256;
+    const subnet = `${AGENT_RANGE_PREFIX}.${third}.${fourth}/26`;
+    if (!inUse.some((used) => overlaps(used, subnet))) return subnet;
+  }
+  return null;
+}
+
+/** What to tell the person when Docker would not make an agent's network. */
+export function networkError(stderr: string): string {
+  if (addressRangesUsedUp(stderr)) {
+    return (
+      "The agent's container could not start, because Docker has no addresses left for a new network. " +
+      "Each agent in a container has a network of its own. Stop agents in containers you do not need, " +
+      "or remove networks you no longer use with `docker network prune`, then start the agent again."
+    );
+  }
+  return `The agent's container could not start, because Docker would not make its network: ${stderr.trim() || "no reason given"}`;
+}
+
+export interface DockerRuntimeOptions {
+  catervasHome: string;
+  hostEnv?: NodeJS.ProcessEnv;
+  /** Files on this machine that every agent's container is given, read-only, at the same path. */
+  mounts?: string[];
+}
+
+/**
+ * Runs each agent in its own container: its own filesystem, its own private
+ * network, its own limits on processor and memory. The agent's home folder and
+ * workspace live on this machine and are handed to the container, so they
+ * outlast it.
+ *
+ * Containers share this machine's kernel. That is a much stronger wall than a
+ * separate home folder, and a weaker one than a separate virtual machine.
+ */
+export class DockerRuntime implements RuntimeDriver {
+  private readonly catervasHome: string;
+  private readonly hostEnv: NodeJS.ProcessEnv;
+  private readonly building = new Map<string, Promise<string>>();
+  private readonly mounts: string[];
+
+  constructor(options: DockerRuntimeOptions) {
+    this.catervasHome = options.catervasHome;
+    this.hostEnv = options.hostEnv ?? process.env;
+    this.mounts = options.mounts ?? [];
+  }
+
+  /**
+   * The address on this machine that containers can reach it at, or null where
+   * Docker runs inside its own virtual machine and has no such address here.
+   */
+  static async gateway(): Promise<string | null> {
+    const found = await docker([
+      "network", "inspect", "bridge", "-f", "{{(index .IPAM.Config 0).Gateway}}",
+    ]);
+    const address = found.stdout.trim();
+    return found.code === 0 && net.isIP(address) !== 0 ? address : null;
+  }
+
+  /** Whether Docker is installed and running on this machine. */
+  static async available(): Promise<boolean> {
+    return (await docker(["info", "--format", "{{.ServerVersion}}"], 8_000)).code === 0;
+  }
+
+  private paths(agent: AgentSpec): AgentPaths {
+    return agentPaths(agent.id, this.catervasHome);
+  }
+
+  private container(agent: AgentSpec): string {
+    return `catervas-${agent.id}`;
+  }
+
+
+  private addressFile(agent: AgentSpec): string {
+    return path.join(this.paths(agent).run, "address.json");
+  }
+
+  private imageFile(agent: AgentSpec): string {
+    return path.join(this.paths(agent).run, "image");
+  }
+
+  view(): { home: string; workspace: string } {
+    return { home: HOME, workspace: WORKSPACE };
+  }
+
+  address(agent: AgentSpec): RunnerAddress {
+    return JSON.parse(fs.readFileSync(this.addressFile(agent), "utf8")) as RunnerAddress;
+  }
+
+  journalPath(agent: AgentSpec): string {
+    return this.paths(agent).journal;
+  }
+
+  async prepare(agent: AgentSpec): Promise<void> {
+    const paths = this.paths(agent);
+    fs.mkdirSync(paths.root, { recursive: true, mode: 0o700 });
+    for (const dir of [paths.home, paths.workspace, paths.logs, paths.run]) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  }
+
+  /** A certificate bundle this machine needs for the internet, for example behind a company proxy. */
+  private extraCertificates(): string | null {
+    for (const name of ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"]) {
+      const file = this.hostEnv[name];
+      if (file && fs.existsSync(file)) return file;
+    }
+    return null;
+  }
+
+  /**
+   * Build the agent's image if it does not exist yet: a base with common tools,
+   * then the harness, then any packages this agent asked for. Agents with the
+   * same needs share one image.
+   */
+  private ensureImage(agent: AgentSpec, install: string[]): Promise<string> {
+    const certificates = this.extraCertificates();
+    const lines = [`FROM ${BASE_IMAGE}`];
+    if (certificates) {
+      const inside = "/etc/ssl/catervas-extra-ca.crt";
+      lines.push(
+        `COPY extra-ca.crt ${inside}`,
+        `ENV SSL_CERT_FILE=${inside} NODE_EXTRA_CA_CERTS=${inside} GIT_SSL_CAINFO=${inside} CURL_CA_BUNDLE=${inside} REQUESTS_CA_BUNDLE=${inside}`,
+      );
+    }
+    const aptInstall = (packages: string[]) =>
+      `RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ${packages.join(" ")} && rm -rf /var/lib/apt/lists/*`;
+    lines.push(aptInstall(BASE_PACKAGES));
+    for (const command of install) lines.push(`RUN ${command}`);
+    if (agent.runtime.packages.length > 0) lines.push(aptInstall(agent.runtime.packages));
+    // The agent runs as this machine's user, whose id the image does not know.
+    lines.push(`RUN mkdir -p ${HOME} ${WORKSPACE} /catervas && chmod 777 ${HOME} ${WORKSPACE}`);
+    const dockerfile = `${lines.join("\n")}\n`;
+
+    const hash = createHash("sha256")
+      .update(dockerfile)
+      .update(certificates ? fs.readFileSync(certificates) : "")
+      .digest("hex")
+      .slice(0, 16);
+    const tag = `catervas-agent:${hash}`;
+
+    let pending = this.building.get(tag);
+    if (!pending) {
+      pending = (async () => {
+        if ((await docker(["image", "inspect", tag])).code === 0) return tag;
+        const context = path.join(this.catervasHome, "images", hash);
+        fs.mkdirSync(context, { recursive: true });
+        fs.writeFileSync(path.join(context, "Dockerfile"), dockerfile);
+        if (certificates) fs.copyFileSync(certificates, path.join(context, "extra-ca.crt"));
+
+        const args = ["build", "--quiet", "-t", tag];
+        let loopbackProxy = false;
+        for (const name of PROXY_VARIABLES) {
+          const value = this.hostEnv[name];
+          if (!value) continue;
+          args.push("--build-arg", `${name}=${value}`);
+          if (isLoopback(value)) loopbackProxy = true;
+        }
+        // A proxy on this machine's own address is only reachable from the machine's own network.
+        if (loopbackProxy) args.push("--network", "host");
+        const built = await docker([...args, context], BUILD_TIMEOUT_MS);
+        if (built.code !== 0) {
+          const reason = built.stderr.trim().split("\n").slice(-3).join(" ");
+          throw new Error(`The agent's container image could not be built. ${reason}`);
+        }
+        return tag;
+      })().finally(() => this.building.delete(tag));
+      this.building.set(tag, pending);
+    }
+    return pending;
+  }
+
+  /** The image an agent last ran on, or a plain one if it has never run. */
+  private async imageFor(agent: AgentSpec): Promise<string> {
+    try {
+      const tag = fs.readFileSync(this.imageFile(agent), "utf8").trim();
+      if (tag && (await docker(["image", "inspect", tag])).code === 0) return tag;
+    } catch {
+      // Never started.
+    }
+    return this.ensureImage(agent, []);
+  }
+
+  /** What a process inside the agent's container starts with. Nothing comes from this machine's own environment. */
+  private containerEnv(agent: AgentSpec): Record<string, string> {
+    const env: Record<string, string> = {
+      HOME,
+      XDG_CONFIG_HOME: `${HOME}/.config`,
+      XDG_DATA_HOME: `${HOME}/.local/share`,
+      XDG_STATE_HOME: `${HOME}/.local/state`,
+      XDG_CACHE_HOME: `${HOME}/.cache`,
+      // The agent's own programs come first, such as the `gh` that Catervas signs in as the agent's GitHub account.
+      PATH: `${HOME}/.catervas/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
+      LANG: "C.UTF-8",
+      TERM: "xterm-256color",
+      // A server inside a container must listen on every address to be reachable from outside it.
+      HOST: "0.0.0.0",
+      CATERVAS_AGENT_ID: agent.id,
+      CATERVAS_AGENT_NAME: agent.name,
+    };
+    let viaProxy = false;
+    for (const name of PROXY_VARIABLES) {
+      const value = this.hostEnv[name];
+      // A proxy on this machine's own address cannot be reached from inside a container.
+      if (value && !(name.toLowerCase() !== "no_proxy" && isLoopback(value))) {
+        env[name] = value;
+        viaProxy = true;
+      }
+    }
+    // What the agent says to Catervas itself must never be sent through a proxy.
+    if (viaProxy) {
+      for (const name of ["NO_PROXY", "no_proxy"]) {
+        env[name] = [env[name], "host.docker.internal"].filter(Boolean).join(",");
+      }
+    }
+    return env;
+  }
+
+  /** The folders an agent's container is given from this machine. */
+  private volumes(agent: AgentSpec): string[] {
+    const paths = this.paths(agent);
+    return [
+      "-v", `${paths.home}:${HOME}`,
+      "-v", `${paths.workspace}:${WORKSPACE}`,
+      ...this.mounts.flatMap((mount) => ["-v", `${mount}:${mount}:ro`]),
+      // The name by which a container reaches this machine.
+      "--add-host", "host.docker.internal:host-gateway",
+    ];
+  }
+
+  private user(): string[] {
+    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+    const gid = typeof process.getgid === "function" ? process.getgid() : 0;
+    return ["--user", `${uid}:${gid}`];
+  }
+
+  private async ensureNetwork(agent: AgentSpec): Promise<string> {
+    const name = this.container(agent);
+    if ((await docker(["network", "inspect", name])).code === 0) return name;
+    let made = await docker(["network", "create", name]);
+    // Docker's own address ranges hold only about 30 networks. Once they are used up,
+    // each further agent gets a small range of its own from Catervas's range instead.
+    for (let tries = 0; made.code !== 0 && addressRangesUsedUp(made.stderr) && tries < 8; tries++) {
+      const subnet = freeSubnet(await this.subnetsInUse());
+      if (!subnet) break;
+      made = await docker(["network", "create", "--subnet", subnet, name]);
+    }
+    if (made.code !== 0) throw new Error(networkError(made.stderr));
+    return name;
+  }
+
+  /** The address ranges of every Docker network on this machine. */
+  private async subnetsInUse(): Promise<string[]> {
+    const ids = (await docker(["network", "ls", "-q"])).stdout.split(/\s+/).filter(Boolean);
+    if (ids.length === 0) return [];
+    const ranges = await docker(["network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", ...ids]);
+    return ranges.stdout.split(/\s+/).filter(Boolean);
+  }
+
+  async start(agent: AgentSpec, launch: LaunchSpec, options: StartOptions): Promise<void> {
+    if (await this.isRunning(agent)) return;
+    await this.prepare(agent);
+    const paths = this.paths(agent);
+    const image = await this.ensureImage(agent, options.install ?? []);
+    fs.writeFileSync(this.imageFile(agent), image);
+    fs.writeFileSync(paths.journal, "");
+
+    const token = randomBytes(24).toString("hex");
+    const hostPort = await freePort();
+    const runnerLaunch: RunnerLaunch = {
+      agentId: agent.id,
+      harnessId: options.harnessId,
+      protocol: options.protocol,
+      command: launch.command === NODE_COMMAND ? "node" : launch.command,
+      args: launch.args,
+      env: { ...this.containerEnv(agent), ...launch.env },
+      cwd: WORKSPACE,
+      listen: { kind: "tcp", host: "0.0.0.0", port: RUNNER_PORT, token },
+      journal: `${RUN}/journal.jsonl`,
+      pidFile: `${RUN}/runner.pid`,
+      logDir: LOGS,
+      startSeq: options.startSeq,
+      approvals: agent.approvals,
+      mcpServers: options.mcpServers,
+      ...(options.systemPrompt !== undefined && { systemPrompt: options.systemPrompt }),
+    };
+    fs.writeFileSync(paths.launch, JSON.stringify(runnerLaunch), { mode: 0o600 });
+    const address: RunnerAddress = { kind: "tcp", host: "127.0.0.1", port: hostPort, token };
+    fs.writeFileSync(this.addressFile(agent), JSON.stringify(address), { mode: 0o600 });
+
+    const name = this.container(agent);
+    await docker(["rm", "-f", name]);
+    const network = await this.ensureNetwork(agent);
+    const args = [
+      "run", "-d", "--name", name, "--init",
+      ...this.user(),
+      "--network", network,
+      "--label", `catervas.agent=${agent.id}`,
+      "-w", WORKSPACE,
+      "-e", `HOME=${HOME}`,
+      ...this.volumes(agent),
+      "-v", `${paths.run}:${RUN}`,
+      "-v", `${paths.logs}:${LOGS}`,
+      "-v", `${runnerBundlePath}:${RUNNER}:ro`,
+      // Anything else the launch command refers to on this machine, read-only, at the same path.
+      ...(launch.mounts ?? []).flatMap((mount) => ["-v", `${mount}:${mount}:ro`]),
+      // Published to this machine only, never to the network it is on.
+      "-p", `127.0.0.1:${hostPort}:${RUNNER_PORT}`,
+    ];
+    if (agent.ports) {
+      const end = agent.ports.start + agent.ports.count - 1;
+      args.push("-p", `127.0.0.1:${agent.ports.start}-${end}:${agent.ports.start}-${end}`);
+    }
+    if (agent.runtime.cpus !== undefined) args.push("--cpus", String(agent.runtime.cpus));
+    if (agent.runtime.memory !== undefined) args.push("--memory", agent.runtime.memory);
+    args.push(image, "node", RUNNER, "--launch", `${RUN}/launch.json`);
+
+    const started = await docker(args);
+    if (started.code !== 0) {
+      // Docker ends its message with general advice; the reason is the line that names the error.
+      const lines = started.stderr.trim().split("\n");
+      const reason = lines.find((line) => /error/i.test(line)) ?? lines[0] ?? "";
+      throw new Error(`The agent's container could not be started. ${reason.trim()}`);
+    }
+    const deadline = Date.now() + START_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      if (await runnerAnswers(hostPort, token)) return;
+      if (!(await this.isRunning(agent))) break;
+      await sleep(150);
+    }
+    const logs = (await docker(["logs", "--tail", "5", name])).stderr.trim();
+    await this.stop(agent);
+    throw new Error(`The agent's container stopped as soon as it started. ${logs}`);
+  }
+
+  async reservedPorts(): Promise<Set<number>> {
+    // Every container on this machine counts, including those of another Catervas or of a test run beside this one.
+    const listed = await docker(["ps", "--format", "{{.Ports}}"]);
+    return new Set(listed.code === 0 ? listed.stdout.split("\n").flatMap(publishedPorts) : []);
+  }
+
+  async isRunning(agent: AgentSpec): Promise<boolean> {
+    const state = await docker(["inspect", "-f", "{{.State.Running}}", this.container(agent)]);
+    return state.code === 0 && state.stdout.trim() === "true";
+  }
+
+  async stop(agent: AgentSpec): Promise<void> {
+    const name = this.container(agent);
+    await docker(["stop", "-t", "10", name]);
+    await docker(["rm", "-f", name]);
+    await docker(["network", "rm", name]);
+    fs.rmSync(this.addressFile(agent), { force: true });
+  }
+
+  /** Remove the agent's whole folder: its home, its skills, its logs and the files it worked on. */
+  async destroy(agent: AgentSpec): Promise<void> {
+    await this.stop(agent);
+    fs.rmSync(this.paths(agent).root, { recursive: true, force: true });
+  }
+
+  /**
+   * The ports the agent is serving on. Only ports inside its own block count,
+   * because those are the ones published to this machine.
+   */
+  async listeningPorts(agent: AgentSpec): Promise<number[]> {
+    if (agent.ports === null || !(await this.isRunning(agent))) return [];
+    const found = await docker([
+      "exec", this.container(agent), "lsof", "-iTCP", "-sTCP:LISTEN", "-nP", "-Fn",
+    ]);
+    const { start, count } = agent.ports;
+    const ports = found.stdout
+      .split("\n")
+      .filter((line) => line.startsWith("n"))
+      .map((line) => Number(line.slice(line.lastIndexOf(":") + 1)))
+      .filter((port) => port >= start && port < start + count);
+    return [...new Set(ports)].sort((a, b) => a - b);
+  }
+
+  /** How much processor time and memory the agent's container is using right now. */
+  async usage(agent: AgentSpec): Promise<AgentUsage | null> {
+    if (!(await this.isRunning(agent))) return null;
+    const result = await docker([
+      "stats", "--no-stream", "--format", "{{.CPUPerc}}|{{.MemUsage}}", this.container(agent),
+    ]);
+    // The answer looks like "1.25%|48.2MiB / 256MiB".
+    const [cpu = "", memory = ""] = result.stdout.trim().split("|");
+    const used = /^([\d.]+)\s*([kKMGT]?i?B)/.exec(memory.trim());
+    if (result.code !== 0 || !used) return null;
+    const limit = agent.runtime.memory === undefined ? null : /^(\d+)([kmg])$/i.exec(agent.runtime.memory);
+    return {
+      cpuPercent: Number.parseFloat(cpu) || 0,
+      memoryBytes: Math.round(Number(used[1]) * unitBytes(used[2]!)),
+      memoryLimitBytes: limit ? Number(limit[1]) * unitBytes(`${limit[2]!}iB`) : null,
+    };
+  }
+
+  /** Arguments for a short-lived container with the agent's folders, for one command or a terminal. */
+  private async oneOff(agent: AgentSpec, env: Record<string, string>, cwd: string): Promise<string[]> {
+    await this.prepare(agent);
+    const image = await this.imageFor(agent);
+    const network = await this.ensureNetwork(agent);
+    return [
+      "run", "--rm", "--init",
+      ...this.user(),
+      "--network", network,
+      "-w", cwd,
+      ...Object.entries({ ...this.containerEnv(agent), ...env }).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
+      ...this.volumes(agent),
+      image,
+    ];
+  }
+
+  /** Turn a place on this machine into the same place as the container sees it. */
+  private inside(agent: AgentSpec, hostPath: string): string {
+    const paths = this.paths(agent);
+    if (hostPath.startsWith(paths.workspace)) return WORKSPACE + hostPath.slice(paths.workspace.length);
+    if (hostPath.startsWith(paths.home)) return HOME + hostPath.slice(paths.home.length);
+    return WORKSPACE;
+  }
+
+  async run(
+    agent: AgentSpec,
+    command: string,
+    args: string[],
+    options: { cwd: string; env?: Record<string, string> },
+  ): Promise<{ code: number | null; output: string }> {
+    const base = await this.oneOff(agent, options.env ?? {}, this.inside(agent, options.cwd));
+    const result = await docker([...base, command, ...args], 10 * 60_000);
+    return { code: result.code, output: result.stdout + result.stderr };
+  }
+
+  /**
+   * A command line inside the agent's container if it is running, or inside a
+   * short-lived one with the same folders if it is not.
+   */
+  async openTerminal(agent: AgentSpec, options: TerminalOptions): Promise<AgentTerminal> {
+    const env = { ...this.containerEnv(agent), ...options.env };
+    const program = options.run
+      ? [options.run.command === NODE_COMMAND ? "node" : options.run.command, ...options.run.args]
+      : ["bash"];
+    const args = (await this.isRunning(agent))
+      ? [
+          "exec", "-it", "-w", WORKSPACE,
+          ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
+          this.container(agent), ...program,
+        ]
+      : await this.oneOff(agent, options.env, WORKSPACE).then(([run, ...rest]) => [
+          run!,
+          "-it",
+          ...rest,
+          ...program,
+        ]);
+    const terminal = pty.spawn("docker", args, {
+      name: "xterm-256color",
+      cols: options.cols,
+      rows: options.rows,
+      env: this.hostEnv as Record<string, string>,
+    });
+    return {
+      write: (data) => terminal.write(data),
+      resize: (cols, rows) => terminal.resize(Math.max(cols, 2), Math.max(rows, 2)),
+      close: () => {
+        try {
+          terminal.kill();
+        } catch {
+          // Already gone.
+        }
+      },
+      onData: (listener) => void terminal.onData(listener),
+      onExit: (listener) => void terminal.onExit(() => listener()),
+    };
+  }
+}
