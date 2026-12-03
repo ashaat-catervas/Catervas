@@ -104,7 +104,7 @@ function writeAgentFiles(srcDir: string, outDir: string): void {
   const index: string[] = [
     "# Catervas docs",
     "",
-    "> Catervas is a free, open source program (MIT License) that runs on a person's own computer. It gives each project its own workspace, with its own AI agent, GitHub account, connections, skills and files, and nothing from one project reaches another. Catervas provides no AI model: people bring their own agent program, such as Claude Code or Codex, and their own account or key. Version 0.1.0 was released on 3 December 2026; it is installed from its GitHub repository.",
+    "> Catervas is a free, open source program (MIT License) that runs on a person's own computer. It gives each project its own workspace, with its own AI agent, GitHub account, connections, skills and files, and nothing from one project reaches another. Catervas provides no AI model: people bring their own agent program, such as Claude Code or Codex, and their own account or key. Version 0.1.0 is released; it is installed from its GitHub repository.",
     "",
     `Every page below is Markdown. The same pages as web pages are at the same addresses without .md. All pages in one file: ${site}/llms-full.txt. The product and the company: https://catervas.com/llms.txt. Source code: ${repo}.`,
     "",
@@ -190,7 +190,7 @@ export default defineConfig({
     lastUpdated: { text: "Last updated" },
 
     footer: {
-      message: "Catervas 0.1.0, released on 3 December 2026 under the MIT License. Catervas provides no AI model.",
+      message: "Catervas 0.1.0, under the MIT License. Catervas provides no AI model.",
       copyright: "© 2026 Catervas LLC",
     },
   },
