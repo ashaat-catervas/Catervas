@@ -341,18 +341,25 @@ const sections = [
 .dh-links li + li {
   margin-top: 6px;
 }
+/* Links are Ink with a line under them, as in the rest of the docs. */
 .dh-links a,
 .dh-foot a,
-.dh-card-text a {
+.dh-card-text a,
+.dh-files a {
   font-size: 14px;
   font-weight: 500;
-  color: var(--vp-c-brand-1);
-  text-decoration: none;
+  color: var(--vp-c-text-1);
+  text-decoration: underline;
+  text-decoration-color: var(--catervas-link-line);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.12s;
 }
 .dh-links a:hover,
 .dh-foot a:hover,
-.dh-card-text a:hover {
-  text-decoration: underline;
+.dh-card-text a:hover,
+.dh-files a:hover {
+  text-decoration-color: currentColor;
 }
 .dh-agents {
   display: grid;
@@ -380,7 +387,6 @@ const sections = [
 .dh-files a {
   font-family: var(--vp-font-family-mono);
   font-size: 13px;
-  color: var(--vp-c-brand-1);
 }
 .dh-files span {
   font-size: 13px;

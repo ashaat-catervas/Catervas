@@ -33,9 +33,13 @@
   --catervas-line: rgba(20, 22, 26, 0.08);
   --catervas-line-2: #e3e3e0;
   --catervas-line-strong: #7a7e86;
-  --catervas-link: #2450c8;
-  --catervas-link-hover: #1a3c9c;
-  --catervas-link-soft: rgba(36, 80, 200, 0.1);
+  /* Links are Ink with a line under them since 3 December 2026 (the owner's wish), not blue. */
+  --catervas-link: #14161a;
+  --catervas-link-hover: #3a3e45;
+  --catervas-link-soft: rgba(20, 22, 26, 0.06);
+  --catervas-link-line: rgba(20, 22, 26, 0.45);
+  /* The keyboard ring stays Link blue, so a person who uses the keyboard always sees where they are. */
+  --catervas-focus: #2450c8;
   --catervas-primary: #14161a;
   --catervas-primary-hover: #2c3038;
   --catervas-primary-text: #f7f4ee;
@@ -110,9 +114,11 @@
   --catervas-line: rgba(247, 244, 238, 0.08);
   --catervas-line-2: #363b43;
   --catervas-line-strong: #757b84;
-  --catervas-link: #7fa6ff;
-  --catervas-link-hover: #a8c3ff;
-  --catervas-link-soft: rgba(127, 166, 255, 0.14);
+  --catervas-link: #f7f4ee;
+  --catervas-link-hover: #c4c1ba;
+  --catervas-link-soft: rgba(247, 244, 238, 0.08);
+  --catervas-link-line: rgba(247, 244, 238, 0.5);
+  --catervas-focus: #7fa6ff;
   --catervas-primary: #f7f4ee;
   --catervas-primary-hover: #ffffff;
   --catervas-primary-text: #14161a;
@@ -135,7 +141,7 @@
 
 /* The keyboard ring is Link blue everywhere, as in the dashboard. */
 :focus-visible {
-  outline: 2px solid var(--catervas-link);
+  outline: 2px solid var(--catervas-focus);
   outline-offset: 2px;
 }
 
@@ -166,10 +172,19 @@ body {
   letter-spacing: -0.02em;
 }
 
-/* Links in running text stay underlined, so they are not told apart by colour alone. */
+/* Links in running text are Ink with a line under them, so the line, not a colour, says that they are links. */
 .vp-doc a {
+  color: var(--catervas-link);
+  font-weight: 500;
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration-color: var(--catervas-link-line);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.12s;
+}
+.vp-doc a:hover {
+  color: var(--catervas-link);
+  text-decoration-color: currentColor;
 }
 
 /* The top bar: a thin line underneath. */
