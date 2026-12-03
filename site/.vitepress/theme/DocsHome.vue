@@ -1,16 +1,29 @@
 <script setup lang="ts">
-// The first page of docs.catervas.com, in the shape of Linear's docs home: a short title, the two first steps,
-// one card for each group of the sidebar, and a box for AI agents. Each card takes one of the workspace colours of
-// the brand kit (docs/brand/BRAND_KIT.md), as each workspace does in the dashboard.
+// The first page of docs.catervas.com, in the shape of Linear's docs home: a short title, the five steps of the quick
+// start, one card for each group of the sidebar, and a box for AI agents. The cards are neutral. Each carries one
+// symbol (DocsSymbol.vue) in the colours of the dashboard's place symbols, on a pale square of its own colour, so the
+// colours come from one set. Until 3 December 2026 each card had a workspace colour as a top line and a letter tile,
+// which the owner found did not match.
 import { withBase } from "vitepress";
+import DocsSymbol from "./DocsSymbol.vue";
+
+const steps = [
+  { title: "Install and start Catervas", text: "Three lines in a terminal open the dashboard.", link: "/guide/quick-start#_1-install-and-start-catervas" },
+  { title: "Answer the first question", text: "Catervas gives you a checklist for your aim.", link: "/guide/quick-start#_2-answer-the-first-question" },
+  { title: "Make a workspace and its agent", text: "One workspace for each project.", link: "/guide/quick-start#_3-make-a-workspace-and-its-agent" },
+  { title: "Sign the agent in", text: "With your own AI account or key.", link: "/guide/quick-start#_4-sign-the-agent-in" },
+  { title: "Give it its first task", text: "Type it, then answer on Waiting on you.", link: "/guide/quick-start#_5-give-the-agent-its-first-task" },
+];
 
 const sections = [
   {
     title: "Get started",
-    text: "What Catervas is, how to install it, and your first agent.",
-    colour: "#007f8a",
+    text: "What Catervas is, the quick start, and your first agent.",
+    symbol: "start",
+    tint: "#ffc23d",
     links: [
       ["What is Catervas?", "/guide/what-is-catervas"],
+      ["Quick start", "/guide/quick-start"],
       ["Install Catervas", "/guide/getting-started"],
       ["Concepts", "/guide/concepts"],
       ["Your first agent", "/guide/first-agent"],
@@ -19,7 +32,8 @@ const sections = [
   {
     title: "Talk to your agent",
     text: "Give work in a chat, approve actions, and answer from your phone.",
-    colour: "#7951ca",
+    symbol: "talk",
+    tint: "#ff5c8a",
     links: [
       ["Chat, approvals and previews", "/guide/chat-and-approvals"],
       ["Voice typing", "/guide/voice-typing"],
@@ -30,7 +44,8 @@ const sections = [
   {
     title: "Plan and track work",
     text: "Cards on a board, loops, pages, spreadsheets and slides.",
-    colour: "#5b7f1d",
+    symbol: "plan",
+    tint: "#2ec4e6",
     links: [
       ["The board", "/guide/board"],
       ["Loops", "/guide/loops"],
@@ -41,7 +56,8 @@ const sections = [
   {
     title: "Workspaces and agents",
     text: "One workspace for each project, with jobs, goals and its agent.",
-    colour: "#973787",
+    symbol: "workspaces",
+    tint: "#7c86ff",
     links: [
       ["Workspaces, jobs and goals", "/guide/workspaces"],
       ["Signing an agent in", "/guide/signing-in"],
@@ -51,7 +67,8 @@ const sections = [
   {
     title: "Connections",
     text: "GitHub, about 150 connectors and about three hundred skills.",
-    colour: "#3550b3",
+    symbol: "connections",
+    tint: "#2ecf9a",
     links: [
       ["GitHub", "/guide/github"],
       ["Connectors and skills", "/guide/connectors-and-skills"],
@@ -61,7 +78,8 @@ const sections = [
   {
     title: "Reference",
     text: "Settings, commands, backups, problems and the release status.",
-    colour: "#52657a",
+    symbol: "reference",
+    tint: "#a78bfa",
     links: [
       ["Commands", "/guide/commands"],
       ["Your data and backups", "/guide/data-and-backups"],
@@ -85,17 +103,29 @@ const sections = [
         people with no technical training, and for the AI agents that help them.
       </p>
       <div class="dh-actions">
-        <a class="dh-btn dh-btn-primary" :href="withBase('/guide/getting-started')">Install Catervas</a>
+        <a class="dh-btn dh-btn-primary" :href="withBase('/guide/quick-start')">Start in five steps</a>
         <a class="dh-btn" :href="withBase('/guide/concepts')">Read the concepts</a>
       </div>
     </header>
 
+    <section class="dh-steps" aria-labelledby="dh-steps-title">
+      <h2 id="dh-steps-title" class="dh-section-title">Get started in five steps</h2>
+      <ol class="dh-step-list">
+        <li v-for="(step, index) in steps" :key="step.link">
+          <a class="dh-step" :href="withBase(step.link)">
+            <span class="dh-step-n" aria-hidden="true">{{ index + 1 }}</span>
+            <span class="dh-step-title">{{ step.title }}</span>
+            <span class="dh-step-text">{{ step.text }}</span>
+          </a>
+        </li>
+      </ol>
+    </section>
+
+    <h2 class="dh-section-title dh-section-gap">Browse the docs</h2>
     <ul class="dh-grid">
-      <li v-for="section in sections" :key="section.title" class="dh-card" :style="{ '--ws': section.colour }">
-        <h2 class="dh-card-title">
-          <span class="dh-tile" aria-hidden="true">{{ section.title.slice(0, 1) }}</span>
-          {{ section.title }}
-        </h2>
+      <li v-for="section in sections" :key="section.title" class="dh-card" :style="{ '--tint': section.tint }">
+        <span class="dh-symbol"><DocsSymbol :name="section.symbol" :size="24" /></span>
+        <h3 class="dh-card-title">{{ section.title }}</h3>
         <p class="dh-card-text">{{ section.text }}</p>
         <ul class="dh-links">
           <li v-for="[text, link] in section.links" :key="link">
@@ -106,7 +136,8 @@ const sections = [
     </ul>
 
     <section class="dh-agents" aria-labelledby="dh-agents-title">
-      <div>
+      <div style="--tint: #ff8a3d">
+        <span class="dh-symbol"><DocsSymbol name="agents" :size="24" /></span>
         <h2 id="dh-agents-title" class="dh-card-title">For AI agents</h2>
         <p class="dh-card-text">
           Every page is also plain Markdown. Read the list of pages, or all of them in one file. Then read
@@ -199,11 +230,71 @@ const sections = [
 .dh-btn-primary:hover {
   background: var(--vp-c-text-2);
 }
+.dh-section-title {
+  margin: 56px 0 16px;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--vp-c-text-2);
+}
+.dh-section-gap {
+  margin-top: 48px;
+}
+.dh-step-list {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: none;
+}
+.dh-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  padding: 16px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.12s;
+}
+.dh-step:hover {
+  border-color: var(--vp-c-text-3);
+}
+.dh-step-n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: var(--vp-c-text-1);
+  color: var(--vp-c-bg);
+  font-size: 12px;
+  font-weight: 600;
+}
+.dh-step-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--vp-c-text-1);
+}
+.dh-step-text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--vp-c-text-2);
+}
 .dh-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 16px;
-  margin: 56px 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -214,8 +305,15 @@ const sections = [
   border-radius: 12px;
   background: var(--vp-c-bg);
 }
-.dh-card {
-  border-top: 3px solid var(--ws);
+.dh-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tint) 16%, transparent);
 }
 .dh-card-title {
   display: flex;
@@ -228,18 +326,6 @@ const sections = [
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--vp-c-text-1);
-}
-.dh-tile {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  background: var(--ws);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
 }
 .dh-card-text {
   margin: 8px 0 0;
@@ -307,7 +393,15 @@ const sections = [
   line-height: 1.6;
   color: var(--vp-c-text-3);
 }
+@media (max-width: 960px) {
+  .dh-step-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @media (max-width: 720px) {
+  .dh-step-list {
+    grid-template-columns: 1fr;
+  }
   .dh {
     padding-top: 32px;
   }

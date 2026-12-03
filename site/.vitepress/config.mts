@@ -16,6 +16,7 @@ const SIDEBAR = [
     text: "Get started",
     items: [
       { text: "What is Catervas?", link: "/guide/what-is-catervas" },
+      { text: "Quick start", link: "/guide/quick-start" },
       { text: "Install Catervas", link: "/guide/getting-started" },
       { text: "Concepts", link: "/guide/concepts" },
       { text: "Your first agent", link: "/guide/first-agent" },
@@ -159,7 +160,7 @@ export default defineConfig({
 
     nav: [
       { text: "Docs", link: "/guide/what-is-catervas", activeMatch: "/guide/(?!for-agents|agent-tools)" },
-      { text: "Install", link: "/guide/getting-started" },
+      { text: "Quick start", link: "/guide/quick-start" },
       { text: "For AI agents", link: "/guide/for-agents", activeMatch: "/guide/(for-agents|agent-tools)" },
       { text: "catervas.com", link: "https://catervas.com" },
     ],
