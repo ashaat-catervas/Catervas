@@ -314,7 +314,9 @@ From 2026-11-16 on, a connector is only added together with its service's logo, 
 | Netdata, Weights & Biases, Kagi, Rippling, Tinybird, Zillow, Elastic, Unsplash, Eventbrite, Kayak (2026-11-22) | Netdata, Weights & Biases, Kagi, Rippling and Tinybird publish no sign-in details. Zillow publishes no address for a program to introduce itself. Elastic and Unsplash accept only client metadata documents, which Catervas does not support yet. Eventbrite and Kayak answer as ordinary web pages. |
 | JFrog, Gitpod, Lemon Squeezy, E2B, Northflank (2026-11-22) | Their addresses did not answer the check. |
 
-## Skills: 302 in thirteen groups
+## Skills: 293 in thirteen groups
+
+On 2026-12-03 nine skills about security testing were taken out: security-review, security-best-practices, gha-security-review, security-model, security-threat-model, security-audit, security-and-hardening, skill-scanner and mcp-security-audit. Their guides quoted attack commands as examples, and npm's malware check flagged the package that held them. The notes below still tell how they first came in. A few other skills still name them, and an agent that follows such a line will not find the skill.
 
 The first 82 skills were chosen on 2026-11-11 from the most installed collections on the public leaderboard at skills.sh and the most starred collections on GitHub. On 2026-11-15 the leaderboard was read again and 120 more were added: more from the same eleven collections, and skills from four new ones. Collections that only make sense with one company's product were mostly passed over in favour of skills that are useful whatever tools an agent has. Two headings were added for the new skills, "AI and machine learning" and "Science and research".
 
@@ -327,23 +329,22 @@ On 2026-11-16 the daily search added 31 more: 30 from four new collections and o
 | Collection | Licence | Skills taken |
 | --- | --- | --- |
 | anthropics/knowledge-work-plugins | Apache-2.0 | 65 |
-| addyosmani/agent-skills | MIT | 21 |
+| addyosmani/agent-skills | MIT | 20 |
 | mattpocock/skills | MIT | 16 |
 | coreyhaines31/marketingskills | MIT | 14 |
 | obra/superpowers | MIT | 13 |
 | wshobson/agents | MIT | 12 |
 | anthropics/skills | Apache-2.0 | 11 |
-| getsentry/skills | Apache-2.0 | 11 |
+| getsentry/skills | Apache-2.0 | 7 |
 | K-Dense-AI/claude-scientific-skills | MIT | 9 |
-| openai/skills | Apache-2.0 (each skill carries its own licence file) | 8 |
+| openai/skills | Apache-2.0 (each skill carries its own licence file) | 6 |
 | emilkowalski/skills | MIT | 6 |
 | huggingface/skills | Apache-2.0 | 6 |
 | vercel-labs/agent-skills | MIT | 4 |
 | kepano/obsidian-skills | MIT | 4 |
 | supabase/agent-skills | MIT | 2 |
 | phuryn/pm-skills | MIT | 14 |
-| github/awesome-copilot | MIT | 14 |
-| cloudflare/security-audit-skill | MIT | 1 |
+| github/awesome-copilot | MIT | 13 |
 | anthropics/claude-plugins-official | Apache-2.0 (each plugin carries its own licence file) | 1 |
 | Orchestra-Research/AI-Research-SKILLs | MIT | 1 |
 | JimLiu/baoyu-skills | MIT | 2 |
@@ -429,23 +430,16 @@ Two notes on the skills added on 2026-11-15. Several of K-Dense's research skill
 | code-review-and-quality | MIT | addyosmani/agent-skills |
 | git-workflow-and-versioning | MIT | addyosmani/agent-skills |
 | ci-cd-and-automation | MIT | addyosmani/agent-skills |
-| security-and-hardening | MIT | addyosmani/agent-skills |
 | commit | Apache-2.0 | getsentry/skills |
 | find-bugs | Apache-2.0 | getsentry/skills |
-| security-review | Apache-2.0 AND CC-BY-SA-4.0 | getsentry/skills. Its reference material is from the OWASP Cheat Sheet Series under CC BY-SA 4.0 (the folder's `LICENSE`); Sentry's own part is Apache-2.0 (`LICENSE-APACHE.txt`). |
 | gh-fix-ci | Apache-2.0 | openai/skills |
 | gh-address-comments | Apache-2.0 | openai/skills |
-| security-threat-model | Apache-2.0 | openai/skills |
 | triage | MIT | mattpocock/skills |
 | git-guardrails-claude-code | MIT | mattpocock/skills |
 | shipping-and-launch | MIT | addyosmani/agent-skills |
 | iterate-pr | Apache-2.0 | getsentry/skills |
 | pr-writer | Apache-2.0 | getsentry/skills |
-| gha-security-review | Apache-2.0 | getsentry/skills |
-| security-model | Apache-2.0 | getsentry/skills |
-| security-best-practices | Apache-2.0 | openai/skills |
 | deploy-checklist | Apache-2.0 | anthropics/knowledge-work-plugins |
-| security-audit | MIT | cloudflare/security-audit-skill |
 
 ### Planning and working with agents
 
@@ -707,8 +701,6 @@ Two notes on the skills added on 2026-11-15. Several of K-Dense's research skill
 | writing-for-agents | MIT | mattpocock/skills |
 | agents-md | Apache-2.0 | getsentry/skills |
 | prompt-optimizer | Apache-2.0 | getsentry/skills |
-| skill-scanner | Apache-2.0 | getsentry/skills |
-| mcp-security-audit | MIT | github/awesome-copilot |
 | self-learning | MIT | Kulaxyz/self-learning-skills |
 
 On 2026-11-17 a second daily run added three skills: `instructor` from Orchestra-Research/AI-Research-SKILLs (folder `16-prompt-engineering/instructor`, 52 KB), and `baoyu-translate` (84 KB) and `baoyu-compress-image` (24 KB) from JimLiu/baoyu-skills. Each licence file was read and says MIT. The security scanner reported no findings for any of them, and each was read in full. None needed rewriting. These notes are not defects, but they are what a person should know about them. `baoyu-translate` and `baoyu-compress-image` start the bun runtime through `npx -y bun`, which fetches bun from npm the first time it runs; that is the skill's documented way to start. `baoyu-translate` writes a settings file under the person's home folder, after asking. `baoyu-compress-image` renames each original to `<name>_original` before it writes the compressed file, unless the person asks to keep the original, so an original is never deleted. `instructor` contains only documentation links and an example address on this machine.
