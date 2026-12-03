@@ -27,7 +27,7 @@ import { Button, ConfirmButton, FIELD, Seal, StatusDot, statusOf } from "./ui";
 const PageEditor = lazy(() => import("./PageEditor"));
 
 /*
- * The opened card: a large window over the board, after the ClickUp task the owner sent on 28 November 2026. The
+ * The opened card: a large window over the board (the owner's design of 28 November 2026). The
  * card itself is on the left: where it sits, its title, its column with a step to the next and a tick to finish,
  * a block of details, its description in the same editor as pages, its sub-cards with how far they have come,
  * and its files. Its comments and its history are on the right, in one timeline, with the box for a new comment

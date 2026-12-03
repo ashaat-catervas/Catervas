@@ -13,7 +13,7 @@ const page = (id: string, updatedAt: number, more: Partial<WorkspaceItemSummary>
 const base = { pins: [], agentNames: new Map([["ag_1", "Rae"]]), myPersonId: "me", query: "", changedBy: "anyone" as const, now: NOW };
 
 // The owner's wish of 22 November: Pages on the rail opens a column of pages only, with All, Mine, Favourites
-// (kept as the pins Catervas already has) and Recent, as ClickUp's Docs does.
+// (kept as the pins Catervas already has) and Recent.
 describe("the lists of the Pages column", () => {
   const items = [
     page("mine-old", NOW - 30 * DAY),

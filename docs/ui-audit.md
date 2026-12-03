@@ -1,6 +1,6 @@
 # Dashboard look-and-feel audit, 2026-11-11
 
-The dashboard was checked against the Vercel Web Interface Guidelines and against the feel of polished work tools such as Notion and ClickUp. It was run in a real browser at desktop and phone widths, in both themes, with a scratch copy of Catervas holding three stopped agents and one stand-in agent that asked a question. The brand kit and section 9 of the page "Plan" set the limits: the monochrome chrome, the colours, the four layers and the button ladder were kept, and only the details inside them were changed.
+The dashboard was checked against the Vercel Web Interface Guidelines and against the feel of polished work tools such as Notion. It was run in a real browser at desktop and phone widths, in both themes, with a scratch copy of Catervas holding three stopped agents and one stand-in agent that asked a question. The brand kit and section 9 of the page "Plan" set the limits: the monochrome chrome, the colours, the four layers and the button ladder were kept, and only the details inside them were changed.
 
 ## What was fixed
 

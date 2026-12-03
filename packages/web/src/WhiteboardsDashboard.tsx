@@ -26,7 +26,7 @@ export function boardsShown(boards: GroupBoard[], options: { list: BoardsList; p
 }
 
 /**
- * The Whiteboards place (the owner's wish of 22 November, after ClickUp's Whiteboards): every whiteboard of the
+ * The Whiteboards place (the owner's wish of 22 November): every whiteboard of the
  * workspace as a see-through card with a small picture of what is drawn on it, and a card to start a new one.
  */
 export function WhiteboardsDashboard({ group }: { group: GroupView }) {

@@ -298,7 +298,7 @@ function MoreTabs({
 }
 
 /**
- * One workspace's page, as ClickUp shows a space. The overview comes first:
+ * One workspace's page. The overview comes first:
  * its agents and how they are doing, its jobs, what it shares and its newest
  * conversations. Its goal has a tab of its own: what the person wants its agent
  * to achieve, and what the agent last reported. Its pages and files have a tab of their own. The full controls for the accounts it shares are on a tab of
