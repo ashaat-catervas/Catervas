@@ -704,12 +704,28 @@
     "source": "https://github.com/shifulegend/claude-ready/tree/ad4ff203d9e7d09108e1891d6a77a39a87dd2d25/skills/claude-ready"
   },
   {
+    "name": "instruction-audit",
+    "title": "Instruction audit",
+    "description": "Use when a project's agent instructions may contradict each other or quietly change behaviour: CLAUDE.md, AGENTS.md, memory files, agent settings, hooks and permission lists. Triggers: audit my agent instructions, why does the agent ignore X, conflicting rules, clean up CLAUDE.md, check hooks and permissions. Reads only the project and the agent's own settings; never reads conversation logs or…",
+    "category": "Planning and working with agents",
+    "license": "MIT",
+    "source": "https://github.com/ashaat-catervas/Catervas/tree/main/packages/daemon/own-skills/instruction-audit"
+  },
+  {
     "name": "frontend-design",
     "title": "Frontend design",
     "description": "Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't read as templated defaults.",
     "category": "Design",
     "license": "Apache-2.0",
     "source": "https://github.com/anthropics/skills/tree/2c5958ecac7cee2b583967a2c4981d0f4a75c579/skills/frontend-design"
+  },
+  {
+    "name": "best-practise-website",
+    "title": "Best practise website",
+    "description": "Plan and build a best-practice website from zero, using a process distilled from four shipped production sites. Asks what the site is for and whether it should be a landing page or a full website, researches best practice and award-level references (Awwwards and similar), shows the site map and the landing-page section architecture as a designed HTML page for approval, then loads the full UI/UX…",
+    "category": "Design",
+    "license": "MIT",
+    "source": "https://github.com/Baraa-said/best-practise-website/tree/1dd8eecc3c63f9e5e5449a7dc97be14a7963b52d/skills/best-practise-website"
   },
   {
     "name": "unslop-ui",

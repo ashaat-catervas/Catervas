@@ -49,7 +49,8 @@
     "Dodaios/ste80-humanizer": { "license": "MIT", "licenseFile": "LICENSE" },
     "Kulaxyz/self-learning-skills": { "license": "MIT", "licenseFile": "LICENSE" },
     "pritamux/gridlines": { "license": "MIT", "licenseFile": "LICENSE" },
-    "AyushRajSinghParihar/weaponized-curiosity": { "license": "MIT", "licenseFile": "LICENSE" }
+    "AyushRajSinghParihar/weaponized-curiosity": { "license": "MIT", "licenseFile": "LICENSE" },
+    "Baraa-said/best-practise-website": { "license": "MIT", "licenseFile": "LICENSE" }
   },
   "skills": [
     { "source": "obra/superpowers", "path": "skills/test-driven-development", "category": "Development" },
@@ -140,7 +141,9 @@
     { "source": "janestreet/agent_skills", "path": "socratic-tutor", "category": "Planning and working with agents" },
     { "source": "Leonxlnx/cook", "path": ".", "category": "Planning and working with agents" },
     { "source": "shifulegend/claude-ready", "path": "skills/claude-ready", "category": "Planning and working with agents" },
+    { "source": "ashaat-catervas/Catervas", "path": "packages/daemon/own-skills/instruction-audit", "category": "Planning and working with agents" },
     { "source": "anthropics/skills", "path": "skills/frontend-design", "category": "Design" },
+    { "source": "Baraa-said/best-practise-website", "path": "skills/best-practise-website", "category": "Design" },
     { "source": "felipebasurto/unslop-ui", "path": "skills/unslop-ui", "category": "Design" },
     { "source": "anthropics/knowledge-work-plugins", "path": "design/skills/design-critique", "category": "Design" },
     { "source": "anthropics/knowledge-work-plugins", "path": "design/skills/accessibility-review", "category": "Design" },
