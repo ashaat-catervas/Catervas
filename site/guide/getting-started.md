@@ -1,6 +1,10 @@
-# Getting started
+---
+description: Install Catervas 0.1.0 from its GitHub repository and open the dashboard. The steps also prepare a computer that has never run a terminal.
+---
 
-This page takes you from nothing to Catervas running on your computer, with the dashboard open in your browser.
+# Install Catervas
+
+This page takes you from nothing to Catervas on your computer, with the dashboard open in your browser. Catervas 0.1.0 is released, and you install it from its repository on GitHub.
 
 ## What you need
 
@@ -9,8 +13,8 @@ This page takes you from nothing to Catervas running on your computer, with the 
 | Operating system | Linux or macOS. On Windows, use WSL2 (Windows Subsystem for Linux). |
 | Node.js | Version 22 or newer. |
 | pnpm | Needed to build Catervas from its repository. |
-| Build tools | Python 3, `make` and a C++ compiler, which two of Catervas's parts need while they are installed. On Debian or Ubuntu, `sudo apt install python3 make g++`; on macOS, `xcode-select --install`. |
-| An agent program | At least one of Claude Code, Codex or Hermes. Catervas finds the ones already on your computer, and offers to install any that are missing, with the command their makers publish. |
+| Build tools | Python 3, `make` and a C++ compiler, which two of Catervas's parts need while they are installed. On Debian or Ubuntu, `sudo apt install python3 make g++`. On macOS, `xcode-select --install`. |
+| An agent program | At least one of Claude Code, Codex or Hermes. Catervas finds the ones already on your computer, and offers to install a program that is not there, with the command its makers publish. |
 | An AI account of your own | Catervas does not include an AI model. Have a Claude, ChatGPT or other model account, or a key from its maker, ready before you sign the agent in. You pay the maker directly. |
 | Docker | Optional. Needed only for agents that run in containers. |
 | A web browser | To open the dashboard. |
@@ -63,7 +67,7 @@ Then check it with `node --version`. Any number that starts with `v22` or higher
 
 Git is the tool that downloads Catervas. Paste `git --version`. If you see a line such as `git version 2.43.0`, Git is there.
 
-If Git is missing, on macOS choose **Install** in the window that offers the "command line developer tools". On Ubuntu or WSL, paste `sudo apt-get install -y git`.
+If Git is not there, on macOS choose **Install** in the window that offers the "command line developer tools". On Ubuntu or WSL, paste `sudo apt-get install -y git`.
 
 ## The quickest way: run it from the repository
 
@@ -75,7 +79,7 @@ cd Catervas
 scripts/start.sh
 ```
 
-When Catervas is running, it prints a link to the dashboard and opens it in your browser.
+When Catervas starts, it prints a link to the dashboard and opens the dashboard in your browser.
 
 `scripts/start.sh` installs and rebuilds everything each time, so it is safe to run again after you pull new changes.
 
@@ -127,4 +131,4 @@ Find the last lines that the terminal printed in this table.
 
 ## Next step
 
-The dashboard asks what you would like Catervas to help with first, and gives you a checklist from there. [Your first agent](/guide/first-agent) explains it.
+The dashboard asks what you want Catervas to help with first, and gives you a checklist from there. [Your first agent](/guide/first-agent) explains it.
