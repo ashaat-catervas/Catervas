@@ -2,73 +2,107 @@
 
 ## Where Catervas keeps things
 
-Everything Catervas stores lives in one folder, `.catervas` in your home folder. That includes your agents and their settings, their conversations, their project folders, and your keys and sign-ins in an encrypted vault. You never need to open this folder, and Catervas never asks you for a file path.
+Catervas keeps all its data in one folder, `.catervas` in your home folder. This folder holds your agents and their settings, their conversations and their project folders. It also holds your keys and sign-ins, in an encrypted vault. You never need to open this folder, and Catervas never asks you for a file path.
 
-To keep this folder somewhere else, such as on another disk, stop Catervas, move the folder there, and put a link named `.catervas` in your home folder that leads to it (`ln -s /path/to/the/folder ~/.catervas`). Catervas follows the link and goes on recording everything under the folder's real place.
+To keep this folder in a different place, for example on another disk, do these steps:
 
-The key that unlocks the vault is kept apart from it, in your computer's own password store where there is one: the Keychain on a Mac, or the keyring of your desktop on Linux. Where there is none, for example on a server reached over ssh or in Windows Subsystem for Linux, the key stays in a file in Catervas's folder that only you can read. If your keyring is locked when Catervas starts, your computer may ask for your password first.
+1. Stop Catervas.
+2. Move the folder to the new place.
+3. In your home folder, put a link named `.catervas` that leads to the folder (`ln -s /path/to/the/folder ~/.catervas`).
 
-Once the key is in your keyring, start Catervas from your desktop session. Started over ssh or as a background service, Catervas may not be able to reach the keyring, and then it stops and says so instead of starting without your keys. Unlock the keyring, or start Catervas from the desktop, and it opens as before.
+Catervas follows the link and continues to record all its data in the folder's real place.
 
-To keep it somewhere else, set the `CATERVAS_HOME` environment variable before starting Catervas.
+To keep Catervas's folder in a different place, you can also set the `CATERVAS_HOME` environment variable before you start Catervas.
+
+Catervas keeps the key that unlocks the vault apart from the vault. Where your computer has its own password store, the key goes there. This store is the Keychain on a Mac, or the keyring of your desktop on Linux. Where there is no password store, the key stays in a file in Catervas's folder that only you can read. Examples are a server that you reach over ssh, or Windows Subsystem for Linux. If your keyring is locked when Catervas starts, possibly your computer asks for your password first.
+
+When the key is in your keyring, start Catervas from your desktop session. If you start Catervas over ssh or as a background service, possibly Catervas cannot reach the keyring. Then Catervas stops and says so. It does not start without your keys. Unlock the keyring, or start Catervas from the desktop. Then Catervas opens as before.
 
 ## Making a backup
 
-In the dashboard, open **Settings** at the foot of the sidebar, choose **Backups** and press **Make a backup now**. The same section lists every backup with its date and size. From a terminal, this does the same:
+1. In the dashboard, open **Settings** at the foot of the sidebar.
+2. Choose **Backups**.
+3. Press **Make a backup now**.
+
+The same section lists every backup with its date and size. This command in a terminal does the same:
 
 ```bash
 catervas backup
 ```
 
-A backup holds your agents, conversations, keys, sign-ins, the shelf of connectors and skills, and each agent's own folder. It can be made while agents are working.
+A backup holds these items:
 
-Project folders are not included, because they can be large and the code in them belongs in its repository. Push your agents' work before relying on a backup.
+- your agents
+- your conversations
+- your keys and sign-ins
+- the shelf of connectors and skills
+- each agent's own folder.
+
+You can make a backup while agents work.
+
+A backup does not include project folders, because they can be large. Also, the code in them belongs in its repository. Push your agents' work before you rely on a backup.
 
 ::: warning A backup is as sensitive as Catervas itself
-A backup contains the key that opens your saved keys and sign-ins, even when that key is otherwise kept in your computer's password store, so that the backup can be restored on its own. It is kept inside Catervas's own folder. Treat any copy of it the way you would treat a password.
+Treat each copy of a backup as you treat a password. A backup contains the key that opens your saved keys and sign-ins. It contains this key even when your computer's password store also keeps the key. As a result, you can restore the backup on its own. Catervas keeps the backup inside its own folder.
 :::
 
 ## Listing and restoring
 
+To list the backups, run:
+
 ```bash
 catervas backups
 ```
+
+To restore a backup, run:
 
 ```bash
 catervas stop
 catervas restore <name>
 ```
 
-Stop Catervas and its agents before restoring. The **Copy command** button beside each backup in Settings copies its `catervas restore` command for you.
+Stop Catervas and its agents before you restore a backup. The **Copy command** button beside each backup in Settings copies its `catervas restore` command for you.
 
 ## Exporting a workspace to your own storage
 
-A backup stays on your computer, because it holds the key that opens every password and sign-in Catervas keeps. To keep your own copy of a workspace somewhere else, set up an **export** instead. An export holds the workspace's content and no passwords, keys or sign-ins.
+A backup stays on your computer, because it holds the key that opens every password and sign-in that Catervas keeps. To keep your own copy of a workspace in a different place, prepare an **export** instead. An export holds the workspace's content. It holds no passwords, keys or sign-ins.
 
-An Owner sets it up on the workspace's settings tab, under **Export**. It needs storage that works like Amazon S3: Amazon S3 itself, Cloudflare R2, Backblaze or Wasabi. Give the storage's address, its region, the bucket, a folder in the bucket and an access key, then choose every day or every week, the time and how many exports to keep (30 unless you change it). **Export now** makes one straight away.
+An Owner prepares the export on the workspace's settings tab, under **Export**. The export needs storage that works like Amazon S3: Amazon S3 itself, Cloudflare R2, Backblaze or Wasabi. To prepare the export:
 
-Each export is a folder named after the moment it was made. Inside are:
+1. Give these details of the storage: its address, its region, the bucket, a folder in the bucket and an access key.
+2. Choose every day or every week.
+3. Choose the time.
+4. Choose how many exports to keep (30 unless you change it).
 
-- each page as a text file in Markdown, and every earlier version in `pages/history.json`;
-- each spreadsheet as an Excel file;
-- each slide set and creative as a PowerPoint file, where pictures with rounded corners have square corners;
-- the board in `board.md`, with its cards, sub-cards and comments;
-- the whiteboards and the jobs;
-- the pictures and attached files as they are, and the people of the workspace in `people.csv`;
-- `catervas.json`, a copy Catervas can read back, and `manifest.json`, which lists every file.
+**Export now** makes one export immediately.
 
-Catervas checks that every file arrived before it counts an export as done. A failed export is tried again an hour later. After three failures in a row, the person who set it up gets a card on **Waiting on you**, which goes away by itself once an export works again. An export missed because the computer was off is made at the next start.
+Each export is a folder. The name of the folder is the moment that Catervas made the export. The folder holds these items:
 
-**A passphrase** locks the exports, so that nobody can open them without it, Catervas included. Catervas does not keep the passphrase. A lost passphrase therefore means exports nobody can open. To open a locked export, copy its folder from your storage onto your computer and run:
+- each page as a text file in Markdown, and every earlier version in `pages/history.json`
+- each spreadsheet as an Excel file
+- each slide set and creative as a PowerPoint file. In these files, pictures with rounded corners have square corners.
+- the board in `board.md`, with its cards, sub-cards and comments
+- the whiteboards and the jobs
+- the pictures and attached files without changes, and the people of the workspace in `people.csv`
+- `catervas.json`, a copy that Catervas can read back, and `manifest.json`, which lists every file.
+
+Catervas checks that every file arrived before it counts an export as done. If an export fails, Catervas tries it again an hour later. After three failures in a row, the person who prepared the export gets a card on **Waiting on you**. The card disappears by itself when an export works again. If Catervas misses an export because the computer was off, it makes the export at the next start.
+
+**A passphrase** locks the exports. Nobody can open them without the passphrase, and that includes Catervas. Catervas does not keep the passphrase. So if you lose the passphrase, nobody can open the exports. To open a locked export:
+
+1. Copy its folder from your storage onto your computer.
+2. Run this command:
 
 ```
 CATERVAS_EXPORT_PASSPHRASE="your passphrase" catervas unlock-export <folder>
 ```
 
-The opened files are written into a folder beside it, whose name ends in `-opened`.
+The command writes the opened files into a folder beside the export folder. The name of this new folder ends in `-opened`.
 
 Catervas Cloud does not offer exports yet.
 
 ## Uninstalling
 
-Uninstalling Catervas does not delete its folder. Delete `~/.catervas` yourself only when you are sure you no longer need anything in it. Deleting it removes Catervas's agents and their data, and nothing else on your computer.
+When you uninstall Catervas, Catervas does not delete its folder.
+
+Warning: Delete `~/.catervas` yourself only when you are sure that you do not need anything in it. Deleting the folder removes Catervas's agents and their data. It removes nothing else on your computer.

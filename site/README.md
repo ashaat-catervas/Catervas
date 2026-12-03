@@ -1,15 +1,15 @@
 # The Catervas website
 
-This folder is the public website at https://docs.catervas.com: the landing page and the user guide. It is built with [VitePress](https://vitepress.dev) from the Markdown files here, and it is a static site, so there is no sign-in and nothing running behind it.
+This folder is the public documentation at https://docs.catervas.com: its first page and the guide, for people and for AI agents. It is built with [VitePress](https://vitepress.dev) from the Markdown files here, and it is a static site, so there is no sign-in and nothing running behind it.
 
 ## Where things are
 
 | Path | What it is |
 | --- | --- |
-| `index.md` | The landing page |
+| `index.md` | The first page, drawn by `.vitepress/theme/DocsHome.vue` |
 | `guide/` | The user guide, one Markdown file per page |
-| `.vitepress/config.mts` | The site's title, top bar and sidebar. A new guide page must be added to the sidebar here |
-| `.vitepress/theme/` | The look of the site, from the brand kit in `docs/brand` and the same as the dashboard's: Paper and Ink in a light theme and a dark one, Link blue for links, an Ink main button, Space Grotesk headings, and Geist and Geist Mono. `Landing.vue` draws the landing page and `brand.css` holds the colours and its styles. |
+| `.vitepress/config.mts` | The site's title, top bar and sidebar. A new guide page must be added to `SIDEBAR` here. Its `buildEnd` also writes each page as Markdown (`/guide/<page>.md`), `llms.txt` and `llms-full.txt`, in the sidebar's order |
+| `.vitepress/theme/` | The look of the site, from the brand kit in `docs/brand` and the same as the dashboard's: a white page and Ink in a light theme and a dark one, Link blue for links, an Ink main button, Schibsted Grotesk headings, and Geist and Geist Mono. `DocsHome.vue` draws the first page, `AgentNote.vue` the line for AI agents at the top of every guide page, and `brand.css` holds the colours. |
 | `public/` | Files served as they are, such as the logo |
 
 ## Working on it
