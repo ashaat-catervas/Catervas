@@ -30,7 +30,7 @@ In the cloud Catervas, a new workspace comes with the same two things. Its agent
 
 Open the workspace's **Shared access** tab to connect GitHub, add connectors and add skills for everything inside it.
 
-Catervas shows one workspace at a time. To move to another workspace, open the switcher and pick it. Then the dark bar of places on the left, the list beside it and the page all change to that workspace. A pink dot on the switcher means that an agent in another workspace waits for you, and the menu shows which one. Agents that belong to no workspace have their own section at the bottom of the menu. Catervas opens on the workspace that you looked at last.
+Catervas shows one workspace at a time. To move to another workspace, open the switcher and pick it. Then the dark bar of places on the left, the list beside it and the page all change to that workspace. A pink dot on the switcher means that an agent in another workspace waits for you, and the menu shows which one. Agents that belong to no workspace have their own section at the bottom of the menu. Catervas opens on the Home of the workspace that you looked at last.
 
 ### Arranging the dark bar
 

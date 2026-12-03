@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentView, GroupView } from "@catervas/daemon";
-import { agentsOn, LOOSE_SPACE, placeOf, spaceOn } from "../src/space";
+import { agentsOn, LOOSE_SPACE, placeOf, spaceOn, workspaceOnScreen } from "../src/space";
 
 const agent = (id: string) => ({ id, name: id, pendingPermissions: [] }) as unknown as AgentView;
 const group = (id: string, members: string[]) => ({ id, name: id, members, boards: [] }) as unknown as GroupView;
@@ -23,6 +23,13 @@ describe("the workspace on screen", () => {
     expect(spaceOn({ space: LOOSE_SPACE, groups, agents: agents.slice(0, 2) })).toBe("grp_a");
     expect(spaceOn({ space: null, groups: [], agents: [agent("ag_9")] })).toBe(LOOSE_SPACE);
     expect(spaceOn({ space: null, groups: [], agents: [] })).toBeNull();
+  });
+
+  it("names the workspace on screen for a fresh session, and none for the agents in no workspace", () => {
+    expect(workspaceOnScreen({ space: "grp_b", groups, agents })).toBe("grp_b");
+    expect(workspaceOnScreen({ space: null, groups, agents })).toBe("grp_a");
+    expect(workspaceOnScreen({ space: LOOSE_SPACE, groups, agents })).toBeNull();
+    expect(workspaceOnScreen({ space: null, groups: [], agents: [agent("ag_9")] })).toBeNull();
   });
 
   it("lists only the agents of the workspace on screen", () => {

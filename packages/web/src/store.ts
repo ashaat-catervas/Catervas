@@ -1,4 +1,4 @@
-import { LOOSE_SPACE } from "./space";
+import { LOOSE_SPACE, workspaceOnScreen } from "./space";
 import { useSyncExternalStore } from "react";
 import { EVERYTHING_OFFERED, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type ConnectorConfig, type DesignChange, type HostOffers, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
 import { itemsOf, type FolderSummary, type Makeable, type WorkspaceItemSummary } from "./workspaceItems";
@@ -458,8 +458,8 @@ class Store {
     this.byItselfDo(() => {
       const place = placeAt(window.location.pathname, window.location.search) ?? { page: "home" as const };
       if (this.openPlace(place)) return;
-      const first = firstPage(this.state.agents.length, this.state.offers, this.state.groups[0]?.id ?? null);
-      this.set({ askingFirstUse: false, settingsPanel: null, page: first.page, ...(first.groupId !== undefined && { selectedGroupId: first.groupId }) });
+      const first = firstPage(this.state.agents.length, this.state.offers, workspaceOnScreen(this.state));
+      this.set({ askingFirstUse: false, settingsPanel: null, page: first.page, ...(first.groupId !== undefined && { selectedGroupId: first.groupId, workspaceTab: "overview" as const }) });
     });
   }
 
@@ -701,8 +701,8 @@ class Store {
       this.opened = true;
       const shown = this.byItselfDo(() => this.openPlace(saved));
       if (shown) return;
-      const first = firstPage(got.agents.length, offers, got.groups[0]?.id ?? null);
-      this.byItselfDo(() => this.set({ page: first.page, ...(first.groupId !== undefined && { selectedGroupId: first.groupId }) }));
+      const first = firstPage(got.agents.length, offers, workspaceOnScreen({ space: this.state.space, groups: got.groups, agents: got.agents }));
+      this.byItselfDo(() => this.set({ page: first.page, ...(first.groupId !== undefined && { selectedGroupId: first.groupId, workspaceTab: "overview" as const }) }));
     }
     this.opened = true;
     this.byItselfDo(() => this.keepPlace());
