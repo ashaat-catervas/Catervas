@@ -14,7 +14,7 @@ A workspace made earlier may already hold several agents that you talk to. They 
 
 Open the workspace switcher at the top left, which shows the name of the workspace on screen, and choose **New workspace**. Give it a name and press **Make**.
 
-Catervas shows one workspace at a time. To move to another, open the switcher and pick it: the dark bar of places on the left, the list beside it and the page all change to that workspace. A pink dot on the switcher means an agent in another workspace is waiting for you, and the menu shows which. Agents that belong to no workspace have their own section at the bottom of the menu. Catervas opens on the workspace you looked at last.
+Catervas shows one workspace at a time. To move to another, open the switcher and pick it: the dark bar of places on the left, the list beside it and the page all change to that workspace. A pink dot on the switcher means an agent in another workspace is waiting for you, and the menu shows which. Agents that belong to no workspace have their own section at the bottom of the menu. Catervas opens on the Home of the workspace you looked at last.
 
 ### Arranging the dark bar
 

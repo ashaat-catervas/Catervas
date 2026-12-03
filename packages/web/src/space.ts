@@ -48,6 +48,12 @@ export function spaceOn(state: SpaceState): string | null {
   return looseAgents(agents, groups).length > 0 ? LOOSE_SPACE : null;
 }
 
+/** The workspace on screen when it is a workspace, or null for the agents in no workspace and for nothing at all. */
+export function workspaceOnScreen(state: SpaceState): string | null {
+  const space = spaceOn(state);
+  return space === LOOSE_SPACE ? null : space;
+}
+
 /** The agents of the workspace on screen. */
 export function agentsOn(space: string | null, agents: AgentView[], groups: GroupView[]): AgentView[] {
   if (space === null) return [];
