@@ -70,7 +70,7 @@ If Git is missing, on macOS choose **Install** in the window that offers the "co
 One command installs what Catervas needs, builds it and starts it:
 
 ```bash
-git clone https://github.com/ashaat-catervas/Catervas.git
+git clone --branch main https://github.com/ashaat-catervas/Catervas.git
 cd Catervas
 scripts/start.sh
 ```
