@@ -42,7 +42,28 @@ Catervas provides no AI model. You bring your own Claude Code, Codex or other ag
 
 ## Get started
 
-You need Node.js 22 or newer and Git, on macOS, Linux or Windows (through WSL).
+You need Node.js 22 or newer, on macOS, Linux or Windows (through WSL). Two parts of Catervas are built while they install, so you also need Python 3, `make` and a C++ compiler. The [step-by-step guide](https://docs.catervas.com/guide/getting-started) says how to install them.
+
+```bash
+npm install -g catervas
+catervas start
+```
+
+Catervas opens the dashboard in your browser. Keep its link private, because anyone with the link can use your dashboard.
+
+| To | Run |
+| --- | --- |
+| Open the dashboard again | `catervas open` |
+| Stop Catervas | `catervas stop` |
+| Check your setup | `catervas doctor` |
+| Update to the newest release | `npm install -g catervas@latest` |
+| Try the newest changes before they are released | `npm install -g catervas@next` |
+
+New to the terminal? The [step-by-step guide](https://docs.catervas.com/guide/getting-started) starts from zero.
+
+### Run it from the source code
+
+You also need Git and pnpm.
 
 ```bash
 git clone --branch main https://github.com/ashaat-catervas/Catervas.git
@@ -50,9 +71,7 @@ cd Catervas
 scripts/start.sh
 ```
 
-Catervas opens the dashboard in your browser. Keep its link private, because anyone with the link can use your dashboard. To stop Catervas, run `scripts/stop.sh`.
-
-New to the terminal? The [step-by-step guide](https://docs.catervas.com/guide/getting-started) starts from zero.
+To stop Catervas, run `scripts/stop.sh`.
 
 ## Is it safe?
 
