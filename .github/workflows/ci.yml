@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [development, main, production]
   pull_request:
   # Lets an agent or the owner start a run by hand with `gh workflow run CI --ref <branch>`.
   workflow_dispatch:
@@ -39,3 +39,36 @@ jobs:
       - run: pnpm --filter @catervas/site build
       # Installs the finished package into an empty folder and runs an agent from it.
       - run: node scripts/check-package.mjs
+  # After every merge into development, and only once the tests above passed, publish the merged code to npm as a
+  # test version under the tag "next", so that anyone can try it with `npm install -g catervas@next`. It never runs
+  # for a pull request, so code from outside is published only after a maintainer merged it. It signs in to npm
+  # through npm's trusted publishing, so the repository holds no npm key.
+  next-package:
+    needs: [no-png, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development' && github.repository == 'ashaat-catervas/Catervas'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: next-package
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - run: npm install -g npm@latest
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      # A test version sorts after the released one it follows: 0.1.0 becomes 0.1.1-next.<run number>.
+      - name: Name the test version
+        run: |
+          version=$(node -p "const [a, b, c] = require('./package.json').version.split('-')[0].split('.').map(Number); [a, b, c + 1].join('.')")
+          echo "VERSION=$version-next.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+      - run: node scripts/pack.mjs "$VERSION"
+      - run: npm publish "release/catervas-$VERSION.tgz" --tag next --access public

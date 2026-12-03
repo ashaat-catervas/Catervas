@@ -40,7 +40,7 @@ Catervas provides no AI model. You bring your own Claude Code, Codex or other ag
 You need Node.js 22 or newer and Git, on macOS, Linux or Windows (through WSL).
 
 ```bash
-git clone https://github.com/ashaat-catervas/Catervas.git
+git clone --branch main https://github.com/ashaat-catervas/Catervas.git
 cd Catervas
 scripts/start.sh
 ```

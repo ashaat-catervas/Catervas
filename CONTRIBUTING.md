@@ -29,9 +29,22 @@ Each folder under `packages/` is a separate piece of the product:
 
 Outside `packages/`, `docs/` holds the guide to adding a harness, the specs and the notes on past work, `scripts/` holds the programs that build and check the installable package, and `site/` holds the user guide, published at https://docs.catervas.com, and its landing page. `site/README.md` describes how to work on it.
 
-## How changes reach `main`
+## How a change reaches users
 
-Every change goes on its own branch and reaches `main` through a pull request. Nobody pushes to `main` directly. Make your branch from an up-to-date `main`, keep the pull request about one thing, run `pnpm test` before you push, and say in the pull request what changed, why, and what was tried by running it. Never force-push `main`. The exact rules are in [`AGENTS.md`](AGENTS.md).
+The repository has three long-lived branches:
+
+- `development` is where every change lands first. It is the branch GitHub shows first. After each merge, the merged code is published as a test package, which anyone can try with `npm install -g catervas@next`.
+- `main` holds released code. Each release of `catervas` on npm comes from it.
+- `production` is the code the hosted service runs. It takes no pull requests.
+
+To send a change:
+
+1. Make your branch from an up-to-date `development`.
+2. Keep the pull request about one thing, and run `pnpm test` before you push.
+3. Open the pull request against `development`. Say what changed, why, and what was tried by running it.
+4. GitHub runs the tests, and a maintainer reviews the change and merges it.
+
+When `development` is ready, a maintainer opens a release pull request from `development` into `main`. An urgent fix goes on a `hotfix/` branch made from `main`, into `main`, and `main` is then merged back into `development`. Nobody pushes to `development`, `main` or `production` directly, and GitHub enforces these rules. The rules are in [`.github/rulesets/`](.github/rulesets/README.md), and the exact steps for agents are in [`AGENTS.md`](AGENTS.md).
 
 ## Checking your work
 

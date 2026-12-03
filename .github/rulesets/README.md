@@ -1,0 +1,13 @@
+# Branch rules
+
+These files are GitHub rulesets for the repository's three long-lived branches. A maintainer brings each one in
+under Settings, Rules, Rulesets, New ruleset, Import a ruleset. They are kept here so that anyone can read the
+rules the repository follows.
+
+| Branch | What it is | Rules |
+| --- | --- | --- |
+| `development` | Where every change lands first, and the branch GitHub shows first. Each merge publishes a test package, `catervas@next`. | No direct pushes. Changes only through a pull request whose checks `no-png` and `test` passed. |
+| `main` | Released code. Each release of `catervas` on npm comes from here. | No direct pushes. Pull requests only from `development` (a release) or a `hotfix/` branch (an urgent fix), checked by `where-it-goes`. Merged with a merge commit, so that `development` and `main` keep one history. |
+| `production` | The code the hosted service runs. | Takes no pull requests. Only a repository admin moves it, to a released commit of `main`. |
+
+After an urgent fix reaches `main`, `main` is merged back into `development` through a pull request, with a merge commit.
