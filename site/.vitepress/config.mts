@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { defineConfig } from "vitepress";
+import { icon } from "./icons";
 
 // The public website for Catervas, served at https://docs.catervas.com.
 // It is a static site: plain pages, no sign-in, nothing running behind it.
@@ -15,65 +16,72 @@ const SIDEBAR = [
   {
     text: "Get started",
     items: [
-      { text: "What is Catervas?", link: "/guide/what-is-catervas" },
-      { text: "Install Catervas", link: "/guide/getting-started" },
-      { text: "Concepts", link: "/guide/concepts" },
-      { text: "Your first agent", link: "/guide/first-agent" },
+      { text: "What is Catervas?", link: "/guide/what-is-catervas", icon: "info" },
+      { text: "Quick start", link: "/guide/quick-start", icon: "rocket" },
+      { text: "Install Catervas", link: "/guide/getting-started", icon: "download" },
+      { text: "Concepts", link: "/guide/concepts", icon: "bulb" },
+      { text: "Your first agent", link: "/guide/first-agent", icon: "bot" },
     ],
   },
   {
     text: "Talk to your agent",
     items: [
-      { text: "Chat, approvals and previews", link: "/guide/chat-and-approvals" },
-      { text: "Voice typing", link: "/guide/voice-typing" },
-      { text: "Discord", link: "/guide/discord" },
-      { text: "Slack", link: "/guide/slack" },
+      { text: "Chat, approvals and previews", link: "/guide/chat-and-approvals", icon: "chat" },
+      { text: "Voice typing", link: "/guide/voice-typing", icon: "mic" },
+      { text: "Discord", link: "/guide/discord", icon: "bubble" },
+      { text: "Slack", link: "/guide/slack", icon: "hash" },
     ],
   },
   {
     text: "Plan and track work",
     items: [
-      { text: "The board", link: "/guide/board" },
-      { text: "Loops", link: "/guide/loops" },
-      { text: "Pages and spreadsheets", link: "/guide/pages-and-spreadsheets" },
-      { text: "Slides and creatives", link: "/guide/slides-and-creatives" },
+      { text: "The board", link: "/guide/board", icon: "kanban" },
+      { text: "Loops", link: "/guide/loops", icon: "repeat" },
+      { text: "Pages and spreadsheets", link: "/guide/pages-and-spreadsheets", icon: "page" },
+      { text: "Slides and creatives", link: "/guide/slides-and-creatives", icon: "slides" },
     ],
   },
   {
     text: "Workspaces and agents",
     items: [
-      { text: "Workspaces, jobs and goals", link: "/guide/workspaces" },
-      { text: "Signing an agent in", link: "/guide/signing-in" },
-      { text: "Where agents run", link: "/guide/where-agents-run" },
+      { text: "Workspaces, jobs and goals", link: "/guide/workspaces", icon: "grid" },
+      { text: "Signing an agent in", link: "/guide/signing-in", icon: "key" },
+      { text: "Where agents run", link: "/guide/where-agents-run", icon: "box" },
     ],
   },
   {
     text: "Connections",
     items: [
-      { text: "GitHub", link: "/guide/github" },
-      { text: "Connectors and skills", link: "/guide/connectors-and-skills" },
-      { text: "Signing in to Microsoft, Google, Slack and GitHub", link: "/guide/own-apps" },
+      { text: "GitHub", link: "/guide/github", icon: "branch" },
+      { text: "Connectors and skills", link: "/guide/connectors-and-skills", icon: "plug" },
+      { text: "Signing in to Microsoft, Google, Slack and GitHub", link: "/guide/own-apps", icon: "login" },
     ],
   },
   {
     text: "For AI agents",
     items: [
-      { text: "Catervas for AI agents", link: "/guide/for-agents" },
-      { text: "Workspace tools", link: "/guide/agent-tools" },
+      { text: "Catervas for AI agents", link: "/guide/for-agents", icon: "code" },
+      { text: "Workspace tools", link: "/guide/agent-tools", icon: "wrench" },
     ],
   },
   {
     text: "Reference",
     items: [
-      { text: "Settings for all of Catervas", link: "/guide/settings" },
-      { text: "Commands", link: "/guide/commands" },
-      { text: "Configuration", link: "/guide/configuration" },
-      { text: "Your data and backups", link: "/guide/data-and-backups" },
-      { text: "Troubleshooting", link: "/guide/troubleshooting" },
-      { text: "Release status", link: "/guide/status" },
+      { text: "Settings for all of Catervas", link: "/guide/settings", icon: "sliders" },
+      { text: "Commands", link: "/guide/commands", icon: "terminal" },
+      { text: "Configuration", link: "/guide/configuration", icon: "braces" },
+      { text: "Your data and backups", link: "/guide/data-and-backups", icon: "archive" },
+      { text: "Troubleshooting", link: "/guide/troubleshooting", icon: "buoy" },
+      { text: "Release status", link: "/guide/status", icon: "check" },
     ],
   },
 ];
+
+/** The sidebar as VitePress draws it: each page name after its small symbol, as in Linear's docs. */
+const SIDEBAR_SHOWN = SIDEBAR.map((group) => ({
+  text: group.text,
+  items: group.items.map((item) => ({ text: `${icon(item.icon)}<span class="sb-label">${item.text}</span>`, link: item.link })),
+}));
 
 /** The page's Markdown without its frontmatter, and the description the frontmatter gives, if any. */
 function readPage(file: string): { body: string; description: string } {
@@ -96,7 +104,7 @@ function writeAgentFiles(srcDir: string, outDir: string): void {
   const index: string[] = [
     "# Catervas docs",
     "",
-    "> Catervas is a free, open source program (MIT License) that runs on a person's own computer. It gives each project its own workspace, with its own AI agent, GitHub account, connections, skills and files, and nothing from one project reaches another. Catervas provides no AI model: people bring their own agent program, such as Claude Code or Codex, and their own account or key. Version 0.1.0 was released on 3 December 2026; it is installed from its GitHub repository.",
+    "> Catervas is a free, open source program (MIT License) that runs on a person's own computer. It gives each project its own workspace, with its own AI agent, GitHub account, connections, skills and files, and nothing from one project reaches another. Catervas provides no AI model: people bring their own agent program, such as Claude Code or Codex, and their own account or key. Version 0.1.0 is released; it is installed from its GitHub repository.",
     "",
     `Every page below is Markdown. The same pages as web pages are at the same addresses without .md. All pages in one file: ${site}/llms-full.txt. The product and the company: https://catervas.com/llms.txt. Source code: ${repo}.`,
     "",
@@ -155,16 +163,18 @@ export default defineConfig({
 
   themeConfig: {
     logo: { light: "/lockup-horizontal-light.svg", dark: "/lockup-horizontal.svg", alt: "Catervas" },
-    siteTitle: false,
+    // "Catervas | Docs" at the top of the sidebar, as Linear's docs show their mark beside "Docs".
+    siteTitle: "Docs",
 
     nav: [
       { text: "Docs", link: "/guide/what-is-catervas", activeMatch: "/guide/(?!for-agents|agent-tools)" },
-      { text: "Install", link: "/guide/getting-started" },
+      { text: "Quick start", link: "/guide/quick-start" },
       { text: "For AI agents", link: "/guide/for-agents", activeMatch: "/guide/(for-agents|agent-tools)" },
       { text: "catervas.com", link: "https://catervas.com" },
     ],
 
-    sidebar: { "/guide/": SIDEBAR },
+    // The same sidebar on every page, the docs home included, as in Linear's docs.
+    sidebar: { "/": SIDEBAR_SHOWN },
 
     socialLinks: [{ icon: "github", link: repo }],
 
@@ -180,7 +190,7 @@ export default defineConfig({
     lastUpdated: { text: "Last updated" },
 
     footer: {
-      message: "Catervas 0.1.0, released on 3 December 2026 under the MIT License. Catervas provides no AI model.",
+      message: "Catervas 0.1.0, under the MIT License. Catervas provides no AI model.",
       copyright: "© 2026 Catervas LLC",
     },
   },

@@ -6,7 +6,7 @@ description: Catervas gives every project its own workspace and its own AI agent
 
 **Catervas** is a free program that runs on your own computer. It gives each project that you work on a workspace of its own, with its own AI agent. Nothing from one project reaches another project. You run all your workspaces from one dashboard in your web browser.
 
-Catervas is open source under the MIT License. Version 0.1.0 was released on 3 December 2026. [Release status](/guide/status) lists what is tried and what is not.
+Catervas is open source under the MIT License, and version 0.1.0 is released. [Release status](/guide/status) lists what is tried and what is not.
 
 ## Who it is for
 
