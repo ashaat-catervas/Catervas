@@ -448,14 +448,6 @@
     "source": "https://github.com/addyosmani/agent-skills/tree/301b02b12bff98e4688e6984af6556802322bbde/skills/ci-cd-and-automation"
   },
   {
-    "name": "security-and-hardening",
-    "title": "Security and hardening",
-    "description": "Hardens code against vulnerabilities. Use when auditing an input handler for vulnerabilities, when handling user input, authentication, data storage, or external integrations, or when checking a login flow is safe against the OWASP Top Ten. Use when building any feature that accepts untrusted data, manages user sessions or session cookies, or interacts with third-party services. Use when…",
-    "category": "Code review, git and security",
-    "license": "MIT",
-    "source": "https://github.com/addyosmani/agent-skills/tree/301b02b12bff98e4688e6984af6556802322bbde/skills/security-and-hardening"
-  },
-  {
     "name": "commit",
     "title": "Commit",
     "description": "Use for every request to commit changes or draft a commit message. Creates Sentry-style conventional commits with issue references.",
@@ -472,14 +464,6 @@
     "source": "https://github.com/getsentry/skills/tree/e94f22214528d69899d09c627b3315ddc3544816/skills/find-bugs"
   },
   {
-    "name": "security-review",
-    "title": "Security review",
-    "description": "Security code review for vulnerabilities. Use when asked to \"security review\", \"find vulnerabilities\", \"check for security issues\", \"audit security\", \"OWASP review\", or review code for injection, XSS, authentication, authorization, cryptography issues. Provides systematic review with confidence-based reporting.",
-    "category": "Code review, git and security",
-    "license": "Apache-2.0 AND CC-BY-SA-4.0",
-    "source": "https://github.com/getsentry/skills/tree/e94f22214528d69899d09c627b3315ddc3544816/skills/security-review"
-  },
-  {
     "name": "gh-fix-ci",
     "title": "GitHub fix CI",
     "description": "Use when a user asks to debug or fix failing GitHub PR checks that run in GitHub Actions; use `gh` to inspect checks and logs, summarize failure context, draft a fix plan, and implement only after explicit approval. Treat external providers (for example Buildkite) as out of scope and report only the details URL.",
@@ -494,14 +478,6 @@
     "category": "Code review, git and security",
     "license": "Apache-2.0",
     "source": "https://github.com/openai/skills/tree/49f948faa9258a0c61caceaf225e179651397431/skills/.curated/gh-address-comments"
-  },
-  {
-    "name": "security-threat-model",
-    "title": "Security threat model",
-    "description": "Repository-grounded threat modeling that enumerates trust boundaries, assets, attacker capabilities, abuse paths, and mitigations, and writes a concise Markdown threat model. Trigger only when the user explicitly asks to threat model a codebase or path, enumerate threats/abuse paths, or perform AppSec threat modeling. Do not trigger for general architecture summaries, code review, or…",
-    "category": "Code review, git and security",
-    "license": "Apache-2.0",
-    "source": "https://github.com/openai/skills/tree/49f948faa9258a0c61caceaf225e179651397431/skills/.curated/security-threat-model"
   },
   {
     "name": "triage",
@@ -544,44 +520,12 @@
     "source": "https://github.com/getsentry/skills/tree/e94f22214528d69899d09c627b3315ddc3544816/skills/pr-writer"
   },
   {
-    "name": "gha-security-review",
-    "title": "GitHub Actions security review",
-    "description": "GitHub Actions security review for workflow exploitation vulnerabilities. Use when asked to \"review GitHub Actions\", \"audit workflows\", \"check CI security\", \"GHA security\", \"workflow security review\", or review .github/workflows/ for pwn requests, expression injection, credential theft, and supply chain attacks. Exploitation-focused with concrete PoC scenarios.",
-    "category": "Code review, git and security",
-    "license": "Apache-2.0",
-    "source": "https://github.com/getsentry/skills/tree/e94f22214528d69899d09c627b3315ddc3544816/skills/gha-security-review"
-  },
-  {
-    "name": "security-model",
-    "title": "Security model",
-    "description": "Define, review, or update SECURITY_MODEL.md files that tell security review tools a repository's threat model, trust boundaries, invariants, reportable finding classes, and exclusions. Use when asked to \"write a security model\", \"threat model this repo for scanners\", \"define security review scope\", \"what counts as a vulnerability here\", \"update SECURITY_MODEL.md\", \"why did the scanner flag or…",
-    "category": "Code review, git and security",
-    "license": "Apache-2.0",
-    "source": "https://github.com/getsentry/skills/tree/e94f22214528d69899d09c627b3315ddc3544816/skills/security-model"
-  },
-  {
-    "name": "security-best-practices",
-    "title": "Security best practices",
-    "description": "Perform language and framework specific security best-practice reviews and suggest improvements. Trigger only when the user explicitly requests security best practices guidance, a security review/report, or secure-by-default coding help. Trigger only for supported languages (python, javascript/typescript, go). Do not trigger for general code review, debugging, or non-security tasks.",
-    "category": "Code review, git and security",
-    "license": "Apache-2.0",
-    "source": "https://github.com/openai/skills/tree/49f948faa9258a0c61caceaf225e179651397431/skills/.curated/security-best-practices"
-  },
-  {
     "name": "deploy-checklist",
     "title": "Deploy checklist",
     "description": "Pre-deployment verification checklist. Use when about to ship a release, deploying a change with database migrations or feature flags, verifying CI status and approvals before going to production, or documenting rollback triggers ahead of time.",
     "category": "Code review, git and security",
     "license": "Apache-2.0",
     "source": "https://github.com/anthropics/knowledge-work-plugins/tree/877a617b435ee2edfb002d9a3703c0a1a03aa1ba/engineering/skills/deploy-checklist"
-  },
-  {
-    "name": "security-audit",
-    "title": "Security audit",
-    "description": "Security guidance and vulnerability review for codebases, APIs, services, CLI tools, libraries, and daemons. Use for security questions, focused reviews, vulnerability research, security audits, or pen tests. Run the complete workflow only for explicit codebase audit or pen-test requests, full/comprehensive/end-to-end reviews, or requested report artifacts.",
-    "category": "Code review, git and security",
-    "license": "MIT",
-    "source": "https://github.com/cloudflare/security-audit-skill/tree/c1c8a8c1471069fb0e188eeaff69b8e8db6564a8/skills/security-audit"
   },
   {
     "name": "pr-review-expert",
@@ -2374,22 +2318,6 @@
     "category": "Making skills and connectors",
     "license": "Apache-2.0",
     "source": "https://github.com/getsentry/skills/tree/e94f22214528d69899d09c627b3315ddc3544816/skills/prompt-optimizer"
-  },
-  {
-    "name": "skill-scanner",
-    "title": "Skill scanner",
-    "description": "Scan agent skills for security issues. Use when asked to \"scan a skill\",",
-    "category": "Making skills and connectors",
-    "license": "Apache-2.0",
-    "source": "https://github.com/getsentry/skills/tree/e94f22214528d69899d09c627b3315ddc3544816/skills/skill-scanner"
-  },
-  {
-    "name": "mcp-security-audit",
-    "title": "MCP security audit",
-    "description": "Audit MCP (Model Context Protocol) server configurations for security issues. Use this skill when: - Reviewing .mcp.json files for security risks - Checking MCP server args for hardcoded secrets or shell injection patterns - Validating that MCP package-runner dependencies use exact reviewed versions, not bare names, @latest, or ranges - Detecting mutable npm/npx, bunx, pnpm dlx, yarn dlx, npm…",
-    "category": "Making skills and connectors",
-    "license": "MIT",
-    "source": "https://github.com/github/awesome-copilot/tree/dc0083dbe22133bfa7ce3500dee85e187e0cd47a/skills/mcp-security-audit"
   },
   {
     "name": "write-a-skill",
