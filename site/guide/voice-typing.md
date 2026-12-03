@@ -7,13 +7,13 @@ You can speak to any agent instead of typing.
 1. Press the microphone beside **Send**, or press `Ctrl+Shift+Space`.
 2. Speak. The words appear in the message box as you talk.
 3. Press the microphone again to stop.
-4. Check the words, then press **Send**. Press Escape to throw them away instead.
+4. Check the words, then press **Send**. To delete the words instead, press Escape.
 
-Nothing is sent to the agent until you press **Send**.
+Catervas sends nothing to the agent until you press **Send**.
 
 ## Which speech recognition is used
 
-By default, your browser's own speech recognition writes the words, with no key and nothing to set up. It works in Chrome, Edge and Safari, but not in Firefox. The browser sends your voice to its maker to be recognised.
+By default, your browser's own speech recognition writes the words. It needs no key and no settings. It works in Chrome, Edge and Safari, but not in Firefox. The browser sends your voice to its maker, and the maker recognises the speech.
 
 For better accuracy, choose a speech service on the **Voice typing** page in the sidebar:
 

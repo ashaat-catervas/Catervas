@@ -1,24 +1,31 @@
-# Project status
+---
+description: Catervas 0.1.0 was released on 3 December 2026. This page lists what is tried with real agents and services, what is not tried yet and what comes later.
+---
 
-Catervas has not had its first release yet. Most features are built, and an automatic test suite runs the whole product against stand-ins for the agent programs, so that the tests need no account or model. Many features have also been tried with real Claude Code and Codex agents on Linux.
+# Release status
 
-## What has not been tried against the real thing yet
+Catervas is released. Version 0.1.0 came out on 3 December 2026, as open source under the MIT License. You install it from its repository on GitHub, as [Install Catervas](/guide/getting-started) explains.
 
-Some parts have so far only been run against stand-ins that behave the way each service's documentation describes:
+An automatic test suite runs the whole product against stand-ins for the agent programs, so that the tests need no account and no model. People also tried many features with real Claude Code and Codex agents on Linux.
 
-- **GitHub sign-in** has not been run against GitHub itself.
-- **Discord** and **Slack** have been tested against stand-ins, not against the real services.
-- **Voice typing** has been tested in a real browser with stand-ins for the speech services, but not with a real voice.
-- **macOS** has not been fully tried. Everything so far has been run on Linux.
-- **Hermes** is supported from its documentation but has not been run through Catervas yet. **OpenClaw** is listed but cannot be run yet, because it runs as a background service that needs a connection of its own.
+## What is not tried with the real service yet
+
+These parts ran only against stand-ins. A stand-in behaves the way the service's own documentation describes:
+
+- **GitHub sign-in** did not run against GitHub itself yet.
+- **Discord** and **Slack** ran against stand-ins, not against the real services.
+- **Voice typing** ran in a real browser with stand-ins for the speech services, but not with a real voice.
+- **macOS** is not fully tried. All tests so far ran on Linux.
+- **Hermes** follows its documentation, but it did not run through Catervas yet. **OpenClaw** is in the list, but it cannot run yet, because it runs as a background service that needs a connection of its own.
 
 ## Catervas in the cloud
 
-A version of Catervas that runs in the cloud is being tested, with invited people only. It is not open to sign up for, and the version you run on your own computer does not depend on it. Like the version on your computer, it provides no AI model: each workspace uses its own model key or your own sign-in.
+A version of Catervas in the cloud is in testing with invited people only. Nobody can sign up for it yet. The version on your own computer does not need it. Like the version on your computer, it provides no AI model: each workspace uses its own model key or your own sign-in.
 
-## Planned for later
+## What comes later
 
-- Publishing Catervas to npm, so it installs with one command.
+- Catervas on npm, so that one command installs it. Until then, you install it from the repository.
 - More than one user account.
+- The **Calendar** and **Email** places, which the dashboard shows as **Coming soon**.
 
-If something does not work for you, please say so in [Catervas's issues on GitHub](https://github.com/ashaat-catervas/Catervas/issues).
+If something does not work for you, please tell us in [Catervas's issues on GitHub](https://github.com/ashaat-catervas/Catervas/issues).

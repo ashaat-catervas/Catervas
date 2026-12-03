@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "The public website for Catervas: the landing page and the user documentation, served at docs.catervas.com.",
+  "description": "The public documentation for Catervas, for people and AI agents, served at docs.catervas.com.",
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build",

@@ -10,7 +10,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-303840?labelColor=161A1E"></a>
   <a href="package.json"><img alt="Node.js 22+" src="https://img.shields.io/badge/node-%3E%3D22-303840?labelColor=161A1E"></a>
-  <a href="https://docs.catervas.com/guide/status"><img alt="Status: pre-release" src="https://img.shields.io/badge/status-pre--release-697C70?labelColor=161A1E"></a>
+  <a href="https://docs.catervas.com/guide/status"><img alt="Status: released, version 0.1.0" src="https://img.shields.io/badge/status-released%200.1.0-169B66?labelColor=161A1E"></a>
 </p>
 
 <p align="center">
