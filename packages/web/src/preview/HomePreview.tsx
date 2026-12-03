@@ -26,6 +26,7 @@ import {
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { Panel, PanelEmpty } from "../Dashboard";
 import { WorkspaceMark } from "../Rail";
+import { GitHubMark } from "../WorkspaceGitHub";
 import { AppsSymbol, BoardSymbol, HomeSymbol, LibrarySymbol, PagesSymbol, WaitingSymbol } from "../placeSymbols";
 import { Button, Cato, LogoMark, StatusDot, StatusPill } from "../ui";
 import type { SampleAgent, SampleCard, SampleEvent, SampleItem, SampleQuestion, SampleWorkspace } from "./sample";
@@ -42,6 +43,9 @@ import type { SampleAgent, SampleCard, SampleEvent, SampleItem, SampleQuestion, 
  *   the same panel, so that the person sees who the message goes to.
  * - The page has a main column and a side column. The main column holds the agent, the board's cards in Doing and
  *   what happened today. The side column holds Waiting on you, the schedule, recent pages and what the workspace keeps.
+ *
+ * Two parts need data that Catervas does not keep yet: the sentence that says what the agent is doing now, with its
+ * start time, and the list of what happened today. Everything else is on the dashboard already.
  */
 
 const RAIL: { label: string; icon: ReactNode; count?: number; lit?: boolean }[] = [
@@ -158,7 +162,7 @@ function TopBar({ workspace, waiting }: { workspace: SampleWorkspace; waiting: n
       </span>
       <span className="ml-auto flex items-center gap-2 md:ml-0">
         {waiting > 0 && (
-          <span className="inline-flex h-8 items-center gap-1.5 rounded-full bg-wait-soft px-3 text-[13px] font-medium text-wait-ink">
+          <span className="inline-flex h-8 items-center gap-1.5 rounded-full bg-wait-soft px-3 text-[13px] whitespace-nowrap font-medium text-wait-ink">
             <span aria-hidden className="size-1.5 rounded-full bg-wait" />
             {waiting} waiting<span className="max-sm:hidden"> on you</span>
           </span>
@@ -259,9 +263,13 @@ function Header({ workspace }: { workspace: SampleWorkspace }) {
             <Plus size={15} aria-hidden />
           </span>
           {/* Customise moves to the end of the tab row, so it no longer takes a line of its own above the panels. */}
-          <span className="ml-auto shrink-0 pl-2">
+          <span className="ml-auto flex shrink-0 items-center gap-1 pl-2">
             <Button variant="quiet" dense icon={<SlidersHorizontal size={14} aria-hidden />}>
-              Customise
+              <span className="max-sm:hidden">Customise</span>
+            </Button>
+            {/* The workspace's GitHub account stays at the right end of the tab row, as today. */}
+            <Button variant="quiet" dense icon={<GitHubMark size={16} className="text-ink" />}>
+              <span className="max-w-[10rem] truncate">{workspace.keeps.github ?? "Connect GitHub"}</span>
             </Button>
           </span>
         </div>
@@ -309,7 +317,7 @@ function AgentDesk({ workspace }: { workspace: SampleWorkspace }) {
           </div>
           <AgentNow agent={agent} />
         </div>
-        <Button variant="quiet" dense className="hidden sm:inline-flex">
+        <Button variant="quiet" dense className="max-sm:hidden">
           Open chat
         </Button>
       </div>
@@ -345,7 +353,7 @@ function AgentDesk({ workspace }: { workspace: SampleWorkspace }) {
               <Paperclip size={15} aria-hidden />
             </Button>
             <span className="text-[12px] text-ink-3">
-              {agent.status.tone === "work" ? `${agent.name} reads this when it finishes its current step.` : `Goes to ${agent.name}.`}
+              Opens a new chat with {agent.name}.
             </span>
             <Button variant="primary" iconOnly disabled={text.trim() === ""} aria-label="Send" title="Send" className="ml-auto">
               <ArrowUp size={16} aria-hidden />
@@ -388,9 +396,10 @@ function WaitingPanel({ questions, onAnswer }: { questions: SampleQuestion[]; on
             {question.command && (
               <code className="mt-1.5 block rounded-md bg-sunken px-2 py-1 font-mono text-[12px] text-ink-2">{question.command}</code>
             )}
+            {/* As orderedAnswers in ui.tsx: only the one-time yes to a command is the main button; a choice has none. */}
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {question.answers.map((answer, index) => (
-                <Button key={answer} variant={index === 0 ? "primary" : "plain"} dense onClick={() => onAnswer(question.id)}>
+                <Button key={answer} variant={question.command && index === 0 ? "primary" : "plain"} dense onClick={() => onAnswer(question.id)}>
                   {answer}
                 </Button>
               ))}
@@ -587,11 +596,7 @@ function KeepsPanel({ workspace }: { workspace: SampleWorkspace }) {
   return (
     <Panel
       title="Only in this workspace"
-      icon={
-        <span className="inline-flex" style={{ color: `var(--color-ws-${workspace.colour})` }}>
-          <CircleCheck size={14} aria-hidden />
-        </span>
-      }
+      icon={<CircleCheck size={14} aria-hidden />}
       footer="Catervas provides no AI model. The agent uses your own sign-in or key."
     >
       <dl className="divide-y divide-line">
