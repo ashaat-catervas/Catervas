@@ -1139,7 +1139,7 @@ summary {
 
 /*
  * A workspace's board of cards ("Board"), drawn by Kanban.tsx. It follows
- * ClickUp's board view in shape and the brand kit in colour: columns are a
+ * A board of cards in the brand kit's colours: columns are a
  * faint tint of the page with neutral headings, cards are panels, and labels
  * are quiet chips. Colour on the board means what it means everywhere else:
  * a state, a Cato, or an overdue day.

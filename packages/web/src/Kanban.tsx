@@ -33,7 +33,7 @@ import { Button, Cato, ConfirmButton, FIELD, Seal, StatusDot, statusOf, Switch }
 
 /*
  * A workspace's board of cards, which people see as "Board". It follows
- * ClickUp's board view: columns side by side, cards dragged between and within
+ * The board of cards: columns side by side, cards dragged between and within
  * them, a "+" on each column to add a card, and a card that opens beside the
  * board. It follows the Catervas brand kit where the two disagree: column
  * headings and labels stay neutral, and an agent's card shows the agent's Cato.

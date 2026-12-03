@@ -175,7 +175,7 @@ function daysBetween(from: string, to: string): number {
 }
 
 /**
- * A due day as a person says it, and whether it has passed. As in ClickUp, a
+ * A due day as a person says it, and whether it has passed. A
  * day that has passed is shown in red; "Today" and "Tomorrow" are named.
  */
 export function dueWords(dueDate: string, now: string = today()): { words: string; overdue: boolean } {

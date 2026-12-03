@@ -2,8 +2,7 @@ import { useEffect, useState } from "react";
 import type { BoardDoc } from "@catervas/core";
 
 /**
- * The lists of the Pages and Whiteboards columns beside the rail (the owner's wish of 22 November, after ClickUp's
- * Docs and Whiteboards): the column names a list, and the dashboard beside it shows that list.
+ * The lists of the Pages and Whiteboards columns beside the rail (the owner's wish of 22 November): the column names a list, and the dashboard beside it shows that list.
  */
 export type PagesList = "all" | "mine" | "pinned" | "recent";
 export type BoardsList = "all" | "pinned";
