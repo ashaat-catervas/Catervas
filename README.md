@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://docs.catervas.com"><strong>Docs</strong></a> ·
   <a href="https://docs.catervas.com/guide/getting-started">Get started</a> ·
-  <a href="https://catervas.com">Website</a> ·
+  <a href="https://catervas.com/products/catervas">Website</a> ·
   <a href="https://github.com/ashaat-catervas/Catervas/issues">Issues</a>
 </p>
 
