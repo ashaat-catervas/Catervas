@@ -2,6 +2,7 @@ import fs from "node:fs";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SessionView } from "../src/index.js";
+import { SESSION_ACTIVITY_STEP } from "../src/store.js";
 import { daemonPaths } from "@catervas/core";
 import { Client, boot, sleep, tempHome } from "./helpers.js";
 
@@ -55,11 +56,10 @@ describe("when a conversation was last written in", () => {
     const before = await sessions(agent.id);
     await client.daemon.close();
 
-    // Put the database back as an older Catervas left it: without the table, and one step of its layout behind.
+    // Put the database back as an older Catervas left it: without the table, and its layout from before the step that made it.
     const db = new Database(daemonPaths(home).db);
-    const version = db.pragma("user_version", { simple: true }) as number;
     db.exec("DROP TABLE session_activity");
-    db.pragma(`user_version = ${version - 1}`);
+    db.pragma(`user_version = ${SESSION_ACTIVITY_STEP}`);
     db.close();
 
     client = await boot(home);

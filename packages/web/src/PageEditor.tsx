@@ -1,4 +1,4 @@
-import { BlockNoteSchema, defaultBlockSpecs, defaultInlineContentSpecs, filterSuggestionItems, type BlockNoteEditor, type PartialBlock } from "@blocknote/core";
+import { BlockNoteEditor, BlockNoteSchema, defaultBlockSpecs, defaultInlineContentSpecs, filterSuggestionItems, type PartialBlock } from "@blocknote/core";
 import { SuggestionMenu } from "@blocknote/core/extensions";
 import { en } from "@blocknote/core/locales";
 import {
@@ -6,15 +6,15 @@ import {
   createReactInlineContentSpec,
   getDefaultReactSlashMenuItems,
   SuggestionMenuController,
-  useCreateBlockNote,
   type DefaultReactSuggestionItem,
 } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/shadcn";
 import "@blocknote/shadcn/style.css";
 import { FilePlus, Link2, Plus, Sigma } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { PageContent } from "@catervas/daemon";
 import { newPageName, pageChoices } from "./connected";
+import { editorSafe } from "./editorSafe";
 import { typedFormula } from "./formula";
 import { FormulaView } from "./FormulaView";
 import { PageMark } from "./PageTree";
@@ -263,9 +263,23 @@ export default function PageEditor({
   compact?: boolean;
 }) {
   const doc = content as PageContent;
-  const fromBlocks = Array.isArray(doc.blocks) && doc.blocks.length > 0;
-  const blocks = fromBlocks ? (doc.blocks as PartialBlock<typeof schema.blockSchema>[]) : undefined;
-  const editor = useCreateBlockNote({ schema, initialContent: blocks, dictionary });
+  const savedBlocks = Array.isArray(doc.blocks) && doc.blocks.length > 0;
+  // The editor refuses a whole page whose saved blocks it cannot hold, such as code inside bold text. Such blocks are
+  // first made safe; should the editor still refuse them, the page is built from its Markdown instead, so that it is
+  // shown rather than "This page could not be shown". Nothing is saved until the owner changes something.
+  const { editor, fromBlocks } = useMemo(() => {
+    if (savedBlocks) {
+      try {
+        const initialContent = editorSafe(doc.blocks as PartialBlock<typeof schema.blockSchema>[]);
+        return { editor: BlockNoteEditor.create({ schema, initialContent, dictionary }), fromBlocks: true };
+      } catch (error) {
+        console.warn("The page's saved blocks could not be shown, so it is built from its Markdown.", error);
+      }
+    }
+    return { editor: BlockNoteEditor.create({ schema, dictionary }), fromBlocks: false };
+    // Built once, from what the page was opened with, as useCreateBlockNote does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const theme = useThemeMode();
   // Building the page from Markdown is not a change the owner made, so it is not saved.
   const building = useRef(false);
