@@ -539,6 +539,22 @@ describe("an agent's object", () => {
     expect(all.choices.map((each: { value: string }) => each.value)).toEqual(["claude-sonnet-5-5", "claude-opus-5-5"]);
   });
 
+  it("lists the agents from the views their workspace keeps, in one call to the workspace, and reads an agent it lacks once", async () => {
+    const { id, groupId } = await agent();
+    const workspace = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+    // The agent told its workspace how it stands, and the list is that view, as the agent's own object gives it.
+    const own = (await call("ada", "GET", `/api/agents/${id}`)).body;
+    const listed = (await call("ada", "GET", "/api/agents")).body.find((each: { id: string }) => each.id === id);
+    expect(listed).toMatchObject({ id, name: own.name, state: own.state, asleep: own.asleep });
+    expect((await workspace.agentViews()).map((view) => view.id)).toContain(id);
+    // An agent whose view the workspace does not hold, as one made before the views were kept, is read itself,
+    // and its workspace keeps the view from then on.
+    await runInDurableObject(workspace, async (_instance, state) => state.storage.kv.delete(`catervas.agent-view:${id}`));
+    expect((await workspace.agentViews()).map((view) => view.id)).not.toContain(id);
+    expect((await call("ada", "GET", "/api/agents")).body.map((each: { id: string }) => each.id)).toContain(id);
+    expect((await workspace.agentViews()).map((view) => view.id)).toContain(id);
+  });
+
   it("saves an Owner's changes to the agent's settings, refuses a name taken in the workspace and what the cloud decides, and refuses a Member", async () => {
     const { id, groupId } = await agent();
     // Until 2026-11-21 the cloud had no way to save an agent's settings: every save answered "There is nothing at this address".

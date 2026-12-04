@@ -416,11 +416,24 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     table.get("/api/ecosystems", async () => cloudEcosystems());
     // The library connectors an agent in the cloud cannot be given yet, each with why.
     table.get("/api/catalog/not-here", async () => cloudLibraryNotHere());
+    // The list of agents: one call to each workspace's object, which keeps every agent's last view, rather than one
+    // call to each agent's own object, one after another. An agent whose view the workspace does not hold yet, such
+    // as one made before 3 December 2026 that has not changed since, is asked itself, once, and its workspace keeps it.
     table.get("/api/agents", async () => {
       const views: CloudAgentView[] = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
-        const people = await peopleOf(entry.spec.id);
-        for (const agent of await accounts.agentsOf(entry.spec.id)) views.push(withFirstReaders(await agentStub(agent.id).view(), people));
+        const kept = new Map((await stubOf(entry.spec.id).agentViews()).map((view) => [view.id, view]));
+        let people: Awaited<ReturnType<typeof peopleOf>> | null = null;
+        for (const agent of await accounts.agentsOf(entry.spec.id)) {
+          const view = kept.get(agent.id);
+          if (view) {
+            views.push(view);
+            continue;
+          }
+          const read = await agentStub(agent.id).view();
+          await stubOf(entry.spec.id).keepAgentView(read);
+          views.push(withFirstReaders(read, (people ??= await peopleOf(entry.spec.id))));
+        }
       }
       return views;
     });
