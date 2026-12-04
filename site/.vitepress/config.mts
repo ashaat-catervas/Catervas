@@ -191,7 +191,7 @@ export default defineConfig({
 
     footer: {
       message: "Catervas 0.1.0, under the MIT License. Catervas provides no AI model.",
-      copyright: "© 2026 Catervas LLC",
+      copyright: "© 2026 Catervas Solutions LLC",
     },
   },
 });
