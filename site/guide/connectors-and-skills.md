@@ -100,7 +100,38 @@ Each program comes from its publisher the first time that an agent uses it. Most
 
 ## Connectors that need a key
 
-Some services only give keys. For those services, Catervas asks for the key when you add the connector to an agent. Catervas keeps keys encrypted and never shows a key again after you save it. Catervas gives each key only to the one agent that it belongs to.
+Some services only give keys. For those services, Catervas asks for the key when you add the connector to an agent. Catervas keeps keys encrypted and never shows a key again after you save it. For a service on the internet, the agent never gets the key. Catervas adds the key to each call that the agent makes. For a program on your computer, Catervas gives the key only to the program of the agent that it belongs to.
+
+## Levels of access
+
+A connector often has many tools, and they do very different things. For example, reading a mail is not the same as sending one. So Catervas sorts each connector's tools into categories, such as "Read" and "Send or publish". For each category, you choose one of three levels:
+
+| Level | What happens |
+| --- | --- |
+| Denied | The agent never uses these tools. Catervas does not offer them to the agent. If the agent tries one anyway, Catervas refuses it and tells the agent that you did not allow it. |
+| Ask | The agent stops and asks you first, on **Waiting on you** and in the chat. You can allow the use once, refuse it, or always allow that category for this agent. |
+| Always allow | The agent uses these tools with no question. |
+
+Catervas does this check itself, outside the agent program. So the levels apply in the same way to every agent program, such as Claude Code, Codex and Hermes.
+
+To set the levels for one agent, follow these steps:
+
+1. Open the agent's **Settings**.
+2. Open **Access**.
+3. In **Levels of access**, press a connector to see its categories.
+4. Press **Denied**, **Ask** or **Always allow** beside a category.
+
+A change counts at once. You do not need to save it or restart the agent. **Set every category at once** changes all the categories of a connector together. Before it makes a connector looser, it asks you and names what will change.
+
+A new connector starts with its reading tools at **Always allow** and all its other tools at **Ask**. Nothing starts at **Denied**. Connectors that your agents had before this feature start in the same way. As a result, those agents now ask before they write, send or delete with a connector.
+
+Under each category, the number of tools opens the list of its tools. There, you can move a tool to another category of the same connector. A tool that you move stays where you put it when Catervas is updated. When a service adds a tool that Catervas does not know, the tool goes to **Other**, at **Ask**, with the mark **new**.
+
+For a connector that the whole workspace has, set its levels in the workspace's settings. These levels apply to every agent in the workspace. An agent can also have its own level for a category, which wins over the workspace's level. In that case, the agent's screen says that its level is different from the workspace's level. **Use the workspace's level** puts it back.
+
+An agent with the Safety setting **Allow everything** never asks about connector tools. A category at **Ask** runs as if it were at **Always allow**. A category at **Denied** still refuses.
+
+The levels are not yet available for agents in the cloud.
 
 ## Adding your own connector
 

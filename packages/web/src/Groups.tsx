@@ -1,4 +1,4 @@
-import { Archive, ArrowLeft, BookOpen, Bot, Check, ChevronRight, FileText, Folder, FolderPlus, GalleryVerticalEnd, GitBranch, Image as ImageIcon, Layers, MessageSquare, Plug, Plus, Share2, Sheet, Trash2, Workflow as WorkflowIcon } from "lucide-react";
+import { Archive, ArrowLeft, ShieldCheck, BookOpen, Bot, Check, ChevronRight, FileText, Folder, FolderPlus, GalleryVerticalEnd, GitBranch, Image as ImageIcon, Layers, MessageSquare, Plug, Plus, Share2, Sheet, Trash2, Workflow as WorkflowIcon } from "lucide-react";
 import { PagesDashboard } from "./PagesDashboard";
 import { FilesDashboard } from "./FilesDashboard";
 import { WhiteboardsDashboard } from "./WhiteboardsDashboard";
@@ -19,6 +19,7 @@ import type {
   SkillInfo,
 } from "@catervas/daemon";
 import { GoalPanel } from "./GoalPanel";
+import { ConnectorAccess } from "./ConnectorAccess";
 import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
 import { Panel, PanelEmpty, RecentList, SharedAccess, StateBar, usePeek } from "./Dashboard";
 import { AgentListRow } from "./Home";
@@ -649,6 +650,20 @@ function Workspace({
             >
               <Connectors agent={group} library={connectors} catalog={catalog} />
             </Section>
+            {offers.connectorAccess && (
+              <Section
+                title="Levels of access"
+                icon={<ShieldCheck size={15} aria-hidden />}
+                hint="What every agent here may do with each kind of tool of these connectors."
+              >
+                <ConnectorAccess
+                  holderId={group.id}
+                  holderName={group.name}
+                  forWorkspace
+                  connectorNames={group.connectors.map((connector) => connector.name).join(",")}
+                />
+              </Section>
+            )}
             <Section
               title="Skills"
               icon={<BookOpen size={15} aria-hidden />}
@@ -1011,6 +1026,7 @@ function Group({
 }) {
   const [confirming, setConfirming] = useState(false);
   const members = agents.filter((agent) => group.members.includes(agent.id));
+  const { offers } = useCatervas();
 
   return (
     <div className="space-y-4">
@@ -1067,6 +1083,21 @@ function Group({
       >
         <Connectors agent={group} library={connectors} catalog={catalog} />
       </Section>
+
+      {offers.connectorAccess && (
+        <Section
+          title="Levels of access"
+          icon={<ShieldCheck size={15} aria-hidden />}
+          hint="What every agent here may do with each kind of tool of these connectors."
+        >
+          <ConnectorAccess
+            holderId={group.id}
+            holderName={group.name}
+            forWorkspace
+            connectorNames={group.connectors.map((connector) => connector.name).join(",")}
+          />
+        </Section>
+      )}
 
       <Section
         title="Skills"
