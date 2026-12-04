@@ -495,7 +495,9 @@ export class AgentData {
     return (
       this.db
         .prepare(
-          `SELECT seq, session_id, ts, payload FROM events
+          // The index is named, because without statistics SQLite walks the agent's whole history by its key instead:
+          // 10 ms at 200,000 events when nothing matches, against 0.01 ms through the index.
+          `SELECT seq, session_id, ts, payload FROM events INDEXED BY events_type
            WHERE agent_id = ? AND type = ? ORDER BY seq DESC LIMIT ?`,
         )
         .all(agentId, type, limit) as EventRow[]

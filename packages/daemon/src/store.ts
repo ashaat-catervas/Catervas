@@ -992,6 +992,12 @@ const MIGRATIONS: string[] = [
   // first start after this step (see CODE_STYLES_STEP). The step itself changes nothing in the layout.
   `-- Repair pages with code the editor refuses.
    SELECT 1;`,
+  // Two indexes for questions that walked an agent's whole history (scaling step 5, 4 December 2026): the newest
+  // events of one kind, such as the answered approval requests (recentEventsOfType), and the starts of turns in one
+  // conversation, read each time a conversation is opened (historyBefore). At 193,000 events they took 81 ms and
+  // 74 ms, growing with the history; with these each reads only the rows it needs.
+  `CREATE INDEX IF NOT EXISTS events_type ON events(agent_id, type, seq);
+   CREATE INDEX IF NOT EXISTS events_session_type ON events(agent_id, session_id, type, seq);`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
