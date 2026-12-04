@@ -314,7 +314,7 @@ From 2026-11-16 on, a connector is only added together with its service's logo, 
 | Netdata, Weights & Biases, Kagi, Rippling, Tinybird, Zillow, Elastic, Unsplash, Eventbrite, Kayak (2026-11-22) | Netdata, Weights & Biases, Kagi, Rippling and Tinybird publish no sign-in details. Zillow publishes no address for a program to introduce itself. Elastic and Unsplash accept only client metadata documents, which Catervas does not support yet. Eventbrite and Kayak answer as ordinary web pages. |
 | JFrog, Gitpod, Lemon Squeezy, E2B, Northflank (2026-11-22) | Their addresses did not answer the check. |
 
-## Skills: 295 in thirteen groups
+## Skills: 296 in thirteen groups
 
 On 2026-12-03 nine skills about security testing were taken out: security-review, security-best-practices, gha-security-review, security-model, security-threat-model, security-audit, security-and-hardening, skill-scanner and mcp-security-audit. Their guides quoted attack commands as examples, and npm's malware check flagged the package that held them. The notes below still tell how they first came in. A few other skills still name them, and an agent that follows such a line will not find the skill.
 
@@ -351,6 +351,7 @@ On 2026-11-16 the daily search added 31 more: 30 from four new collections and o
 | mcollina/skills | MIT | 2 |
 | jakubkrehel/make-interfaces-feel-better | MIT | 1 |
 | currents-dev/playwright-best-practices-skill | MIT | 1 |
+| twostraws/SwiftUI-Agent-Skill | MIT | 1 |
 | DietrichGebert/ponytail | MIT | 1 |
 | Written for Catervas | Apache-2.0 | 1 |
 | addyosmani/web-quality-skills | MIT | 2 |
@@ -410,6 +411,7 @@ Two notes on the skills added on 2026-11-15. Several of K-Dense's research skill
 | node | MIT | mcollina/skills |
 | typescript-magician | MIT | mcollina/skills |
 | playwright-best-practices | MIT | currents-dev/playwright-best-practices-skill |
+| swiftui-pro | MIT | twostraws/SwiftUI-Agent-Skill |
 | core-web-vitals | MIT | addyosmani/web-quality-skills |
 | web-quality-audit | MIT | addyosmani/web-quality-skills |
 | nestjs | MIT | nestjs/agent-skills |
@@ -738,6 +740,8 @@ On 2026-11-29 two skills were added after their licence files were read, both MI
 On 2026-11-30 the daily search added eight skills from three new collections, each copied from its newest version on that day, after its licence file was read. Under "Development" come six skills from the NestJS framework's own team (nestjs/agent-skills, MIT): `nestjs`, `nestjs-feature`, `nestjs-auth`, `nestjs-data`, `nestjs-testing` and `nestjs-production`, for building Node.js back ends with NestJS. Under "Product management" comes `user-interview-guide` (uxpilot-ai/user-interview-skill, Apache-2.0, with its NOTICE file kept), which writes neutral guides for one-to-one user interviews. Under "Planning and working with agents" comes `claude-ready` (shifulegend/claude-ready, MIT), which looks over a repository and writes a short CLAUDE.md, rules and permission settings. Only its SKILL.md was taken; the repository's install script was not. The security scanner found nothing in user-interview-guide. In the NestJS skills it raised three alerts, and all three are false alarms: one flags example code that is only shown as text, and two flag the sample password "correct horse battery" in an example test. In claude-ready it raised four alerts about commands that run when the skill loads. They only look around (`git rev-parse`, `git status --short` and `ls -1A`), and the skill waits for the person's approval before it writes any file. Every file taken was read in full. Nothing in them asks for a key, sends data elsewhere, reads private files, hides text or tells the agent to ignore the person. No skill was rewritten, and the existing collections were copied again from the same versions as before, so the 294 skills already in the library did not change.
 
 On 2026-12-03 the daily search added two skills. The first is `best-practise-website`, from Baraa-said/best-practise-website (MIT, licence file read, copied at commit 1dd8eec), under "Design". It plans a website before anyone builds it: a brief, research, a site map and the content of each page. Only its skill folder was taken, without the plugin files and the PNG pictures. The security scanner listed only placeholder links in an example. Its one script builds an HTML plan page on this machine and uses only the local Chrome to take a picture of it. The second is `instruction-audit`, written for Catervas from scratch under "Planning and working with agents" with Catervas's MIT licence. It was inspired by tornikeo/declaude (MIT), which was not copied because its script reads every conversation log under `~/.claude/projects` and its description tells the person never to run it with a Claude model. The new skill reads only instruction, memory and settings files, has no script, and changes nothing until the person agrees. No connector was added, so no logo changed. The existing collections were copied again from the same versions, so the 293 skills already in the library did not change.
+
+On 2026-12-04 the daily search added one skill, `swiftui-pro`, from twostraws/SwiftUI-Agent-Skill (MIT, licence file read, copied at commit f2920b6), under "Development". It reviews and guides code for Apple apps written in SwiftUI. The security scanner found nothing, and the skill holds no scripts. Its PNG icon was left out. Looked at and left out that day: cloudflare/security-audit-skill, because security-testing skills were taken out on 2026-12-03. Also left out were book-to-skill and MengTo/Skills (over 1 MB), and social-media-research-skills (it needs the paid ScrapeCreators service). OpenMontage and two slide collections were left out because they use the AGPL licence. No connector was added: Asana's address gave no connector answer, and Zapier is already in the library.
 
 ### Looked at and left out
 
