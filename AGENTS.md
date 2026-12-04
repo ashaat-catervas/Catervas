@@ -26,7 +26,7 @@ So when a change touches how agents are started, stopped, talked to or signed in
 ## Where documents live
 
 - **The user guide**, at https://docs.catervas.com, is built from `site/` in the repository. `site/README.md` says how to work on it. When a change alters what a user sees or can do, update the matching page in `site/guide/` too, in the same pull request. Write it for someone who has never used Catervas, and leave out the record of what was tested, which belongs in the pull request.
-- **Repository documents** (`README.md`, `CONTRIBUTING.md`, `AGENTS.md` and everything under `docs/`) are kept in the repository and updated in the same change as the code they describe.
+- **Repository documents** (`README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `AI_POLICY.md` and everything under `docs/`) are kept in the repository and updated in the same change as the code they describe.
 - **Faults and ideas** are GitHub issues. A security problem is reported privately, as `SECURITY.md` says, and never in an issue.
 
 ## What always holds

@@ -1,0 +1,47 @@
+name: Fault
+description: Something in Catervas does not work as it should.
+labels: ["fault"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us. Please do not report a security problem here: follow SECURITY.md instead, because an issue is public.
+        Remove any keys, tokens and dashboard links from what you paste.
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The steps that make the fault happen, one per line.
+      placeholder: |
+        1. Started Catervas with scripts/start.sh
+        2. Opened a workspace and sent a message
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Include the exact error text if there was one. Attach a screenshot to this issue if it helps.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What `catervas doctor` printed
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: The `version` in package.json, or the commit you run.
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      placeholder: macOS 15, Ubuntu 24.04, Windows 11 with WSL 2
