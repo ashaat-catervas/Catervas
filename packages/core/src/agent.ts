@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AccessByConnector } from "./access-levels.js";
 import { BoardDoc } from "./board.js";
 import { Workflow, WORKFLOW_LIMITS } from "./workflow.js";
 import { PrTemplate } from "./pr-template.js";
@@ -312,6 +313,11 @@ export const AgentSpec = z.object({
    * the agent's only chat, so that the person can approve or deny what the agent asks.
    */
   jobsOnly: z.boolean().default(false),
+  /**
+   * The levels of access the person set for this agent's connectors, by connector name: for its own connectors,
+   * and its own levels for connectors it has from its workspace, which win over the workspace's.
+   */
+  access: AccessByConnector.default({}),
 });
 export type AgentSpec = z.infer<typeof AgentSpec>;
 
@@ -364,6 +370,8 @@ export const GroupSpec = z.preprocess(fromOlderGroup, z.object({
   goal: GoalSpec.default(NO_GOAL),
   /** How its board of cards hands out work, as the person chose. */
   kanban: KanbanRules.default(DEFAULT_KANBAN_RULES),
+  /** The levels of access the person set for the workspace's connectors, by connector name, for every agent in it. */
+  access: AccessByConnector.default({}),
 }));
 export type GroupSpec = z.infer<typeof GroupSpec>;
 
