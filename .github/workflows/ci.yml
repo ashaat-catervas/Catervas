@@ -71,4 +71,6 @@ jobs:
           version=$(node -p "const [a, b, c] = require('./package.json').version.split('-')[0].split('.').map(Number); [a, b, c + 1].join('.')")
           echo "VERSION=$version-next.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
       - run: node scripts/pack.mjs "$VERSION"
-      - run: npm publish "release/catervas-$VERSION.tgz" --tag next --access public
+      # The path starts with "./", because npm reads "release/catervas-….tgz" as a GitHub address (user/repository)
+      # and refuses to fetch it ("EALLOWGIT"). Every run on development failed this way from 3 December 2026.
+      - run: npm publish "./release/catervas-$VERSION.tgz" --tag next --access public
