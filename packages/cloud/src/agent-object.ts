@@ -30,7 +30,6 @@ import { AgentConnections, type CloudConnector, type ConnectorView, type GitHubS
 import type { CloudEnv } from "./workspace-object.js";
 import { answeredFrom, withFirstReaders, type AnsweredApproval } from "./inbox.js";
 import { newTurnId, trace, TURN_HEADER, turnIdFrom } from "./trace.js";
-import type { KanbanPerson } from "../../daemon/src/kanban.js";
 import { chosenEcosystem, ECOSYSTEMS, ecosystemHeading } from "../../daemon/src/ecosystems.js";
 import { withDeploymentEffort } from "./deployment-choices.js";
 import { CATALOG } from "../../daemon/src/catalog.js";
@@ -1207,14 +1206,12 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const person = JSON.parse(request.headers.get("x-catervas-person") ?? "null") as { id: string; name?: string | null; email?: string | null } | null;
     if (!person) return Response.json({ error: "Not signed in." }, { status: 401 });
     if (/^\/api\/agents\/[^/]+\/terminal$/.test(new URL(request.url).pathname)) return this.terminal(request, person);
-    const people = JSON.parse(request.headers.get("x-catervas-people") ?? "[]") as KanbanPerson[];
     return answerFetch(this.routes, request, {
       tooLarge,
       // A file attached to a message comes as its own bytes, up to the attachments' limit.
       bodyLimits: [{ type: /^application\/octet-stream/, bytes: MAX_ATTACHMENT_BYTES + 1024 }],
       before: async (call) => {
         call.person = person;
-        (call as { people?: KanbanPerson[] }).people = people;
         return undefined;
       },
     });
@@ -1231,7 +1228,13 @@ export class AgentObject extends DurableObject<CloudEnv> {
     type P = { Params: { id: string; session?: string; permission?: string; question?: string } };
     const personOf = (call: { person?: unknown }) => call.person as { id: string; name?: string | null; email?: string | null };
     // Each waiting request names who it is put to first, from the workspace's people the Worker passed on.
-    table.get<P>("/api/agents/:id", async (call) => withFirstReaders(await this.view(), (call as { people?: KanbanPerson[] }).people ?? []));
+    table.get<P>("/api/agents/:id", async () => {
+      const view = await this.view();
+      // Who each waiting request is put to first needs the workspace's people, which its object keeps. They are
+      // asked for only when a request is waiting, since the Worker sends only the caller with each call.
+      const people = view.pendingPermissions.length > 0 ? ((await this.workspace()?.peopleList()) ?? []) : [];
+      return withFirstReaders(view, people);
+    });
     table.get<P>("/api/agents/:id/sessions", async () => this.sessions());
     table.post<P>("/api/agents/:id/sessions", async (_call, reply) => {
       await this.refuseChatOfJobsOnly(null);

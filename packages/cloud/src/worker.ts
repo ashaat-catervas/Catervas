@@ -201,13 +201,14 @@ async function answer(pieces: WorkerPieces, request: Request, env: CloudEnv): Pr
     if (groupId === null) return Response.json({ error: NOT_HERE }, { status: 404 });
     if (groupId === undefined) return Response.json({ error: "There is nothing at this address." }, { status: 404 });
 
-    const members = await accounts.members(groupId);
-    const me = members.find((member) => member.personId === person.id);
-    if (!me) throw refusal(access.right ?? "converse", false);
-    if (access.right && !roleMay(me.role, access.right)) throw refusal(access.right, true);
+    // Only the caller's own membership is read, in one query, whatever the number of people in the workspace.
+    const role = await accounts.roleIn(groupId, person.id);
+    if (role === undefined) throw refusal(access.right ?? "converse", false);
+    if (access.right && !roleMay(role, access.right)) throw refusal(access.right, true);
 
     clean.set(PERSON_HEADER, JSON.stringify({ id: person.id, email: person.email, name: person.name }));
-    clean.set(PEOPLE_HEADER, JSON.stringify(members.map((member) => ({ id: member.personId, name: member.name, role: member.role }))));
+    // Only the caller goes with the call; the workspace's object keeps the whole list (setPeople on every change).
+    clean.set(PEOPLE_HEADER, JSON.stringify([{ id: person.id, name: personName(person, role), role }]));
     const stub = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
     // An agent's loops are jobs of its workspace, so their calls go to the workspace's object.
     const loopCall = route?.route.path.startsWith("/api/agents/:id/loop") === true;

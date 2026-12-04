@@ -1,3 +1,4 @@
+import { env } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
@@ -34,6 +35,30 @@ async function workspace() {
 }
 
 describe("the Worker", () => {
+  it("checks only the caller in a workspace of 1500 people, and its object keeps the whole list", async () => {
+    const id = await workspace();
+    // Bo signs in once, so the invitation becomes a membership.
+    expect((await call("bo", "GET", `/api/groups/${id}/kanban`)).status).toBe(200);
+    // 1500 more people in the account database. Until 3 December 2026 every call sent all of them in one header,
+    // which passes Cloudflare's limit of 128 KB at about 1,100 to 1,500 people.
+    const at = Date.now();
+    const rows = Array.from({ length: 1500 }, (_, n) => `crowd${id}-${n}`);
+    for (let from = 0; from < rows.length; from += 100) {
+      await env.ACCOUNTS.batch(
+        rows.slice(from, from + 100).flatMap((person) => [
+          env.ACCOUNTS.prepare(`INSERT INTO people (id, email, name, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)`).bind(person, `${person}@example.com`, null, at, at),
+          env.ACCOUNTS.prepare(`INSERT INTO memberships (workspace_id, person_id, role, created_at) VALUES (?, ?, 'member', ?)`).bind(id, person, at),
+        ]),
+      );
+    }
+    expect((await call("ada", "GET", `/api/groups/${id}/kanban`)).status).toBe(200);
+    // Ada's call named only Ada, and the workspace's object still knows Bo.
+    const kept = await env.WORKSPACES.get(env.WORKSPACES.idFromName(id)).peopleList();
+    expect(kept.map((person) => person.id).sort()).toEqual(["ada", "bo"]);
+    // Someone outside the workspace is still refused.
+    expect((await call("cy", "GET", `/api/groups/${id}/kanban`)).status).toBe(403);
+  });
+
   it("gives each new workspace of a person the colour the fewest of their workspaces have", async () => {
     const colours = ["teal", "violet", "moss", "plum", "indigo", "ochre", "slate", "clay"];
     const before = ((await call("cy", "GET", "/api/groups")).body as { colour: string }[]).map((each) => each.colour);

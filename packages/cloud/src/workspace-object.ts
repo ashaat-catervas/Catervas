@@ -141,7 +141,11 @@ const MODEL_KEY = "model-key";
 /** Where among the object's own values the kind of the kept model key is, so that it is told without unsealing it. */
 const MODEL_KEY_KIND = "catervas.model-key-kind";
 
-/** The headers the Worker passes a call on with, once it has found the person and checked the call. */
+/**
+ * The headers the Worker passes a call on with, once it has found the person and checked the call. The people header
+ * holds only the caller, with their name and role, as a list of one. The object keeps the workspace's whole list
+ * itself (`setPeople`), so that a call's size and cost do not grow with the number of people.
+ */
 export const PERSON_HEADER = "x-catervas-person";
 export const PEOPLE_HEADER = "x-catervas-people";
 
@@ -367,6 +371,11 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   async setPeople(people: KanbanPerson[], removed?: { personId: string; name: string; by: string }): Promise<void> {
     this.keepPeople(people);
     if (removed) this.workspace.kanban.forgetPerson(this.workspace.spec().id, removed.personId, removed.name, removed.by);
+  }
+
+  /** The workspace's people, for an agent's object, which needs their names and roles. */
+  async peopleList(): Promise<KanbanPerson[]> {
+    return this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? [];
   }
 
   /*
@@ -720,7 +729,7 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     const person = JSON.parse(request.headers.get(PERSON_HEADER) ?? "null") as { id: string; email?: string | null; name?: string | null } | null;
     if (!person) return Response.json({ error: "Not signed in." }, { status: 401 });
     const people = request.headers.get(PEOPLE_HEADER);
-    if (people !== null) this.keepPeople(JSON.parse(people) as KanbanPerson[]);
+    if (people !== null) this.addPeople(JSON.parse(people) as KanbanPerson[]);
     const url = new URL(request.url);
     if (/^\/api\/groups\/[^/]+\/stream$/.test(url.pathname)) return this.openStream(request, person.id);
     const answer = await answerFetch(this.routes, request, {
@@ -991,6 +1000,20 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
 
   private running(): string[] {
     return this.ctx.storage.kv.get<string[]>(RUNNING_KEY) ?? [];
+  }
+
+  /**
+   * People named on a call, as the Worker found them in the account database: each one is added to the workspace's
+   * list, or has their name and role brought up to date. Nobody is taken out here; only `setPeople` does that.
+   */
+  private addPeople(given: KanbanPerson[]): void {
+    const people = [...(this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? [])];
+    for (const person of given) {
+      const at = people.findIndex((each) => each.id === person.id);
+      if (at < 0) people.push(person);
+      else people[at] = { ...people[at]!, ...person };
+    }
+    this.keepPeople(people);
   }
 
   private keepPeople(people: KanbanPerson[]): void {
