@@ -55,11 +55,16 @@ const stopped = (loop: LoopView) => loop.state === "stopped" && loop.last !== nu
  * Wait until a round's step has been sent to the agent. The runner counts a round's work from that moment, not from
  * when the loop was marked started: on 28 November 2026 a busy computer took long enough to open the conversation
  * that a clock moved in between was not counted as work.
+ *
+ * The conversation is the loop's run's, or its last run's once it has ended. A stand-in agent can do a whole round
+ * and the loop can end within 30 ms, between two looks; looking only at the run under way then waited 20 seconds for
+ * a round sent long before, which made "begins in a conversation of its own" fail whenever Catervas was quick.
  */
 async function roundSent(agent: AgentView, id: string, round: number, timeoutMs = 20_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const sessionId = (await loopOf(agent, id)).run?.sessionId ?? null;
+    const loop = await loopOf(agent, id);
+    const sessionId = loop.run?.sessionId ?? loop.last?.sessionId ?? null;
     if (sessionId !== null && (await sent(agent.id, sessionId)).some((text) => text.includes(`Round ${round} of the loop`))) return;
     if (Date.now() > deadline) throw new Error(`Timed out waiting for round ${round} to be sent.`);
     await sleep(25);
