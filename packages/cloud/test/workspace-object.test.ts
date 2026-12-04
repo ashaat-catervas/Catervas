@@ -374,3 +374,22 @@ async function until(check: () => boolean, ms = 3000): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+
+describe("the people a call names", () => {
+  it("are added to the workspace's list or brought up to date, and nobody is taken out", async () => {
+    const { stub } = await setUp();
+    await stub.setPeople([
+      { id: "ada", name: "Ada", role: "owner" },
+      { id: "bo", name: "Bo", role: "member" },
+    ]);
+    // The Worker sends only the caller, here Ada under a new name.
+    const response = await stub.fetch("https://workspace/api/groups/x/kanban", {
+      headers: { [PERSON_HEADER]: JSON.stringify(ada), [PEOPLE_HEADER]: JSON.stringify([{ id: "ada", name: "Ada Lovelace", role: "owner" }]) },
+    });
+    await response.text();
+    expect(await stub.peopleList()).toEqual([
+      { id: "ada", name: "Ada Lovelace", role: "owner" },
+      { id: "bo", name: "Bo", role: "member" },
+    ]);
+  });
+});
