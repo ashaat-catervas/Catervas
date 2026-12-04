@@ -200,6 +200,8 @@ Each agent has one of three settings, in its Settings under **Safety**:
 
 A change takes effect the next time that the agent starts.
 
+The tools of connectors have their own levels, in the agent's Settings under **Access**. For an agent set to **Allow everything**, connector tools at **Ask** run with no question, and tools at **Denied** still refuse. The page [Connectors and skills](/guide/connectors-and-skills#levels-of-access) explains the levels.
+
 ## Questions and decisions for you
 
 When an agent needs something from you, it asks on **Waiting on you**. It does not write the question into a page, where you can miss it. A request can be a question, a decision between a few options, a yes or no, or a task that only you can do. An example of such a task is to make a Discord app or a Google app.

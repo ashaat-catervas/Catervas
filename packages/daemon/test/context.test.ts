@@ -131,20 +131,17 @@ describe("the user's existing setup of a harness", () => {
     const seen = (JSON.parse(await client.ask(agent.id, session.id, "connectors")) as { name: string }[]).filter(
       (server) => server.name !== "catervas-whiteboard" && server.name !== "catervas-jobs",
     );
-    expect(seen).toEqual([
-      {
-        type: "http",
-        name: "my-notion",
-        url: "https://mcp.example.com/mcp",
-        headers: [{ name: "Authorization", value: "Bearer users-own-key" }],
-      },
-      {
-        name: "database",
-        command: "db-mcp",
-        args: ["--read-only"],
-        env: [{ name: "DB_PASSWORD", value: "hunter2" }],
-      },
-    ]);
+    // Since levels of access to connectors, the agent program is pointed at Catervas, which adds the key itself,
+    // and a program connector is started through Catervas's go-between program.
+    const [notion, database] = seen as any[];
+    expect(notion).toMatchObject({ type: "http", name: "my-notion", url: `${client.daemon.url}/mcp/${agent.id}/my-notion` });
+    expect(JSON.stringify(notion)).not.toContain("users-own-key");
+    const secret = notion.headers.find((each: { name: string }) => each.name === "Authorization").value.replace(/^Bearer /, "");
+    const target = await client.daemon.manager.passOnTarget(agent.id, "my-notion", secret);
+    expect(target).toMatchObject({ url: "https://mcp.example.com/mcp", headers: { authorization: "Bearer users-own-key" } });
+    expect(database.name).toBe("database");
+    expect(database.args.slice(1)).toEqual(["db-mcp", "--read-only"]);
+    expect(database.env).toEqual(expect.arrayContaining([{ name: "DB_PASSWORD", value: "hunter2" }]));
     // Keys found in the user's setup are kept in the vault, not shown.
     expect(JSON.stringify(await client.call("GET", "/api/agents"))).not.toContain("users-own-key");
   });

@@ -25,6 +25,8 @@ export interface HostOffers {
   loops: boolean;
   /** A workspace's export on a schedule into storage the company owns, which an Owner sets on the workspace's settings. */
   exports: boolean;
+  /** Levels of access to connectors: Denied, Ask or Always allow for each category of a connector's tools. */
+  connectorAccess: boolean;
   /** The first-use question and its checklist. */
   firstUse: boolean;
   /** This Catervas's own settings: backups and the health check. */
@@ -70,6 +72,7 @@ export const EVERYTHING_OFFERED: HostOffers = {
   jobs: true,
   loops: true,
   exports: true,
+  connectorAccess: true,
   firstUse: true,
   settings: true,
   live: true,

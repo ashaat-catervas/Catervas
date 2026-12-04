@@ -50,6 +50,7 @@ import { parseSettings, preApproves, withSetting, type FormValue } from "./setti
 import { Terminal } from "./Terminal";
 import { addedFileName, addedFileProblem } from "./addedFiles";
 import { CloudModelAccount } from "./CloudModelAccount";
+import { ConnectorAccess } from "./ConnectorAccess";
 import { store, useCatervas, type SettingsSection, type State, type Toolchain } from "./store";
 import { sleepsWhenIdle } from "./wake";
 import { optionsWords } from "./cloudWords";
@@ -145,6 +146,7 @@ export function Settings({
   const show = (id: SectionId) => section === id;
   // In the cloud, the agent's computer, its start and its accounts are decided by the cloud and the workspace.
   const cloud = sleepsWhenIdle(agent);
+  const { offers } = useCatervas();
   const sectionNav = useRef<HTMLElement>(null);
   const sectionPill = useSlidingPill(sectionNav, section);
   const sectionBody = useFadeOnChange<HTMLDivElement>(section);
@@ -322,6 +324,23 @@ export function Settings({
         >
           <Connectors agent={agent} library={connectors} catalog={catalog} />
         </Section>
+
+        {offers.connectorAccess && (
+          <Section
+            title="Levels of access"
+            icon={<ShieldCheck size={15} aria-hidden />}
+            hint="What it may do with each kind of tool of its connectors."
+            info="Each connector's tools are sorted into categories, such as reading or sending. For each category you choose Denied, Ask or Always allow. Catervas checks every use of a tool against these levels, whichever agent program the agent runs."
+          >
+            <ConnectorAccess
+              holderId={agent.id}
+              holderName={agent.name}
+              approvals={agent.approvals}
+              connectorNames={agent.connectors.map((connector) => connector.name).join(",")}
+              onOpenSafety={() => store.openSettings(agent.id, "safety")}
+            />
+          </Section>
+        )}
 
         <Section
           title="Skills"
