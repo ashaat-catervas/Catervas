@@ -507,9 +507,16 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
    * running now; when it allows, the container is counted as running until `containerSlept`.
    */
   async mayWake(agentId: string): Promise<Verdict> {
-    const running = this.running();
+    let running = this.running();
     if (running.includes(agentId)) return { allowed: true };
-    const verdict = await this.limits.check({ kind: "container.wake", agentId, groupId: this.workspace.spec().id, running: running.length });
+    const ask = () => this.limits.check({ kind: "container.wake", agentId, groupId: this.workspace.spec().id, running: running.length });
+    let verdict = await ask();
+    // Refused for the number running: the count heals first, as the deployment's count does (container-count.ts),
+    // since a container can have stopped without its place being given back.
+    if (!verdict.allowed && running.length > 0) {
+      running = await this.healRunning(running);
+      verdict = await ask();
+    }
     if (!verdict.allowed) return verdict;
     const count = this.count();
     if (count) {
@@ -528,6 +535,22 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   async containerSlept(agentId: string): Promise<void> {
     this.ctx.storage.kv.put(RUNNING_KEY, this.running().filter((id) => id !== agentId));
     await this.count()?.give(agentId);
+  }
+
+  /** Give back the place of each agent counted as running whose container does not run. One that cannot be asked keeps it. */
+  private async healRunning(running: string[]): Promise<string[]> {
+    const agents = this.env.AGENTS;
+    if (!agents) return running;
+    const asleep = new Set<string>();
+    await Promise.all(
+      running.map(async (id) => {
+        if (!(await agents.get(agents.idFromName(id)).containerAwake().catch(() => true))) asleep.add(id);
+      }),
+    );
+    if (asleep.size === 0) return running;
+    const left = this.running().filter((id) => !asleep.has(id));
+    this.ctx.storage.kv.put(RUNNING_KEY, left);
+    return left;
   }
 
   /** The agents whose containers are counted as running. */

@@ -496,6 +496,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // "starting" and "stopping" belong to work of an object that is gone, so an object started again corrects them.
     const left = this.agentIdOrNull() ? this.store.getAgent(this.agentId())?.state : undefined;
     if (this.box && !this.box.running && (left === "starting" || left === "stopping")) this.store.setState(this.agentId(), "stopped");
+    if (this.box && !this.box.running && left !== undefined && left !== "stopped") ctx.waitUntil(this.giveBackPlace());
     if (this.box?.running && this.agentIdOrNull()) {
       ctx.blockConcurrencyWhile(async () => {
         try {
@@ -509,6 +510,23 @@ export class AgentObject extends DurableObject<CloudEnv> {
         }
       });
     }
+  }
+
+  /**
+   * A container that stopped while the object was gone, as during a release, still holds its place in the counts of
+   * containers awake, the workspace's and the deployment's. An object started again that finds its container stopped
+   * gives the place back (scaling step 4, 4 December 2026). Until then such a place was taken for good.
+   */
+  async giveBackPlace(): Promise<void> {
+    if (this.box?.running || !this.agentIdOrNull()) return;
+    await this.workspace()
+      ?.containerSlept(this.agentId())
+      .catch(() => undefined);
+  }
+
+  /** Whether the agent's container runs now, asked by the count of containers awake when it is full. */
+  async containerAwake(): Promise<boolean> {
+    return this.box?.running === true;
   }
 
   /** The pieces plugged in. The built-in ones run Claude Code in the object's own container, with nothing added. */

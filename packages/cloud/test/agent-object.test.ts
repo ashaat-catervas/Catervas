@@ -372,6 +372,8 @@ describe("an agent's object", () => {
 
   it("counts every awake container of the deployment in one place, and refuses one past the ceiling", async () => {
     const count = env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("ceiling-test"));
+    // Agents whose containers run: when the count is full it asks each counted agent, and keeps those that run.
+    for (const each of ["ag_a", "ag_b", "ag_c"]) StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
     expect(await count.take("ag_a", 2)).toEqual({ allowed: true, running: 1 });
     expect(await count.take("ag_a", 2)).toEqual({ allowed: true, running: 1 });
     expect(await count.take("ag_b", 2)).toEqual({ allowed: true, running: 2 });
@@ -384,6 +386,24 @@ describe("an agent's object", () => {
     expect(await all.awake()).toContain(id);
     await env.AGENTS.get(env.AGENTS.idFromName(id)).sleepNow();
     expect(await all.awake()).not.toContain(id);
+  });
+
+  it("gives back its place in the counts when it finds that its container stopped while nobody watched", async () => {
+    const { id, groupId, box } = await agent();
+    const all = env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("all"));
+    const workspace = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+    const object = env.AGENTS.get(env.AGENTS.idFromName(id));
+    expect(await all.awake()).toContain(id);
+    // A running container keeps its place.
+    await object.giveBackPlace();
+    expect(await all.awake()).toContain(id);
+    // The container stopped while the agent's object was gone, as during a release, so nobody gave its place back.
+    // An object started again calls this when it finds its container stopped (evicting the object here hangs the
+    // test runtime, which keeps the stand-in container's link open, so the call is made directly).
+    box.running = false;
+    await object.giveBackPlace();
+    expect(await all.awake()).not.toContain(id);
+    expect(await workspace.containersRunning()).not.toContain(id);
   });
 
   it("offers the harness's model, effort and mode, keeps an Owner's choice across sleep, and refuses a Member", async () => {

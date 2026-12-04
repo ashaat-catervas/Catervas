@@ -7,6 +7,7 @@ import { workspaceRoutes } from "../src/workspace-routes.js";
 import type { AgentMirror } from "../src/agents-door.js";
 import type { Workspace } from "../src/workspace.js";
 import { PEOPLE_HEADER, PERSON_HEADER } from "../src/workspace-object.js";
+import { StandInBox } from "./stand-in-box.js";
 
 let made = 0;
 const ada = { id: "ada", email: "ada@example.com", name: "Ada" };
@@ -340,6 +341,8 @@ describe("a workspace's object", () => {
 
   it("counts its running containers, and asks the limits socket before another wakes", async () => {
     const { stub } = await setUp(env.CEILING_WORKSPACES);
+    // Agents whose containers run: when a waking is refused, the workspace asks each counted agent, and keeps those that run.
+    for (const each of ["ag_1", "ag_2", "ag_3"]) StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
     expect(await stub.mayWake("ag_1")).toEqual({ allowed: true });
     expect(await stub.mayWake("ag_2")).toEqual({ allowed: true });
     // Already awake is allowed again; a third is past the ceiling the deployment gave.
@@ -391,5 +394,18 @@ describe("the people a call names", () => {
       { id: "ada", name: "Ada Lovelace", role: "owner" },
       { id: "bo", name: "Bo", role: "member" },
     ]);
+  });
+});
+
+describe("the count of a workspace's containers running", () => {
+  it("gives back, when a waking is refused, the place of an agent whose container no longer runs", async () => {
+    const { stub } = await setUp(env.CEILING_WORKSPACES);
+    const awake = `ag_up_${made}`;
+    StandInBox.for(env.AGENTS.idFromName(awake).toString(), env.FILES).running = true;
+    expect(await stub.mayWake(awake)).toEqual({ allowed: true });
+    // Counted as running, but its container stopped while nobody gave its place back.
+    expect(await stub.mayWake(`ag_gone_${made}`)).toEqual({ allowed: true });
+    expect(await stub.mayWake(`ag_new_${made}`)).toEqual({ allowed: true });
+    expect(await stub.containersRunning()).toEqual([awake, `ag_new_${made}`]);
   });
 });
