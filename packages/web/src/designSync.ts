@@ -57,8 +57,8 @@ export function useDesign(itemId: string) {
       (loaded) => !cancelled && take(loaded),
       (failure) => !cancelled && setError((failure as Error).message),
     );
-    const stop = store.onItem((next) => {
-      if (next.id !== itemId || next.revision <= revision.current) return;
+    const stop = store.onItem(itemId, (next) => {
+      if (next.revision <= revision.current) return;
       // While changes made here are on their way, the answer to the last of them
       // brings the newest version, the agent's change included.
       if (waiting.current > 0) {
