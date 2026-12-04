@@ -180,9 +180,7 @@ export function useItemSync(itemId: string) {
       (loaded) => !cancelled && show(loaded),
       (failure) => !cancelled && setError((failure as Error).message),
     );
-    const stop = store.onItem((next) => {
-      if (next.id === itemId) arrived(next);
-    });
+    const stop = store.onItem(itemId, (next) => arrived(next));
     // Leaving the page or closing the tab saves what is waiting.
     // When Catervas has refused the content, saving again cannot help, so the browser asks first.
     // The same when a newer version is waiting for the person to choose, because

@@ -76,10 +76,11 @@ describe("a change by one person or one agent", () => {
     await forOwner.until((each) => each.type === "kanban" && each.groupId === shared.id && each.board === undefined);
     // A change an agent makes to a page reaches both people.
     daemon.manager.items.writePage(shared.id, pageId, "Written by an agent.", "Builder");
-    await forOwner.until((each) => each.type === "item" && each.item.id === pageId);
-    await forOmar.until((each) => each.type === "item" && each.item.id === pageId);
+    // Only which page changed comes, not the page: a dashboard that has it open reads it again.
+    await forOwner.until((each) => each.type === "itemChanged" && each.id === pageId && each.item === undefined && each.content === undefined);
+    await forOmar.until((each) => each.type === "itemChanged" && each.id === pageId);
     await sleep(200);
-    expect(forMallory.heard.some((each) => each.type === "kanban" || each.type === "item")).toBe(false);
+    expect(forMallory.heard.some((each) => each.type === "kanban" || each.type === "itemChanged")).toBe(false);
     for (const each of [forOwner, forOmar, forMallory]) each.socket.close();
   });
 

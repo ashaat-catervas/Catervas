@@ -1407,8 +1407,11 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       if (board.groupId !== null ? inGroup(board.groupId) : board.scope.kind === "agent" && seesAgentId(board.scope.id)) send({ type: "board", board });
     };
     manager.on("board", onBoard);
+    // A changed page, spreadsheet or design: only which one and its new revision. A page can hold up to 8 MB, and
+    // sending it whole to every open dashboard of the workspace cost as much at 1000 dashboards as 1000 saves; only a
+    // dashboard that has it open reads it again.
     const onItem = (item: WorkspaceItem) => {
-      if (inGroup(item.groupId)) send({ type: "item", item });
+      if (inGroup(item.groupId)) send({ type: "itemChanged", groupId: item.groupId, id: item.id, revision: item.revision });
     };
     manager.items.on("item", onItem);
     // A change to a workspace's board of cards: the dashboard reads the pages it shows again. The board itself

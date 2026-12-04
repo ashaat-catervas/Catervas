@@ -954,9 +954,7 @@ class Store {
     const item = this.state.selectedItem;
     if (this.state.page === "item" && item) {
       await this.loadItem(item.itemId).then(
-        (newest) => {
-          for (const listener of this.itemListeners) listener(newest);
-        },
+        (newest) => this.tellItem(newest),
         () => undefined,
       );
     }
@@ -1067,8 +1065,12 @@ class Store {
       const groupId = message.groupId as string;
       const list = membersFromStream(message, this.state.people[groupId], this.state.me);
       if (list) this.set({ people: { ...this.state.people, [groupId]: list } });
-    } else if (message.type === "item") {
-      for (const listener of this.itemListeners) listener(message.item as WorkspaceItem);
+    } else if (message.type === "itemChanged") {
+      // Only a dashboard that has the item open reads it again, and only when the revision is newer than it has.
+      const id = message.id as string;
+      if (this.itemWatchers.has(id) && (message.revision as number) > (this.itemRevisions.get(id) ?? 0)) {
+        this.loadItem(id).then((newest) => this.tellItem(newest), () => undefined);
+      }
     } else if (message.type === "removed") {
       const agents = this.state.agents.filter((agent) => agent.id !== message.agentId);
       // A page that showed the deleted agent goes to Home, not to whichever agent comes first.
@@ -3033,8 +3035,8 @@ class Store {
   }
 
   /** A page or spreadsheet with its content. */
-  loadItem(itemId: string): Promise<WorkspaceItem> {
-    return call<WorkspaceItem>("GET", `/api/items/${itemId}`);
+  async loadItem(itemId: string): Promise<WorkspaceItem> {
+    return this.noteRevision(await call<WorkspaceItem>("GET", `/api/items/${itemId}`));
   }
 
   /**
@@ -3063,17 +3065,36 @@ class Store {
     }
   }
 
-  saveItem(itemId: string, content: unknown, revision: number): Promise<WorkspaceItem> {
-    return call<WorkspaceItem>("PUT", `/api/items/${itemId}/content`, { content, revision });
+  async saveItem(itemId: string, content: unknown, revision: number): Promise<WorkspaceItem> {
+    return this.noteRevision(await call<WorkspaceItem>("PUT", `/api/items/${itemId}/content`, { content, revision }));
   }
 
-  /** Be told whenever any page's or spreadsheet's content changes. Returns a way to stop. */
-  onItem(listener: (item: WorkspaceItem) => void): () => void {
-    this.itemListeners.add(listener);
-    return () => this.itemListeners.delete(listener);
+  /** The newest revision this dashboard holds of an item, so that the news of its own save is not read again. */
+  private noteRevision(item: WorkspaceItem): WorkspaceItem {
+    if (item.revision > (this.itemRevisions.get(item.id) ?? 0)) this.itemRevisions.set(item.id, item.revision);
+    return item;
   }
 
-  private readonly itemListeners = new Set<(item: WorkspaceItem) => void>();
+  private tellItem(item: WorkspaceItem): void {
+    for (const listener of this.itemWatchers.get(item.id) ?? []) listener(item);
+  }
+
+  /**
+   * Be told whenever the content of one open page, spreadsheet or design changes. While something listens, the
+   * dashboard reads the item again when Catervas says it changed. Returns a way to stop.
+   */
+  onItem(itemId: string, listener: (item: WorkspaceItem) => void): () => void {
+    const listeners = this.itemWatchers.get(itemId) ?? new Set();
+    listeners.add(listener);
+    this.itemWatchers.set(itemId, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) this.itemWatchers.delete(itemId);
+    };
+  }
+
+  private readonly itemWatchers = new Map<string, Set<(item: WorkspaceItem) => void>>();
+  private readonly itemRevisions = new Map<string, number>();
 
   /** Make one small change to a design, on its newest version. */
   changeDesign(itemId: string, change: DesignChange): Promise<WorkspaceItem> {
