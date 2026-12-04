@@ -153,6 +153,12 @@ export const PEOPLE_HEADER = "x-catervas-people";
 const PEOPLE_KEY = "catervas.people";
 const RUNNING_KEY = "catervas.containers-running";
 const AGENTS_KEY = "catervas.agents";
+/**
+ * Where each agent's last view is kept, one key per agent, so that the list of agents is answered from here in one
+ * call however many agents there are (scaling step 3, 3 December 2026). A key each, because the views of 1000 agents
+ * in one value would pass what one stored value may hold.
+ */
+const VIEW_KEY = "catervas.agent-view:";
 const PLACE_KEY = (id: string) => `catervas.place.${id}`;
 /** Why a workspace's notices are held when its spending limit is reached, so that raising the limit lets only that hold go. Kept as it was worded before, so that a hold made then is still known. */
 const LIMIT_HOLD = "The workspace has used its spending limit for the month. An Owner can raise it.";
@@ -438,6 +444,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     if (mirror === null) delete all[agentId];
     else all[agentId] = mirror;
     this.ctx.storage.kv.put(AGENTS_KEY, all);
+    if (mirror === null) this.ctx.storage.kv.delete(VIEW_KEY + agentId);
+    else if (view) this.ctx.storage.kv.put(VIEW_KEY + agentId, view);
     // The agent has told the workspace about itself as it was claimed, so it no longer needs to be noted.
     if (mirror === null || this.claims()[agentId]?.jobsOnly === (mirror.jobsOnly === true)) await this.releaseAgentClaim(agentId);
     // The notices' own rows name the agent, so the workspace's database keeps a row for each agent too:
@@ -454,6 +462,20 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     if (this.workspace.specOrNull()) this.workspace.changed();
     // Open dashboards see the agent change at once: awake or asleep, and what it waits on, for the Inbox.
     if (view) this.tell({ type: "agent", agent: withFirstReaders(view, this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? []) });
+  }
+
+  /**
+   * The last view each agent of the workspace sent, with who each waiting request goes to first, for the list of
+   * agents. An agent sends its view whenever how it stands changes, which is also what open dashboards are told.
+   */
+  /** Keep the view of an agent the workspace knows, read by the Worker when the workspace did not hold it yet. */
+  async keepAgentView(view: CloudAgentView): Promise<void> {
+    if (view.id in (this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {})) this.ctx.storage.kv.put(VIEW_KEY + view.id, view);
+  }
+
+  async agentViews(): Promise<CloudAgentView[]> {
+    const people = this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? [];
+    return [...this.ctx.storage.kv.list<CloudAgentView>({ prefix: VIEW_KEY })].map(([, view]) => withFirstReaders(view, people));
   }
 
   /**
