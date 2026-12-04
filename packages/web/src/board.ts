@@ -641,8 +641,10 @@ export function followRoute(
   const last = route.points[route.points.length - 1]!;
   const start = { x: source.x - first.x, y: source.y - first.y };
   const end = { x: target.x - last.x, y: target.y - last.y };
-  // The canvas puts an arrow's end a few pixels from the box's edge, so a small difference is allowed.
-  if (Math.abs(start.x - end.x) > 8 || Math.abs(start.y - end.y) > 8) return null;
+  // The canvas puts an arrow's end at the outer edge of the dot on a box's side, about 4.5 pixels out, so a path from
+  // a right side to a left side differs from its ends by about 9 pixels in all. Up to 12 is allowed: with the old
+  // limit of 8, every such arrow was drawn as a plain curve instead of its path.
+  if (Math.abs(start.x - end.x) > 12 || Math.abs(start.y - end.y) > 12) return null;
   const shift = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
   const middle = route.points.slice(1, -1).map((point) => ({ x: point.x + shift.x, y: point.y + shift.y }));
   const points = [source, ...middle, target];
