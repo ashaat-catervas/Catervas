@@ -409,6 +409,8 @@ describe("a tidy drawing on the canvas", () => {
     expect(followed!.path.startsWith("M3,0")).toBe(true);
     expect(followed!.label).toEqual({ x: 53, y: 0 });
     expect(followRoute(route, { x: 0, y: 0 }, { x: 200, y: 50 })).toBeNull();
+    // From a right side to a left side, each end sits about 4.5 pixels outside its box, as the canvas measures it.
+    expect(followRoute(route, { x: 4, y: 0 }, { x: 95.5, y: 50 })).not.toBeNull();
   });
 });
 
