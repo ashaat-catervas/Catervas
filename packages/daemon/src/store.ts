@@ -1006,6 +1006,50 @@ const MIGRATIONS: string[] = [
      job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
      conversations TEXT NOT NULL
    );`,
+  // Visibility, the app that shows how Google finds a workspace's site (5 December 2026). Each workspace keeps its own
+  // settings and brand, the Search Console sites it chose, each site's daily totals, and the top searches and pages of
+  // each week. Only daily totals and top rows are kept, never every row Google has, so that a large site stays small.
+  `CREATE TABLE IF NOT EXISTS visibility_settings (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     brand TEXT NOT NULL DEFAULT '{}',
+     refresh_time TEXT NOT NULL DEFAULT '06:00',
+     connected_by TEXT,
+     created_at INTEGER NOT NULL,
+     last_attempt_at INTEGER,
+     last_success_at INTEGER,
+     last_error TEXT,
+     ready_card TEXT
+   );
+   CREATE TABLE IF NOT EXISTS visibility_sites (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     site_url TEXT NOT NULL,
+     permission TEXT NOT NULL,
+     added_at INTEGER NOT NULL,
+     imported_at INTEGER,
+     PRIMARY KEY (group_id, site_url)
+   );
+   CREATE TABLE IF NOT EXISTS visibility_days (
+     group_id TEXT NOT NULL,
+     site_url TEXT NOT NULL,
+     day TEXT NOT NULL,
+     clicks REAL NOT NULL,
+     impressions REAL NOT NULL,
+     position REAL NOT NULL,
+     PRIMARY KEY (group_id, site_url, day),
+     FOREIGN KEY (group_id, site_url) REFERENCES visibility_sites(group_id, site_url) ON DELETE CASCADE
+   );
+   CREATE TABLE IF NOT EXISTS visibility_weeks (
+     group_id TEXT NOT NULL,
+     site_url TEXT NOT NULL,
+     week TEXT NOT NULL,
+     dimension TEXT NOT NULL,
+     key TEXT NOT NULL,
+     clicks REAL NOT NULL,
+     impressions REAL NOT NULL,
+     position REAL NOT NULL,
+     PRIMARY KEY (group_id, site_url, week, dimension, key),
+     FOREIGN KEY (group_id, site_url) REFERENCES visibility_sites(group_id, site_url) ON DELETE CASCADE
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -1822,6 +1866,10 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   job_extras: "workspace",
   job_loops: "workspace",
   job_loop_choices: "workspace",
+  visibility_days: "workspace",
+  visibility_settings: "workspace",
+  visibility_sites: "workspace",
+  visibility_weeks: "workspace",
   loop_templates: "workspace",
   // Catervas's own choices by name, such as the loop limits. Kept with the workspace data, as on one computer it
   // is one database; the cloud host does not offer loops, so its workspaces never read them.

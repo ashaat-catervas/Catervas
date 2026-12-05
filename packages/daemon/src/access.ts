@@ -250,6 +250,17 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/groups/:id/kanban/cards/:card/move": at("group", "write"),
   // Checked again in the route: the person must be an Owner of both workspaces.
   "POST /api/groups/:id/kanban/move-to-workspace": at("group", "settings"),
+  // Visibility: everyone in the workspace reads the report and describes the brand; connecting Google and choosing
+  // its sites is a connection, like the workspace's other sign-ins.
+  "GET /api/groups/:id/visibility": at("group", "write"),
+  "GET /api/groups/:id/visibility/report": at("group", "write"),
+  "PUT /api/groups/:id/visibility/brand": at("group", "write"),
+  "PUT /api/groups/:id/visibility/settings": at("group", "write"),
+  "POST /api/groups/:id/visibility/refresh": at("group", "write"),
+  "POST /api/groups/:id/visibility/connect": at("group", "manage-connections"),
+  "DELETE /api/groups/:id/visibility/connect": at("group", "manage-connections"),
+  "GET /api/groups/:id/visibility/google-sites": at("group", "manage-connections"),
+  "PUT /api/groups/:id/visibility/sites": at("group", "manage-connections"),
   "GET /api/groups/:id/export": at("group", "settings"),
   "PUT /api/groups/:id/export": at("group", "settings"),
   "DELETE /api/groups/:id/export": at("group", "settings"),
