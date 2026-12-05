@@ -14,7 +14,7 @@ import { call, CLAUDE_AGENT, dollars, KIND_WORDS, MAKERS, modelName, when, type 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const PAYS = "You pay OpenRouter directly. Catervas provides no AI model.";
 const SAMPLE =
-  "One answer for each question and model, asked through OpenRouter with web search. Answers through an API can differ from what people see in the ChatGPT or Gemini apps.";
+  "One answer for each question and model, with web search. Answers through OpenRouter or through your agent can differ from what people see in the ChatGPT, Gemini or Claude apps.";
 
 /** Slide 10: the monthly limit and the models, then OpenRouter's own page in a new tab. */
 export function ConnectAi({ ai, base, onDone, onCancel, onProblem }: { ai: AiView; base: string; onDone: () => void; onCancel: () => void; onProblem: (words: string) => void }) {
@@ -251,7 +251,9 @@ export function AiAnswersTab({ ai, base, brandNames, onChange, onProblem }: { ai
           </select>
         )}
         <span className="text-ink-3">
-          {ai.running && ai.progress ? `Asking… ${ai.progress.answered} of ${ai.progress.expected} answers` : `${ai.ask.words}. ${dollars(ai.spentThisMonth)} of ${dollars(ai.monthlyLimit)} spent this month.`}
+          {ai.running && ai.progress
+            ? `Asking… ${ai.progress.answered} of ${ai.progress.expected} answers`
+            : `${ai.ask.words}.${ai.connected ? ` ${dollars(ai.spentThisMonth)} of ${dollars(ai.monthlyLimit)} spent this month on OpenRouter.` : ""}`}
         </span>
         <Button variant="plain" className="ml-auto" disabled={ai.running || !ai.canAsk} onClick={() => void askNow()}>
           <RefreshCw size={14} aria-hidden /> Ask now
@@ -259,7 +261,8 @@ export function AiAnswersTab({ ai, base, brandNames, onChange, onProblem }: { ai
       </div>
       {ai.lastError && <p className="rounded-lg bg-fail-soft px-3 py-2 text-fail-ink">{ai.lastError}</p>}
       <p className="text-ink-3">
-        {SAMPLE} Questions about the brand by name are left out of the share that names it. {PAYS}
+        {SAMPLE} Questions about the brand by name are left out of the share that names it.{" "}
+        {ai.connected ? PAYS : `Claude through your agent uses your Claude subscription's usage, and costs nothing on OpenRouter.`}
       </p>
       {!report || report.week === null ? (
         <div className="rounded-xl border border-line bg-panel p-6 text-ink-2">
@@ -391,7 +394,9 @@ export function AiSettings({ ai, base, owner, onChange, onStep, onProblem }: { a
   const [limit, setLimit] = useState(String(ai.monthlyLimit));
   const [day, setDay] = useState(ai.ask.day);
   const [time, setTime] = useState(ai.ask.time);
-  const [models, setModels] = useState(ai.models.join("\n"));
+  // The OpenRouter models, one on each line; Claude through the agent has its own box above them.
+  const openRouterModels = ai.models.filter((model) => model !== CLAUDE_AGENT);
+  const [models, setModels] = useState(openRouterModels.join("\n"));
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const run = async (work: () => Promise<unknown>) => {
@@ -444,7 +449,7 @@ export function AiSettings({ ai, base, owner, onChange, onStep, onProblem }: { a
       </p>
       {claudeChoice}
       {!ai.claude.available && ai.claude.chosen && <p className="text-fail-ink">Claude through your agent cannot be asked: {ai.claude.reason}</p>}
-      {owner && (
+      {owner && ai.connected && (
         <>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-ink-2">Monthly limit US$</span>
@@ -459,8 +464,8 @@ export function AiSettings({ ai, base, owner, onChange, onStep, onProblem }: { a
           </label>
           <Button
             variant="plain"
-            disabled={busy || models.trim() === ai.models.join("\n")}
-            onClick={() => void run(() => call("PUT", `${base}/ai`, { models: models.split(/\s+/).filter(Boolean) }))}
+            disabled={busy || models.trim() === openRouterModels.join("\n")}
+            onClick={() => void run(() => call("PUT", `${base}/ai`, { models: [...models.split(/\s+/).filter(Boolean), ...(ai.claude.chosen ? [CLAUDE_AGENT] : [])] }))}
           >
             Save the models
           </Button>
