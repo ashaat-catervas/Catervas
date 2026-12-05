@@ -153,22 +153,25 @@ describe("files through Slack", () => {
 });
 
 describe("files through Discord", () => {
+  // A workspace's agent is talked to in a thread of the workspace's channel, begun by a message that tags the bot.
+  const THREAD = "Add a column with the yearly total";
+
   it("carries the budget example from a channel and back", async () => {
     const agent = await client.createAgent({ name: "Dee", groupId: (await workspace("Discord budget")).id });
     discord.servers = [{ id: "server-1", name: "Home", ownerId: "owner" }];
     await client.call("PUT", "/api/discord", { token: "bot-secret" });
-    await discordSays("dee", "This channel belongs to **Dee**");
+    await discordSays("discord-budget", "This channel belongs to the workspace **Discord budget**");
 
     const original = samples.xlsx();
-    expect(await discord.say("dee", "Add a column with the yearly total", "owner", [{ name: "budget.xlsx", bytes: original }])).toBeNull();
-    await discordSays("dee", "give it to the person with give_file");
+    expect(await discord.say("discord-budget", `@catervas-bot ${THREAD}`, "owner", [{ name: "budget.xlsx", bytes: original }])).toBeNull();
+    await discordSays(THREAD, "give it to the person with give_file");
     const saved = attached(agent).find((each) => path.basename(each) === "budget.xlsx")!;
     expect(Buffer.from(fs.readFileSync(saved)).equals(Buffer.from(original))).toBe(true);
 
     const edited = editBeside(saved);
-    await discord.say("dee", giveLine(edited.relative, "Added a column with the yearly total."));
-    await until(() => discord.messages("dee").some((each) => each.file), "the file in Discord");
-    const posted = discord.messages("dee").find((each) => each.file)!;
+    await discord.say(THREAD, giveLine(edited.relative, "Added a column with the yearly total."));
+    await until(() => discord.messages(THREAD).some((each) => each.file), "the file in Discord");
+    const posted = discord.messages(THREAD).find((each) => each.file)!;
     expect(posted.content).toBe("Added a column with the yearly total.");
     expect(posted.file!.name).toBe("budget (edited).xlsx");
     expect(posted.file!.bytes.equals(Buffer.from(edited.bytes))).toBe(true);
@@ -176,7 +179,7 @@ describe("files through Discord", () => {
   });
 
   it("answers a refused file with the chat's sentence", async () => {
-    const answer = await discord.say("dee", "", "owner", [{ name: "archive.zip", bytes: samples.docx() }]);
+    const answer = await discord.say(THREAD, "", "owner", [{ name: "archive.zip", bytes: samples.docx() }]);
     expect(answer).toMatch(/"archive\.zip" was not passed on\. Catervas accepts PDF, Word, Excel and PowerPoint files/);
   });
 
@@ -184,9 +187,9 @@ describe("files through Discord", () => {
     discord.uploadRefusal = "The bot is not allowed to attach files in this channel.";
     const agent = (await client.call<AgentView[]>("GET", "/api/agents")).find((each) => each.name === "Dee")!;
     fs.writeFileSync(path.join(agentPaths(agent.id, home).workspace, "plan.pdf"), samples.pdf());
-    await discord.say("dee", giveLine("plan.pdf", "The plan."));
-    await discordSays("dee", "Dee gave you plan.pdf");
-    await discordSays("dee", "The bot is not allowed to attach files in this channel. Open Catervas to download it");
+    await discord.say(THREAD, giveLine("plan.pdf", "The plan."));
+    await discordSays(THREAD, "Dee gave you plan.pdf");
+    await discordSays(THREAD, "The bot is not allowed to attach files in this channel. Open Catervas to download it");
     discord.uploadRefusal = null;
   });
 });

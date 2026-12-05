@@ -2372,4 +2372,22 @@ export class WorkspaceData {
   setTeamStir(groupId: string, at: number): void {
     this.db.prepare(`INSERT INTO team_stirs (group_id, at) VALUES (?, ?) ON CONFLICT (group_id) DO UPDATE SET at = excluded.at`).run(groupId, at);
   }
+
+  /** The Discord channel of each workspace, by the workspace's id. */
+  discordWorkspaceChannels(): Map<string, string> {
+    const rows = this.db.prepare(`SELECT group_id, channel_id FROM discord_workspace_channels`).all() as {
+      group_id: string;
+      channel_id: string;
+    }[];
+    return new Map(rows.map((row) => [row.group_id, row.channel_id]));
+  }
+
+  setDiscordWorkspaceChannel(groupId: string, channelId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO discord_workspace_channels (group_id, channel_id) VALUES (?, ?)
+         ON CONFLICT(group_id) DO UPDATE SET channel_id = excluded.channel_id`,
+      )
+      .run(groupId, channelId);
+  }
 }

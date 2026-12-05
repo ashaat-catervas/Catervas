@@ -425,6 +425,8 @@ export interface FakeMessage {
   edits: number;
   /** A file posted with the message, as an upload. */
   file?: { name: string; bytes: Buffer };
+  /** True for a message the person typed, which the bot did not post. */
+  byPerson?: boolean;
 }
 
 /**
@@ -447,7 +449,9 @@ export class FakeDiscord {
   signIns = 0;
   /** When set, posting a file is refused with this sentence, as when the bot may not attach files. */
   uploadRefusal: string | null = null;
-  readonly channels = new Map<string, { name: string; messages: FakeMessage[] }>();
+  readonly channels = new Map<string, { name: string; messages: FakeMessage[]; parent?: string; topic?: string }>();
+  /** When set, opening a thread is refused with this sentence, as when the bot may not open threads. */
+  threadRefusal: string | null = null;
   private handlers: SurfaceHandlers | null = null;
   private counter = 0;
 
@@ -464,7 +468,7 @@ export class FakeDiscord {
     stop: async () => {
       if (this.handlers === handlers) this.handlers = null;
     },
-    ensureChannel: async (name, existingId) => {
+    ensureChannel: async (name, existingId, topic) => {
       if (this.chosen === null) throw new Error("The bot is not in a server.");
       if (++this.ensuring > 1) this.overlaps++;
       try {
@@ -475,11 +479,20 @@ export class FakeDiscord {
         if (existingId !== null && this.channels.has(existingId)) return existingId;
         if (needsGroup) this.categories++;
         const id = `channel-${++this.counter}`;
-        this.channels.set(id, { name, messages: [] });
+        this.channels.set(id, { name, messages: [], topic });
         return id;
       } finally {
         this.ensuring--;
       }
+    },
+    startThread: async (channelId, messageId, name) => {
+      const parent = this.channels.get(channelId);
+      if (!parent || parent.parent !== undefined) throw new Error("Unknown channel");
+      if (!parent.messages.some((each) => each.id === messageId)) throw new Error("Unknown message");
+      if (this.threadRefusal !== null) throw new Error(this.threadRefusal);
+      const id = `thread-${++this.counter}`;
+      this.channels.set(id, { name, messages: [], parent: channelId });
+      return id;
     },
     renameChannel: async (channelId, name) => {
       this.channels.get(channelId)!.name = name;
@@ -537,22 +550,40 @@ export class FakeDiscord {
     return [...this.channels.values()].map((channel) => channel.name);
   }
 
+  /** What the bot posted in a channel or a thread, leaving out what the person typed there. */
   messages(name: string): FakeMessage[] {
-    return this.channels.get(this.channelId(name))!.messages;
+    return this.channels.get(this.channelId(name))!.messages.filter((message) => !message.byPerson);
   }
 
   texts(name: string): string[] {
     return this.messages(name).map((message) => message.content);
   }
 
-  /** Type a message in a channel, with files attached. Returns what the bot answered directly, if anything. */
+  /**
+   * Type a message in a channel or a thread, with files attached. Returns what the bot answered directly, if anything.
+   * A message that starts with "@catervas-bot " tags the bot, as a mention of it does in Discord.
+   */
   say(name: string, text: string, authorId = "owner", files: { name: string; bytes: Uint8Array; size?: number }[] = []): Promise<string | null> {
+    const channelId = this.channelId(name);
+    const tag = "@catervas-bot ";
+    const tagged = text.startsWith(tag);
+    // The person's own message stays in the channel, so that a thread can be opened from it.
+    const messageId = `message-${++this.counter}`;
+    this.channels.get(channelId)!.messages.push({ id: messageId, content: text, buttons: [], edits: 0, byPerson: true });
     return this.handlers!.message({
-      channelId: this.channelId(name),
+      channelId,
+      messageId,
       authorId,
-      text,
+      text: tagged ? text.slice(tag.length) : text,
+      tagged,
       files: files.map((file) => ({ name: file.name, bytes: file.size ?? file.bytes.byteLength, download: async () => file.bytes })),
     });
+  }
+
+  /** The names of the threads opened in a channel, oldest first. */
+  threads(name: string): string[] {
+    const parent = this.channelId(name);
+    return [...this.channels.values()].filter((channel) => channel.parent === parent).map((channel) => channel.name);
   }
 
   /** Press the button with this label on the newest message that has one. */

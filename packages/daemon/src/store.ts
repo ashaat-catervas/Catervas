@@ -998,6 +998,17 @@ const MIGRATIONS: string[] = [
   // 74 ms, growing with the history; with these each reads only the rows it needs.
   `CREATE INDEX IF NOT EXISTS events_type ON events(agent_id, type, seq);
    CREATE INDEX IF NOT EXISTS events_session_type ON events(agent_id, session_id, type, seq);`,
+  // Discord with one channel per workspace (owner, 2 December 2026): the channel of each workspace, and the thread
+  // each chat started there has, so that a thread keeps its conversation across a restart.
+  `CREATE TABLE IF NOT EXISTS discord_workspace_channels (
+     group_id TEXT PRIMARY KEY,
+     channel_id TEXT NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS discord_threads (
+     thread_id TEXT PRIMARY KEY,
+     agent_id TEXT NOT NULL,
+     session_id TEXT NOT NULL
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -1777,6 +1788,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   agent_team: "agent",
   design_conversations: "agent",
   discord_channels: "agent",
+  discord_threads: "agent",
   events: "agent",
   interrupted_turns: "agent",
   session_activity: "agent",
@@ -1785,6 +1797,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   team_conversations: "agent",
   // Workspace data.
   boards: "workspace",
+  discord_workspace_channels: "workspace",
   calendar_events: "workspace",
   calendar_pending_writes: "workspace",
   email_activity: "workspace",
