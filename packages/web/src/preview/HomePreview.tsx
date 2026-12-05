@@ -3,7 +3,6 @@ import {
   CalendarClock,
   ChevronDown,
   CircleCheck,
-  Clock,
   FileText,
   GitBranch,
   KeyRound,
@@ -27,7 +26,7 @@ import { useState, type CSSProperties, type ReactNode } from "react";
 import { Panel, PanelEmpty } from "../Dashboard";
 import { WorkspaceMark } from "../Rail";
 import { GitHubMark } from "../WorkspaceGitHub";
-import { AppsSymbol, BoardSymbol, HomeSymbol, LibrarySymbol, PagesSymbol, WaitingSymbol } from "../placeSymbols";
+import { AppsSymbol, BoardSymbol, HomeSymbol, LibrarySymbol, PagesSymbol, ScheduleSymbol, WaitingSymbol } from "../placeSymbols";
 import { Button, Cato, LogoMark, StatusDot, StatusPill } from "../ui";
 import type { SampleAgent, SampleCard, SampleEvent, SampleItem, SampleQuestion, SampleWorkspace } from "./sample";
 
@@ -380,7 +379,7 @@ function WaitingPanel({ questions, onAnswer }: { questions: SampleQuestion[]; on
   return (
     <Panel
       title="Waiting on you"
-      icon={<Clock size={14} aria-hidden className="text-wait" />}
+      icon={<WaitingSymbol size={16} />}
       count={questions.length}
       action={
         <Button variant="quiet" dense>
@@ -519,7 +518,7 @@ function TodayRow({ event, workspace, last }: { event: SampleEvent; workspace: S
 
 function SchedulePanel({ workspace }: { workspace: SampleWorkspace }) {
   return (
-    <Panel title="Coming up" icon={<Timer size={14} aria-hidden />} count={workspace.jobs.length}>
+    <Panel title="Coming up" icon={<ScheduleSymbol size={16} />} count={workspace.jobs.length}>
       {workspace.jobs.length === 0 ? (
         <PanelEmpty action={<Button icon={<Plus size={14} aria-hidden />}>New job</Button>}>
           No jobs yet. A job is work that wakes up on a schedule, such as a check of the site every morning.
@@ -553,7 +552,7 @@ function ItemsPanel({ items }: { items: SampleItem[] }) {
   return (
     <Panel
       title="Pages, sheets and slides"
-      icon={<FileText size={14} aria-hidden />}
+      icon={<PagesSymbol size={16} />}
       action={
         items.length > 0 && (
           <Button variant="quiet" dense>
@@ -570,7 +569,13 @@ function ItemsPanel({ items }: { items: SampleItem[] }) {
             const { icon: Icon, tone, word } = ITEM_ICON[item.kind];
             return (
               <li key={item.name} className="flex h-10 items-center gap-2.5 px-4">
-                <Icon size={15} aria-hidden className={`shrink-0 ${tone}`} />
+                {item.emoji ? (
+                  <span aria-hidden className="w-[15px] shrink-0 text-center text-[14px] leading-none">
+                    {item.emoji}
+                  </span>
+                ) : (
+                  <Icon size={15} aria-hidden className={`shrink-0 ${tone}`} />
+                )}
                 <span className="min-w-0 flex-1 truncate text-[13px]">{item.name}</span>
                 <span className="shrink-0 text-[12px] text-ink-3">
                   {word} · {item.changed}

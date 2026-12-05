@@ -117,7 +117,7 @@ Above the box, four choices say what you want the agent to do with your words:
 Home shows three cards:
 
 - **Waiting on you** shows the first three questions that the workspace's agents wait on, each with its answers. So you can say yes or no without opening the agent. **See all** opens **Waiting on you** on the dark bar, which lists every one.
-- **Pages, sheets and slides** shows the five newest pages, spreadsheets, slides and creatives in the workspace, newest first. Each one shows when it was made. Press one to open it, or press **Open all** to go to the **All files** tab.
+- **Pages, sheets and slides** shows the five newest pages, spreadsheets, slides and creatives in the workspace, newest first. Each one shows when it was made, and a page shows its own emoji when it has one. Press one to open it, or press **Open all** to go to the **All files** tab.
 
   **Sheets and slides** on the dark bar lists only the spreadsheets, slides and creatives. **Pages** on the dark bar opens a screen of every page. "Finding a page" in [Pages and spreadsheets](/guide/pages-and-spreadsheets) describes this screen.
 - **Coming up on the schedule** lists the workspace's jobs, soonest wake-up first, with how each last run went. Press one to open it on the **Schedule** tab. The section "Schedule" below describes this tab.
