@@ -81,13 +81,16 @@ describe("a card given to a named person", () => {
     expect(commented.comments.at(-1)).toMatchObject({ author: null, person: { id: "omar", name: "Omar" }, body: "Draft is in the plan page." });
     // Someone who is not in the workspace cannot be given a card.
     await expect(owner.call("POST", cards(shared.id), { title: "Nope", assignee: "person:mallory" })).rejects.toMatchObject({ status: 400 });
-    // The board lists its people, for the "Given to" list.
-    const board = await omar.call<{ people: { id: string; name: string; role: string }[] }>("GET", `/api/groups/${shared.id}/kanban`);
-    expect(board.people.map((each) => [each.name, each.role])).toEqual([
+    // The "Given to" list comes from the workspace's members, which every dashboard has. A board read a page at a
+    // time leaves its people out, because at 1,000 people the list made every read long (scaling study, step 2).
+    const members = await omar.call<{ members: { name: string; role: string }[] }>("GET", `/api/groups/${shared.id}/members`);
+    expect(members.members.map((each) => [each.name, each.role])).toEqual([
       ["Owner", "owner"],
       ["Omar", "member"],
       ["Lina", "member"],
     ]);
+    const board = await omar.call<{ people?: unknown }>("GET", `/api/groups/${shared.id}/kanban`);
+    expect(board.people).toBeUndefined();
   });
 
   it("is told to an agent by the name of the person who gave it", async () => {

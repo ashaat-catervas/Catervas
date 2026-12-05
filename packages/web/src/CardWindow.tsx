@@ -20,7 +20,7 @@ import { askLabel } from "./AnswerCard";
 import { cardsIn, dueWords, finishedColumnOf, subCardsOf, timeline, today, type ShownPlace, type TimelineEntry } from "./kanbanBoard";
 import { MoveCards } from "./MoveCards";
 import { PersonMark } from "./PersonMark";
-import { holderWords } from "./people";
+import { boardPeople, holderWords } from "./people";
 import { store, useCatervas } from "./store";
 import { Button, ConfirmButton, FIELD, Seal, StatusDot, statusOf } from "./ui";
 
@@ -87,8 +87,9 @@ export function CardWindow({
   onOpen: (cardId: string) => void;
   onClose: () => void;
 }) {
-  const shared = (board.people ?? []).length > 1;
-  const youId = useCatervas().people[group.id]?.you.personId ?? null;
+  const groupPeople = useCatervas().people[group.id];
+  const shared = boardPeople(board, groupPeople).length > 1;
+  const youId = groupPeople?.you.personId ?? null;
   const [detail, setDetail] = useState<KanbanCardDetail | null>(null);
   const [title, setTitle] = useState(card.title);
   const [timelineShown, setTimelineShown] = useState(true);
@@ -403,6 +404,7 @@ function AssigneePicker({
   shared: boolean;
   onChange: (value: string | null) => void;
 }) {
+  const groupPeople = useCatervas().people[board.groupId];
   const value = card.assignee === null ? "" : card.assignee.kind === "owner" ? "owner" : card.assignee.kind === "person" ? `person:${card.assignee.id}` : card.assignee.id;
   return (
     <select aria-label="Given to" className={`${FIELD} h-8 min-w-0 flex-1`} value={value} onChange={(event) => onChange(event.target.value === "" ? null : event.target.value)}>
@@ -410,7 +412,7 @@ function AssigneePicker({
       {shared ? (
         <>
           <optgroup label="People">
-            {(board.people ?? []).map((person) => (
+            {boardPeople(board, groupPeople).map((person) => (
               <option key={person.id} value={`person:${person.id}`}>
                 {person.name}
                 {person.id === youId ? " (you)" : ""} · {person.role === "owner" ? "Owner" : "Member"}
