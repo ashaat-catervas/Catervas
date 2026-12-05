@@ -23,6 +23,7 @@ import {
   Wrench,
   Hash,
   ExternalLink,
+  LoaderCircle,
   Plus,
   X,
 } from "lucide-react";
@@ -634,8 +635,12 @@ function HarnessAccount({ agent, accounts }: { agent: AgentView; accounts: Saved
   useEffect(() => setDone(false), [agent.id, agent.state]);
   const running = agent.state === "running";
   const saved = agent.account.saved;
-  // A key is entered below, so the harness's own "key" way of signing in is not offered twice.
-  const methods = agent.account.methods.filter((method) => !/key/i.test(method.id));
+  // A key is entered below, so the harness's own "key" way of signing in is not offered twice. Sign-ins of
+  // Catervas's own (such as Goose's ChatGPT and OpenRouter) are shown apart, because some need no running agent.
+  const methods = agent.account.methods.filter((method) => !/key/i.test(method.id) && method.via === undefined);
+  const own = agent.account.methods.filter((method) => method.via !== undefined);
+  const signingIn = agent.account.signingIn;
+  const signedIn = agent.account.signedIn;
 
   async function signIn(methodId: string) {
     setDone(false);
@@ -659,6 +664,57 @@ function HarnessAccount({ agent, accounts }: { agent: AgentView; accounts: Saved
           <Button variant="quiet" onClick={() => void store.useHarnessAccount(agent.id, null)}>
             Stop using it
           </Button>
+        </div>
+      )}
+
+      {signedIn && (
+        <div className="flex items-center gap-3">
+          <p className="flex-1 text-[13px]">
+            Signed in with <b className="font-medium">{signedIn.name}</b>.
+            <span className="block text-[12px] text-ink-3">
+              {saved || agent.account.hasKey ? "A key or saved account is used before it." : "It is used when the agent starts."}
+            </span>
+          </p>
+          <ConfirmButton confirmLabel="Sign out" onConfirm={() => void store.signOutOfHarness(agent.id, signedIn.id)}>
+            Sign out
+          </ConfirmButton>
+        </div>
+      )}
+
+      {own.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {own.map((method) => (
+            <Button
+              key={method.id}
+              disabled={waiting !== null || signingIn !== null || (method.via === "harness" && !running)}
+              title={method.via === "harness" && !running ? "Start the agent first." : (method.description ?? undefined)}
+              onClick={() => {
+                if (method.via === "openrouter") void store.openRouterSignIn(agent.id);
+                else void signIn(method.id);
+              }}
+            >
+              Sign in with {method.name}
+            </Button>
+          ))}
+        </div>
+      )}
+      {signingIn && (
+        <div className="rounded-md border border-line bg-sunken px-3 py-2.5 text-[13px]" aria-live="polite">
+          {signingIn.page ? (
+            <>
+              <a href={signingIn.page} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-2">
+                Open the sign-in page
+              </a>
+              <span className="block text-[12px] text-ink-3">
+                Sign in there. The page comes back to this computer, and the agent is then started again.
+              </span>
+            </>
+          ) : (
+            <span className="flex items-center gap-2 text-ink-2">
+              <LoaderCircle size={14} aria-hidden className="animate-spin motion-reduce:animate-none" />
+              Getting the sign-in page from the agent program…
+            </span>
+          )}
         </div>
       )}
 
@@ -687,7 +743,7 @@ function HarnessAccount({ agent, accounts }: { agent: AgentView; accounts: Saved
         </div>
       )}
 
-      {running && methods.length === 0 && !agent.account.acceptsKey && (
+      {running && methods.length === 0 && own.length === 0 && !agent.account.acceptsKey && (
         <p className="text-[13px] text-ink-3">
           This agent program offers no sign-in here. If it asks to be signed in, run it in the Terminal tab.
         </p>
@@ -730,7 +786,7 @@ function HarnessAccount({ agent, accounts }: { agent: AgentView; accounts: Saved
           Send a message to check that it works.
         </p>
       )}
-      {!running && !saved && (
+      {!running && !saved && own.length === 0 && (
         <p className="text-[13px] text-ink-3">
           Start the agent to see the ways its agent program offers to sign in.
         </p>

@@ -37,7 +37,7 @@ import { MAX_RECORDING_BYTES, type Voice } from "./voice.js";
 import { FIRST_USES, type FirstUse, type FirstUseView } from "./first-use.js";
 import { runChecks } from "./doctor.js";
 import { securityHeaders } from "./security-headers.js";
-import { RouteTable, answerError, type RouteRequest } from "./routes.js";
+import { RouteTable, answerError, type RouteReply, type RouteRequest } from "./routes.js";
 import { accessOf } from "./access.js";
 import { Presence } from "./presence.js";
 import { serveOnFastify } from "./routes-fastify.js";
@@ -412,7 +412,9 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   // another site, which carries no cookie; an unguessable one-time value
   // protects it instead.
   const needsSignIn = (path: string) =>
-    path.startsWith("/api/") && !["/api/health", "/api/auth", "/api/oauth/callback"].includes(path) && !/^\/api\/visibility\/openrouter\/back\/[\w-]+$/.test(path);
+    path.startsWith("/api/") &&
+    !["/api/health", "/api/auth", "/api/oauth/callback", "/api/openrouter/callback"].includes(path) &&
+    !/^\/api\/visibility\/openrouter\/back\/[\w-]+$/.test(path);
   // Who made a call. A person seen for the first time is kept, and their invitations become memberships.
   const caller = async (headers: Record<string, string | string[] | undefined>): Promise<Person | null> => {
     const person = await identity.who(callOf(headers));
@@ -634,28 +636,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     "/api/oauth/callback",
     async (request, reply) => {
       const { code, state, error, iss } = request.query;
-      // Anything shown in this page is made safe first, so that no name or
-      // message can be read by the browser as markup.
-      const safe = (text: string) =>
-        text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
-      const page = (rawTitle: string, rawDetail: string) => {
-        const title = safe(rawTitle);
-        const detail = safe(rawDetail);
-        return reply
-          .type("text/html")
-          .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'")
-          .send(
-            `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>` +
-              // Brand kit v2 colours; this page is shown outside the dashboard, so it carries its own small style.
-              `<style>body{margin:0;background:#0C0E10;color:#E6E4DF;font:16px/1.5 system-ui,sans-serif}` +
-              `main{max-width:28rem;margin:18vh auto 0;padding:0 1.5rem}` +
-              `h1{font-size:1.6rem;letter-spacing:-.02em;margin:2rem 0 .5rem}p{color:#B5B8B9;margin:0}` +
-              `.brand{display:flex;align-items:center;gap:.6rem;font-weight:700;font-size:1.2rem;letter-spacing:-.02em}</style>` +
-              `<main><div class="brand"><svg aria-hidden="true" viewBox="0 0 100 100" height="22" width="22" fill="#E6E4DF">` +
-              `<path d="M0 11Q0 0 11 0L83 0Q92 0 92 9L92 10Q92 14 89.17 16.83L23.24 82.76Q19 87 13 87L9 87Q0 87 0 78ZM54 64Q54 54 64 54L90 54Q100 54 100 64L100 90Q100 100 90 100L64 100Q54 100 54 90Z"/></svg>Catervas</div>` +
-              `<h1>${title}</h1><p>${detail}</p></main>`,
-          );
-      };
+      const page = (title: string, detail: string) => signInResultPage(reply, title, detail);
       if (error !== undefined || code === undefined || state === undefined) {
         return page("Not connected", "The sign-in was not completed. You can close this tab and press Connect again.");
       }
@@ -668,25 +649,32 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     },
   );
 
-  // Where OpenRouter sends the browser back after the person approves Visibility's key. Like the sign-in return
-  // address above, it carries no cookie; the one-time value in the path, made for one workspace, protects it.
+  // Where OpenRouter sends the browser back after the person approves Visibility's key (visibility-ai.ts). Like the
+  // routes above, it carries no cookie; the one-time value in the path, made for one workspace, protects it.
   routes.get<{ Params: { state: string }; Querystring: { code?: string } }>("/api/visibility/openrouter/back/:state", async (request, reply) => {
-    const safe = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
-    const page = (title: string, detail: string) =>
-      reply
-        .type("text/html")
-        .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'")
-        .send(
-          `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${safe(title)}</title>` +
-            `<style>body{margin:0;background:#0C0E10;color:#E6E4DF;font:16px/1.5 system-ui,sans-serif}main{max-width:28rem;margin:18vh auto 0;padding:0 1.5rem}h1{font-size:1.6rem;margin:0 0 .5rem}p{color:#B5B8B9;margin:0}</style>` +
-            `<main><h1>${safe(title)}</h1><p>${safe(detail)}</p></main>`,
-        );
-    if (!manager.visibility.ai || !request.query.code) return page("Not connected", "OpenRouter did not finish the sign-in. You can close this tab and press Connect OpenRouter again.");
+    if (!manager.visibility.ai || !request.query.code) {
+      return signInResultPage(reply, "Not connected", "OpenRouter did not finish the sign-in. You can close this tab and press Connect OpenRouter again.");
+    }
     try {
       await manager.visibility.ai.completeSignIn(request.params.state, request.query.code);
-      return page("Connected", "OpenRouter is connected to Visibility. You can close this tab.");
+      return signInResultPage(reply, "Connected", "OpenRouter is connected to Visibility. You can close this tab.");
     } catch (failure) {
-      return page("Not connected", (failure as Error).message);
+      return signInResultPage(reply, "Not connected", (failure as Error).message);
+    }
+  });
+
+  // Where OpenRouter sends the browser back to after the person approves (see openrouter.ts). Like the route above,
+  // it carries no cookie; the state, good once and for ten minutes, protects it, and the key is never shown.
+  routes.get<{ Querystring: { code?: string; state?: string } }>("/api/openrouter/callback", async (request, reply) => {
+    const { code, state } = request.query;
+    if (code === undefined || state === undefined) {
+      return signInResultPage(reply, "Not connected", "The sign-in was not completed. You can close this tab and try again.");
+    }
+    try {
+      const { agentName } = await manager.completeOpenRouterSignIn(state, code);
+      return signInResultPage(reply, "Connected", `${agentName} now uses your OpenRouter account. You can close this tab.`);
+    } catch (failure) {
+      return signInResultPage(reply, "Not connected", (failure as Error).message);
     }
   });
 
@@ -1365,6 +1353,13 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   routes.post<{ Params: Params }>("/api/agents/:id/harness/sign-in", async (request) =>
     manager.harnessSignIn(request.params.id, HarnessSignInBody.parse(request.body).methodId),
   );
+  // Sign-ins of Catervas's own (HarnessAdapter.signIns): OpenRouter's page to open, and leaving a harness's own sign-in.
+  routes.post<{ Params: Params }>("/api/agents/:id/harness/openrouter", async (request) =>
+    manager.beginOpenRouterSignIn(request.params.id),
+  );
+  routes.delete<{ Params: Params & { method: string } }>("/api/agents/:id/harness/sign-in/:method", async (request) =>
+    manager.signOutOfHarness(request.params.id, request.params.method),
+  );
   routes.put<{ Params: Params }>("/api/agents/:id/harness/key", async (request) =>
     manager.setHarnessKey(request.params.id, HarnessKeyBody.parse(request.body).key),
   );
@@ -1763,4 +1758,27 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       },
     });
   return { app, answer, routes: routes.routes.map((route) => ({ method: route.method, path: route.path })) };
+}
+
+// Anything shown in the page below is made safe first, so that no name or message can be read by the browser as markup.
+const safe = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+/** The small page a browser sees when it comes back from a sign-in on another site. */
+function signInResultPage(reply: RouteReply, rawTitle: string, rawDetail: string) {
+  const title = safe(rawTitle);
+  const detail = safe(rawDetail);
+  return reply
+    .type("text/html")
+    .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'")
+    .send(
+      `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>` +
+        // Brand kit v2 colours; this page is shown outside the dashboard, so it carries its own small style.
+        `<style>body{margin:0;background:#0C0E10;color:#E6E4DF;font:16px/1.5 system-ui,sans-serif}` +
+        `main{max-width:28rem;margin:18vh auto 0;padding:0 1.5rem}` +
+        `h1{font-size:1.6rem;letter-spacing:-.02em;margin:2rem 0 .5rem}p{color:#B5B8B9;margin:0}` +
+        `.brand{display:flex;align-items:center;gap:.6rem;font-weight:700;font-size:1.2rem;letter-spacing:-.02em}</style>` +
+        `<main><div class="brand"><svg aria-hidden="true" viewBox="0 0 100 100" height="22" width="22" fill="#E6E4DF">` +
+        `<path d="M0 11Q0 0 11 0L83 0Q92 0 92 9L92 10Q92 14 89.17 16.83L23.24 82.76Q19 87 13 87L9 87Q0 87 0 78ZM54 64Q54 54 64 54L90 54Q100 54 100 64L100 90Q100 100 90 100L64 100Q54 100 54 90Z"/></svg>Catervas</div>` +
+        `<h1>${title}</h1><p>${detail}</p></main>`,
+    );
 }

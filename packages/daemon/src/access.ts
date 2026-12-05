@@ -61,6 +61,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/health": open,
   "POST /api/auth": open,
   "GET /api/oauth/callback": open,
+  "GET /api/openrouter/callback": open,
   "GET /api/visibility/openrouter/back/:state": open,
 
   // What any signed-in person may read: what Catervas offers, and the lists cut to what they may see.
@@ -157,6 +158,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "DELETE /api/agents/:id/connectors/:name/sign-in": at("agent", "manage-connections"),
   "POST /api/agents/:id/harness/sign-in": at("agent", "manage-connections"),
   "PUT /api/agents/:id/harness/key": at("agent", "manage-connections"),
+  "POST /api/agents/:id/harness/openrouter": at("agent", "manage-connections"),
+  "DELETE /api/agents/:id/harness/sign-in/:method": at("agent", "manage-connections"),
   "PUT /api/agents/:id/slack": at("agent", "manage-connections"),
   "DELETE /api/agents/:id/slack": at("agent", "manage-connections"),
   "GET /api/agents/:id/jobs": at("agent", "write"),

@@ -24,9 +24,9 @@ The first time you open the dashboard, it lists the agent programs that Catervas
 
 ## 1. Choose an agent program
 
-Press **Start an agent** next to the program that you want, such as Claude Code. Your first agent always goes into a workspace. This workspace is the one that you made from the checklist. If you did not make one, Catervas makes a new workspace for the agent, and you can rename it.
+Press **Start an agent** next to the program that you want, such as Goose. Your first agent always goes into a workspace. This workspace is the one that you made from the checklist. If you did not make one, Catervas makes a new workspace for the agent, and you can rename it.
 
-An agent made with a new workspace takes its name from the workspace, such as "My first workspace-agent". The new workspace starts with a page called **Welcome** that introduces the main places. When Claude Code is installed, a workspace made from the checklist gets a Claude Code agent on this computer at once. The checklist's step **Add an agent to it** then ticks itself.
+An agent made with a new workspace takes its name from the workspace, such as "My first workspace-agent". The new workspace starts with a page called **Welcome** that introduces the main places. When an agent program is installed, a workspace made from the checklist gets an agent on this computer at once. Catervas chooses Goose when it is installed. The checklist's step **Add an agent to it** then ticks itself.
 
 You cannot move an agent into a workspace later, and only agents in a workspace can use pages, the board and jobs. A workspace holds one agent that you talk to. Later, you can make another agent with one of these controls:
 

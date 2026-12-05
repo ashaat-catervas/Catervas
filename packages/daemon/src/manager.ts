@@ -16,6 +16,7 @@ import {
   type HostInfo,
   type FormField,
   type HarnessFile,
+  type HarnessSignIn,
 } from "@catervas/adapters";
 import {
   CONVERSATION_PLACEHOLDER,
@@ -65,6 +66,7 @@ import {
 } from "@catervas/core";
 import type { AgentTerminal, AgentUsage, RuntimeDriver } from "@catervas/runtimes";
 import { CatervasError } from "./errors.js";
+import { OpenRouterSignIn } from "./openrouter.js";
 import { FolderAttachments, Uploads, attachmentNote, type AttachmentDrop } from "./attachments.js";
 import { People } from "./people.js";
 import { Rights } from "./access.js";
@@ -278,6 +280,8 @@ export interface ManagerOptions {
   credentialHelper: string;
   /** The daemon's own address, which agents use to reach signed-in connectors through it. */
   baseUrl: () => string;
+  /** OpenRouter's sign-in, which the tests give a stand-in site. Left out, the real one, coming back to baseUrl. */
+  openRouter?: OpenRouterSignIn;
   /** The address at which an agent in a container can reach the daemon, if there is one. */
   containerBaseUrl: () => string | null;
   /** How long the harness has to pick a conversation up again. Tests make it short. */
@@ -386,6 +390,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   private readonly cloneUrl: string;
   private readonly credentialHelper: string;
   private readonly baseUrl: () => string;
+  private readonly openRouter: OpenRouterSignIn;
   private readonly loadTimeoutMs: number | undefined;
   private readonly containerBaseUrl: () => string | null;
   private readonly detections = new Map<string, { at: number; found: DetectedHarness | null }>();
@@ -415,6 +420,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.cloneUrl = options.cloneUrl;
     this.credentialHelper = options.credentialHelper;
     this.baseUrl = options.baseUrl;
+    this.openRouter = options.openRouter ?? new OpenRouterSignIn({ returnTo: () => `${this.baseUrl()}/api/openrouter/callback` });
     this.containerBaseUrl = options.containerBaseUrl;
     this.loadTimeoutMs = options.loadTimeoutMs;
     this.views = new ManagerViews({
@@ -430,6 +436,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         repositories: (agentId) => this.repositories(agentId),
         jobQuestions: (agentId) => this.jobQuestions(agentId),
         chatQuestions: (agentId) => this.chatQuestions(agentId),
+        ownSignIns: (spec) => this.ownSignIns(spec),
         get workspaces() {
           return workspaces();
         },
@@ -1173,13 +1180,13 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
 
   /**
    * The program, place and saved sign-in of a new workspace's agent. The program is the one the person chose, or else
-   * that of their most recent agent, or else Claude Code. The place and sign-in are copied from their most recent
+   * that of their most recent agent, or else Goose, the default agent program (owner, 5 December 2026). The place and sign-in are copied from their most recent
    * agent on that same program, because a sign-in belongs to one program; with none, it runs on this computer.
    */
   private workspaceAgentPlan(harnessId: string | undefined, ownerId: string): { harness: string; runtime: AgentSpec["runtime"]["type"]; accountId: string | null } {
     // The agents are listed oldest first, so the last of the person's own is their most recent.
     const mine = this.store.listAgents().filter((record) => record.spec.ownerId === ownerId && !record.spec.jobsOnly);
-    const harness = harnessId ?? mine.at(-1)?.spec.harness.id ?? "claude-code";
+    const harness = harnessId ?? mine.at(-1)?.spec.harness.id ?? "goose";
     const like = mine.filter((record) => record.spec.harness.id === harness).at(-1)?.spec;
     const accountId = like?.harnessAccount?.accountId;
     return {
@@ -1490,7 +1497,10 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
    * browser this waits while the person completes it, which can take minutes.
    */
   async harnessSignIn(agentId: string, methodId: string): Promise<AgentView> {
-    this.record(agentId);
+    const { spec } = this.record(agentId);
+    const own = getAdapter(spec.harness.id)?.signIns?.find((each) => each.id === methodId);
+    if (own?.via === "openrouter") throw new CatervasError(400, "OpenRouter's sign-in starts from its own button.");
+    if (own?.via === "harness") return this.signInThroughHarness(agentId, own);
     try {
       await this.client(agentId).request("harness.signIn", { methodId }, HARNESS_SIGN_IN_TIMEOUT_MS);
     } catch (error) {
@@ -1512,6 +1522,152 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     return this.changed(agentId);
   }
 
+  // ---- sign-ins of Catervas's own ----------------------------------------------
+
+  /** Sign-ins run with a harness that are under way, by agent: which, and the page the harness gave to open. */
+  private ownSignInsUnderWay = new Map<string, { id: string; page: string | null }>();
+  /** Fixed ports that a sign-in under way waits on, such as Goose's 1455 for ChatGPT. */
+  private signInPorts = new Set<number>();
+
+  /** A sign-in file of a harness, inside this agent's profile. */
+  private signedInFile(agentId: string, signIn: Extract<HarnessSignIn, { via: "harness" }>): string {
+    return signIn.signedInFile.replaceAll("{{profile}}", agentPaths(agentId, this.catervasHome).home);
+  }
+
+  /** The sign-in this agent's harness keeps itself, found by its file. A key, when given, is used before it. */
+  private harnessSignedIn(agentId: string, adapter: HarnessAdapter): Extract<HarnessSignIn, { via: "harness" }> | null {
+    for (const signIn of adapter.signIns ?? []) {
+      if (signIn.via === "harness" && fs.existsSync(this.signedInFile(agentId, signIn))) return signIn;
+    }
+    return null;
+  }
+
+  /** What the dashboard shows of the sign-ins of Catervas's own. See ViewsHost.ownSignIns. */
+  private ownSignIns(spec: AgentSpec): Pick<AgentView["account"], "signingIn" | "signedIn"> & { methods: SignInMethod[] | null } {
+    const adapter = getAdapter(spec.harness.id);
+    if (!adapter?.signIns) return { methods: null, signingIn: null, signedIn: null };
+    const signedIn = this.harnessSignedIn(spec.id, adapter);
+    return {
+      // A sign-in the harness runs waits on a port of the agent's own computer, which a container's browser
+      // cannot reach, so it is offered only to an agent on this computer.
+      methods: adapter.signIns
+        .filter((each) => each.via !== "harness" || spec.runtime.type === "local")
+        .map((each) => ({ id: each.id, name: each.name, description: each.description, via: each.via })),
+      signingIn: this.ownSignInsUnderWay.get(spec.id) ?? null,
+      signedIn: signedIn ? { id: signedIn.id, name: signedIn.name } : null,
+    };
+  }
+
+  /**
+   * Where the harness's BROWSER program writes the pages it is asked to open: a small program written into the
+   * agent's run folder, so that a sign-in page reaches the dashboard instead of a browser the agent cannot open.
+   */
+  private browserProgram(agentId: string): { program: string; pages: string } {
+    const run = agentPaths(agentId, this.catervasHome).run;
+    fs.mkdirSync(run, { recursive: true });
+    const pages = path.join(run, "browser-pages");
+    const program = path.join(run, "browser-open");
+    fs.writeFileSync(program, `#!/bin/sh\nprintf '%s\\n' "$1" >> '${pages.replaceAll("'", "'\\''")}'\n`, { mode: 0o755 });
+    return { program, pages };
+  }
+
+  /**
+   * Sign the harness in by a request of its own, such as Goose's ChatGPT sign-in. The harness asks its BROWSER
+   * program to open the sign-in page; the page reaches the dashboard, the person opens it, and the browser comes back
+   * to the harness on the agent's own computer. Only a page on the sign-in's own address is ever shown. Afterwards
+   * the agent uses this sign-in instead of any key, and is started again so that its harness reads it.
+   */
+  private async signInThroughHarness(agentId: string, signIn: Extract<HarnessSignIn, { via: "harness" }>): Promise<AgentView> {
+    const { spec } = this.record(agentId);
+    if (spec.runtime.type !== "local") {
+      throw new CatervasError(400, `The ${signIn.name} sign-in works only for an agent on this computer.`);
+    }
+    if (this.ownSignInsUnderWay.has(agentId)) throw new CatervasError(409, "A sign-in is already under way for this agent.");
+    if (signIn.port !== undefined) {
+      if (this.signInPorts.has(signIn.port)) {
+        throw new CatervasError(409, `Another agent is signing in to ${signIn.name}. Wait until it has finished, then try again.`);
+      }
+      if (!(await portIsFree(signIn.port))) {
+        throw new CatervasError(
+          409,
+          `Another program on this computer uses port ${signIn.port}, which the ${signIn.name} sign-in needs. Close it, then try again.`,
+        );
+      }
+    }
+    const { pages } = this.browserProgram(agentId);
+    fs.writeFileSync(pages, "");
+    const state = { id: signIn.id, page: null as string | null };
+    this.ownSignInsUnderWay.set(agentId, state);
+    if (signIn.port !== undefined) this.signInPorts.add(signIn.port);
+    this.changed(agentId);
+    const watch = setInterval(() => {
+      if (state.page !== null) return;
+      const lines = fs.existsSync(pages) ? fs.readFileSync(pages, "utf8").split("\n").filter(Boolean) : [];
+      const page = lines.find((line) => {
+        try {
+          return new URL(line).origin === signIn.pageOrigin;
+        } catch {
+          return false;
+        }
+      });
+      if (page === undefined) return;
+      state.page = page;
+      this.changed(agentId);
+    }, 300);
+    try {
+      await this.client(agentId).request("harness.signIn", { methodId: signIn.id, request: signIn.request }, HARNESS_SIGN_IN_TIMEOUT_MS);
+    } catch (error) {
+      if (error instanceof CatervasError) throw error;
+      throw new CatervasError(502, `The sign-in did not complete: ${(error as Error).message}`);
+    } finally {
+      clearInterval(watch);
+      this.ownSignInsUnderWay.delete(agentId);
+      if (signIn.port !== undefined) this.signInPorts.delete(signIn.port);
+      fs.rmSync(pages, { force: true });
+      this.changed(agentId);
+    }
+    // From now on the agent uses this sign-in: a key or saved account would be used before it.
+    this.vault.removePrefix(harnessKeyKey(agentId));
+    if (spec.harnessAccount) this.store.updateSpec({ ...this.record(agentId).spec, harnessAccount: null });
+    if (this.store.getAgent(agentId)?.state === "running") return this.restart(agentId);
+    return this.changed(agentId);
+  }
+
+  /** The OpenRouter page that signs this agent's harness in to OpenRouter. See OpenRouterSignIn. */
+  beginOpenRouterSignIn(agentId: string): { url: string } {
+    const { spec } = this.record(agentId);
+    const adapter = getAdapter(spec.harness.id);
+    if (!adapter?.keyEnv || !adapter.signIns?.some((each) => each.via === "openrouter")) {
+      throw new CatervasError(400, `${adapter?.displayName ?? spec.harness.id} does not sign in with OpenRouter.`);
+    }
+    return { url: this.openRouter.begin(agentId) };
+  }
+
+  /**
+   * OpenRouter sent the browser back with a code: trade it for a key, save the key as an OpenRouter account, and
+   * give it to the agent that started the sign-in, which is started again to use it if it runs.
+   */
+  async completeOpenRouterSignIn(state: string, code: string): Promise<{ agentName: string }> {
+    const { agentId, key } = await this.openRouter.complete(state, code);
+    const { spec } = this.record(agentId);
+    const account = this.addHarnessAccount({ harnessId: spec.harness.id, key, service: "OpenRouter" });
+    // The agent's own key would be used before the account, so it goes.
+    this.vault.removePrefix(harnessKeyKey(agentId));
+    this.store.updateSpec({ ...this.record(agentId).spec, harnessAccount: { accountId: account.id } });
+    if (this.store.getAgent(agentId)?.state === "running") await this.restart(agentId);
+    else this.changed(agentId);
+    return { agentName: spec.name };
+  }
+
+  /** Forget a sign-in that the harness keeps itself, such as ChatGPT for Goose. Applies at the next start. */
+  signOutOfHarness(agentId: string, methodId: string): AgentView {
+    const { spec } = this.record(agentId);
+    const signIn = getAdapter(spec.harness.id)?.signIns?.find((each) => each.id === methodId);
+    if (signIn?.via !== "harness") throw new CatervasError(404, "This agent program has no such sign-in.");
+    fs.rmSync(this.signedInFile(agentId, signIn), { force: true });
+    return this.changed(agentId);
+  }
+
   // ---- saved accounts for harnesses --------------------------------------------
 
   /** Keys and long-lived sign-ins that were saved once, each usable by any number of agents. */
@@ -1520,7 +1676,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   }
 
   /** Save a key for a harness under a name, so that agents can be given it with one click. */
-  addHarnessAccount(input: { harnessId: string; key: string; label?: string }): HarnessAccount {
+  addHarnessAccount(input: { harnessId: string; key: string; label?: string; service?: string }): HarnessAccount {
     const adapter = getAdapter(input.harnessId);
     if (!adapter?.keyEnv) {
       throw new CatervasError(400, `${adapter?.displayName ?? input.harnessId} does not take a key.`);
@@ -1532,7 +1688,9 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     if (label === "") {
       // A name that tells accounts apart without showing the key: its last four characters,
       // and none of a key so short that four characters would be most of it.
-      const base = key.length > 12 ? `${adapter.displayName} account ending ${key.slice(-4)}` : `${adapter.displayName} account`;
+      // A key for one service among several, such as OpenRouter's for Goose, is named after the service.
+      const service = input.service ?? adapter.displayName;
+      const base = key.length > 12 ? `${service} account ending ${key.slice(-4)}` : `${service} account`;
       label = base;
       // Two different keys can end the same way, so the second is numbered rather than refused.
       for (let n = 2; existing.some((each) => each.label === label); n++) label = `${base} (${n})`;
@@ -2819,6 +2977,14 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
           // A long-lived sign-in and a pay-as-you-go key can belong in different variables.
           const special = adapter.keyEnvFor?.find((kind) => key.startsWith(kind.prefix));
           launch.env[special?.env ?? adapter.keyEnv] = key;
+          Object.assign(launch.env, adapter.keyExtraEnv ?? {});
+        } else {
+          // With no key, a sign-in the harness keeps itself, such as ChatGPT for Goose, says which service to use.
+          Object.assign(launch.env, this.harnessSignedIn(id, adapter)?.env ?? {});
+        }
+        // A harness that runs a sign-in itself opens its page through this program, which hands it to the dashboard.
+        if (spec.runtime.type === "local" && adapter.signIns?.some((each) => each.via === "harness")) {
+          launch.env.BROWSER = this.browserProgram(id).program;
         }
         // The new runner numbers its events on from the last one in the history.
         this.store.setSeqOffset(id, 0);
@@ -4068,4 +4234,13 @@ async function anyInUse(start: number, count: number): Promise<boolean> {
 export function repositoryFromPath(repoPath: string): string | null {
   const match = /^\/?([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/.*)?$/.exec(repoPath.trim());
   return match ? `${match[1]}/${match[2]}` : null;
+}
+
+/** Whether nothing listens on a port of this computer's own address yet. */
+function portIsFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
+  });
 }

@@ -1,6 +1,6 @@
 # Signing an agent in
 
-Each agent program needs an account to talk to its AI model. For example, Claude Code needs a Claude account, and Codex needs a ChatGPT account. Catervas does not provide that account or any model. The account is your own, and you pay its maker directly. Each agent keeps its own sign-in, so a sign-in to the program on your own computer does not sign in an agent.
+Each agent program needs an account to talk to its AI model. For example, Goose needs a ChatGPT plan or an OpenRouter account, Claude Code needs a Claude account, and Codex needs a ChatGPT account. Catervas does not provide that account or any model. The account is your own, and you pay its maker directly. Each agent keeps its own sign-in, so a sign-in to the program on your own computer does not sign in an agent.
 
 ## Ways to sign in
 
@@ -9,6 +9,30 @@ Open the agent's **Settings** and find the account section for its agent program
 - **Sign in with…** There is a button for each way that the program itself offers, for example "Sign in with ChatGPT" for Codex. These buttons show only while the agent runs. Possibly a browser window opens. The button waits until you finish in that window.
 - **Use a key.** Paste a key instead. Catervas keeps the key encrypted and saves it as a named account. The agent uses the key from its next start.
 - **The Terminal tab.** If a program shows no button, sign it in from the agent's Terminal tab. A sign-in there affects that agent only.
+
+## Signing in Goose
+
+Goose is the default agent program. It can use your ChatGPT plan or an OpenRouter account. OpenRouter is a service that reaches the AI models of many makers with one account. Open the agent's **Settings**, then **Agent program**.
+
+To use your ChatGPT plan:
+
+1. Start the agent.
+2. Press **Sign in with ChatGPT**.
+3. Press **Open the sign-in page** when it shows.
+4. Sign in to ChatGPT on that page.
+
+The page returns to Goose on your computer. Catervas then starts the agent again, and the agent uses your ChatGPT plan. This sign-in belongs to this one agent. It works only for an agent on this computer, not for an agent in a container. **Sign out** removes it.
+
+To use an OpenRouter account:
+
+1. Press **Sign in with OpenRouter**. The agent does not have to run.
+2. Sign in to OpenRouter on the page that opens, and approve Catervas.
+
+OpenRouter returns you to Catervas with a key. Catervas keeps the key encrypted as a saved account named "OpenRouter account ending …", and the agent uses it. Your other Goose agents can use the same account with **Use this**. You can also paste a key from openrouter.ai/keys into the key field.
+
+When an agent has both, a key or saved account comes before the ChatGPT sign-in. Choose the model in the chat, under **Model**.
+
+Goose downloads a list of AI models from models.dev each time that it starts. No setting stops this download.
 
 ## Using one sign-in for more than one agent
 
