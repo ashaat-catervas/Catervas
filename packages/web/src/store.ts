@@ -1981,6 +1981,23 @@ class Store {
     return done !== undefined;
   }
 
+  /**
+   * Start OpenRouter's sign-in for an agent: the page opens in a new tab, and OpenRouter sends the browser back to
+   * Catervas, which saves the key as an account. A tab opened before the address is known keeps the browser from
+   * blocking it as a popup.
+   */
+  async openRouterSignIn(agentId: string): Promise<void> {
+    const tab = window.open("", "_blank");
+    const answer = await this.attempt(() => call<{ url: string }>("POST", `/api/agents/${agentId}/harness/openrouter`));
+    if (answer && tab) tab.location.href = answer.url;
+    else tab?.close();
+  }
+
+  /** Leave a sign-in that the agent's harness keeps itself, such as ChatGPT for Goose. */
+  async signOutOfHarness(agentId: string, methodId: string): Promise<void> {
+    await this.attemptChange(agentId, () => call("DELETE", `/api/agents/${agentId}/harness/sign-in/${methodId}`));
+  }
+
   /** Give an agent's harness a key, or take it away with null. */
   async setHarnessKey(agentId: string, key: string | null): Promise<void> {
     await this.attemptChange(agentId, () => call("PUT", `/api/agents/${agentId}/harness/key`, { key }));

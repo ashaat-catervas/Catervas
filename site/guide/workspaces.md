@@ -18,7 +18,7 @@ A name can be up to 64 characters long. It can hold letters and digits of any la
 
 A new workspace comes with two things, so that you can begin at once:
 
-- **Its own agent**, named after the workspace with "-agent" at the end, such as "Acme-agent". This agent is the workspace's one agent that you talk to. Beside the workspace's name, **Its agent** asks which agent program the agent must use, such as Claude Code or Codex. It asks because you cannot change the program after Catervas makes the agent. At first it chooses the program of the agent that you made most recently, or Claude Code if you have none. Choose **No agent for now** to make the workspace empty and add its agent later.
+- **Its own agent**, named after the workspace with "-agent" at the end, such as "Acme-agent". This agent is the workspace's one agent that you talk to. Beside the workspace's name, **Its agent** asks which agent program the agent must use, such as Claude Code or Codex. It asks because you cannot change the program after Catervas makes the agent. At first it chooses the program of the agent that you made most recently, or Goose if you have none. Choose **No agent for now** to make the workspace empty and add its agent later.
 
   The agent runs in the same place (this computer or a container) as your most recent agent on the same program. It also uses the same saved sign-in as that agent. If you have no agent on that program, the new agent runs on this computer, and you sign it in yourself. Catervas leaves out marks that an agent's name cannot hold, such as `&` or brackets. So "R&D" gets "RD-agent". When the name is taken, Catervas adds a number, as in "Acme-agent-2".
 

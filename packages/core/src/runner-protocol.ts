@@ -77,7 +77,11 @@ export type RunnerRequest =
   | { method: "session.cancel"; params: { sessionId: string } }
   | { method: "session.setOption"; params: { sessionId: string; configId: string; value: string } }
   | { method: "permission.resolve"; params: { id: string; optionId: string | null } }
-  | { method: "harness.signIn"; params: { methodId: string } }
+  | {
+      method: "harness.signIn";
+      /** With `request`, the harness is sent that request instead of ACP's authenticate (see HarnessAdapter.signIns). */
+      params: { methodId: string; request?: { method: string; params: Record<string, unknown> } };
+    }
   | { method: "status"; params: Record<string, never> }
   | { method: "shutdown"; params: Record<string, never> };
 

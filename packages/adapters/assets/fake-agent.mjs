@@ -89,7 +89,7 @@
 // "repeat: I was sent this before." in its reply and does nothing else about
 // it, so that a test can see the repeat.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -1151,6 +1151,21 @@ async function handle(message) {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "remembered" } });
       }
       send({ id, result: { configOptions: configOptions(sessionId) } });
+      return;
+    }
+    case "_fake/sign-in": {
+      // Like Goose's ChatGPT sign-in (its request _goose/unstable/providers/config/authenticate): the harness opens
+      // the sign-in page through the BROWSER program, after a page elsewhere that Catervas must not show, waits for
+      // the browser to come back, keeps the sign-in in a file of its own and answers that the service is set up.
+      if (process.env.BROWSER) {
+        spawnSync(process.env.BROWSER, ["https://elsewhere.example.com/not-a-sign-in"]);
+        spawnSync(process.env.BROWSER, ["https://signin.example.com/authorize?state=fake"]);
+      }
+      setTimeout(() => {
+        fs.mkdirSync(fakeHome, { recursive: true });
+        fs.writeFileSync(path.join(fakeHome, "signed-in.json"), "{}");
+        send({ id, result: { status: { providerId: "fake-service", isConfigured: true } } });
+      }, 1500);
       return;
     }
     case "authenticate":

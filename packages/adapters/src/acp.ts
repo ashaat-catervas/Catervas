@@ -213,8 +213,15 @@ export class AcpConnection implements HarnessConnection {
     return this.methods;
   }
 
-  async signIn(methodId: string): Promise<void> {
-    await this.request("authenticate", { methodId });
+  async signIn(methodId: string, request?: { method: string; params: Record<string, unknown> }): Promise<void> {
+    if (!request) {
+      await this.request("authenticate", { methodId });
+      return;
+    }
+    // A harness's own sign-in request, such as Goose's, which answers when the sign-in has ended. Goose says whether
+    // the service is set up afterwards, and one that is not counts as a failed sign-in.
+    const answer = await this.request(request.method, request.params);
+    if (answer?.status?.isConfigured === false) throw new Error("The sign-in did not finish.");
   }
 
   canResume(): boolean {

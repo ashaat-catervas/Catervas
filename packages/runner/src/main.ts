@@ -264,7 +264,7 @@ async function handleRequest(frame: Extract<DaemonFrame, { t: "req" }>): Promise
       };
     case "harness.signIn":
       await requireReady();
-      await connection.signIn(frame.params.methodId);
+      await connection.signIn(frame.params.methodId, frame.params.request);
       return {};
     case "status": {
       const status: RunnerStatus = {
