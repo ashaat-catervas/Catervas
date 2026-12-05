@@ -32,7 +32,7 @@ OpenRouter returns you to Catervas with a key. Catervas keeps the key encrypted 
 
 When an agent has both, a key or saved account comes before the ChatGPT sign-in. Choose the model in the chat, under **Model**.
 
-Goose downloads a list of AI models from models.dev each time that it starts. No setting stops this download.
+Goose downloads a list of AI models from models.dev each time that it starts. No setting stops this download. Goose sends no usage data about your work, because Catervas starts it with its usage data switched off.
 
 ## Using one sign-in for more than one agent
 
