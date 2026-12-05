@@ -174,6 +174,8 @@ export class AcpConnection implements HarnessConnection {
     private readonly systemPrompt?: string,
     /** The folder where the harness keeps its records of conversations, to learn when what they wait on has ended. */
     recordsDir: string | null = null,
+    /** The harness reaches connectors over the network although it does not say so when it starts. */
+    private readonly httpMcpKnown = false,
   ) {
     this.waiting = new WaitingTracker((sessionId, items) => this.emit(sessionId, { type: "waiting.update", items }), recordsDir);
     onLines(input, (line) => this.onLine(line));
@@ -188,7 +190,7 @@ export class AcpConnection implements HarnessConnection {
       },
       clientInfo: { name: "catervas", version: "0.0.0" },
     });
-    this.supportsHttpMcp = result?.agentCapabilities?.mcpCapabilities?.http === true;
+    this.supportsHttpMcp = this.httpMcpKnown || result?.agentCapabilities?.mcpCapabilities?.http === true;
     this.canLoad = result?.agentCapabilities?.loadSession === true;
     const sessionCapabilities = result?.agentCapabilities?.sessionCapabilities;
     this.supportsSystemPrompt =

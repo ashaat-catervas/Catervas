@@ -2812,6 +2812,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
           startSeq: this.store.maxSeq(id),
           mcpServers: this.mcpServers(spec),
           ...(adapter.briefing === "session" && { systemPrompt: note }),
+          ...(adapter.httpMcp && { httpMcp: true }),
           install: adapter.docker?.install(detected.version) ?? [],
         });
         // This start was given the tool a job's run reports through.

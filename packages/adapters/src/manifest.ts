@@ -90,6 +90,8 @@ export const HarnessManifest = z.object({
   effort: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
   /** How the harness is told that it runs under Catervas. See HarnessAdapter.briefing. */
   briefing: z.enum(["session", "instructions"]).default("instructions"),
+  /** The harness reaches connectors over the network although it does not say so. See HarnessAdapter.httpMcp. */
+  httpMcp: z.boolean().optional(),
   /** What a container needs to run this harness. {{version}} is the version found on this machine. */
   docker: z.object({ install: z.array(z.string()), bin: z.string() }).optional(),
   /** Where the user's own setup of this harness lives, for bringing it into a new agent. */
@@ -163,6 +165,7 @@ export function manifestAdapter(input: HarnessManifestInput): HarnessAdapter {
     askMode: manifest.askMode,
     effort: manifest.effort,
     briefing: manifest.briefing,
+    ...(manifest.httpMcp && { httpMcp: true }),
     detect: (host) => detectBinary(manifest.binaries, manifest.versionArgs, host),
     profileEnv: (paths, detected) =>
       Object.fromEntries(

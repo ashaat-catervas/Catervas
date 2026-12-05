@@ -151,6 +151,11 @@ export interface HarnessAdapter {
    * written at the top of the harness's instructions file at every start.
    */
   briefing?: "session" | "instructions";
+  /**
+   * The harness reaches connectors over the network although it does not say so when it starts. Hermes 0.23 takes
+   * them in session/new but reports no `mcpCapabilities`, so without this it is given none of Catervas's own tools.
+   */
+  httpMcp?: boolean;
   /** What a container needs in order to run this harness. Absent when it cannot run in one. */
   docker?: {
     /** Commands that install the harness into the agent's image. */

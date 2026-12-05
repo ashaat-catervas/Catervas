@@ -54,6 +54,8 @@ export interface RunnerLaunch {
   mcpServers: McpServerSpec[];
   /** The note that tells the harness it runs under Catervas, sent with every conversation. */
   systemPrompt?: string;
+  /** The harness reaches connectors over the network although it does not say so when it starts. */
+  httpMcp?: boolean;
 }
 
 export type RunnerRequest =

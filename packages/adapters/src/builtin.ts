@@ -203,6 +203,8 @@ const MANIFESTS: HarnessManifestInput[] = [
       docs: "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
     },
     launch: { kind: "binary", args: ["acp"] },
+    // Hermes 0.23.6 takes connectors over the network in session/new but does not report it when it starts.
+    httpMcp: true,
     env: { HERMES_HOME: "{{profile}}/.hermes" },
     directories: ["{{profile}}/.hermes"],
     skillsDir: "{{profile}}/.hermes/skills",
