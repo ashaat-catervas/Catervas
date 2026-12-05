@@ -1066,6 +1066,16 @@ class Store {
       const list = membersFromStream(message, this.state.people[groupId], this.state.me);
       if (list) this.set({ people: { ...this.state.people, [groupId]: list } });
     } else if (message.type === "itemChanged") {
+      // The item's entry in the sidebar comes with the note, so that the list of the workspace is not sent again.
+      const entry = message.entry as WorkspaceItemSummary | null | undefined;
+      if (entry) {
+        const groupId = message.groupId as string;
+        this.set({
+          groups: this.state.groups.map((group) =>
+            group.id === groupId ? { ...group, items: group.items.map((each) => (each.id === entry.id ? entry : each)) } : group,
+          ),
+        });
+      }
       // Only a dashboard that has the item open reads it again, and only when the revision is newer than it has.
       const id = message.id as string;
       if (this.itemWatchers.has(id) && (message.revision as number) > (this.itemRevisions.get(id) ?? 0)) {
