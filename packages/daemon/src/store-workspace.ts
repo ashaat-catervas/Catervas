@@ -1752,6 +1752,7 @@ export class WorkspaceData {
       this.db.prepare(`DELETE FROM visibility_days WHERE group_id = ?`).run(groupId);
       this.db.prepare(`DELETE FROM visibility_sites WHERE group_id = ?`).run(groupId);
       this.db.prepare(`DELETE FROM visibility_settings WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_reports WHERE group_id = ?`).run(groupId);
     });
   }
 
@@ -1832,6 +1833,18 @@ export class WorkspaceData {
       );
       for (const row of rows) put.run(groupId, siteUrl, week, dimension, row.key, row.clicks, row.impressions, row.position);
     });
+  }
+
+  /** The Monday of the last week whose report Visibility wrote for a workspace, and the page that holds the reports. */
+  visibilityReportWeek(groupId: string): { week: string; pageId: string | null } | undefined {
+    const row = this.db.prepare(`SELECT week, page_id FROM visibility_reports WHERE group_id = ?`).get(groupId) as { week: string; page_id: string | null } | undefined;
+    return row ? { week: row.week, pageId: row.page_id } : undefined;
+  }
+
+  noteVisibilityReport(groupId: string, week: string, pageId: string | null): void {
+    this.db
+      .prepare(`INSERT INTO visibility_reports (group_id, week, page_id) VALUES (?, ?, ?) ON CONFLICT(group_id) DO UPDATE SET week = excluded.week, page_id = excluded.page_id`)
+      .run(groupId, week, pageId);
   }
 
   /**
