@@ -65,6 +65,7 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     loops: Boolean(env.AGENTS),
     // The export in the cloud is to be made in parts, through Catervas's own file storage; it is not built yet.
     exports: false,
+    visibility: false,
     firstUse: false,
     settings: false,
     live: false,

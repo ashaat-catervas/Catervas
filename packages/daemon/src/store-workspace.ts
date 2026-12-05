@@ -8,6 +8,7 @@ import {
 } from "@catervas/core";
 import type { SqlDatabase, SqlValue } from "./sql.js";
 import type { ExportRecord, ExportSettings } from "./workspace-exports.js";
+import type { SearchRow, VisibilityBrand, VisibilityRecord, VisibilitySite } from "./visibility.js";
 import type {
   BoardEntry,
   BoardRecord,
@@ -121,6 +122,38 @@ interface WorkspaceExportRow {
   last_folder: string | null;
   notice_card: string | null;
   created_at: number;
+}
+
+interface VisibilityRow {
+  group_id: string;
+  brand: string;
+  refresh_time: string;
+  connected_by: string | null;
+  created_at: number;
+  last_attempt_at: number | null;
+  last_success_at: number | null;
+  last_error: string | null;
+  ready_card: string | null;
+}
+
+function toVisibility(row: VisibilityRow): VisibilityRecord {
+  let brand: Partial<VisibilityBrand> = {};
+  try {
+    brand = JSON.parse(row.brand) as Partial<VisibilityBrand>;
+  } catch {
+    // Kept as empty: the person describes the brand again.
+  }
+  return {
+    groupId: row.group_id,
+    brand: { name: brand.name ?? "", otherNames: brand.otherNames ?? [], competitors: brand.competitors ?? [], exclude: brand.exclude ?? [] },
+    refreshTime: row.refresh_time,
+    connectedBy: row.connected_by,
+    createdAt: row.created_at,
+    lastAttemptAt: row.last_attempt_at,
+    lastSuccessAt: row.last_success_at,
+    lastError: row.last_error,
+    readyCard: row.ready_card,
+  };
 }
 
 function toWorkspaceExport(row: WorkspaceExportRow): ExportRecord {
@@ -1691,6 +1724,130 @@ export class WorkspaceData {
 
   setWorkspaceExportNotice(groupId: string, cardId: string | null): void {
     this.db.prepare(`UPDATE workspace_exports SET notice_card = ? WHERE group_id = ?`).run(cardId, groupId);
+  }
+
+  // Visibility (visibility.ts): a workspace's settings, its chosen Search Console sites and their numbers.
+
+  getVisibility(groupId: string): VisibilityRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM visibility_settings WHERE group_id = ?`).get(groupId) as VisibilityRow | undefined;
+    return row ? toVisibility(row) : undefined;
+  }
+
+  listVisibility(): VisibilityRecord[] {
+    return (this.db.prepare(`SELECT * FROM visibility_settings ORDER BY created_at`).all() as VisibilityRow[]).map(toVisibility);
+  }
+
+  /** Make a workspace's Visibility settings, or change the parts given. */
+  saveVisibility(groupId: string, change: { brand?: VisibilityBrand; refreshTime?: string; connectedBy?: string | null }, at: number): void {
+    this.db.prepare(`INSERT OR IGNORE INTO visibility_settings (group_id, created_at) VALUES (?, ?)`).run(groupId, at);
+    if (change.brand !== undefined) this.db.prepare(`UPDATE visibility_settings SET brand = ? WHERE group_id = ?`).run(JSON.stringify(change.brand), groupId);
+    if (change.refreshTime !== undefined) this.db.prepare(`UPDATE visibility_settings SET refresh_time = ? WHERE group_id = ?`).run(change.refreshTime, groupId);
+    if (change.connectedBy !== undefined) this.db.prepare(`UPDATE visibility_settings SET connected_by = ? WHERE group_id = ?`).run(change.connectedBy, groupId);
+  }
+
+  /** Forget a workspace's Visibility: its settings, its sites and every number kept for them. */
+  deleteVisibility(groupId: string): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM visibility_weeks WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_days WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_sites WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_settings WHERE group_id = ?`).run(groupId);
+    });
+  }
+
+  /** How a refresh went: a success clears the last error. */
+  noteVisibilityRefresh(groupId: string, result: { at: number; ok: boolean; error: string | null }): void {
+    if (result.ok) {
+      this.db.prepare(`UPDATE visibility_settings SET last_attempt_at = ?, last_success_at = ?, last_error = NULL WHERE group_id = ?`).run(result.at, result.at, groupId);
+    } else {
+      this.db.prepare(`UPDATE visibility_settings SET last_attempt_at = ?, last_error = ? WHERE group_id = ?`).run(result.at, result.error, groupId);
+    }
+  }
+
+  setVisibilityCard(groupId: string, cardId: string | null): void {
+    this.db.prepare(`UPDATE visibility_settings SET ready_card = ? WHERE group_id = ?`).run(cardId, groupId);
+  }
+
+  visibilitySites(groupId: string): VisibilitySite[] {
+    const rows = this.db
+      .prepare(`SELECT site_url, permission, added_at, imported_at FROM visibility_sites WHERE group_id = ? ORDER BY added_at, site_url`)
+      .all(groupId) as { site_url: string; permission: string; added_at: number; imported_at: number | null }[];
+    return rows.map((row) => ({ siteUrl: row.site_url, permission: row.permission, addedAt: row.added_at, importedAt: row.imported_at }));
+  }
+
+  /** Keep exactly these sites for a workspace. A site left out goes, with every number kept for it. */
+  setVisibilitySites(groupId: string, sites: { siteUrl: string; permission: string }[], at: number): void {
+    this.db.transaction(() => {
+      const keep = new Set(sites.map((site) => site.siteUrl));
+      for (const old of this.visibilitySites(groupId)) {
+        if (keep.has(old.siteUrl)) continue;
+        this.db.prepare(`DELETE FROM visibility_weeks WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
+        this.db.prepare(`DELETE FROM visibility_days WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
+        this.db.prepare(`DELETE FROM visibility_sites WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
+      }
+      for (const site of sites) {
+        this.db
+          .prepare(
+            `INSERT INTO visibility_sites (group_id, site_url, permission, added_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT(group_id, site_url) DO UPDATE SET permission = excluded.permission`,
+          )
+          .run(groupId, site.siteUrl, site.permission, at);
+      }
+    });
+  }
+
+  noteVisibilityImport(groupId: string, siteUrl: string, at: number): void {
+    this.db.prepare(`UPDATE visibility_sites SET imported_at = ? WHERE group_id = ? AND site_url = ?`).run(at, groupId, siteUrl);
+  }
+
+  /** Keep a site's totals for each day given, in place of any kept for those days. */
+  putVisibilityDays(groupId: string, siteUrl: string, days: (SearchRow & { day: string })[]): void {
+    this.db.transaction(() => {
+      const put = this.db.prepare(
+        `INSERT INTO visibility_days (group_id, site_url, day, clicks, impressions, position) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(group_id, site_url, day) DO UPDATE SET clicks = excluded.clicks, impressions = excluded.impressions, position = excluded.position`,
+      );
+      for (const day of days) put.run(groupId, siteUrl, day.day, day.clicks, day.impressions, day.position);
+    });
+  }
+
+  visibilityDays(groupId: string, siteUrl: string, from: string, to: string): (SearchRow & { day: string })[] {
+    return this.db
+      .prepare(`SELECT day, clicks, impressions, position FROM visibility_days WHERE group_id = ? AND site_url = ? AND day >= ? AND day <= ? ORDER BY day`)
+      .all(groupId, siteUrl, from, to) as (SearchRow & { day: string })[];
+  }
+
+  /** The last day a site has totals for, or null before the first import. */
+  lastVisibilityDay(groupId: string, siteUrl: string): string | null {
+    const row = this.db.prepare(`SELECT MAX(day) AS day FROM visibility_days WHERE group_id = ? AND site_url = ?`).get(groupId, siteUrl) as { day: string | null };
+    return row.day;
+  }
+
+  /** Keep a week's top searches or pages for a site, in place of those kept for that week before. */
+  putVisibilityWeek(groupId: string, siteUrl: string, week: string, dimension: "query" | "page", rows: (SearchRow & { key: string })[]): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM visibility_weeks WHERE group_id = ? AND site_url = ? AND week = ? AND dimension = ?`).run(groupId, siteUrl, week, dimension);
+      const put = this.db.prepare(
+        `INSERT OR REPLACE INTO visibility_weeks (group_id, site_url, week, dimension, key, clicks, impressions, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const row of rows) put.run(groupId, siteUrl, week, dimension, row.key, row.clicks, row.impressions, row.position);
+    });
+  }
+
+  /**
+   * A site's top searches or pages over the weeks from one Monday to another, added together. The position is the
+   * average of the weeks' positions, each counted as often as it was shown.
+   */
+  visibilityTop(groupId: string, siteUrl: string, dimension: "query" | "page", fromWeek: string, toWeek: string, limit: number): (SearchRow & { key: string })[] {
+    return this.db
+      .prepare(
+        `SELECT key, SUM(clicks) AS clicks, SUM(impressions) AS impressions,
+                CASE WHEN SUM(impressions) > 0 THEN SUM(position * impressions) / SUM(impressions) ELSE AVG(position) END AS position
+           FROM visibility_weeks
+          WHERE group_id = ? AND site_url = ? AND dimension = ? AND week >= ? AND week <= ?
+          GROUP BY key ORDER BY clicks DESC, impressions DESC, key LIMIT ?`,
+      )
+      .all(groupId, siteUrl, dimension, fromWeek, toWeek, limit) as (SearchRow & { key: string })[];
   }
 
   /** Keep the person who made a change to a card, or forget the last one when an agent made it. */

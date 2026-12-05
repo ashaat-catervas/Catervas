@@ -339,6 +339,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     loadTimeoutMs: options.loadTimeoutMs,
     jobs: options.jobs,
     notices: options.notices,
+    ...(googleEndpoints.serviceOrigin && { searchConsoleUrl: `${googleEndpoints.serviceOrigin}/webmasters/v3` }),
     limits: options.sockets?.limits,
     usage: options.sockets?.usage,
   });
@@ -416,6 +417,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   manager.jobs.boot();
   // Workspace exports on a schedule: Catervas looks once a minute for one whose time has come.
   manager.exports.start(options.exportCheckMs);
+  // Visibility reads each workspace's Search Console numbers again once a day, at the workspace's refresh time.
+  manager.visibility.start(options.exportCheckMs);
   // Notices that were waiting when Catervas went down are handed over now.
   manager.notices.boot();
 

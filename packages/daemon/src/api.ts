@@ -1123,6 +1123,43 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.group(id);
     return manager.kanban.changeCard(id, card, change, null, revision, null, personOf(request).id);
   });
+  // Visibility (visibility.ts): how Google finds the workspace's site.
+  routes.get<{ Params: Params }>("/api/groups/:id/visibility", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.view(request.params.id);
+  });
+  routes.get<{ Params: Params; Querystring: { site?: string; range?: string } }>("/api/groups/:id/visibility/report", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.report(request.params.id, request.query.site ?? "", request.query.range);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/brand", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.saveBrand(request.params.id, request.body ?? {});
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/settings", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.saveSettings(request.params.id, request.body ?? {});
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/refresh", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.refresh(request.params.id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/connect", async (request) => {
+    manager.group(request.params.id);
+    return { url: await manager.visibility.connect(request.params.id, personOf(request).id) };
+  });
+  routes.delete<{ Params: Params }>("/api/groups/:id/visibility/connect", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.disconnect(request.params.id);
+  });
+  routes.get<{ Params: Params }>("/api/groups/:id/visibility/google-sites", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.googleSites(request.params.id);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/sites", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.chooseSites(request.params.id, request.body ?? {});
+  });
   // A workspace's export on a schedule into storage the company owns. Only an Owner sets it; agents have no tool for it.
   routes.get<{ Params: Params }>("/api/groups/:id/export", async (request) => {
     manager.group(request.params.id);
