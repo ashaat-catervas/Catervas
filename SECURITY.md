@@ -23,4 +23,4 @@ A local agent runs as your own user account, so a local agent that reads your ot
 
 ## Supported versions
 
-Catervas is pre-release. Fixes go into the newest version on `main` only.
+Catervas is released, as version 0.1.0. Fixes go into the newest version on `main` only.
