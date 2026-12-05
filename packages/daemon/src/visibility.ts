@@ -822,6 +822,8 @@ export class Visibility {
    */
   writeWeekly(record: VisibilityRecord): string | null {
     if (!this.items) return null;
+    // While AI assistants are being asked, the page waits, so that it never reports half a week of answers.
+    if (this.ai?.isRunning(record.groupId)) return null;
     const when = this.store.visibilityReportTime(record.groupId);
     const wake = previousWake({ days: [when.day], time: when.time }, new Date(this.now()));
     if (!wake || wake.getTime() <= record.createdAt) return null;
@@ -844,7 +846,11 @@ export class Visibility {
 
   /** The week's report in plain words, one part for each site. */
   private weeklyMarkdown(groupId: string, sites: VisibilitySite[]): string {
-    const parts = [`Catervas wrote this page on ${longDay(dayOf(this.now()))}, from Google Search Console. Google's newest numbers are two to three days old. Position 1 is the top of Google's results.`];
+    const parts = [
+      sites.length > 0
+        ? `Catervas wrote this page on ${longDay(dayOf(this.now()))}, from Google Search Console. Google's newest numbers are two to three days old. Position 1 is the top of Google's results.`
+        : `Catervas wrote this page on ${longDay(dayOf(this.now()))}, from the answers of AI assistants.`,
+    ];
     for (const site of sites) {
       const label = siteLabel(site.siteUrl).label;
       const report = this.build(groupId, site.siteUrl, "28d");

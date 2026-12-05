@@ -32,8 +32,11 @@ import type { VisibilityBrand, VisibilityTimer } from "./visibility.js";
 
 /** OpenRouter's address. A stand-in in the tests. */
 export const OPENROUTER_URL = "https://openrouter.ai";
-/** The name the workspace's OpenRouter key is kept under in the vault. */
-const keyName = (groupId: string) => `group/${groupId}/visibility/openrouter-key`;
+/**
+ * The name the workspace's OpenRouter key is kept under in the vault. A workspace's sign-ins are kept under
+ * "agent/<workspace id>/", which deleting the workspace removes, so a deleted workspace never leaves a paid key.
+ */
+const keyName = (groupId: string) => `agent/${groupId}/visibility/openrouter-key`;
 
 /** The models a new workspace asks, one from each maker on slide 10, all checked against OpenRouter's list on 5 December 2026. */
 export const DEFAULT_MODELS = ["openai/gpt-chat-latest", "google/gemini-3.8-flash", "anthropic/claude-sonnet-5.5", "perplexity/sonar"];
@@ -41,8 +44,12 @@ export const DEFAULT_MONTHLY_LIMIT = 20;
 /** When the questions are asked: Monday at 07:00 (slide 17), an hour before the weekly report is written. */
 const DEFAULT_ASK = { day: 1, time: "07:00" };
 
-/** The longest answer asked for, and the most search results a model is given, which bound what one call costs. */
-const MAX_TOKENS = 1200;
+/**
+ * The longest answer asked for, and the most search results a model is given, which bound what one call costs. A
+ * model that thinks first counts its thinking in the same length (OpenRouter's reference, "Reasoning tokens"), so the
+ * length leaves room for it, and the thinking effort is asked to be low.
+ */
+const MAX_TOKENS = 2000;
 const SEARCH_RESULTS = 5;
 /** What the worst case of one call's question and search results is counted as, in tokens. */
 const PROMPT_TOKENS_AT_MOST = 12_000;
@@ -53,7 +60,7 @@ const TIMEOUT_MS = 120_000;
 const MODELS_FRESH_MS = 60 * 60_000;
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-export type AiStop = "limit" | "credits" | "key";
+export type AiStop = "limit" | "credits" | "key" | "busy";
 
 export interface AiRecord {
   groupId: string;
@@ -107,6 +114,8 @@ export interface AiView {
   spentThisMonth: number;
   ask: VisibilityTimer & { day: number };
   running: boolean;
+  /** While a run goes: how many answers the week has, of how many it asks for. */
+  progress: { answered: number; expected: number } | null;
   lastRunAt: number | null;
   lastError: string | null;
   stopped: AiStop | null;
@@ -116,7 +125,10 @@ export interface AiView {
 export interface AiReport {
   weeks: string[];
   week: string | null;
-  /** The share of answers of the week that name the brand, and of the week before; null without answers. */
+  /**
+   * The share of answers of the week that name the brand, and of the week before; null without answers. Questions of
+   * the kind "brand" name the brand themselves, so their answers nearly always do, and they are left out of it.
+   */
   rate: number | null;
   rateBefore: number | null;
   answers: number;
@@ -207,11 +219,15 @@ interface ModelPrice {
   webSearch: number;
 }
 
-/** A refusal from OpenRouter, with its status, so that a run knows whether to stop. */
+/**
+ * A refusal from OpenRouter, with its status and whether the whole run must stop. No answer at all, as when the
+ * network fails, also stops the run, because each try may have cost money.
+ */
 class OpenRouterRefusal extends CatervasError {
   constructor(
     readonly openRouterStatus: number | null,
     message: string,
+    readonly stop: AiStop | null,
   ) {
     super(openRouterStatus === 401 ? 401 : 502, message);
   }
@@ -224,12 +240,13 @@ function openRouterSaid(status: number, body: unknown): { words: string; stop: A
   if (status === 401) return { words: "OpenRouter no longer accepts this workspace's key. Connect OpenRouter again under Settings.", stop: "key" };
   if (status === 402) return { words: "Your OpenRouter account has no credits left. Add credits on OpenRouter, then press Ask now.", stop: "credits" };
   if (status === 403 && /limit/i.test(said)) return { words: "OpenRouter refused, because the key reached the limit set on OpenRouter. Raise it on OpenRouter, then press Ask now.", stop: "credits" };
-  if (status === 429) return { words: "OpenRouter asked Catervas to wait, because of too many requests. Press Ask now later.", stop: "credits" };
+  if (status === 429) return { words: "OpenRouter asked Catervas to wait, because of too many requests. Press Ask now later.", stop: "busy" };
   return { words: `OpenRouter answered ${status}${said ? `: ${said}` : "."}`, stop: null };
 }
 
 export class VisibilityAi {
   private readonly running = new Set<string>();
+  private readonly progress = new Map<string, { answered: number; expected: number }>();
   private readonly signIns = new Map<string, { groupId: string; verifier: string; until: number }>();
   private prices: { at: number; models: Map<string, ModelPrice> } | null = null;
 
@@ -269,6 +286,7 @@ export class VisibilityAi {
       spentThisMonth: this.store.visibilitySpendSince(groupId, monthStart(this.now())),
       ask: { days: [day], time, day, words: `Every ${WEEKDAYS[day]} at ${time}`, nextWake: wake?.getTime() ?? null },
       running: this.running.has(groupId),
+      progress: this.progress.get(groupId) ?? null,
       lastRunAt: record?.lastRunAt ?? null,
       lastError: record?.lastError ?? null,
       stopped: record?.stopped ?? null,
@@ -318,6 +336,10 @@ export class VisibilityAi {
     const response = await this.fetcher(`${this.openRouterUrl}/api/v1/key`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30_000) }).catch(() => null);
     if (!response) throw new CatervasError(502, "Catervas could not reach OpenRouter to check the key.");
     if (!response.ok) throw new CatervasError(400, "OpenRouter does not accept this key.");
+    const about = (await response.json().catch(() => null)) as { data?: { is_management_key?: unknown; is_provisioning_key?: unknown } } | null;
+    if (about?.data?.is_management_key === true || about?.data?.is_provisioning_key === true) {
+      throw new CatervasError(400, "This is an OpenRouter management key, which can make and change other keys. Paste an ordinary key, best one with its own limit.");
+    }
     this.record(groupId);
     this.vault.set(keyName(groupId), key);
     this.store.saveVisibilityAi(groupId, this.defaults(), { keyWay: "pasted", stopped: null, lastError: null }, this.now());
@@ -400,10 +422,27 @@ export class VisibilityAi {
     return { questions };
   }
 
-  /** Ask now: the questions not yet answered this week, at once. */
-  async askNow(groupId: string): Promise<AiView> {
-    await this.ask(groupId);
+  /** Whether a run goes for a workspace, so that the weekly page waits for it. */
+  isRunning(groupId: string): boolean {
+    return this.running.has(groupId);
+  }
+
+  /**
+   * Ask now: the questions not yet answered this week. What a run needs is checked at once, and the run goes on in
+   * the background, as a run takes a few minutes; the view says how far it is.
+   */
+  askNow(groupId: string): AiView {
+    if (this.running.has(groupId)) throw new CatervasError(409, "Visibility is asking the AI assistants already.");
+    this.needKey(groupId);
+    if (!this.brandOf(groupId).brand) throw new CatervasError(400, "Describe the brand first, so that Visibility knows which name to look for.");
+    if (this.store.visibilityQuestions(groupId).length === 0) throw new CatervasError(400, "Save some buyer questions first.");
+    void this.ask(groupId).catch(() => undefined);
     return this.view(groupId);
+  }
+
+  /** For the tests: ask the week's questions and wait for the run to end. */
+  askAndWait(groupId: string): Promise<void> {
+    return this.ask(groupId);
   }
 
   /** Look at every workspace with a key, and ask the week's questions where their day and time have come. */
@@ -432,12 +471,15 @@ export class VisibilityAi {
     if (questions.length === 0) throw new CatervasError(400, "Save some buyer questions first.");
     this.running.add(groupId);
     const at = this.now();
-    // The week counts as begun, so that the timer never starts it again; Ask now goes on with what is missing.
-    this.store.saveVisibilityAi(groupId, this.defaults(), { lastWeek: week, lastRunAt: at }, at);
     const failures: string[] = [];
     try {
       const prices = await this.modelPrices(key);
+      // Once OpenRouter answered, the week counts as begun, so that the timer never starts it again; Ask now goes on
+      // with what is missing. A run that could not even read the models leaves the week for the next tick.
+      this.store.saveVisibilityAi(groupId, this.defaults(), { lastWeek: week, lastRunAt: at }, at);
       const done = new Set(this.store.visibilityAnswers(groupId, week, week).map((answer) => `${answer.questionId} ${answer.model}`));
+      const offered = record.models.filter((model) => prices.has(model));
+      this.progress.set(groupId, { answered: offered.length * questions.length - offered.flatMap((model) => questions.filter((question) => !done.has(`${question.id} ${model}`))).length, expected: offered.length * questions.length });
       for (const model of record.models) {
         const price = prices.get(model);
         if (!price) {
@@ -453,9 +495,15 @@ export class VisibilityAi {
           try {
             answer = await this.complete(groupId, key, model, question.text, search, worst, `${model}: ${question.text.slice(0, 80)}`);
           } catch (error) {
-            if (error instanceof OpenRouterRefusal && error.openRouterStatus !== null && openRouterSaid(error.openRouterStatus, null).stop) throw error;
+            if (error instanceof OpenRouterRefusal && error.stop) throw error;
             failures.push(`${model}: ${(error as Error).message}`);
             break;
+          }
+          // An empty answer, as when a model thinks for all its words, says nothing about the brand. It is not kept,
+          // so that it does not count as "not named", and the next run asks again.
+          if (answer.text.trim() === "") {
+            failures.push(`${model} gave an empty answer to "${question.text.slice(0, 60)}".`);
+            continue;
           }
           const names = [brand.name, ...brand.otherNames];
           this.store.putVisibilityAnswer(groupId, {
@@ -471,17 +519,21 @@ export class VisibilityAi {
             recommends: null,
             cost: answer.cost,
           });
+          const progress = this.progress.get(groupId);
+          if (progress) progress.answered += 1;
         }
       }
       this.store.saveVisibilityAi(groupId, this.defaults(), { stopped: null, lastError: failures.length > 0 ? failures.join(" ").slice(0, 500) : null }, this.now());
+      const after = this.store.getVisibilityAi(groupId);
+      if (after?.limitCard) this.forgetCard(groupId, after.limitCard);
     } catch (error) {
-      const stop: AiStop | null =
-        error instanceof LimitReached ? "limit" : error instanceof OpenRouterRefusal && error.openRouterStatus !== null ? openRouterSaid(error.openRouterStatus, null).stop : null;
+      const stop: AiStop | null = error instanceof LimitReached ? "limit" : error instanceof OpenRouterRefusal ? error.stop : null;
       this.store.saveVisibilityAi(groupId, this.defaults(), { stopped: stop, lastError: (error as Error).message.slice(0, 500) }, this.now());
       if (stop === "limit") this.tellLimit(groupId);
       throw error;
     } finally {
       this.running.delete(groupId);
+      this.progress.delete(groupId);
     }
   }
 
@@ -504,6 +556,7 @@ export class VisibilityAi {
           model,
           messages: [{ role: "user", content: text }],
           max_tokens: MAX_TOKENS,
+          reasoning: { effort: "low" },
           ...(search && { plugins: [{ id: "web", max_results: SEARCH_RESULTS }] }),
         }),
         signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -511,7 +564,7 @@ export class VisibilityAi {
     } catch {
       // The call may have reached OpenRouter and cost money before it failed, so its worst case is counted.
       this.store.noteVisibilitySpend(groupId, this.now(), worst, true, `${what} (no answer)`);
-      throw new OpenRouterRefusal(null, "Catervas could not reach OpenRouter, or it took too long to answer.");
+      throw new OpenRouterRefusal(null, "Catervas could not reach OpenRouter, or it took too long to answer. Press Ask now later.", "busy");
     }
     const answer = (await response.json().catch(() => null)) as {
       choices?: { message?: { content?: unknown; annotations?: { type?: unknown; url_citation?: { url?: unknown; title?: unknown } }[] } }[];
@@ -519,7 +572,7 @@ export class VisibilityAi {
     } | null;
     if (!response.ok) {
       const said = openRouterSaid(response.status, answer);
-      throw new OpenRouterRefusal(response.status, said.words);
+      throw new OpenRouterRefusal(response.status, said.words, said.stop);
     }
     const cost = typeof answer?.usage?.cost === "number" && Number.isFinite(answer.usage.cost) ? answer.usage.cost : null;
     // An answer without its cost is counted at its worst case, never as free.
@@ -552,7 +605,7 @@ export class VisibilityAi {
   private async modelPrices(key: string): Promise<Map<string, ModelPrice>> {
     if (this.prices && this.now() - this.prices.at < MODELS_FRESH_MS) return this.prices.models;
     const response = await this.fetcher(`${this.openRouterUrl}/api/v1/models`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30_000) }).catch(() => null);
-    if (!response?.ok) throw new OpenRouterRefusal(null, "Catervas could not read OpenRouter's list of models. Press Ask now later.");
+    if (!response?.ok) throw new OpenRouterRefusal(null, "Catervas could not read OpenRouter's list of models. Press Ask now later.", "busy");
     const listed = (await response.json().catch(() => null)) as { data?: { id?: unknown; pricing?: Record<string, unknown> }[] } | null;
     const number = (value: unknown) => (Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : 0);
     const models = new Map<string, ModelPrice>();
@@ -620,7 +673,11 @@ export class VisibilityAi {
     const recent = weeks.slice(weeks.indexOf(chosen), weeks.indexOf(chosen) + 8);
     const all = this.store.visibilityAnswers(groupId, recent[recent.length - 1]!, chosen);
     const of = (wanted: string) => all.filter((answer) => answer.week === wanted);
-    const rate = (answers: AiAnswer[]) => (answers.length === 0 ? null : answers.filter((answer) => answer.named.length > 0).length / answers.length);
+    const brandQuestions = new Set(questions.filter((question) => question.kind === "brand").map((question) => question.id));
+    const rate = (answers: AiAnswer[]) => {
+      const counted = answers.filter((answer) => !brandQuestions.has(answer.questionId));
+      return counted.length === 0 ? null : counted.filter((answer) => answer.named.length > 0).length / counted.length;
+    };
     const these = of(chosen);
     const counts = new Map<string, number>();
     for (const answer of these) for (const name of answer.competitors) counts.set(name, (counts.get(name) ?? 0) + 1);

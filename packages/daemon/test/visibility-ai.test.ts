@@ -29,8 +29,9 @@ class FakeOpenRouter {
   calls: Call[] = [];
   /** The code challenges of sign-ins begun, by the code the page gives back. */
   challenges = new Map<string, string>();
-  /** Set to make every chat completion answer with this status. */
+  /** Set to make every chat completion answer with this status and message; -1 drops the connection instead. */
   refuse: number | null = null;
+  refuseMessage = "Insufficient credits";
   /** Models whose answers carry no cost. */
   noCost = new Set<string>();
   /** What each answer costs, in US dollars. */
@@ -75,11 +76,13 @@ class FakeOpenRouter {
       this.challenges.delete(body.code);
       return json(200, { key: TEST_KEY, user_id: "user_1" });
     }
+    if (url.pathname === "/api/v1/key" && request.headers.authorization === "Bearer management-key-0123456789abcdef") return json(200, { data: { label: "m", is_management_key: true } });
     if (url.pathname === "/api/v1/key") return keyed ? json(200, { data: { label: "test", limit: null, usage: 0 } }) : json(401, { error: { code: 401, message: "No auth credentials found" } });
     if (url.pathname === "/api/v1/models") return json(200, { data: this.models });
     if (url.pathname === "/api/v1/chat/completions") {
       if (!keyed) return json(401, { error: { code: 401, message: "No auth credentials found" } });
-      if (this.refuse !== null) return json(this.refuse, { error: { code: this.refuse, message: "Insufficient credits" } });
+      if (this.refuse === -1) return void request.socket.destroy();
+      if (this.refuse !== null) return json(this.refuse, { error: { code: this.refuse, message: this.refuseMessage } });
       const question: string = body.messages[0].content;
       if (question.startsWith("Write 24 questions")) {
         return json(200, {
@@ -108,6 +111,9 @@ class FakeOpenRouter {
 let home: string;
 let client: Client;
 let router: FakeOpenRouter;
+
+/** Ask the week's questions and wait for the run to end, as Ask now does in the background. */
+const askWait = (groupId: string) => client.daemon.manager.visibility.ai!.askAndWait(groupId);
 
 const view = (groupId: string) => client.call<VisibilityView>("GET", `/api/groups/${groupId}/visibility`);
 
@@ -154,6 +160,7 @@ beforeEach(() => {
   router.refuse = null;
   router.noCost.clear();
   router.costPerCall = 0.02;
+  router.refuseMessage = "Insufficient credits";
 });
 
 describe("connecting OpenRouter", () => {
@@ -184,6 +191,11 @@ describe("connecting OpenRouter", () => {
   it("checks a pasted key with OpenRouter before it keeps it, and forgets it on Disconnect", async () => {
     const group = await workspace("Pasted");
     await expect(client.call("PUT", `/api/groups/${group.id}/visibility/openrouter`, { key: "wrong-key-0123456789abcdef" })).rejects.toMatchObject({ status: 400 });
+    // A management key, which can make and change other keys, is refused.
+    await expect(client.call("PUT", `/api/groups/${group.id}/visibility/openrouter`, { key: "management-key-0123456789abcdef" })).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("management key"),
+    });
     expect((await client.call<AiView>("PUT", `/api/groups/${group.id}/visibility/openrouter`, { key: TEST_KEY })).keyWay).toBe("pasted");
     expect((await client.call<AiView>("DELETE", `/api/groups/${group.id}/visibility/openrouter`)).connected).toBe(false);
   });
@@ -233,11 +245,12 @@ describe("asking the AI assistants", () => {
       content: "Harbour Bakery on Front Street bakes sourdough daily. Dockside Bread is another choice.",
       citations: [{ url: "https://www.harbourbakery.com/menu", title: "Menu" }],
     });
-    await client.call("POST", `/api/groups/${groupId}/visibility/ask`);
+    await askWait(groupId);
     const chats = router.chats();
     expect(chats).toHaveLength(8);
     for (const chat of chats) {
-      expect(chat.body.max_tokens).toBe(1200);
+      expect(chat.body.max_tokens).toBe(2000);
+      expect(chat.body.reasoning).toEqual({ effort: "low" });
       if (chat.body.model.startsWith("perplexity/")) expect(chat.body.plugins).toBeUndefined();
       else expect(chat.body.plugins).toEqual([{ id: "web", max_results: 5 }]);
     }
@@ -252,25 +265,25 @@ describe("asking the AI assistants", () => {
     expect(report.competitors).toEqual([{ name: "Dockside Bread", answers: 8 }]);
     // Asking again in the same week pays for nothing already answered.
     router.calls = [];
-    await client.call("POST", `/api/groups/${groupId}/visibility/ask`);
+    await askWait(groupId);
     expect(router.chats()).toHaveLength(0);
   });
 
   it("counts an answer without its cost at its worst case, never as free", async () => {
     const groupId = await ready("No cost", ["Only one question?"]);
     router.noCost.add("openai/gpt-chat-latest");
-    await client.call("POST", `/api/groups/${groupId}/visibility/ask`);
+    await askWait(groupId);
     const spent = (await view(groupId)).ai!.spentThisMonth;
-    // Three answers at 0.02 and one at the worst case of GPT Chat Latest: 12,000 × 0.000005 + 1,200 × 0.00003 + 5 × 0.01 + 0.01.
-    expect(spent).toBeCloseTo(0.06 + 0.06 + 0.036 + 0.05 + 0.01, 5);
+    // Three answers at 0.02 and one at the worst case of GPT Chat Latest: 12,000 × 0.000005 + 2,000 × 0.00003 + 5 × 0.01 + 0.01.
+    expect(spent).toBeCloseTo(0.06 + 0.06 + 0.06 + 0.05 + 0.01, 5);
   });
 
   it("stops before an answer could pass the monthly limit, and says so on Waiting on you", async () => {
     const groupId = await ready("Limit");
     await client.call("PUT", `/api/groups/${groupId}/visibility/ai`, { monthlyLimit: 1 });
-    // Each answer costs US$ 0.20; at worst one costs about US$ 0.10 to 0.16. After 5 answers, the 6th could pass US$ 1.
+    // Each answer costs US$ 0.20; at worst one costs about US$ 0.10 to 0.18. After 5 answers, the 6th could pass US$ 1.
     router.costPerCall = 0.2;
-    await expect(client.call("POST", `/api/groups/${groupId}/visibility/ask`)).rejects.toMatchObject({ status: 402 });
+    await expect(askWait(groupId)).rejects.toMatchObject({ status: 402 });
     const ai = (await view(groupId)).ai!;
     expect(ai.stopped).toBe("limit");
     expect(ai.lastError).toContain("this month's limit of US$ 1.00");
@@ -282,29 +295,83 @@ describe("asking the AI assistants", () => {
     await client.call("PUT", `/api/groups/${groupId}/visibility/ai`, { monthlyLimit: 50 });
     expect((await client.call<KanbanBoard>("GET", `/api/groups/${groupId}/kanban`)).cards.filter((card) => card.title.includes("reached this month's limit"))).toHaveLength(0);
     router.calls = [];
-    await client.call("POST", `/api/groups/${groupId}/visibility/ask`);
+    await askWait(groupId);
     expect((await client.call<AiReport>("GET", `/api/groups/${groupId}/visibility/answers`)).answers).toBe(8);
   });
 
   it("stops at once when OpenRouter has no credits, and tries nothing again by itself", async () => {
     const groupId = await ready("Credits");
     router.refuse = 402;
-    await expect(client.call("POST", `/api/groups/${groupId}/visibility/ask`)).rejects.toMatchObject({ status: 502 });
+    await expect(askWait(groupId)).rejects.toMatchObject({ status: 502 });
     expect(router.chats()).toHaveLength(1);
     expect((await view(groupId)).ai).toMatchObject({ stopped: "credits", lastError: expect.stringContaining("no credits left") });
+  });
+
+  it("stops at a refused key or a key limit set on OpenRouter, after one call", async () => {
+    const groupId = await ready("Key refused");
+    router.refuse = 401;
+    await expect(askWait(groupId)).rejects.toMatchObject({ status: 401 });
+    expect(router.chats()).toHaveLength(1);
+    expect((await view(groupId)).ai!.stopped).toBe("key");
+    router.calls = [];
+    router.refuse = 403;
+    router.refuseMessage = "Key limit exceeded";
+    await expect(askWait(groupId)).rejects.toMatchObject({ status: 502 });
+    expect(router.chats()).toHaveLength(1);
+    expect((await view(groupId)).ai).toMatchObject({ stopped: "credits", lastError: expect.stringContaining("limit set on OpenRouter") });
+  });
+
+  it("ends the run when OpenRouter does not answer, counting that call at its worst case once", async () => {
+    const groupId = await ready("No answer");
+    router.refuse = -1;
+    await expect(askWait(groupId)).rejects.toMatchObject({ status: 502 });
+    expect(router.chats()).toHaveLength(1);
+    const ai = (await view(groupId)).ai!;
+    expect(ai.stopped).toBe("busy");
+    expect(ai.spentThisMonth).toBeCloseTo(0.18, 5);
+  });
+
+  it("keeps no empty answer, so that it never counts as not naming the brand", async () => {
+    const groupId = await ready("Empty", ["An empty one?"]);
+    router.answers.set("An empty one?", { content: "" });
+    await askWait(groupId);
+    expect((await client.call<AiReport>("GET", `/api/groups/${groupId}/visibility/answers`)).answers).toBe(0);
+    expect((await view(groupId)).ai!.lastError).toContain("gave an empty answer");
+  });
+
+  it("asks in the background when the person presses Ask now, and says how far it is", async () => {
+    const groupId = await ready("Ask now");
+    const started = await client.call<AiView>("POST", `/api/groups/${groupId}/visibility/ask`);
+    expect(started.running).toBe(true);
+    for (let tries = 0; tries < 200 && (await view(groupId)).ai!.running; tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await view(groupId)).ai).toMatchObject({ running: false, progress: null });
+    expect((await client.call<AiReport>("GET", `/api/groups/${groupId}/visibility/answers`)).answers).toBe(8);
+  });
+
+  it("leaves questions about the brand by name out of the share that names it", async () => {
+    const group = await workspace("Brand questions");
+    await client.call("PUT", `/api/groups/${group.id}/visibility/brand`, { name: "Harbour Bakery" });
+    await connect(group.id);
+    router.answers.set("Is Harbour Bakery good for cakes?", { content: "Harbour Bakery makes fine cakes." });
+    router.answers.set("Best bakery in town?", { content: "Try Dockside Bread." });
+    await client.call("PUT", `/api/groups/${group.id}/visibility/questions`, { questions: [{ text: "Is Harbour Bakery good for cakes?", kind: "brand" }, { text: "Best bakery in town?", kind: "buying" }] });
+    await askWait(group.id);
+    const report = await client.call<AiReport>("GET", `/api/groups/${group.id}/visibility/answers`);
+    expect(report.answers).toBe(8);
+    expect(report.rate).toBe(0);
   });
 
   it("passes over a model OpenRouter no longer offers, and asks the others", async () => {
     const groupId = await ready("Gone model", ["One question?"]);
     await client.call("PUT", `/api/groups/${groupId}/visibility/ai`, { models: ["openai/gpt-chat-latest", "someone/gone-model"] });
-    await client.call("POST", `/api/groups/${groupId}/visibility/ask`);
+    await askWait(groupId);
     expect(router.chats().map((chat) => chat.body.model)).toEqual(["openai/gpt-chat-latest"]);
     expect((await view(groupId)).ai!.lastError).toContain("no longer offers someone/gone-model");
   });
 
   it("lets a person mark which brands an answer recommends, and gives the agent no answer's own words", async () => {
     const groupId = await ready("Marks", ["Is there a good bakery by the docks?"]);
-    await client.call("POST", `/api/groups/${groupId}/visibility/ask`);
+    await askWait(groupId);
     const report = await client.call<AiReport>("GET", `/api/groups/${groupId}/visibility/answers`);
     const question = report.questions[0]!;
     const mark = { week: report.week, questionId: question.id, model: question.answers[0]!.model };
@@ -340,5 +407,57 @@ describe("finding names and links", () => {
     expect(onSite("https://www.harbourbakery.com/a", ["harbourbakery.com"])).toBe(true);
     expect(onSite("https://shop.harbourbakery.com/", ["harbourbakery.com"])).toBe(true);
     expect(onSite("https://harbourbakery.com.evil.example/", ["harbourbakery.com"])).toBe(false);
+  });
+});
+
+describe("the weekly questions' timer", () => {
+  it("asks once on its day and time, never twice in a week, and not after Ask now that week", async () => {
+    const { Store } = await import("../src/store.js");
+    const { VisibilityAi } = await import("../src/visibility-ai.js");
+    const path = await import("node:path");
+    const dir = tempHome();
+    const store = new Store(path.join(dir, "catervas.db"));
+    try {
+      store.saveGroup({ id: "grp_tick", ownerId: "local", name: "Tick", connectors: [], skills: [], github: null } as never);
+      const kept = new Map<string, string>([["agent/grp_tick/visibility/openrouter-key", TEST_KEY]]);
+      const vault = {
+        get: (name: string) => kept.get(name),
+        has: (name: string) => kept.has(name),
+        set: (name: string, value: string) => void kept.set(name, value),
+        removePrefix: (prefix: string) => {
+          for (const name of [...kept.keys()]) if (name.startsWith(prefix)) kept.delete(name);
+        },
+      };
+      // Made on Thursday 3 December 2026; the default time is Monday 07:00.
+      let now = new Date(2026, 11, 3, 12, 0).getTime();
+      const brand = { name: "Harbour Bakery", otherNames: [], competitors: [], exclude: [] };
+      const ai = new VisibilityAi(store, vault, { addCard: () => ({ id: "c" }), removeCard: () => undefined } as never, () => "http://127.0.0.1:1", () => ({ brand, hosts: [], searches: [] }), router.origin, () => now);
+      ai.saveQuestions("grp_tick", { questions: [{ text: "Timer question?", kind: "buying" }] });
+      const chats = () => router.chats().length;
+      await ai.tick();
+      expect(chats()).toBe(0);
+      // Monday 7 December, 07:01: the week's questions are asked, once.
+      now = new Date(2026, 11, 7, 7, 1).getTime();
+      await ai.tick();
+      expect(chats()).toBe(4);
+      await ai.tick();
+      now = new Date(2026, 11, 9, 7, 1).getTime();
+      await ai.tick();
+      expect(chats()).toBe(4);
+      // Monday 14 December, 06:00: Ask now asks that week's questions; the 07:00 wake-up asks nothing more.
+      now = new Date(2026, 11, 14, 6, 0).getTime();
+      await ai.askAndWait("grp_tick");
+      expect(chats()).toBe(8);
+      now = new Date(2026, 11, 14, 7, 1).getTime();
+      await ai.tick();
+      expect(chats()).toBe(8);
+      // Monday 21 December: asked again.
+      now = new Date(2026, 11, 21, 7, 1).getTime();
+      await ai.tick();
+      expect(chats()).toBe(12);
+    } finally {
+      store.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

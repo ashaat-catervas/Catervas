@@ -1781,7 +1781,7 @@ export class WorkspaceData {
       this.db
         .prepare(`UPDATE visibility_settings SET connected_by = NULL, last_attempt_at = NULL, last_success_at = NULL, last_error = NULL, ready_card = NULL WHERE group_id = ?`)
         .run(groupId);
-      this.db.prepare(`DELETE FROM visibility_reports WHERE group_id = ?`).run(groupId);
+      // The week of the last weekly page stays, so that the AI part does not write that week's page a second time.
       this.db.prepare(`DELETE FROM visibility_report_times WHERE group_id = ?`).run(groupId);
       this.db.prepare(`DELETE FROM visibility_inspections WHERE group_id = ?`).run(groupId);
     });
