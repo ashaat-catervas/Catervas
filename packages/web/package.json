@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p . --noEmit && vite build"
+    "build": "tsc -p . --noEmit && vite build",
+    "preview:home": "vite build --config vite.preview.config.ts && vite preview --config vite.preview.config.ts"
   },
   "dependencies": {
     "@blocknote/core": "0.57.0",
