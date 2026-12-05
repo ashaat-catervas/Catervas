@@ -10,6 +10,7 @@ import {
   PermissionFlagsBits,
   type Guild,
   type TextChannel,
+  type ThreadChannel,
 } from "discord.js";
 import type { IncomingFile } from "./bridge-files.js";
 import {
@@ -25,7 +26,8 @@ const CATEGORY = "Catervas";
 const SIGN_IN_TIMEOUT_MS = 30_000;
 /**
  * What the bot is allowed to do in a server it is invited to: see channels,
- * create channels, send messages, attach files and read earlier messages.
+ * create channels, send messages, attach files, read earlier messages, and open
+ * and write in a thread for each chat begun in a workspace's channel.
  * Nothing else.
  */
 const INVITE_PERMISSIONS =
@@ -33,7 +35,16 @@ const INVITE_PERMISSIONS =
   PermissionFlagsBits.ManageChannels |
   PermissionFlagsBits.SendMessages |
   PermissionFlagsBits.AttachFiles |
-  PermissionFlagsBits.ReadMessageHistory;
+  PermissionFlagsBits.ReadMessageHistory |
+  PermissionFlagsBits.CreatePublicThreads |
+  PermissionFlagsBits.SendMessagesInThreads;
+
+/** A thread is archived by Discord after a day without messages; a message from the bot opens it again. */
+const THREAD_ARCHIVE_MINUTES = 1440;
+
+/** What to say when Discord refuses to open a thread because the bot lacks a permission. */
+const NO_THREADS =
+  "The bot is not allowed to open threads in this channel. Invite the bot again with the link on the Discord page of Catervas, or give it the permissions “Create Public Threads” and “Send Messages in Threads” in your Discord server's settings.";
 
 /** Say why Discord refused, in words the owner can act on. */
 function explain(error: Error): Error {
@@ -91,9 +102,10 @@ export function discordSurface(token: string, handlers: SurfaceHandlers): Surfac
     if (started) handlers.servers(allServers());
   };
 
-  async function textChannel(channelId: string): Promise<TextChannel> {
+  /** A channel or a chat's thread, both of which take messages, edits and files alike. */
+  async function textChannel(channelId: string): Promise<TextChannel | ThreadChannel> {
     const channel = await client.channels.fetch(channelId);
-    if (!channel || channel.type !== ChannelType.GuildText) {
+    if (!channel || !(channel.type === ChannelType.GuildText || channel.isThread())) {
       throw new Error("The channel is no longer there.");
     }
     return channel;
@@ -118,10 +130,14 @@ export function discordSurface(token: string, handlers: SurfaceHandlers): Surfac
           return new Uint8Array(await response.arrayBuffer());
         },
       }));
+      // A tag of the bot starts a chat in a workspace's channel. The tag itself is not part of what the agent reads.
+      const tag = new RegExp(`<@!?${client.user!.id}>`, "g");
       const answer = await handlers.message({
         channelId: message.channelId,
+        messageId: message.id,
         authorId: message.author.id,
-        text: message.content,
+        text: message.content.replace(tag, "").trim(),
+        tagged: tag.test(message.content),
         files,
       });
       if (answer) await message.reply({ content: answer });
@@ -194,7 +210,7 @@ export function discordSurface(token: string, handlers: SurfaceHandlers): Surfac
       await client.destroy();
     },
 
-    async ensureChannel(name, existingId) {
+    async ensureChannel(name, existingId, topic) {
       if (!guild) throw new Error("The bot is not in a server.");
       if (existingId !== null) {
         const existing = await guild.channels.fetch(existingId).catch(() => null);
@@ -218,6 +234,8 @@ export function discordSurface(token: string, handlers: SurfaceHandlers): Surfac
               PermissionFlagsBits.SendMessages,
               PermissionFlagsBits.AttachFiles,
               PermissionFlagsBits.ReadMessageHistory,
+              PermissionFlagsBits.CreatePublicThreads,
+              PermissionFlagsBits.SendMessagesInThreads,
             ],
           },
         ],
@@ -226,9 +244,23 @@ export function discordSurface(token: string, handlers: SurfaceHandlers): Surfac
         name,
         type: ChannelType.GuildText,
         parent: category.id,
-        topic: "An agent run by Catervas. Write here to talk to it.",
+        topic,
       });
       return created.id;
+    },
+
+    async startThread(channelId, messageId, name) {
+      const channel = await textChannel(channelId);
+      if (channel.isThread()) throw new Error("A thread cannot be opened inside another thread.");
+      try {
+        const message = await channel.messages.fetch(messageId);
+        const thread = await message.startThread({ name: name.slice(0, 100), autoArchiveDuration: THREAD_ARCHIVE_MINUTES });
+        return thread.id;
+      } catch (error) {
+        // Discord's code for a permission the bot lacks in this channel.
+        if ((error as { code?: number }).code === 50013) throw new Error(NO_THREADS);
+        throw error;
+      }
     },
 
     async renameChannel(channelId, name) {

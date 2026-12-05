@@ -281,23 +281,6 @@ describe("texts that are longer than Discord allows", () => {
     expect(discord.texts("docs").every((text) => text.length <= 2000)).toBe(true);
   });
 
-  it("says that what Catervas told the agent came from Catervas, not from the dashboard", async () => {
-    const group = await client.call<{ id: string }>("POST", "/api/groups", { name: "Phone work" });
-    const bo = await client.createAgent({ name: "Cardy Bo", groupId: group.id, approvals: "auto-all" });
-    await until(() => discord.names().includes("cardy-bo"), "the channel of the new agent");
-    await client.call("POST", `/api/groups/${group.id}/kanban/cards`, { title: "Check the phone page", assignee: bo.id });
-    await shows("cardy-bo", "From Catervas:");
-    await shows("cardy-bo", "Check the phone page");
-    expect(discord.texts("cardy-bo").some((text) => text.includes("Written in the dashboard"))).toBe(false);
-    // A message written in the dashboard is quoted as it was typed: the note Catervas adds at the end of a
-    // conversation's first message, on what is going on in the workspace, is for the agent alone.
-    const session = await client.newSession(bo.id);
-    await client.prompt(bo.id, session.id, "Hello from the dashboard");
-    await shows("cardy-bo", "Written in the dashboard");
-    await shows("cardy-bo", "Hello from the dashboard");
-    expect(discord.texts("cardy-bo").some((text) => text.includes("catervas-workspace"))).toBe(false);
-  });
-
   it("keeps the answer to /agents within one message when there are many agents", async () => {
     const created: AgentView[] = [];
     for (let index = 0; index < 30; index++) {
@@ -386,6 +369,107 @@ describe("across a restart of an agent", () => {
   });
 });
 
+describe("a workspace's channel", () => {
+  let group: { id: string };
+  let bo: AgentView;
+
+  it("gives a workspace one channel, where its agent has no channel of its own", async () => {
+    group = await client.call<{ id: string }>("POST", "/api/groups", { name: "Phone work" });
+    bo = await client.createAgent({ name: "Cardy Bo", groupId: group.id, approvals: "auto-all" });
+    await shows("phone-work", "This channel belongs to the workspace **Phone work**");
+    await shows("phone-work", "tags @catervas-bot");
+    expect(discord.names()).not.toContain("cardy-bo");
+    expect(await discord.command("phone-work", "status")).toContain("**Cardy Bo** is");
+  });
+
+  it("tells the person how to start a chat when a message does not tag the bot, and sends it to no agent", async () => {
+    const before = (await client.call<unknown[]>("GET", `/api/agents/${bo.id}/sessions`)).length;
+    expect(await discord.say("phone-work", "hello there")).toContain("tags @catervas-bot");
+    expect(discord.threads("phone-work")).toEqual([]);
+    expect((await client.call<unknown[]>("GET", `/api/agents/${bo.id}/sessions`)).length).toBe(before);
+  });
+
+  it("starts a new chat in a thread of its own when a message tags the bot, and goes on in that thread", async () => {
+    const before = (await client.call<unknown[]>("GET", `/api/agents/${bo.id}/sessions`)).length;
+    expect(await discord.say("phone-work", "@catervas-bot check the phone page")).toBeNull();
+    expect(discord.threads("phone-work")).toEqual(["check the phone page"]);
+    await shows("check the phone page", "echo: check the phone page");
+    // The reply is in the thread, not in the workspace's channel.
+    expect(discord.texts("phone-work").join("\n")).not.toContain("echo:");
+    expect((await client.call<unknown[]>("GET", `/api/agents/${bo.id}/sessions`)).length).toBe(before + 1);
+
+    // A message in the thread goes on in the same conversation, with no tag.
+    await discord.say("check the phone page", "and the menu");
+    await shows("check the phone page", "echo: and the menu");
+    expect((await client.call<unknown[]>("GET", `/api/agents/${bo.id}/sessions`)).length).toBe(before + 1);
+
+    // A second tag starts a second chat, in a second thread.
+    await discord.say("phone-work", "@catervas-bot sketch the weekly note");
+    await shows("sketch the weekly note", "echo: sketch the weekly note");
+    expect(discord.threads("phone-work")).toEqual(["check the phone page", "sketch the weekly note"]);
+    expect((await client.call<unknown[]>("GET", `/api/agents/${bo.id}/sessions`)).length).toBe(before + 2);
+    expect(discord.texts("check the phone page").join("\n")).not.toContain("sketch the weekly note");
+  });
+
+  it("asks a chat's question in its thread, and carries the answer back", async () => {
+    // A change of the Safety setting counts from the agent's next start.
+    await client.call("PATCH", `/api/agents/${bo.id}`, { approvals: "ask" });
+    await client.call("POST", `/api/agents/${bo.id}/restart`);
+    await discord.say("phone-work", "@catervas-bot tool");
+    await shows("tool", "**Cardy Bo asks to use:** run ls");
+    expect(await discord.press("tool", "Allow")).toBeNull();
+    await shows("tool", "tool ran");
+    await shows("tool", "Answered: Allow");
+    expect(discord.texts("phone-work").join("\n")).not.toContain("asks to use");
+    await client.call("PATCH", `/api/agents/${bo.id}`, { approvals: "auto-all" });
+    await client.call("POST", `/api/agents/${bo.id}/restart`);
+  });
+
+  it("quotes a message written in the dashboard into a chat begun in Discord, and keeps other conversations in the dashboard", async () => {
+    const store = (client.daemon.manager as unknown as { store: { discordThreads(): { threadId: string; sessionId: string }[] } }).store;
+    const thread = store.discordThreads().find((each) => each.threadId === discord.channelId("check the phone page"))!;
+    await client.prompt(bo.id, thread.sessionId, "Hello from the dashboard");
+    await shows("check the phone page", "Written in the dashboard");
+    await shows("check the phone page", "Hello from the dashboard");
+    expect(discord.texts("check the phone page").some((text) => text.includes("catervas-workspace"))).toBe(false);
+    // A conversation begun in the dashboard, such as a card given to the agent, stays in the dashboard.
+    await client.call("POST", `/api/groups/${group.id}/kanban/cards`, { title: "Look at the order page", assignee: bo.id });
+    const session = await client.newSession(bo.id);
+    await client.prompt(bo.id, session.id, "Only in the dashboard");
+    await sleep(500);
+    for (const name of ["phone-work", ...discord.threads("phone-work")]) {
+      expect(discord.texts(name).join("\n")).not.toContain("Only in the dashboard");
+      expect(discord.texts(name).join("\n")).not.toContain("Look at the order page");
+    }
+  });
+
+  it("ignores anyone but the server's owner in a thread too", async () => {
+    const before = discord.messages("check the phone page").length;
+    expect(await discord.say("check the phone page", "do something", "stranger")).toBeNull();
+    expect(await discord.say("phone-work", "@catervas-bot do something", "stranger")).toBeNull();
+    await sleep(300);
+    expect(discord.messages("check the phone page")).toHaveLength(before);
+    expect(discord.threads("phone-work")).not.toContain("do something");
+  });
+
+  it("says in plain words when Discord refuses to open a thread", async () => {
+    discord.threadRefusal = "The bot is not allowed to open threads in this channel.";
+    expect(await discord.say("phone-work", "@catervas-bot one more")).toContain("could not open a thread");
+    discord.threadRefusal = null;
+  });
+
+  it("tells an agent's old channel where its workspace's channel is, once", async () => {
+    // An agent of a workspace that had a channel of its own before workspaces had one, as after an update.
+    const store = (client.daemon.manager as unknown as { store: { setDiscordChannel(agentId: string, channelId: string): void } }).store;
+    store.setDiscordChannel(bo.id, discord.channelId("docs"));
+    await client.call("PATCH", `/api/agents/${bo.id}`, { approvals: "ask" });
+    await shows("docs", "Cardy Bo now talks in its workspace's channel");
+    await client.call("PATCH", `/api/agents/${bo.id}`, { approvals: "auto-all" });
+    await sleep(300);
+    expect(discord.texts("docs").filter((text) => text.includes("now talks in its workspace's channel"))).toHaveLength(1);
+  });
+});
+
 describe("across a restart of Catervas", () => {
   it("reconnects by itself and keeps using the same channels", async () => {
     const channels = discord.names().length;
@@ -398,6 +482,10 @@ describe("across a restart of Catervas", () => {
 
     await discord.say("billing-bot", "still here");
     await shows("billing-bot", "echo: still here");
+    // A chat's thread keeps its conversation.
+    await discord.say("check the phone page", "after the restart");
+    await shows("check the phone page", "echo: after the restart");
+    expect(discord.threads("phone-work")).toHaveLength(3);
   });
 
   it("stays disconnected after the bot is disconnected", async () => {
