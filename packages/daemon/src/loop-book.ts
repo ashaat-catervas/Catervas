@@ -4,7 +4,7 @@ import { z, ZodError } from "zod";
 import { CatervasError } from "./errors.js";
 import { AGENT_EFFORT, loopLimitWords, type EffortLevels, type JobRunner, type LoopLimits } from "./job-runs.js";
 import { BUILT_IN_LOOP_TEMPLATES, LOOP_SYMBOLS, isLoopSymbol, type LoopSymbol, type LoopTemplateView } from "./loop-templates.js";
-import { NO_JOB_EXTRAS, type JobRow, type JobRunRecord, type JobRunState, type LoopTemplateRow, type Store } from "./store.js";
+import { NO_JOB_EXTRAS, type JobRow, type JobRunRecord, type JobRunState, type LoopConversations, type LoopTemplateRow, type Store } from "./store.js";
 
 /**
  * Loops: work an agent repeats round after round, from the Loops tab of its chat, until a yes-or-no question
@@ -41,6 +41,11 @@ export const LoopSave = z.object({
   /** Its own limits, or null to follow Settings. Unchanged, or Settings for a new loop, if left out. */
   rounds: Rounds.nullable().optional(),
   minutes: Minutes.nullable().optional(),
+  /**
+   * "each" to open a new conversation of the agent for every round, "one" to keep every round in one conversation.
+   * Unchanged, or "each" for a new loop, if left out.
+   */
+  conversations: z.enum(["each", "one"], { message: 'A loop\'s conversations are "each" (a new one for each round) or "one" (one for all rounds).' }).optional(),
   /** How hard the agent thinks in its rounds, or "agent" for as the agent is set. Unchanged, or "agent", if left out. */
   effort: z.string().min(1).max(40).optional(),
   /** The version the change was made on, as read. A save made on an older one is refused. */
@@ -78,6 +83,8 @@ export interface LoopView {
   minutes: number | null;
   /** The limits that apply to it now: its own, or those of Settings. */
   limits: { rounds: number; minutes: number; words: string };
+  /** "each": every round opens a new conversation of the agent; "one": every round goes on in one conversation. */
+  conversations: LoopConversations;
   effort: string;
   /** The effort levels the agent's harness offers, or null when it offers none. */
   efforts: EffortLevels;
@@ -106,8 +113,13 @@ export interface LoopRunView {
   waitingFor: "limit" | "failed" | null;
   /** The agent's one-line summary of the last step it reported. */
   lastSummary: string;
-  /** Its conversation. */
+  /** Its conversation now: the one of the round under way, or of the last round. */
   sessionId: string | null;
+  /**
+   * The conversation of each round, in order, when each round had its own; empty when every round went on in one
+   * conversation. A round that had to be opened again, after a restart, shows its newest conversation.
+   */
+  rounds: { round: number; sessionId: string }[];
 }
 
 /** What the loop book needs from the rest of Catervas. */
@@ -229,6 +241,7 @@ export class LoopBook {
       rounds: job.loop!.rounds,
       minutes: job.loop!.minutes,
       limits: { ...limits, words: loopLimitWords({ rounds: limits.rounds, workMs: limits.minutes * 60_000 }) },
+      conversations: job.loop!.conversations,
       effort: job.effort,
       efforts: this.host.efforts(job.loop!.agentId),
       state,
@@ -253,7 +266,8 @@ export class LoopBook {
     const now = this.now();
     this.store.inTransaction(() => {
       this.store.insertJob({ id, ownerId: this.store.ownerIdOf(owner), owner, workflow, effort, enabled: false, now, extras: NO_JOB_EXTRAS });
-      this.store.writeJobLoop(id, { agentId, rounds: input.rounds ?? null, minutes: input.minutes ?? null });
+      // A new loop gives each round a conversation of its own unless the person chose one for all rounds.
+      this.store.writeJobLoop(id, { agentId, rounds: input.rounds ?? null, minutes: input.minutes ?? null, conversations: input.conversations ?? "each" });
     });
     this.runner.refresh();
     return this.detail(agentId, id);
@@ -275,6 +289,7 @@ export class LoopBook {
         agentId,
         rounds: input.rounds === undefined ? loop.rounds : input.rounds,
         minutes: input.minutes === undefined ? loop.minutes : input.minutes,
+        conversations: input.conversations ?? loop.conversations,
       });
     });
     this.runner.refresh();
@@ -295,7 +310,7 @@ export class LoopBook {
   start(agentId: string, loopId: string): LoopView {
     const job = this.loop(agentId, loopId);
     const limits = this.limitsOf(job);
-    const loopLimits: LoopLimits = { rounds: limits.rounds, workMs: limits.minutes * 60_000 };
+    const loopLimits: LoopLimits = { rounds: limits.rounds, workMs: limits.minutes * 60_000, eachRound: job.loop!.conversations === "each" };
     this.runner.runLoop(job.id, loopLimits);
     return this.detail(agentId, job.id);
   }
@@ -478,5 +493,13 @@ function runView(record: JobRunRecord): LoopRunView {
     waitingFor: progress.loop?.pause?.kind ?? null,
     lastSummary: summary.split("\n")[0]!.slice(0, 300),
     sessionId: progress.sessionIds.at(-1) ?? null,
+    rounds: roundsOf(progress.loop?.roundSessions ?? []),
   };
+}
+
+/** The newest conversation of each round, in the order of the rounds. */
+function roundsOf(list: { round: number; sessionId: string }[]): { round: number; sessionId: string }[] {
+  const newest = new Map<number, string>();
+  for (const each of list) newest.set(each.round, each.sessionId);
+  return [...newest].sort(([a], [b]) => a - b).map(([round, sessionId]) => ({ round, sessionId }));
 }

@@ -13,6 +13,7 @@ Open an agent and press **Loops**, beside **Skills** at the top of its page. On 
 - which round it is on
 - how long it worked
 - the agent's summary of the last round
+- a link to the conversation of each round, when each round has its own
 
 ## Making a loop
 
@@ -59,11 +60,20 @@ You can keep a loop that works well as a template of its workspace. To do this, 
 
 Every agent of the same workspace then finds the template on the **Loops** tab, above the twelve that come with Catervas. Agents in no workspace share their templates with each other. Nothing crosses from one workspace to another.
 
-A template keeps the loop's work, its question, its limits and how hard it thinks. It does not keep whether the loop ran or stopped, its rounds or its conversation. **Edit details** on a template's row changes its name, description or symbol. To change what the template fills in, change a loop and save it as a new template. **Delete** removes the template, and loops that you made from it stay as they are.
+A template keeps the loop's work, its question, its limits and how hard it thinks. It does not keep whether the loop ran or stopped, its rounds, its conversations or its choice of conversations. A loop made from a template gets a new conversation for each round, and you can change that before you save it. **Edit details** on a template's row changes its name, description or symbol. To change what the template fills in, change a loop and save it as a new template. **Delete** removes the template, and loops that you made from it stay as they are.
 
 ## While a loop runs
 
-Every round of one loop happens in one conversation of its own, named "Loop ·" and the loop's name. As a result, you can read what the agent did in each round. Press **Conversation** on the loop's row to open it.
+Each round of a new loop happens in a new conversation of the same agent, named after the loop and the round, such as "Clear the board, round 3". The row of the loop shows a number for each round. Press a number to open the conversation of that round. **Conversation** on the row opens the conversation of the current round, or of the last round.
+
+## One conversation for each round, or one for all
+
+A loop has a choice under **Conversations** when you make or change it:
+
+- **A new conversation for each round** is the choice for a new loop. Each round starts clean, without the words of earlier rounds. As a result, a long loop stays quick and costs less with the model's maker. The agent learns what earlier rounds did from the board, the pages and git, so a round must write there what a later round needs.
+- **One conversation for all rounds** keeps every round in one conversation, named "Loop ·" and the loop's name. The agent reads what earlier rounds did. A long loop fills this conversation, and the agent then keeps only a summary of the earlier rounds.
+
+A loop that you made before this choice existed keeps one conversation for all rounds. You can change the choice when the loop is stopped. The change applies from the next start. Either way, the same agent does each round, with the same folders, settings and effort. The limits count all rounds together, and a round that the agent cannot do is tried again in the conversation of that round.
 
 **Stop after this round** ends the loop when the current round is finished, so no work is left half done. After you press it, **Stop now** ends the loop at once and cuts the round short.
 

@@ -998,6 +998,10 @@ const MIGRATIONS: string[] = [
   // 74 ms, growing with the history; with these each reads only the rows it needs.
   `CREATE INDEX IF NOT EXISTS events_type ON events(agent_id, type, seq);
    CREATE INDEX IF NOT EXISTS events_session_type ON events(agent_id, session_id, type, seq);`,
+  // A loop's choice of conversations (5 December 2026): "each" opens a new conversation of the same agent for every
+  // round, "one" keeps every round in one conversation. Loops made before this step keep one conversation, as they
+  // always had; new loops are made with "each" by the loop book.
+  `ALTER TABLE job_loops ADD COLUMN conversations TEXT NOT NULL DEFAULT 'one';`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -1470,6 +1474,13 @@ export interface JobRunLoop {
    * is then carried on rather than begun again.
    */
   pause: { kind: "limit" | "failed"; stepId: string; midStep: boolean; summary: string } | null;
+  /**
+   * True when each round opens a new conversation of the agent, as the loop was set when the run was made. Absent or
+   * false: every round goes on in the run's one conversation, as for runs made before loops had the choice.
+   */
+  eachRound?: boolean;
+  /** The conversation of each round, in order, when each round has its own. A round opened again after a restart is listed again. */
+  roundSessions?: { round: number; sessionId: string }[];
 }
 
 export interface JobRunRecord {
@@ -1557,7 +1568,12 @@ export interface JobLoop {
   agentId: string;
   rounds: number | null;
   minutes: number | null;
+  /** Whether each round opens a new conversation of the agent ("each") or every round goes on in one ("one"). */
+  conversations: LoopConversations;
 }
+
+/** How a loop's rounds use conversations: a new one for each round, or one for all of them. */
+export type LoopConversations = "each" | "one";
 
 /**
  * What a job adds to its agent for its runs alone: a model of its own (null to use the agent's), and connectors and
@@ -1610,6 +1626,7 @@ export interface JobSqlRow {
   loop_agent: string | null;
   loop_rounds: number | null;
   loop_minutes: number | null;
+  loop_conversations: string | null;
 }
 
 /** A message between teammates, or one Catervas itself sent an agent about its team. */
