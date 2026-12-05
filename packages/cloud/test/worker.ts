@@ -139,6 +139,16 @@ export class CeilingWorkspaceObject extends CloudWorkspaceObject {
   }
 }
 
+/** The organisation of each workspace that `CappedWorkspaceObject` counts together, by the workspace's id. */
+export const organisations: Record<string, string> = {};
+
+/** A workspace's object with caps of its own: two containers awake in a workspace, three in an organisation. */
+export class CappedWorkspaceObject extends CloudWorkspaceObject {
+  protected override pieces(): WorkspacePieces {
+    return { ...super.pieces(), containerCaps: { workspace: 2, organisation: 3 }, organisationOf: async (groupId) => organisations[groupId] ?? null };
+  }
+}
+
 /** The Worker, with the stand-in people of the tests in place of a sign-in. */
 export default cloudWorker({
   identity: new StandInPeople({

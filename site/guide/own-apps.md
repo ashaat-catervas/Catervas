@@ -5,7 +5,7 @@ Microsoft, Google, Slack and GitHub each ask a program that signs a person in to
 | Service | For |
 | --- | --- |
 | Microsoft | Outlook email and your Outlook calendar, on the **Email** and **Calendar** places (coming soon) |
-| Google | Your Google calendar, on the **Calendar** place (coming soon) |
+| Google | Your Google Search Console, in [Visibility](/guide/visibility), and your Google calendar, on the **Calendar** place (coming soon) |
 | Slack | The Slack connector, which lets an agent read Slack as you ([Connectors and skills](/guide/connectors-and-skills)) |
 | GitHub | Connecting your agents to [GitHub](/guide/github) |
 
@@ -70,13 +70,14 @@ The app needs no secret, and you add no permissions by hand. When you sign in, M
 
 ## Google
 
-1. Open [Google's page for a personal app](https://console.cloud.google.com/auth/overview/personal) and sign in with the Google account whose calendar you want to connect.
+1. Open [Google's page for a personal app](https://console.cloud.google.com/auth/overview/personal) and sign in with the Google account whose calendar or Search Console you want to connect.
 2. Keep the project name that Google suggests.
 3. Under **Application type**, choose **Desktop app**.
 4. Tick the box to agree to Google's terms, and press **Continue**.
 5. A box called **OAuth client created** opens. Copy the **Client ID** and paste it into the first box at the bottom of Catervas's window.
 6. Copy the **Client secret** from the same box and paste it into the second box. Google shows the full secret only this one time.
 7. Open [the Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com) and press **Enable**. If Google asks which project, choose the project that it just made.
+8. For Visibility, also open [the Google Search Console API](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com) and press **Enable**, in the same project.
 
 Only the Google account that made the app can sign in with it. So use the same account in step 1 and when you sign in. Google needs the secret even from an app on your own computer. Google does not treat this secret as a real secret. Catervas keeps it encrypted and never shows it again.
 

@@ -15,7 +15,7 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "rea
 import type { AgentView, GroupView } from "@catervas/daemon";
 import { ComingSoonTag } from "./comingSoon";
 import { FloatingMenu, MENU_ITEM, MenuItem, MenuSeparator, anchorBelow, useContextMenu } from "./Menu";
-import { AppsSymbol, BoardSymbol, CalendarSymbol, EmailSymbol, HomeSymbol, LibrarySymbol, PagesSymbol, ScheduleSymbol, SheetsAndSlidesSymbol, WaitingSymbol, WhiteboardsSymbol } from "./placeSymbols";
+import { AppsSymbol, BoardSymbol, CalendarSymbol, EmailSymbol, HomeSymbol, LibrarySymbol, PagesSymbol, ScheduleSymbol, SheetsAndSlidesSymbol, WaitingSymbol, WhiteboardsSymbol, VisibilitySymbol } from "./placeSymbols";
 import { RAIL_APPS, movePlace, useRailLayout, type RailApp, type RailLayout } from "./railApps";
 import { COMMAND_KEY, WorkspaceMark } from "./Rail";
 import { LOOSE_SPACE, store, useCatervas } from "./store";
@@ -66,6 +66,10 @@ export function openPlace(place: Place, space: string | null): void {
       // The Whiteboards dashboard of the workspace: every whiteboard as a card with a picture of what is on it.
       if (group) store.showGroup(group.id, "whiteboards");
       return;
+    case "visibility":
+      // Visibility: how Google finds the workspace's site.
+      if (group) store.showGroup(group.id, "visibility");
+      return;
     case "library":
     case "voice":
     case "settings":
@@ -84,6 +88,7 @@ const PLACES: RailEntry[] = [
   { place: "board", label: "Board", icon: <BoardSymbol size={20} />, workspaceOnly: true },
   { place: "jobs", label: "Schedule", icon: <ScheduleSymbol size={20} />, workspaceOnly: true },
   { place: "whiteboards", label: "Whiteboards", icon: <WhiteboardsSymbol size={20} />, workspaceOnly: true },
+  { place: "visibility", label: "Visibility", icon: <VisibilitySymbol size={20} />, workspaceOnly: true },
   { place: "library", label: "Library", icon: <LibrarySymbol size={20} /> },
 ];
 
@@ -132,6 +137,7 @@ export function NavRail({ space, waiting }: { space: string | null; waiting: num
     (!each.workspaceOnly || inWorkspace) &&
     (each.place !== "waiting" || state.offers.agents) &&
     (each.place !== "jobs" || state.offers.jobs) &&
+    (each.place !== "visibility" || state.offers.visibility) &&
     (each.place !== "library" || state.offers.shelf || state.offers.agents);
   const entry = (place: RailApp) => PLACES.find((each) => each.place === place)!;
   const top = PLACES.filter((each) => !isRailApp(each.place) && offered(each));

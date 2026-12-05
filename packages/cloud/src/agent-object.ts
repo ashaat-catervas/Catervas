@@ -17,7 +17,7 @@ import { turnNews } from "../../daemon/src/notices.js";
 import { isFinishStep, JOBS_CONNECTOR } from "../../daemon/src/job-runs.js";
 import { WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
 import { WHITEBOARD_CONNECTOR } from "../../daemon/src/whiteboard-mcp.js";
-import { CloudflareBox, nextSize, type AgentBox, type BoxSize } from "./agent-box.js";
+import { CloudflareBox, nextSize, SIZES, type AgentBox, type BoxSize } from "./agent-box.js";
 import { AgentSaves, type SaveKind } from "./agent-files.js";
 import { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
 import { RunnerLink, RunnerRefused } from "./runner-link.js";
@@ -496,6 +496,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // "starting" and "stopping" belong to work of an object that is gone, so an object started again corrects them.
     const left = this.agentIdOrNull() ? this.store.getAgent(this.agentId())?.state : undefined;
     if (this.box && !this.box.running && (left === "starting" || left === "stopping")) this.store.setState(this.agentId(), "stopped");
+    if (this.box && !this.box.running && left !== undefined && left !== "stopped") ctx.waitUntil(this.giveBackPlace());
     if (this.box?.running && this.agentIdOrNull()) {
       ctx.blockConcurrencyWhile(async () => {
         try {
@@ -509,6 +510,23 @@ export class AgentObject extends DurableObject<CloudEnv> {
         }
       });
     }
+  }
+
+  /**
+   * A container that stopped while the object was gone, as during a release, still holds its place in the counts of
+   * containers awake, the workspace's and the deployment's. An object started again that finds its container stopped
+   * gives the place back (scaling step 4, 4 December 2026). Until then such a place was taken for good.
+   */
+  async giveBackPlace(): Promise<void> {
+    if (this.box?.running || !this.agentIdOrNull()) return;
+    await this.workspace()
+      ?.containerSlept(this.agentId())
+      .catch(() => undefined);
+  }
+
+  /** Whether the agent's container runs now, asked by the count of containers awake when it is full. */
+  async containerAwake(): Promise<boolean> {
+    return this.box?.running === true;
   }
 
   /** The pieces plugged in. The built-in ones run Claude Code in the object's own container, with nothing added. */
@@ -536,7 +554,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
     if (group) this.store.saveGroup(group);
     this.store.insertAgent(spec, "stopped");
     this.kv(K.groupId, group?.id ?? null);
-    this.kv<BoxSize>(K.size, "standard-1");
+    // A new agent starts at the smallest size; an agent made before "small" keeps the size it has.
+    this.kv<BoxSize>(K.size, SIZES[0]);
     await this.tellWorkspace();
     return this.view();
   }
@@ -2611,6 +2630,12 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const stub = this.workspace();
     if (!stub) return;
     const view = await this.view();
+    // The requests people answered lately go with the view, so that the Inbox reads them from the workspace.
+    const answered = answeredFrom(
+      { id: view.id, name: view.name },
+      this.store.recentEventsOfType(view.id, "permission.request", 500),
+      this.store.recentEventsOfType(view.id, "permission.answered", 50),
+    );
     await stub
       .agentChanged(view.id, {
         id: view.id,
@@ -2627,7 +2652,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
         questions: this.requests().filter((each) => each.own).map((each) => each.id),
         sessions: this.store.listSessions(view.id).map((session) => session.id).slice(-200),
         jobsOnly: view.jobsOnly,
-      }, view)
+      }, view, answered)
       .catch(() => undefined);
   }
 }

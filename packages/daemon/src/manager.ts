@@ -1,5 +1,6 @@
 import type { CardMoves } from "./kanban-moves.js";
 import type { WorkspaceExports } from "./workspace-exports.js";
+import { VISIBILITY_SIGN_IN, type Visibility } from "./visibility.js";
 import { EventEmitter } from "node:events";
 import { tomlProblem, yamlProblem } from "./settings-text.js";
 import { randomBytes } from "node:crypto";
@@ -270,6 +271,8 @@ export interface EcosystemAdded {
 
 export interface ManagerOptions {
   catervasHome: string;
+  /** Google's Search Console service, which Visibility reads; a stand-in in the tests. */
+  searchConsoleUrl?: string;
   store: Store;
   runtimes: Partial<Record<AgentSpec["runtime"]["type"], RuntimeDriver>>;
   /** The first port of the first block given to an agent. Tests give each run its own, apart from a real Catervas's. */
@@ -466,6 +469,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       jobs: options.jobs,
       notices: options.notices,
       sockets: { limits: this.limits, usage: this.costs },
+      searchConsoleUrl: options.searchConsoleUrl,
       host: {
         emit: (event: "groups" | "board", view: GroupView[] | BoardView) => this.emit(event as "groups", view as GroupView[]),
         record: (agentId) => this.record(agentId),
@@ -517,6 +521,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.files = this.workspaces.files;
     this.cardMoves = this.workspaces.cardMoves;
     this.exports = this.workspaces.exports;
+    this.visibility = this.workspaces.visibility;
     this.designAsks = this.workspaces.designAsks;
   }
 
@@ -547,6 +552,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   readonly cardMoves: CardMoves;
   /** Each workspace's export on a schedule into storage the company owns. */
   readonly exports: WorkspaceExports;
+  /** Each workspace's Visibility: how Google finds its site. */
+  readonly visibility: Visibility;
 
   /** Requests to agents about a design, sent from the design's own page. */
   readonly designAsks: DesignAsks;
@@ -2138,6 +2145,11 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   /** The browser came back from the service: finish the sign-in, for the agent or group that began it. */
   async completeSignIn(state: string, code: string, iss?: string): Promise<AgentView | GroupView> {
     const { agentId: holderId, connector } = await this.signIn.complete(state, code, iss);
+    // A workspace's Search Console sign-in is Visibility's own, and no agent uses it, so no agent is restarted.
+    if (connector === VISIBILITY_SIGN_IN && isGroupId(holderId)) {
+      this.visibility.connected(holderId);
+      return this.workspaces.groupChanged(holderId);
+    }
     // The page that says "Connected" is shown once the agent can use the connection.
     await this.connectionChanged(holderId, connector);
     return isGroupId(holderId) ? this.workspaces.groupChanged(holderId) : this.changed(holderId);
@@ -3347,6 +3359,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.uploads.close();
     this.jobs.close();
     this.exports.close();
+    this.visibility.close();
     this.notices.close();
     this.detaching = true;
     for (const live of this.live.values()) live.client?.close();

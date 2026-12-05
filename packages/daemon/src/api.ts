@@ -27,7 +27,7 @@ import {
 import type { Toolchain } from "@catervas/runtimes";
 import { createBackup, listBackups } from "./backup.js";
 import { catalogOffered, skillCatalogEntries } from "./catalog.js";
-import { kanbanPageQuery } from "./kanban.js";
+import { kanbanPageQuery, type KanbanBoard } from "./kanban.js";
 import { isAppProvider, type AppProvider, type OwnApps } from "./own-apps.js";
 import type { SignInRelay } from "./sign-in-relay.js";
 import { ECOSYSTEMS } from "./ecosystems.js";
@@ -47,7 +47,7 @@ import type { GitHub } from "./github.js";
 import { SkillInput, type Library } from "./library.js";
 import { CatervasError, type AgentManager, type AgentView, type BoardView, type GroupView } from "./manager.js";
 import { AccessChange, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, DesignError, newDesign, refusalSentence, sizeFrom, type DesignChange } from "@catervas/core";
-import type { WorkspaceItem } from "./items.js";
+import type { WorkspaceItem, WorkspaceItemSummary } from "./items.js";
 import { downloadDisposition, isPicture, MAX_FILE_BYTES, tooLarge } from "./files.js";
 import { registerConnectorProxy } from "./proxy.js";
 import { registerWorkspaceMcp } from "./workspace-mcp.js";
@@ -324,7 +324,50 @@ function personOf(request: RouteRequest): { id: string } {
   return request.person;
 }
 
+/**
+ * The text of an event as the live stream sends it. Every open dashboard that follows the agent gets the same event,
+ * so its text is written once and kept with the event, instead of once for each dashboard.
+ */
+const eventFrames = new WeakMap<StoredEvent, string>();
+function eventFrame(agentId: string, stored: StoredEvent): string {
+  let frame = eventFrames.get(stored);
+  if (frame === undefined) {
+    frame = JSON.stringify({ type: "event", agentId, ...stored });
+    eventFrames.set(stored, frame);
+  }
+  return frame;
+}
+
 export async function buildApi(options: ApiOptions): Promise<Api> {
+  /**
+   * Each board's first page of each column since its last change, worked out when the first dashboard is told of the
+   * change and kept for the others. The board's answer is the same for every person.
+   */
+  const firstBoards = new Map<string, KanbanBoard>();
+  options.manager.kanban.on("changed", (groupId: string) => firstBoards.delete(groupId));
+  const firstBoardPage = (groupId: string): KanbanBoard | null => {
+    let board = firstBoards.get(groupId);
+    if (board === undefined) {
+      try {
+        board = options.manager.kanban.boardPage(groupId);
+      } catch {
+        // A board that can no longer be read, as when its workspace was just deleted, is read by nobody.
+        return null;
+      }
+      firstBoards.set(groupId, board);
+    }
+    return board;
+  };
+  /** Each changed item's sidebar entry, worked out once however many dashboards are told of the change. */
+  const sidebarEntries = new WeakMap<WorkspaceItem, WorkspaceItemSummary | null>();
+  const sidebarEntry = (item: WorkspaceItem): WorkspaceItemSummary | null => {
+    let entry = sidebarEntries.get(item);
+    if (entry === undefined) {
+      entry = options.manager.items.summaryOne(item.id);
+      sidebarEntries.set(item, entry);
+    }
+    return entry;
+  };
   const { manager, library, github, token } = options;
   // Who has which page open, as each dashboard says through the live stream.
   const presence = new Presence();
@@ -1088,6 +1131,43 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.group(id);
     return manager.kanban.changeCard(id, card, change, null, revision, null, personOf(request).id);
   });
+  // Visibility (visibility.ts): how Google finds the workspace's site.
+  routes.get<{ Params: Params }>("/api/groups/:id/visibility", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.view(request.params.id);
+  });
+  routes.get<{ Params: Params; Querystring: { site?: string; range?: string } }>("/api/groups/:id/visibility/report", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.report(request.params.id, request.query.site ?? "", request.query.range);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/brand", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.saveBrand(request.params.id, request.body ?? {});
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/settings", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.saveSettings(request.params.id, request.body ?? {});
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/refresh", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.refresh(request.params.id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/connect", async (request) => {
+    manager.group(request.params.id);
+    return { url: await manager.visibility.connect(request.params.id, personOf(request).id) };
+  });
+  routes.delete<{ Params: Params }>("/api/groups/:id/visibility/connect", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.disconnect(request.params.id);
+  });
+  routes.get<{ Params: Params }>("/api/groups/:id/visibility/google-sites", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.googleSites(request.params.id);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/sites", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.chooseSites(request.params.id, request.body ?? {});
+  });
   // A workspace's export on a schedule into storage the company owns. Only an Owner sets it; agents have no tool for it.
   routes.get<{ Params: Params }>("/api/groups/:id/export", async (request) => {
     manager.group(request.params.id);
@@ -1383,33 +1463,47 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   // after, so that it can read the history it wants through the route above.
   app.get("/api/stream", { websocket: true }, (socket, upgrade) => {
     // Each reader is sent only what its person may see: the workspaces they are in and the agents of those, and
-    // their own agents in no workspace. What they may see is asked afresh at each change, so a person removed
-    // from a workspace stops hearing of it at once.
+    // their own agents in no workspace. Whether they may see an agent is remembered for this reader until the agent
+    // or the people of a workspace change, which is asked afresh then, so a person removed from a workspace stops
+    // hearing of it at once. Before, it was asked for every event and every reader: one reply to 1,000 open
+    // dashboards read and parsed the agent 55,000 times (scaling study, step 5).
     const personId = personOfSocket(upgrade).id;
     const inGroup = (groupId: string | null) => groupId !== null && manager.people.roleIn(groupId, personId) !== undefined;
+    const sees = new Map<string, boolean>();
     const seesAgentId = (agentId: string) => {
-      const place = manager.rights.placeOfAgent(agentId);
-      return place !== null && manager.rights.may(personId, "converse", place);
+      let yes = sees.get(agentId);
+      if (yes === undefined) {
+        const place = manager.rights.placeOfAgent(agentId);
+        yes = place !== null && manager.rights.may(personId, "converse", place);
+        sees.set(agentId, yes);
+      }
+      return yes;
     };
     const subscribed = new Set<string>();
     const send = (message: unknown) => {
       if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
     };
     const onEvent = (agentId: string, stored: StoredEvent) => {
-      if (subscribed.has(agentId) && seesAgentId(agentId)) send({ type: "event", agentId, ...stored });
+      if (subscribed.has(agentId) && seesAgentId(agentId) && socket.readyState === socket.OPEN) socket.send(eventFrame(agentId, stored));
     };
     const onAgent = (agent: AgentView) => {
+      // A change to the agent, such as a move to another workspace, can change who may see it.
+      sees.delete(agent.id);
       if (seesAgentId(agent.id)) send({ type: "agent", agent });
     };
     // Only the id of a deleted agent is sent, to every reader, because whose it was is gone with it.
     const onRemoved = (agentId: string) => {
       subscribed.delete(agentId);
+      sees.delete(agentId);
       send({ type: "removed", agentId });
     };
     manager.on("event", onEvent);
     manager.on("agent", onAgent);
     manager.on("removed", onRemoved);
-    const onGroups = (groups: GroupView[]) => send({ type: "groups", groups: groups.filter((group) => inGroup(group.id)) });
+    const onGroups = (groups: GroupView[]) => {
+      sees.clear();
+      send({ type: "groups", groups: groups.filter((group) => inGroup(group.id)) });
+    };
     manager.on("groups", onGroups);
     const onBoard = (board: BoardView) => {
       if (board.groupId !== null ? inGroup(board.groupId) : board.scope.kind === "agent" && seesAgentId(board.scope.id)) send({ type: "board", board });
@@ -1418,14 +1512,18 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     // A changed page, spreadsheet or design: only which one and its new revision. A page can hold up to 8 MB, and
     // sending it whole to every open dashboard of the workspace cost as much at 1000 dashboards as 1000 saves; only a
     // dashboard that has it open reads it again.
+    // The item's entry in the sidebar goes with it, worked out once for every dashboard, so that a save no longer
+    // sends the whole list of the workspace to each of them.
     const onItem = (item: WorkspaceItem) => {
-      if (inGroup(item.groupId)) send({ type: "itemChanged", groupId: item.groupId, id: item.id, revision: item.revision });
+      if (inGroup(item.groupId)) send({ type: "itemChanged", groupId: item.groupId, id: item.id, revision: item.revision, entry: sidebarEntry(item) });
     };
     manager.items.on("item", onItem);
-    // A change to a workspace's board of cards: the dashboard reads the pages it shows again. The board itself
-    // is not sent, because it can hold thousands of cards and the dashboard keeps only the pages it shows.
+    // A change to a workspace's board of cards comes with the board's first page of each column, worked out once for
+    // every dashboard: a dashboard that shows those keeps them, and only one that shows another page or a search
+    // reads its pages again. Before, every open dashboard read the board again after each change, so a card move
+    // cost 1,000 reads of the board at 1,000 open dashboards (scaling study, step 2).
     const onKanban = (groupId: string) => {
-      if (inGroup(groupId)) send({ type: "kanban", groupId });
+      if (inGroup(groupId)) send({ type: "kanban", groupId, board: firstBoardPage(groupId) });
     };
     manager.kanban.on("changed", onKanban);
     const onJobs = (jobs: JobStatus[]) =>
@@ -1438,6 +1536,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     // The people of a workspace changed: its people are sent them, and every reader its list of workspaces
     // again, so that a person who was removed loses the workspace at once and one who joined gains it.
     const onPeople = (groupId: string) => {
+      sees.clear();
       if (inGroup(groupId)) send({ type: "members", groupId, ...manager.people.members(groupId) });
       send({ type: "groups", groups: manager.groups().filter((group) => inGroup(group.id)) });
     };
@@ -1515,6 +1614,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.kanban,
     (agentId, secret, conversation) => manager.workspaceCaller(agentId, secret, conversation),
     manager.notices,
+    manager.visibility,
   );
   await registerWhiteboardMcp(routes, manager.whiteboards, (agentId, secret) => manager.whiteboardCaller(agentId, secret));
   await registerJobsMcp(routes, manager.jobs, (agentId, secret) => manager.jobsCaller(agentId, secret), manager.loops);

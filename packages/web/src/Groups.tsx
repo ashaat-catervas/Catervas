@@ -52,6 +52,7 @@ import { CustomiseCards, homeCardsFor, PinnedCard, useHiddenCards, WaitingCard }
 import { MembersView } from "./Members";
 import { WorkspaceKeysView } from "./WorkspaceKeys";
 import { WorkspaceExport } from "./WorkspaceExport";
+import { VisibilityApp } from "./Visibility";
 import { WorkspaceNameSection, WorkspaceSettings } from "./WorkspaceSettings";
 import { showsMembers } from "./people";
 import { Button, FIELD, PageHeader, ROW, rowTone, Seal, StatusDot, statusOf } from "./ui";
@@ -366,6 +367,7 @@ function Workspace({
     ...(items !== null ? [{ id: "pages" as const, label: "Pages", count: items.filter((item) => item.kind === "page").length }] : []),
     ...(items !== null ? [{ id: "files" as const, label: "Sheets and slides", count: items.filter((item) => item.kind !== "page").length }] : []),
     { id: "whiteboards" as const, label: "Whiteboards", count: group.boards.length },
+    ...(offers.visibility ? [{ id: "visibility" as const, label: "Visibility" }] : []),
     ...(items !== null ? [{ id: "items" as const, label: "All files", count: items.length }] : []),
     ...(offers.shelf ? [{ id: "access" as const, label: "Shared access" }] : []),
     // Only where the host keeps the workspace's own model key and spending limit, as in the cloud.
@@ -630,6 +632,7 @@ function Workspace({
         {tab === "pages" && items !== null && <PagesDashboard group={group} items={items} />}
         {tab === "files" && items !== null && <FilesDashboard group={group} items={items} />}
         {tab === "whiteboards" && <WhiteboardsDashboard group={group} />}
+        {tab === "visibility" && offers.visibility && <VisibilityApp group={group} people={groupPeople} />}
         {tab === "items" && items !== null && <ItemList group={group} items={items} />}
         {tab === "members" && <MembersView group={group} people={groupPeople} />}
         {tab === "keys" && <WorkspaceKeysView group={group} people={groupPeople} />}

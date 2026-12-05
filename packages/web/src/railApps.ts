@@ -7,13 +7,13 @@ import { useEffect, useState } from "react";
  * rearrange by dragging. Calendar and Email were among them until 29 November 2026, when they left for the launch; a
  * saved layout that still names them is read without them.
  */
-export type RailApp = "pages" | "files" | "board" | "jobs" | "whiteboards" | "library";
+export type RailApp = "pages" | "files" | "board" | "jobs" | "whiteboards" | "visibility" | "library";
 
 /** Every place that can move, in the order a new browser shows them. */
-export const RAIL_APPS: RailApp[] = ["pages", "files", "board", "jobs", "whiteboards", "library"];
+export const RAIL_APPS: RailApp[] = ["pages", "files", "board", "jobs", "whiteboards", "visibility", "library"];
 
 /** What a new browser keeps behind Apps. */
-export const IN_APPS_AT_FIRST: RailApp[] = ["board", "jobs", "whiteboards"];
+export const IN_APPS_AT_FIRST: RailApp[] = ["board", "jobs", "whiteboards", "visibility"];
 
 export interface RailLayout {
   /** The places on the rail, from top to bottom. */

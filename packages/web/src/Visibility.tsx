@@ -1,0 +1,767 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, Circle, Plus, RefreshCw, X } from "lucide-react";
+import type { GroupView } from "@catervas/daemon";
+import { mayManagePeople, type Members } from "./people";
+import { store } from "./store";
+import { Button, ConfirmButton, FIELD } from "./ui";
+
+/*
+ * Visibility, the app under Apps that shows how Google finds the workspace's site (owner, 5 December 2026). The
+ * screens follow the slides "Visibility: how people find, start and set up the app". In order: the first open shows a
+ * list of tasks. The person connects Google Search Console, chooses the workspace's sites, and describes the brand.
+ * Catervas then reads the numbers, and the app shows the report with three tabs: Overview, Google and Settings.
+ * Asking AI assistants and publishing posts come in later parts, so their tasks say "Coming soon".
+ */
+
+interface Brand {
+  name: string;
+  otherNames: string[];
+  competitors: string[];
+  exclude: string[];
+}
+
+interface Site {
+  siteUrl: string;
+  label: string;
+  kind: "domain" | "prefix";
+  importedAt: number | null;
+  lastDay: string | null;
+}
+
+interface View {
+  google: { connected: boolean; lapsed: boolean; way: "own" | "relay" | "none" };
+  sites: Site[];
+  brand: Brand | null;
+  brandSuggestion: Brand;
+  refresh: { running: boolean; time: string; lastSuccessAt: number | null; lastAttemptAt: number | null; lastError: string | null };
+}
+
+interface GoogleSite {
+  siteUrl: string;
+  label: string;
+  kind: "domain" | "prefix";
+  chosen: boolean;
+}
+
+interface Totals {
+  clicks: number;
+  impressions: number;
+  position: number;
+  ctr: number;
+}
+
+interface Row extends Totals {
+  key: string;
+  clicksBefore: number;
+}
+
+interface Report {
+  siteUrl: string;
+  lastDay: string | null;
+  week: Totals | null;
+  weekBefore: Totals | null;
+  days: { day: string; clicks: number; impressions: number; position: number }[];
+  queries: Row[];
+  pages: Row[];
+  nearFirstPage: Row[];
+}
+
+type Tab = "overview" | "google" | "settings";
+type Range = "28d" | "3m" | "16m";
+
+async function call<T>(method: string, route: string, body?: unknown): Promise<T> {
+  const response = await fetch(route, { method, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = await response.json().catch(() => undefined);
+  if (!response.ok) throw new Error(data?.error ?? "Something went wrong.");
+  return data as T;
+}
+
+const number = (value: number) => Math.round(value).toLocaleString();
+const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
+const when = (at: number) => new Date(at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** The change from one number to another in words, such as "8% more than the week before". */
+function change(now: number, before: number, better: "more" | "less" = "more"): { words: string; good: boolean | null } {
+  if (before === 0) return { words: now === 0 ? "No change" : "New this week", good: now === 0 ? null : true };
+  const ratio = (now - before) / before;
+  if (Math.abs(ratio) < 0.005) return { words: "No change", good: null };
+  const words = `${Math.abs(Math.round(ratio * 100))}% ${ratio > 0 ? "more" : "less"} than the week before`;
+  return { words, good: better === "more" ? ratio > 0 : ratio < 0 };
+}
+
+export function VisibilityApp({ group, people }: { group: GroupView; people: Members | undefined }) {
+  const [view, setView] = useState<View | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [step, setStep] = useState<"list" | "connect" | "sites" | "brand" | null>(null);
+  const [tab, setTab] = useState<Tab>("overview");
+  // On a person's own computer there is one person, the Owner. Where others share the workspace, only an Owner connects Google.
+  const owner = people === undefined || mayManagePeople(people);
+  const base = `/api/groups/${group.id}/visibility`;
+
+  const load = useCallback(async () => {
+    try {
+      setView(await call<View>("GET", base));
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  }, [base]);
+  useEffect(() => {
+    setView(null);
+    setStep(null);
+    void load();
+  }, [load]);
+  // While Google is being connected, or numbers read, the view is read again every two seconds.
+  const waiting = step === "connect" || (view?.refresh.running ?? false) || (view !== null && view.sites.some((site) => site.importedAt === null));
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void load(), 2000);
+    return () => clearInterval(timer);
+  }, [waiting, load]);
+
+  if (!view) return <p className="text-[13px] text-ink-3">{problem ?? "Opening Visibility…"}</p>;
+
+  // Each task works alone: the report shows once Google is connected and a site chosen, with or without the brand.
+  const ready = view.google.connected && view.sites.length > 0;
+  const shown = step ?? (ready ? null : "list");
+  const take = (next: View) => {
+    setView(next);
+    setProblem(null);
+  };
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-4 text-[13px]">
+      {problem && (
+        <p role="alert" className="rounded-lg bg-fail-soft px-3 py-2 text-fail-ink">
+          {problem}
+        </p>
+      )}
+      {shown === "list" && <SetupList view={view} owner={owner} groupName={group.name} onStep={setStep} />}
+      {shown === "connect" && (
+        <ConnectGoogle
+          view={view}
+          base={base}
+          onDone={(next) => {
+            take(next);
+            setStep(next.sites.length > 0 ? null : "sites");
+          }}
+          onCancel={() => setStep(null)}
+          onProblem={setProblem}
+          reload={load}
+        />
+      )}
+      {shown === "sites" && <ChooseSites base={base} onDone={(next) => (take(next), setStep(next.brand ? null : "brand"))} onCancel={() => setStep(null)} onProblem={setProblem} />}
+      {shown === "brand" && <BrandStep view={view} base={base} onDone={(next) => (take(next), setStep(null))} onCancel={() => setStep(null)} onProblem={setProblem} />}
+      {shown === null && (
+        <>
+          <nav role="tablist" aria-label="Visibility" className="flex gap-1 border-b border-line pb-2">
+            {(
+              [
+                ["overview", "Overview"],
+                ["google", "Google"],
+                ["settings", "Settings"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={tab === id}
+                className={`rounded-md px-3 py-1.5 ${tab === id ? "bg-hover font-medium text-ink" : "text-ink-2 hover:text-ink"}`}
+                onClick={() => setTab(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+          {tab === "settings" ? (
+            <SettingsTab view={view} base={base} owner={owner} onChange={take} onStep={setStep} onProblem={setProblem} />
+          ) : (
+            <ReportTabs view={view} base={base} tab={tab} onProblem={setProblem} />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The first open: four tasks, each of which works alone. */
+function SetupList({ view, owner, groupName, onStep }: { view: View; owner: boolean; groupName: string; onStep: (step: "connect" | "sites" | "brand") => void }) {
+  const connected = view.google.connected && view.sites.length > 0;
+  const tasks: { title: string; words: string; done: boolean; button: ReactNode; optional?: boolean }[] = [
+    {
+      title: "Connect Google Search Console",
+      words: view.google.lapsed ? "Google ended the sign-in. Connect again to go on." : "Your clicks, searches and positions in Google",
+      done: connected,
+      button: owner ? (
+        <Button variant={connected ? "plain" : "primary"} onClick={() => onStep(view.google.connected ? "sites" : "connect")}>
+          {connected ? "Change" : view.google.connected ? "Choose sites" : "Start"}
+        </Button>
+      ) : (
+        <span className="text-ink-3">An Owner of {groupName} connects it</span>
+      ),
+    },
+    {
+      title: "Describe your brand",
+      words: "Its names, its competitors and words to exclude",
+      done: view.brand !== null,
+      button: (
+        <Button variant={view.brand ? "plain" : connected ? "primary" : "plain"} onClick={() => onStep("brand")}>
+          {view.brand ? "Change" : "Start"}
+        </Button>
+      ),
+    },
+    { title: "Ask AI assistants", words: "Needs your own OpenRouter account", done: false, optional: true, button: <ComingSoon /> },
+    { title: "Choose where posts go", words: "WordPress or a GitHub pull request", done: false, optional: true, button: <ComingSoon /> },
+  ];
+  return (
+    <section className="space-y-4">
+      <h2 className="text-[20px] font-semibold tracking-tight text-ink">See how Google and AI assistants find your site</h2>
+      <ol className="space-y-2">
+        {tasks.map((task) => (
+          <li key={task.title} className="flex items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3">
+            {task.done ? <Check size={20} className="shrink-0 text-run" aria-label="Done" /> : <Circle size={20} className="shrink-0 text-ink-3" aria-label="Not done" />}
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium text-ink">{task.title}</span>
+              <span className="block text-ink-3">{task.words}</span>
+            </span>
+            {task.optional && <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] text-ink-3">Optional</span>}
+            {task.button}
+          </li>
+        ))}
+      </ol>
+      {view.google.connected && view.sites.length > 0 && view.brand === null && <p className="text-ink-3">Visibility reads your numbers now. Describe the brand while you wait.</p>}
+    </section>
+  );
+}
+
+function ComingSoon() {
+  return <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] font-medium text-ink-3">Coming soon</span>;
+}
+
+/** The window that says what Visibility reads, then opens Google's page in a new tab. */
+function ConnectGoogle({
+  view,
+  base,
+  onDone,
+  onCancel,
+  onProblem,
+  reload,
+}: {
+  view: View;
+  base: string;
+  onDone: (next: View) => void;
+  onCancel: () => void;
+  onProblem: (words: string) => void;
+  reload: () => Promise<void>;
+}) {
+  const [opened, setOpened] = useState(false);
+  const done = useRef(false);
+  useEffect(() => {
+    if (opened && view.google.connected && !done.current) {
+      done.current = true;
+      onDone(view);
+    }
+  }, [opened, view, onDone]);
+
+  const start = async () => {
+    // The tab opens at once, while the press still counts as the person's. Where the person must register a Google
+    // app of their own first, the steps are shown, and the press that saves the app opens the tab.
+    const tab = await store.googleSignInTab();
+    if (tab === undefined) return;
+    try {
+      const { url } = await call<{ url: string }>("POST", `${base}/connect`);
+      if (tab) tab.location.href = url;
+      else window.location.href = url;
+      setOpened(true);
+    } catch (error) {
+      tab?.close();
+      onProblem((error as Error).message);
+    }
+  };
+
+  return (
+    <section className="mx-auto max-w-xl space-y-4 rounded-2xl border border-line bg-panel p-6">
+      <h2 className="text-[20px] font-semibold tracking-tight text-ink">Connect Google Search Console</h2>
+      <p className="text-ink-2">Visibility reads your clicks, searches and positions. It never changes anything in Google.</p>
+      <p className="text-ink-3">The sign-in belongs to this workspace only.</p>
+      {opened ? (
+        <div className="space-y-2">
+          <p className="text-ink-2">Approve on Google's page in the new tab. This page goes on by itself when Google is connected.</p>
+          <Button variant="plain" onClick={() => void reload()}>
+            I approved it
+          </Button>
+        </div>
+      ) : (
+        <Button variant="primary" className="w-full justify-center" onClick={() => void start()}>
+          Continue to Google
+        </Button>
+      )}
+      <p className="text-[12px] text-ink-3">
+        {view.google.way === "own"
+          ? "Uses the Google app you registered under Settings, Your own apps."
+          : view.google.way === "relay"
+            ? "Uses Catervas's Google app, through catervas.com."
+            : "Catervas's Google app is not ready yet, so Google asks for an app of your own first. The steps take about five minutes."}{" "}
+        {view.google.way === "relay" && (
+          <button className="font-medium text-[var(--color-focus)] underline-offset-2 hover:underline" onClick={() => void store.setUpApp("google", false)}>
+            Use your own Google app instead
+          </button>
+        )}
+      </p>
+      <Button variant="quiet" onClick={onCancel}>
+        Cancel
+      </Button>
+    </section>
+  );
+}
+
+/** Google lists the sites that the account can see; the person ticks the ones that belong to this workspace. */
+function ChooseSites({ base, onDone, onCancel, onProblem }: { base: string; onDone: (next: View) => void; onCancel: () => void; onProblem: (words: string) => void }) {
+  const [sites, setSites] = useState<GoogleSite[] | null>(null);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    void call<GoogleSite[]>("GET", `${base}/google-sites`).then(
+      (found) => {
+        setSites(found);
+        setChosen(new Set(found.filter((site) => site.chosen).map((site) => site.siteUrl)));
+      },
+      (error: Error) => onProblem(error.message),
+    );
+  }, [base, onProblem]);
+  const save = async () => {
+    setSaving(true);
+    try {
+      onDone(await call<View>("PUT", `${base}/sites`, { sites: [...chosen] }));
+    } catch (error) {
+      onProblem((error as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const anotherAccount = async () => {
+    try {
+      await call<View>("DELETE", `${base}/connect`);
+      onCancel();
+    } catch (error) {
+      onProblem((error as Error).message);
+    }
+  };
+  return (
+    <section className="space-y-4">
+      <h2 className="text-[20px] font-semibold tracking-tight text-ink">Which sites belong to this workspace?</h2>
+      {sites === null ? (
+        <p className="text-ink-3">Asking Google for the sites…</p>
+      ) : sites.length === 0 ? (
+        <div className="space-y-3 rounded-xl border border-line bg-panel p-4">
+          <p className="font-medium text-fail-ink">Google shows no sites</p>
+          <p className="text-ink-2">This Google account sees no sites in Search Console. Add the site in Search Console, or sign in with another account.</p>
+          <Button variant="plain" onClick={() => void anotherAccount()}>
+            Try another account
+          </Button>
+        </div>
+      ) : (
+        <>
+          <ul className="space-y-2">
+            {sites.map((site) => {
+              const on = chosen.has(site.siteUrl);
+              return (
+                <li key={site.siteUrl}>
+                  <label className={`flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 ${on ? "border-[var(--color-ws-teal)] bg-hover" : "border-line bg-panel"}`}>
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={() => {
+                        const next = new Set(chosen);
+                        if (on) next.delete(site.siteUrl);
+                        else next.add(site.siteUrl);
+                        setChosen(next);
+                      }}
+                    />
+                    <span className={`flex-1 ${on ? "font-medium" : ""}`}>{site.label}</span>
+                    <span className="text-ink-3">{site.kind === "domain" ? "Whole domain" : "One address"}</span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="text-ink-3">Then Visibility reads up to 16 months of data, which is the most that Google keeps. You can leave this page. Waiting on you says when the report is ready.</p>
+          <div className="flex gap-2">
+            <Button variant="primary" disabled={chosen.size === 0 || saving} onClick={() => void save()}>
+              {chosen.size === 1 ? "Use 1 site" : `Use ${chosen.size} sites`}
+            </Button>
+            <Button variant="quiet" onClick={onCancel}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** A list of short words, each shown as a chip with a remove button, and a field to add one more. */
+function ChipList({ label, values, onChange, placeholder }: { label: string; values: string[]; onChange: (next: string[]) => void; placeholder: string }) {
+  const [draft, setDraft] = useState("");
+  const add = () => {
+    const word = draft.trim();
+    if (word && !values.includes(word)) onChange([...values, word]);
+    setDraft("");
+  };
+  return (
+    <div className="space-y-1.5">
+      <span className="block text-[12px] font-medium text-ink-2">{label}</span>
+      <div className="flex flex-wrap items-center gap-2">
+        {values.map((value) => (
+          <span key={value} className="flex items-center gap-1 rounded-full bg-hover py-1 pr-1.5 pl-3">
+            {value}
+            <button aria-label={`Remove ${value}`} className="rounded-full p-0.5 text-ink-3 hover:text-ink" onClick={() => onChange(values.filter((each) => each !== value))}>
+              <X size={13} />
+            </button>
+          </span>
+        ))}
+        <span className="flex items-center gap-1">
+          <input
+            className={`${FIELD} w-48`}
+            value={draft}
+            placeholder={placeholder}
+            aria-label={`Add to ${label}`}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                add();
+              }
+            }}
+          />
+          <Button variant="quiet" dense onClick={add} aria-label={`Add to ${label}`}>
+            <Plus size={14} /> Add
+          </Button>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** The brand's names, its competitors and the words that look like it but mean something else. */
+function BrandStep({ view, base, onDone, onCancel, onProblem }: { view: View; base: string; onDone: (next: View) => void; onCancel: () => void; onProblem: (words: string) => void }) {
+  const [brand, setBrand] = useState<Brand>(view.brand ?? view.brandSuggestion);
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    try {
+      onDone(await call<View>("PUT", `${base}/brand`, brand));
+    } catch (error) {
+      onProblem((error as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <section className="grid gap-6 md:grid-cols-[1fr_18rem]">
+      <div className="space-y-4">
+        <h2 className="text-[20px] font-semibold tracking-tight text-ink">Describe your brand</h2>
+        <label className="block space-y-1.5">
+          <span className="block text-[12px] font-medium text-ink-2">Brand name</span>
+          <input className={`${FIELD} w-full max-w-sm`} value={brand.name} onChange={(event) => setBrand({ ...brand, name: event.target.value })} />
+        </label>
+        <ChipList label="Other names" values={brand.otherNames} onChange={(otherNames) => setBrand({ ...brand, otherNames })} placeholder="Another name or address" />
+        <ChipList label="Competitors" values={brand.competitors} onChange={(competitors) => setBrand({ ...brand, competitors })} placeholder="A competitor's name" />
+        <ChipList label="Exclude answers that mean" values={brand.exclude} onChange={(exclude) => setBrand({ ...brand, exclude })} placeholder="A word that means something else" />
+        <div className="flex gap-2">
+          <Button variant="primary" disabled={saving || brand.name.trim() === ""} onClick={() => void save()}>
+            Save the brand
+          </Button>
+          <Button variant="quiet" onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+      <aside className="h-fit space-y-2 rounded-xl bg-sunken p-4">
+        <p className="font-medium text-ink">Why this matters</p>
+        <p className="text-ink-2">An AI answer counts as a mention only when it names this brand, not a word that looks the same.</p>
+        <p className="text-ink-3">Competitors show which brands AI assistants name instead.</p>
+      </aside>
+    </section>
+  );
+}
+
+/** The Overview and Google tabs, which read the report of the site chosen at the top. */
+function ReportTabs({ view, base, tab, onProblem }: { view: View; base: string; tab: Tab; onProblem: (words: string) => void }) {
+  const [site, setSite] = useState(view.sites[0]?.siteUrl ?? "");
+  const [range, setRange] = useState<Range>("28d");
+  const [report, setReport] = useState<Report | null>(null);
+  const reading = view.sites.find((each) => each.siteUrl === site)?.importedAt === null;
+  const lastSuccess = view.refresh.lastSuccessAt;
+  useEffect(() => {
+    if (!site) return;
+    void call<Report>("GET", `${base}/report?site=${encodeURIComponent(site)}&range=${range}`).then(setReport, (error: Error) => onProblem(error.message));
+  }, [base, site, range, lastSuccess, onProblem]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        {view.sites.length > 1 ? (
+          <select className={FIELD} value={site} aria-label="Site" onChange={(event) => setSite(event.target.value)}>
+            {view.sites.map((each) => (
+              <option key={each.siteUrl} value={each.siteUrl}>
+                {each.label}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="font-medium text-ink">{view.sites[0]?.label}</span>
+        )}
+        <span className="text-ink-3">
+          {view.refresh.running ? "Reading new numbers from Google…" : report?.lastDay ? `Google's numbers until ${report.lastDay}` : ""}
+        </span>
+        {tab === "google" && (
+          <span className="ml-auto flex gap-1">
+            {(["28d", "3m", "16m"] as const).map((each) => (
+              <button key={each} className={`rounded-md px-2.5 py-1 ${range === each ? "bg-hover font-medium" : "text-ink-2"}`} onClick={() => setRange(each)}>
+                {each === "28d" ? "28 days" : each === "3m" ? "3 months" : "16 months"}
+              </button>
+            ))}
+          </span>
+        )}
+      </div>
+      {view.refresh.lastError && (
+        <p className="rounded-lg bg-fail-soft px-3 py-2 text-fail-ink">The last time Visibility read Google, it failed: {view.refresh.lastError}</p>
+      )}
+      {reading || !report ? (
+        <div className="rounded-xl border border-line bg-panel p-6 text-ink-2">
+          <p className="font-medium text-ink">Reading up to 16 months of data from Google</p>
+          <p className="mt-1">You can leave this page. Waiting on you says when the report is ready.</p>
+        </div>
+      ) : tab === "overview" ? (
+        <Overview report={report} />
+      ) : (
+        <GoogleTab report={report} />
+      )}
+    </div>
+  );
+}
+
+function Tile({ label, value, note, good }: { label: string; value: string; note: string; good?: boolean | null }) {
+  return (
+    <div className="rounded-xl border border-line bg-panel p-4">
+      <p className="text-ink-3">{label}</p>
+      <p className="mt-1 text-[24px] font-semibold tracking-tight text-ink">{value}</p>
+      <p className={`mt-1 text-[12px] font-medium ${good === true ? "text-run-ink" : good === false ? "text-fail-ink" : "text-ink-3"}`}>{note}</p>
+    </div>
+  );
+}
+
+/** How the average position moved: a smaller number is better, as 1 is the top of Google's results. */
+function positionWords(now: number, before: number | null): string {
+  if (before === null) return "";
+  const moved = before - now;
+  if (Math.abs(moved) < 0.05) return "No change";
+  return `${moved > 0 ? "Better" : "Worse"} by ${Math.abs(moved).toFixed(1)} than the week before`;
+}
+
+function Overview({ report }: { report: Report }) {
+  const week = report.week;
+  const before = report.weekBefore;
+  if (!week) return <p className="text-ink-3">Google has no numbers for this site yet.</p>;
+  const clicks = change(week.clicks, before?.clicks ?? 0);
+  const shown = change(week.impressions, before?.impressions ?? 0);
+  const position = before ? change(week.position, before.position, "less") : { words: "", good: null };
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Tile label="Clicks, last 7 days" value={number(week.clicks)} note={clicks.words} good={clicks.good} />
+        <Tile label="Times shown in Google" value={number(week.impressions)} note={shown.words} good={shown.good} />
+        <Tile label="Average position" value={week.position.toFixed(1)} note={positionWords(week.position, before?.position ?? null)} good={position.good} />
+        <Tile label="Named by AI" value="Coming soon" note="Needs AI answers, a later part of Visibility" />
+      </div>
+      <section className="space-y-2">
+        <h3 className="text-[15px] font-semibold text-ink">Closest to Google's first page</h3>
+        <p className="text-ink-3">These searches show your site at positions 8 to 20. A better title or page can bring them to the first page.</p>
+        {report.nearFirstPage.length === 0 ? (
+          <p className="text-ink-3">No search is at positions 8 to 20 in the last 4 full weeks.</p>
+        ) : (
+          <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
+            {report.nearFirstPage.slice(0, 5).map((row) => (
+              <li key={row.key} className="flex items-center gap-3 px-4 py-2.5">
+                <span className="min-w-0 flex-1 truncate font-medium text-ink">"{row.key}"</span>
+                <span className="text-ink-3">position {row.position.toFixed(1)}</span>
+                <span className="w-32 text-right text-ink-3">shown {number(row.impressions)} times</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** Daily clicks as bars, drawn without a chart library: one bar for each day, the highest day at full height. */
+function ClicksChart({ days }: { days: Report["days"] }) {
+  if (days.length === 0) return null;
+  const highest = Math.max(1, ...days.map((day) => day.clicks));
+  const width = 100 / days.length;
+  return (
+    <figure className="rounded-xl border border-line bg-panel p-4">
+      <figcaption className="mb-2 text-ink-3">Clicks each day</figcaption>
+      <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="h-40 w-full" role="img" aria-label={`Clicks each day from ${days[0]!.day} to ${days[days.length - 1]!.day}`}>
+        {days.map((day, index) => {
+          const height = (day.clicks / highest) * 38;
+          return (
+            <rect key={day.day} x={index * width + width * 0.1} y={40 - height} width={width * 0.8} height={height} fill="var(--color-ws-teal)">
+              <title>{`${day.day}: ${number(day.clicks)} clicks`}</title>
+            </rect>
+          );
+        })}
+      </svg>
+      <div className="mt-1 flex justify-between text-[11px] text-ink-3">
+        <span>{days[0]!.day}</span>
+        <span>{days[days.length - 1]!.day}</span>
+      </div>
+    </figure>
+  );
+}
+
+function RowsTable({ title, rows, keyLabel }: { title: string; rows: Row[]; keyLabel: string }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-[15px] font-semibold text-ink">{title}</h3>
+      {rows.length === 0 ? (
+        <p className="text-ink-3">None in the last 4 full weeks.</p>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-line bg-panel">
+          <table className="w-full text-left">
+            <thead className="text-ink-3">
+              <tr className="border-b border-line">
+                <th className="px-4 py-2 font-medium">{keyLabel}</th>
+                <th className="px-3 py-2 text-right font-medium">Clicks</th>
+                <th className="px-3 py-2 text-right font-medium">Shown</th>
+                <th className="px-3 py-2 text-right font-medium">Click rate</th>
+                <th className="px-3 py-2 text-right font-medium">Position</th>
+                <th className="px-4 py-2 text-right font-medium">4 weeks before</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.key} className="border-b border-line last:border-0">
+                  <td className="max-w-[22rem] truncate px-4 py-2 text-ink" title={row.key}>
+                    {row.key}
+                  </td>
+                  <td className="px-3 py-2 text-right">{number(row.clicks)}</td>
+                  <td className="px-3 py-2 text-right">{number(row.impressions)}</td>
+                  <td className="px-3 py-2 text-right">{percent(row.ctr)}</td>
+                  <td className="px-3 py-2 text-right">{row.position.toFixed(1)}</td>
+                  <td className="px-4 py-2 text-right text-ink-3">{number(row.clicksBefore)} clicks</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function GoogleTab({ report }: { report: Report }) {
+  return (
+    <div className="space-y-5">
+      <ClicksChart days={report.days} />
+      <RowsTable title="Top searches, last 4 full weeks" rows={report.queries} keyLabel="Search" />
+      <RowsTable title="Top pages, last 4 full weeks" rows={report.pages} keyLabel="Page" />
+    </div>
+  );
+}
+
+/** Each setup step has a section here, so that the person can change it later. */
+function SettingsTab({
+  view,
+  base,
+  owner,
+  onChange,
+  onStep,
+  onProblem,
+}: {
+  view: View;
+  base: string;
+  owner: boolean;
+  onChange: (next: View) => void;
+  onStep: (step: "connect" | "sites" | "brand") => void;
+  onProblem: (words: string) => void;
+}) {
+  const [time, setTime] = useState(view.refresh.time);
+  const [busy, setBusy] = useState(false);
+  const run = async (work: () => Promise<View>) => {
+    setBusy(true);
+    try {
+      onChange(await work());
+    } catch (error) {
+      onProblem((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const section = (title: string, body: ReactNode) => (
+    <section className="space-y-2 rounded-xl border border-line bg-panel p-4">
+      <h3 className="text-[15px] font-semibold text-ink">{title}</h3>
+      {body}
+    </section>
+  );
+  return (
+    <div className="space-y-4">
+      {section(
+        "Site and brand",
+        <>
+          <p className="text-ink-2">Sites: {view.sites.map((site) => site.label).join(", ") || "none"}.</p>
+          <p className="text-ink-2">Brand: {view.brand ? view.brand.name : "not described yet"}.</p>
+          <div className="flex gap-2">
+            {owner && (
+              <Button variant="plain" onClick={() => onStep("sites")}>
+                Change the sites
+              </Button>
+            )}
+            <Button variant="plain" onClick={() => onStep("brand")}>
+              Change the brand
+            </Button>
+          </div>
+        </>,
+      )}
+      {section(
+        "Google",
+        <>
+          <p className="text-ink-2">{view.google.connected ? "Google Search Console is connected, to read only." : "Google Search Console is not connected."}</p>
+          {owner &&
+            (view.google.connected ? (
+              <ConfirmButton
+                confirmLabel="Disconnect"
+                question="Google ends the sign-in, and Visibility deletes every number it kept for this workspace."
+                onConfirm={() => void run(() => call<View>("DELETE", `${base}/connect`))}
+              >
+                Disconnect
+              </ConfirmButton>
+            ) : (
+              <Button variant="primary" onClick={() => onStep("connect")}>
+                Connect Google Search Console
+              </Button>
+            ))}
+        </>,
+      )}
+      {section(
+        "Schedule",
+        <>
+          <p className="text-ink-2">
+            Visibility reads new numbers from Google every day at this time.
+            {view.refresh.lastSuccessAt ? ` Last read: ${when(view.refresh.lastSuccessAt)}.` : ""}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input type="time" className={`${FIELD} w-36`} value={time} aria-label="Time to read new numbers" onChange={(event) => setTime(event.target.value)} />
+            <Button variant="plain" disabled={busy || time === view.refresh.time} onClick={() => void run(() => call<View>("PUT", `${base}/settings`, { refreshTime: time }))}>
+              Save the time
+            </Button>
+            <Button variant="quiet" disabled={busy || view.refresh.running || !view.google.connected} onClick={() => void run(() => call<View>("POST", `${base}/refresh`))}>
+              <RefreshCw size={14} /> Read now
+            </Button>
+          </div>
+        </>,
+      )}
+    </div>
+  );
+}

@@ -27,6 +27,8 @@ export interface HostOffers {
   exports: boolean;
   /** Levels of access to connectors: Denied, Ask or Always allow for each category of a connector's tools. */
   connectorAccess: boolean;
+  /** Visibility under Apps: how Google finds a workspace's site, read from the workspace's Google Search Console. */
+  visibility: boolean;
   /** The first-use question and its checklist. */
   firstUse: boolean;
   /** This Catervas's own settings: backups and the health check. */
@@ -73,6 +75,7 @@ export const EVERYTHING_OFFERED: HostOffers = {
   loops: true,
   exports: true,
   connectorAccess: true,
+  visibility: true,
   firstUse: true,
   settings: true,
   live: true,

@@ -21,7 +21,7 @@ import { refuseSecondAgent } from "../../daemon/src/one-agent.js";
 import { Accounts, type PlaceKind } from "./accounts.js";
 import { agentsFromMirror, mirrorSpec, type AgentMirror, type AgentsDoor } from "./agents-door.js";
 import type { AgentObject, Answer, CloudAgentView } from "./agent-object.js";
-import { withFirstReaders } from "./inbox.js";
+import { withFirstReaders, type AnsweredApproval } from "./inbox.js";
 import type { ContainerCountObject } from "./container-count.js";
 import { AlarmWakeups } from "./alarm-wakeups.js";
 import { cloudJobHost, jobClock, type LentConnector } from "./job-host.js";
@@ -51,6 +51,13 @@ export interface CloudEnv {
   /** The one count of awake containers for the whole deployment, and the most that may be awake at once. */
   CONTAINER_COUNT?: DurableObjectNamespace<ContainerCountObject>;
   CONTAINER_CEILING?: string;
+  /**
+   * The most containers that may be awake at once in one workspace, and in one organisation across its workspaces,
+   * so that one busy workspace or company cannot make every other one wait. Left out, there is no such cap. The
+   * numbers are the deployment's to give (the owner chose 5 and 15 for the cloud, 4 December 2026).
+   */
+  WORKSPACE_CONTAINER_CEILING?: string;
+  ORGANISATION_CONTAINER_CEILING?: string;
   /** The key that locks every object's vault: 32 random bytes in base64, as a secret of the deployment. */
   VAULT_KEY?: string | { get(): Promise<string> };
   /**
@@ -85,7 +92,32 @@ export interface WorkspacePieces {
   agents: AgentsDoor;
   /** The prices of the models, which turn the tokens a call used into money. The deployment gives them. */
   prices: PriceTable;
+  /**
+   * The most containers awake at once in this workspace, and in its organisation. The built-in piece reads
+   * `WORKSPACE_CONTAINER_CEILING` and `ORGANISATION_CONTAINER_CEILING`; a cap left out does not apply.
+   */
+  containerCaps: { workspace?: number; organisation?: number };
+  /**
+   * The organisation a workspace belongs to, whose containers are counted together. The cloud has no organisations
+   * yet (their plan waits), so the built-in piece answers null and the organisation's cap does not apply.
+   */
+  organisationOf(groupId: string): Promise<string | null>;
 }
+
+/** A positive whole number from a deployment's setting, or nothing. */
+function settingNumber(value: string | undefined): number | undefined {
+  const number = Number(value);
+  return value !== undefined && value !== "" && Number.isInteger(number) && number > 0 ? number : undefined;
+}
+
+/** What a person reads when a waking is refused for a cap. "Your message is kept" is left out by `wakeRefusal` when no message woke the agent. */
+export const CAP_WORDS = {
+  workspace: (most: number) =>
+    `This workspace already has ${most} agents awake, which is as many as it may have at once. Your message is kept; try again when one of them goes to sleep, a few minutes after it finishes its work.`,
+  organisation: (most: number) =>
+    `Your organisation already has ${most} agents awake across its workspaces, which is as many as it may have at once. Your message is kept; try again in a few minutes.`,
+  deployment: "Catervas in the cloud has as many agents awake as it may have at once just now. Your message is kept; try again in a few minutes.",
+};
 
 /** A notice for one person, shown in their Inbox, such as the warning that most of the spending limit is used. */
 export interface Notice {
@@ -153,6 +185,14 @@ export const PEOPLE_HEADER = "x-catervas-people";
 const PEOPLE_KEY = "catervas.people";
 const RUNNING_KEY = "catervas.containers-running";
 const AGENTS_KEY = "catervas.agents";
+/** The requests people answered lately, by agent, which each agent sends with its view, for the Inbox. */
+const ANSWERED_KEY = "catervas.answered.";
+/**
+ * Where each agent's last view is kept, one key per agent, so that the list of agents is answered from here in one
+ * call however many agents there are (scaling step 3, 3 December 2026). A key each, because the views of 1000 agents
+ * in one value would pass what one stored value may hold.
+ */
+const VIEW_KEY = "catervas.agent-view:";
 const PLACE_KEY = (id: string) => `catervas.place.${id}`;
 /** Why a workspace's notices are held when its spending limit is reached, so that raising the limit lets only that hold go. Kept as it was worded before, so that a hold made then is still known. */
 const LIMIT_HOLD = "The workspace has used its spending limit for the month. An Owner can raise it.";
@@ -208,6 +248,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   private readonly accounts: Accounts;
   private readonly limits: CloudLimits;
   private readonly prices: PriceTable;
+  private readonly caps: WorkspacePieces["containerCaps"];
+  private readonly organisationOf: WorkspacePieces["organisationOf"];
   /** The workspace's secrets, sealed under the deployment's vault key. */
   private readonly vault: ObjectVault;
   /** The routes of Catervas's own tools for agents, made the first time an agent calls one. */
@@ -225,6 +267,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     const pieces = this.pieces();
     this.limits = pieces.limits;
     this.prices = pieces.prices;
+    this.caps = pieces.containerCaps;
+    this.organisationOf = pieces.organisationOf;
     this.vault = new ObjectVault(ctx.storage.kv, () => env.VAULT_KEY);
     this.accounts = new Accounts(env.ACCOUNTS);
     this.wakeups = new AlarmWakeups(() => this.workspace.store, {
@@ -279,6 +323,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         },
       ),
       prices: {},
+      containerCaps: { workspace: settingNumber(this.env.WORKSPACE_CONTAINER_CEILING), organisation: settingNumber(this.env.ORGANISATION_CONTAINER_CEILING) },
+      organisationOf: async () => null,
     };
   }
 
@@ -433,11 +479,16 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
    * that exists already, so it is never refused, even where a workspace made before the one-agent rule holds
    * several agents the person talks to.
    */
-  async agentChanged(agentId: string, mirror: AgentMirror | null, view?: CloudAgentView): Promise<void> {
+  async agentChanged(agentId: string, mirror: AgentMirror | null, view?: CloudAgentView, answered?: AnsweredApproval[]): Promise<void> {
     const all = { ...(this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {}) };
     if (mirror === null) delete all[agentId];
     else all[agentId] = mirror;
     this.ctx.storage.kv.put(AGENTS_KEY, all);
+    if (mirror === null) {
+      this.ctx.storage.kv.delete(VIEW_KEY + agentId);
+      this.ctx.storage.kv.delete(ANSWERED_KEY + agentId);
+    } else if (view) this.ctx.storage.kv.put(VIEW_KEY + agentId, view);
+    if (mirror !== null && answered) this.ctx.storage.kv.put(ANSWERED_KEY + agentId, answered);
     // The agent has told the workspace about itself as it was claimed, so it no longer needs to be noted.
     if (mirror === null || this.claims()[agentId]?.jobsOnly === (mirror.jobsOnly === true)) await this.releaseAgentClaim(agentId);
     // The notices' own rows name the agent, so the workspace's database keeps a row for each agent too:
@@ -454,6 +505,34 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     if (this.workspace.specOrNull()) this.workspace.changed();
     // Open dashboards see the agent change at once: awake or asleep, and what it waits on, for the Inbox.
     if (view) this.tell({ type: "agent", agent: withFirstReaders(view, this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? []) });
+  }
+
+  /**
+   * The last view each agent of the workspace sent, with who each waiting request goes to first, for the list of
+   * agents. An agent sends its view whenever how it stands changes, which is also what open dashboards are told.
+   */
+  /** Keep the view of an agent the workspace knows, read by the Worker when the workspace did not hold it yet. */
+  async keepAgentView(view: CloudAgentView): Promise<void> {
+    if (view.id in (this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {})) this.ctx.storage.kv.put(VIEW_KEY + view.id, view);
+  }
+
+  /**
+   * What the Inbox shows for this workspace, from what its agents sent: each agent's last view, with what it waits
+   * on, and the requests people answered lately. The Worker then makes one call to each workspace, not one to each
+   * agent, one after another (scaling study, step 3). `answered` lists the agents that sent their answers.
+   */
+  async inbox(): Promise<{ views: CloudAgentView[]; answered: AnsweredApproval[]; answeredBy: string[] }> {
+    const kept = [...this.ctx.storage.kv.list<AnsweredApproval[]>({ prefix: ANSWERED_KEY })];
+    return {
+      views: await this.agentViews(),
+      answered: kept.flatMap(([, list]) => list),
+      answeredBy: kept.map(([key]) => key.slice(ANSWERED_KEY.length)),
+    };
+  }
+
+  async agentViews(): Promise<CloudAgentView[]> {
+    const people = this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? [];
+    return [...this.ctx.storage.kv.list<CloudAgentView>({ prefix: VIEW_KEY })].map(([, view]) => withFirstReaders(view, people));
   }
 
   /**
@@ -504,23 +583,48 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
 
   /**
    * May this agent's container wake? The limits socket is asked with the number of the workspace's containers
-   * running now; when it allows, the container is counted as running until `containerSlept`.
+   * running now; when it allows, the container is counted as running until `containerSlept`. Then come the caps, in
+   * order: this workspace's, its organisation's and the deployment's. A place taken in one count is given back when
+   * a later one refuses.
    */
   async mayWake(agentId: string): Promise<Verdict> {
-    const running = this.running();
+    let running = this.running();
     if (running.includes(agentId)) return { allowed: true };
-    const verdict = await this.limits.check({ kind: "container.wake", agentId, groupId: this.workspace.spec().id, running: running.length });
+    const ask = () => this.limits.check({ kind: "container.wake", agentId, groupId: this.workspace.spec().id, running: running.length });
+    const most = this.caps.workspace;
+    const full = (list: string[]) => most !== undefined && list.length >= most;
+    let verdict = await ask();
+    // Refused for the number running: the count heals first, as the deployment's count does (container-count.ts),
+    // since a container can have stopped without its place being given back.
+    if ((!verdict.allowed || full(running)) && running.length > 0) {
+      running = await this.healRunning(running);
+      verdict = await ask();
+    }
     if (!verdict.allowed) return verdict;
+    if (full(running)) return { allowed: false, reason: CAP_WORDS.workspace(most!) };
+    const organisation = await this.organisationCount();
+    if (organisation) {
+      const taken = await organisation.count.take(agentId, organisation.most);
+      if (!taken.allowed) return { allowed: false, reason: CAP_WORDS.organisation(organisation.most) };
+    }
     const count = this.count();
     if (count) {
-      const most = Number(this.env.CONTAINER_CEILING);
-      const taken = await count.take(agentId, Number.isFinite(most) && most > 0 ? most : Number.POSITIVE_INFINITY);
+      const ceiling = Number(this.env.CONTAINER_CEILING);
+      const taken = await count.take(agentId, Number.isFinite(ceiling) && ceiling > 0 ? ceiling : Number.POSITIVE_INFINITY);
       if (!taken.allowed) {
-        return { allowed: false, reason: "Catervas in the cloud has as many agents awake as it may have at once just now. Your message is kept; try again in a few minutes." };
+        await organisation?.count.give(agentId);
+        return { allowed: false, reason: CAP_WORDS.deployment };
       }
     }
-    // Asked again after the wait, so that two wakings at once are both counted.
-    this.ctx.storage.kv.put(RUNNING_KEY, [...new Set([...this.running(), agentId])]);
+    // Read again after the waits: two agents of this workspace that asked at the same moment both passed the check
+    // above, and only one of them may take the last place.
+    const now = this.running();
+    if (!now.includes(agentId) && full(now)) {
+      await organisation?.count.give(agentId);
+      await count?.give(agentId);
+      return { allowed: false, reason: CAP_WORDS.workspace(most!) };
+    }
+    this.ctx.storage.kv.put(RUNNING_KEY, [...new Set([...now, agentId])]);
     return verdict;
   }
 
@@ -528,6 +632,23 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   async containerSlept(agentId: string): Promise<void> {
     this.ctx.storage.kv.put(RUNNING_KEY, this.running().filter((id) => id !== agentId));
     await this.count()?.give(agentId);
+    await (await this.organisationCount())?.count.give(agentId);
+  }
+
+  /** Give back the place of each agent counted as running whose container does not run. One that cannot be asked keeps it. */
+  private async healRunning(running: string[]): Promise<string[]> {
+    const agents = this.env.AGENTS;
+    if (!agents) return running;
+    const asleep = new Set<string>();
+    await Promise.all(
+      running.map(async (id) => {
+        if (!(await agents.get(agents.idFromName(id)).containerAwake().catch(() => true))) asleep.add(id);
+      }),
+    );
+    if (asleep.size === 0) return running;
+    const left = this.running().filter((id) => !asleep.has(id));
+    this.ctx.storage.kv.put(RUNNING_KEY, left);
+    return left;
   }
 
   /** The agents whose containers are counted as running. */
@@ -996,6 +1117,18 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   private count() {
     const namespace = this.env.CONTAINER_COUNT;
     return namespace ? namespace.get(namespace.idFromName("all")) : null;
+  }
+
+  /**
+   * The count of the awake containers of this workspace's organisation, kept in a count object of its own, and its
+   * cap. Null where the deployment sets no cap, has no count objects, or the workspace belongs to no organisation.
+   */
+  private async organisationCount() {
+    const namespace = this.env.CONTAINER_COUNT;
+    const most = this.caps.organisation;
+    if (!namespace || most === undefined) return null;
+    const organisationId = await this.organisationOf(this.workspace.spec().id);
+    return organisationId ? { count: namespace.get(namespace.idFromName(`organisation:${organisationId}`)), most } : null;
   }
 
   private running(): string[] {

@@ -6,6 +6,8 @@ import {
   draftFromTemplate,
   draftOfLoop,
   effortChoices,
+  CONVERSATION_CHOICES,
+  roundLinks,
   emptyLoop,
   loopRunLine,
   loopStateWords,
@@ -506,6 +508,7 @@ function LoopRow({ agent, loop, others, onOpen, reload }: { agent: AgentView; lo
   };
   const sessionId = (loop.run ?? loop.last)?.sessionId ?? null;
   const summary = loop.run?.lastSummary ?? loop.last?.lastSummary ?? "";
+  const rounds = roundLinks(loop.run ?? loop.last);
   return (
     <li className="px-3.5 py-3">
       <div className="flex flex-wrap items-start gap-3">
@@ -521,6 +524,22 @@ function LoopRow({ agent, loop, others, onOpen, reload }: { agent: AgentView; lo
           </div>
           <p className="mt-0.5 text-ink-2">{loopRunLine(loop)}</p>
           {summary && <p className="mt-0.5 truncate text-[12px] text-ink-3" title={summary}>Last round: {summary}</p>}
+          {rounds.shown.length > 1 && (
+            <p className="mt-1 flex flex-wrap items-center gap-1 text-[12px] text-ink-3">
+              <span>Each round's conversation:</span>
+              {rounds.hidden > 0 && <span>…</span>}
+              {rounds.shown.map((each) => (
+                <button
+                  key={each.round}
+                  className="rounded px-1.5 py-0.5 tabular-nums text-ink-2 hover:bg-hover hover:text-ink"
+                  title={`Open the conversation of round ${each.round}`}
+                  onClick={() => store.openConversation(agent.id, each.sessionId)}
+                >
+                  {each.round}
+                </button>
+              ))}
+            </p>
+          )}
           {problem && (
             <p role="alert" className="mt-1 text-[12px] text-fail-ink">
               {problem}
@@ -704,6 +723,26 @@ function LoopEditor({
         )}
         <p className="text-[12px] text-ink-3">At the limit, the loop waits in Waiting on you, where you let it go on as long again or stop it.</p>
       </fieldset>
+
+      <label className="block space-y-1 text-[13px]">
+        <span className="block font-medium">Conversations</span>
+        <select
+          className={`${FIELD} w-full sm:w-72`}
+          value={draft.conversations}
+          onChange={(event) => change({ conversations: event.target.value === "one" ? "one" : "each" })}
+        >
+          {CONVERSATION_CHOICES.map((choice) => (
+            <option key={choice.value} value={choice.value}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+        <span className="block text-[12px] text-ink-3">
+          {draft.conversations === "each"
+            ? "Each round starts clean, without the words of earlier rounds. What carries between rounds goes on the board, in pages or in git."
+            : "Every round goes on in one conversation, so the agent reads what earlier rounds did. A long loop fills it up."}
+        </span>
+      </label>
 
       <label className="block space-y-1 text-[13px]">
         <span className="block font-medium">How hard it thinks</span>

@@ -45,13 +45,29 @@ export interface SqlStatement {
   all(...values: SqlValue[]): unknown[];
 }
 
+/** How many prepared statements a database keeps for use again. */
+const STATEMENTS = 2000;
+
 /** A SQLite file on this machine, with its journal kept beside it and foreign keys checked. */
 export function openSqliteFile(file: string): SqlDatabase {
   const db = new Database(file);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
+  // Each statement is prepared once and kept (scaling step 5, 4 December 2026). Preparing one parses and plans its
+  // SQL, and the same few hundred statements run for every event sent to every open dashboard. A statement is shared
+  // safely, because this interface only runs it at once (run, get, all) and never changes how it answers. The
+  // oldest is let go past STATEMENTS, for SQL built with a varying number of values.
+  const kept = new Map<string, Database.Statement>();
+  const prepare = (sql: string): Database.Statement => {
+    const found = kept.get(sql);
+    if (found) return found;
+    const made = db.prepare(sql);
+    if (kept.size >= STATEMENTS) kept.delete(kept.keys().next().value!);
+    kept.set(sql, made);
+    return made;
+  };
   return {
-    prepare: (sql) => db.prepare(sql),
+    prepare,
     exec: (sql) => {
       db.exec(sql);
     },

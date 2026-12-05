@@ -44,7 +44,7 @@ async function agent() {
   const created = await call("ada", "POST", "/api/agents", { name: "Ann", harness: { id: "claude-code" }, groupId: group.body.id });
   expect(created.status).toBe(201);
   const id = created.body.id as string;
-  expect(created.body).toMatchObject({ name: "Ann", asleep: true, size: "standard-1", state: "stopped" });
+  expect(created.body).toMatchObject({ name: "Ann", asleep: true, size: "small", state: "stopped" });
   const session = await call("ada", "POST", `/api/agents/${id}/sessions`);
   expect(session.status).toBe(201);
   return { id, groupId: group.body.id as string, sessionId: session.body.id as string, box: boxOf(id) };
@@ -250,8 +250,9 @@ describe("an agent's object", () => {
     const { id, sessionId, box } = await agent();
     agentSettings.idleMs = 60_000;
     await send(id, sessionId, "oom");
-    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.size === "standard-2");
-    await until(() => box.running && box.size === "standard-2");
+    // A new agent starts small, with 1 GiB, and moves up to standard-1, with 4 GiB.
+    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.size === "standard-1");
+    await until(() => box.running && box.size === "standard-1");
     await until(async () => (await said(id, sessionId)).some((each) => /^echo: A command you ran was stopped/.test(each)));
   });
 
@@ -260,10 +261,10 @@ describe("an agent's object", () => {
     agentSettings.idleMs = 60_000;
     box.destroyWay = "hangs";
     await send(id, sessionId, "oom");
-    await until(() => box.running && box.size === "standard-2");
+    await until(() => box.running && box.size === "standard-1");
     box.destroyWay = "normal";
     await until(async () => (await said(id, sessionId)).some((each) => /^echo: A command you ran was stopped/.test(each)));
-    expect((await call("ada", "GET", `/api/agents/${id}`)).body).toMatchObject({ state: "running", size: "standard-2" });
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body).toMatchObject({ state: "running", size: "standard-1" });
   });
 
   it("goes to sleep when the stop of its container fails or never answers but the container ended", async () => {
@@ -372,6 +373,8 @@ describe("an agent's object", () => {
 
   it("counts every awake container of the deployment in one place, and refuses one past the ceiling", async () => {
     const count = env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("ceiling-test"));
+    // Agents whose containers run: when the count is full it asks each counted agent, and keeps those that run.
+    for (const each of ["ag_a", "ag_b", "ag_c"]) StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
     expect(await count.take("ag_a", 2)).toEqual({ allowed: true, running: 1 });
     expect(await count.take("ag_a", 2)).toEqual({ allowed: true, running: 1 });
     expect(await count.take("ag_b", 2)).toEqual({ allowed: true, running: 2 });
@@ -384,6 +387,24 @@ describe("an agent's object", () => {
     expect(await all.awake()).toContain(id);
     await env.AGENTS.get(env.AGENTS.idFromName(id)).sleepNow();
     expect(await all.awake()).not.toContain(id);
+  });
+
+  it("gives back its place in the counts when it finds that its container stopped while nobody watched", async () => {
+    const { id, groupId, box } = await agent();
+    const all = env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("all"));
+    const workspace = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+    const object = env.AGENTS.get(env.AGENTS.idFromName(id));
+    expect(await all.awake()).toContain(id);
+    // A running container keeps its place.
+    await object.giveBackPlace();
+    expect(await all.awake()).toContain(id);
+    // The container stopped while the agent's object was gone, as during a release, so nobody gave its place back.
+    // An object started again calls this when it finds its container stopped (evicting the object here hangs the
+    // test runtime, which keeps the stand-in container's link open, so the call is made directly).
+    box.running = false;
+    await object.giveBackPlace();
+    expect(await all.awake()).not.toContain(id);
+    expect(await workspace.containersRunning()).not.toContain(id);
   });
 
   it("offers the harness's model, effort and mode, keeps an Owner's choice across sleep, and refuses a Member", async () => {
@@ -537,6 +558,22 @@ describe("an agent's object", () => {
     expect((await call("ada", "POST", `/api/agents/${second}/sessions`)).status).toBe(201);
     const all = (await call("ada", "GET", `/api/agents/${second}`)).body.options.find((each: { id: string }) => each.id === "model");
     expect(all.choices.map((each: { value: string }) => each.value)).toEqual(["claude-sonnet-5-5", "claude-opus-5-5"]);
+  });
+
+  it("lists the agents from the views their workspace keeps, in one call to the workspace, and reads an agent it lacks once", async () => {
+    const { id, groupId } = await agent();
+    const workspace = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+    // The agent told its workspace how it stands, and the list is that view, as the agent's own object gives it.
+    const own = (await call("ada", "GET", `/api/agents/${id}`)).body;
+    const listed = (await call("ada", "GET", "/api/agents")).body.find((each: { id: string }) => each.id === id);
+    expect(listed).toMatchObject({ id, name: own.name, state: own.state, asleep: own.asleep });
+    expect((await workspace.agentViews()).map((view) => view.id)).toContain(id);
+    // An agent whose view the workspace does not hold, as one made before the views were kept, is read itself,
+    // and its workspace keeps the view from then on.
+    await runInDurableObject(workspace, async (_instance, state) => state.storage.kv.delete(`catervas.agent-view:${id}`));
+    expect((await workspace.agentViews()).map((view) => view.id)).not.toContain(id);
+    expect((await call("ada", "GET", "/api/agents")).body.map((each: { id: string }) => each.id)).toContain(id);
+    expect((await workspace.agentViews()).map((view) => view.id)).toContain(id);
   });
 
   it("saves an Owner's changes to the agent's settings, refuses a name taken in the workspace and what the cloud decides, and refuses a Member", async () => {

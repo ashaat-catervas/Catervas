@@ -21,7 +21,7 @@ export { Accounts, type PlaceKind, type WorkspaceEntry } from "./accounts.js";
 export { AgentConnections, connectorFrom, type CloudConnector, type ConnectorView, type GitHubSignInConfig } from "./agent-connections.js";
 export { AgentProxy, PROXIED, STAND_INS, TOOLS_HOST, standInFor, usageFrom, type ProxyProps, type ProxyRoute } from "./proxy.js";
 export { AGENT_TIMINGS, AgentObject, CLAUDE_CODE_IN_BOX, MOST_ADDRESSES, internetFrom, standInEnv, type AgentInternet, type AgentPieces, type AgentTimings, type CloudAgentView, type CloudHarness } from "./agent-object.js";
-export { CloudflareBox, SIZES, nextSize, type AgentBox, type BoxSize, type BoxStart } from "./agent-box.js";
+export { CloudflareBox, SIZES, instanceOf, nextSize, type AgentBox, type BoxSize, type BoxStart } from "./agent-box.js";
 export { AgentFiles, AgentSaves, type SaveEntry, type SaveKind } from "./agent-files.js";
 export { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
 export { ContainerCountObject } from "./container-count.js";

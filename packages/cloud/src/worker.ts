@@ -16,6 +16,7 @@ import {
   roleMay,
   type HostOffers,
   type Right,
+  type FirstReader,
 } from "@catervas/core";
 import { ROUTE_ACCESS, type Access } from "../../daemon/src/access.js";
 import type { HarnessView } from "../../daemon/src/manager-shared.js";
@@ -66,6 +67,7 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     exports: false,
     // Levels of access to connectors are checked by the installed Catervas only; the cloud's check is not built yet.
     connectorAccess: false,
+    visibility: false,
     firstUse: false,
     settings: false,
     live: false,
@@ -418,22 +420,50 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     table.get("/api/ecosystems", async () => cloudEcosystems());
     // The library connectors an agent in the cloud cannot be given yet, each with why.
     table.get("/api/catalog/not-here", async () => cloudLibraryNotHere());
+    // The list of agents: one call to each workspace's object, which keeps every agent's last view, rather than one
+    // call to each agent's own object, one after another. An agent whose view the workspace does not hold yet, such
+    // as one made before 3 December 2026 that has not changed since, is asked itself, once, and its workspace keeps it.
     table.get("/api/agents", async () => {
       const views: CloudAgentView[] = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
-        const people = await peopleOf(entry.spec.id);
-        for (const agent of await accounts.agentsOf(entry.spec.id)) views.push(withFirstReaders(await agentStub(agent.id).view(), people));
+        const kept = new Map((await stubOf(entry.spec.id).agentViews()).map((view) => [view.id, view]));
+        let people: Awaited<ReturnType<typeof peopleOf>> | null = null;
+        for (const agent of await accounts.agentsOf(entry.spec.id)) {
+          const view = kept.get(agent.id);
+          if (view) {
+            views.push(view);
+            continue;
+          }
+          const read = await agentStub(agent.id).view();
+          await stubOf(entry.spec.id).keepAgentView(read);
+          views.push(withFirstReaders(read, (people ??= await peopleOf(entry.spec.id))));
+        }
       }
       return views;
     });
     // The Inbox: what every agent of the caller's workspaces waits on, those put to the caller first at the top,
     // and what people answered lately, as on the daemon.
+    // One call to each workspace's object, which keeps every agent's last view and the requests people answered
+    // lately (scaling study, step 3). An agent the workspace holds neither for, such as one that has not changed
+    // since before the workspace kept them, is asked itself, as before.
     table.get("/api/approvals", async () => {
       const waiting = [];
       const answered = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
-        const people = await peopleOf(entry.spec.id);
+        const inbox = await stubOf(entry.spec.id).inbox();
+        const views = new Map(inbox.views.map((view) => [view.id, view]));
+        const sentAnswers = new Set(inbox.answeredBy);
+        answered.push(...inbox.answered);
+        let people: Awaited<ReturnType<typeof peopleOf>> | null = null;
         for (const agent of await accounts.agentsOf(entry.spec.id)) {
+          const view = views.get(agent.id);
+          if (view && sentAnswers.has(agent.id)) {
+            for (const request of view.pendingPermissions as (typeof view.pendingPermissions[number] & { askFirst: FirstReader })[]) {
+              waiting.push({ ...request, agentId: agent.id, agentName: agent.name, groupId: entry.spec.id, asksYou: asksYou(request.askFirst, person.id) });
+            }
+            continue;
+          }
+          people ??= await peopleOf(entry.spec.id);
           const stub = agentStub(agent.id);
           // For some minutes after a release, a running agent's object still has the code from before, which has
           // no list of answers: what it waits on is read from its view, and its answers are left out until then.

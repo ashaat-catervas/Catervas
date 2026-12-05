@@ -20,6 +20,11 @@
   <a href="https://github.com/ashaat-catervas/Catervas/issues">Issues</a>
 </p>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/dashboard-dark.webp">
+  <img src="docs/pictures/dashboard-light.webp" width="100%" alt="The Catervas dashboard with a made-up workspace called Acme Corp website. On the left, the bar of places: Home, Waiting on you, Pages, Sheets and slides, Library and Apps. Beside it, the workspace's board, schedule, agent and pages. On the right, the workspace's Home: a greeting, a box to ask the agent to do something, a card waiting for an answer, and the newest pages and spreadsheets.">
+</picture>
+
 ---
 
 Catervas gives each of your projects its own workspace, with its own AI agent, on your own computer. Each workspace has its own GitHub account, connections, skills and files. Nothing crosses from one workspace to another.
