@@ -240,6 +240,40 @@ function listCommands(sessionId) {
   });
 }
 
+/** Start a connector's program, send it messages after the greeting, and give back its answer to the last one. */
+function useProgram(server, messages) {
+  const message = messages.at(-1);
+  let next = 0;
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env, ...Object.fromEntries((server.env ?? []).map((each) => [each.name, each.value])) };
+    const program = spawn(server.command, server.args ?? [], { env, stdio: ["pipe", "pipe", "inherit"] });
+    let buffered = "";
+    program.stdout.on("data", (chunk) => {
+      buffered += chunk;
+      for (;;) {
+        const end = buffered.indexOf("\n");
+        if (end < 0) break;
+        const line = buffered.slice(0, end);
+        buffered = buffered.slice(end + 1);
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed.id === message.id) {
+            program.kill();
+            resolve(parsed);
+          } else if (parsed.id === messages[next - 1]?.id && next < messages.length) {
+            // As a real harness does, the next message goes only once the one before it is answered.
+            program.stdin.write(`${JSON.stringify(messages[next++])}\n`);
+          }
+        } catch {}
+      }
+    });
+    program.on("error", reject);
+    program.on("exit", () => resolve({ error: { message: "the connector's program ended" } }));
+    program.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake", version: "1" } } })}\n`);
+    program.stdin.write(`${JSON.stringify(messages[next++])}\n`);
+  });
+}
+
 /** Call the finish_step tool the way a harness would: through the jobs connector this conversation was given. */
 async function finishStep(sessionId, code, result, summary) {
   const server = (connectors.get(sessionId) ?? []).find((each) => each.name === "catervas-jobs");
@@ -754,6 +788,66 @@ async function runPrompt(sessionId, text) {
       update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "in_progress", rawInput: { data: { command: "replace_content" } } });
       update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawInput, rawOutput: JSON.stringify({ page_id: rest[0] }) });
       say(sessionId, "changed it");
+      return "end_turn";
+    }
+    case "use": {
+      // "use <connector> <tool> [arguments as JSON]": call one of a connector's tools, as Claude Code does: unless it
+      // is set to decide by itself, it first asks, giving the tool's own name, and then makes the call to the
+      // connector it was given, over the network or by starting the connector's program.
+      const [connectorName, toolName, ...json] = rest;
+      const server = (connectors.get(sessionId) ?? []).find((each) => each.name === connectorName);
+      if (!server) {
+        say(sessionId, `(no connector ${connectorName})`);
+        return "end_turn";
+      }
+      const toolCallId = `call-${Date.now()}`;
+      const _meta = { claudeCode: { toolName: `mcp__${connectorName}__${toolName}`, mcpServer: { name: connectorName, source: "config" } } };
+      update(sessionId, { sessionUpdate: "tool_call", toolCallId, title: `${connectorName} - ${toolName} (MCP)`, kind: "other", status: "pending" });
+      if ((modes.get(sessionId) ?? "auto") !== "auto") {
+        const answer = await ask("session/request_permission", {
+          sessionId,
+          toolCall: { toolCallId, title: `${connectorName} - ${toolName} (MCP)`, kind: "other", _meta },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "reject", name: "Reject", kind: "reject_once" },
+          ],
+        });
+        const outcome = answer?.outcome ?? {};
+        if (outcome.outcome !== "selected" || outcome.optionId !== "allow") {
+          update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+          say(sessionId, "the harness was not allowed to call it");
+          return outcome.outcome === "cancelled" ? "cancelled" : "end_turn";
+        }
+      }
+      const args = json.length > 0 ? JSON.parse(json.join(" ")) : {};
+      // A real harness lists a connector's tools before it calls one, so Catervas knows each tool's own hints.
+      const listing = { jsonrpc: "2.0", id: 6, method: "tools/list" };
+      const call = { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: toolName, arguments: args } };
+      let answer;
+      try {
+        if ("url" in server) {
+          const post = async (message) => {
+            const response = await fetch(server.url, {
+              method: "POST",
+              headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...Object.fromEntries(server.headers.map((header) => [header.name, header.value])) },
+              body: JSON.stringify(message),
+            });
+            // A connector may answer as a stream of events, with the JSON on a data line.
+            const text = await response.text();
+            const data = text.split("\n").find((line) => line.startsWith("data:"));
+            return JSON.parse(data ? data.slice(5) : text);
+          };
+          await post(listing);
+          answer = await post(call);
+        } else {
+          answer = await useProgram(server, [listing, call]);
+        }
+      } catch (error) {
+        answer = { error: { message: error.message } };
+      }
+      const said = answer?.result?.content?.[0]?.text ?? answer?.error?.message ?? JSON.stringify(answer);
+      update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: answer?.result?.isError ? "failed" : "completed", rawOutput: said });
+      say(sessionId, said);
       return "end_turn";
     }
     case "titled":

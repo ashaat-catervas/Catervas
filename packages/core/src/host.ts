@@ -25,6 +25,8 @@ export interface HostOffers {
   loops: boolean;
   /** A workspace's export on a schedule into storage the company owns, which an Owner sets on the workspace's settings. */
   exports: boolean;
+  /** Levels of access to connectors: Denied, Ask or Always allow for each category of a connector's tools. */
+  connectorAccess: boolean;
   /** Visibility under Apps: how Google finds a workspace's site, read from the workspace's Google Search Console. */
   visibility: boolean;
   /** The first-use question and its checklist. */
@@ -72,6 +74,7 @@ export const EVERYTHING_OFFERED: HostOffers = {
   jobs: true,
   loops: true,
   exports: true,
+  connectorAccess: true,
   visibility: true,
   firstUse: true,
   settings: true,

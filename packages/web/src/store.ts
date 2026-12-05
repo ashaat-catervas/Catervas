@@ -1,6 +1,6 @@
 import { LOOSE_SPACE, workspaceOnScreen } from "./space";
 import { useSyncExternalStore } from "react";
-import { EVERYTHING_OFFERED, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type ConnectorConfig, type DesignChange, type HostOffers, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
+import { EVERYTHING_OFFERED, type AccessChange, type AccessView, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type ConnectorConfig, type DesignChange, type HostOffers, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
 import { itemsOf, type FolderSummary, type Makeable, type WorkspaceItemSummary } from "./workspaceItems";
 import { movedWords, placeOf } from "./pageTree";
 import { deletedWords, restoredWords } from "./pageVersions";
@@ -3417,6 +3417,19 @@ class Store {
       return true;
     });
     return done === true;
+  }
+
+  /** What an agent or a workspace may do with each connector's categories of tools, for the Access screen. */
+  async accessOf(holderId: string): Promise<AccessView | undefined> {
+    return this.attempt(() => call<AccessView>("GET", `${base(holderId)}/access`), `access-${holderId}`);
+  }
+
+  /** Change the levels, moved tools or looked-at tools of one connector. A change counts at once, with no restart. */
+  async setAccess(holderId: string, connector: string, change: AccessChange): Promise<AccessView | undefined> {
+    return this.attempt(
+      () => call<AccessView>("PUT", `${base(holderId)}/access/${encodeURIComponent(connector)}`, change),
+      `access-${holderId}`,
+    );
   }
 
   /**

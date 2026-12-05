@@ -364,6 +364,7 @@ export class WorkspaceManager {
       repositories: null,
       goal: NO_GOAL,
       kanban: DEFAULT_KANBAN_RULES,
+      access: {},
     };
     // A new workspace starts with no whiteboard; one is made only when asked for.
     this.store.saveGroup(spec);

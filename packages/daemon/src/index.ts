@@ -241,7 +241,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     new URL("../assets/git-credential-catervas.mjs", import.meta.url),
   );
   const docker = (await DockerRuntime.available())
-    ? new DockerRuntime({ catervasHome: home, mounts: [credentialHelper] })
+    ? new DockerRuntime({ catervasHome: home, mounts: [credentialHelper, path.join(path.dirname(credentialHelper), "connector-gate.mjs")] })
     : null;
   let containerBaseUrl: string | null = null;
   // Harness descriptions the user or a third party has added, next to the built-in ones.

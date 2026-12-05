@@ -21,6 +21,16 @@ async function connectorsSeenBy(agentId: string): Promise<any[]> {
   return servers.filter((server) => server.name !== "catervas-whiteboard" && server.name !== "catervas-jobs");
 }
 
+/**
+ * The key Catervas adds when it passes the agent's request on to a connector on the network. Since levels of access
+ * to connectors, the agent program is pointed at Catervas and never holds the key itself.
+ */
+async function keyAddedFor(agentId: string, server: any, header: string): Promise<string | undefined> {
+  const secret = server.headers.find((each: { name: string }) => each.name === "Authorization").value.replace(/^Bearer /, "");
+  const target = await client.daemon.manager.passOnTarget(agentId, server.name, secret);
+  return target.headers[header.toLowerCase()];
+}
+
 async function skillsSeenBy(agentId: string): Promise<string> {
   const session = await client.newSession(agentId);
   return client.ask(agentId, session.id, "skills");
@@ -93,15 +103,12 @@ describe("connectors", () => {
     });
     await Promise.all([start(first.id), start(second.id), start(third.id)]);
 
-    expect(await connectorsSeenBy(first.id)).toEqual([
-      {
-        type: "http",
-        name: "notion",
-        url: "https://mcp.example.com/mcp",
-        headers: [{ name: "Authorization", value: "Bearer first-account" }],
-      },
-    ]);
-    expect((await connectorsSeenBy(second.id))[0].headers[0].value).toBe("Bearer second-account");
+    const [seenByFirst] = await connectorsSeenBy(first.id);
+    expect(seenByFirst).toMatchObject({ type: "http", name: "notion", url: `${client.daemon.url}/mcp/${first.id}/notion` });
+    expect(JSON.stringify(seenByFirst)).not.toContain("first-account");
+    expect(await keyAddedFor(first.id, seenByFirst, "Authorization")).toBe("Bearer first-account");
+    const [seenBySecond] = await connectorsSeenBy(second.id);
+    expect(await keyAddedFor(second.id, seenBySecond, "Authorization")).toBe("Bearer second-account");
     expect(await connectorsSeenBy(third.id)).toEqual([]);
   });
 
@@ -112,17 +119,17 @@ describe("connectors", () => {
       secrets: { DB_PASSWORD: "hunter2" },
     });
     await start(agent.id);
-    expect(await connectorsSeenBy(agent.id)).toEqual([
-      {
-        name: "database",
-        command: "db-mcp",
-        args: ["--read-only"],
-        env: [
-          { name: "DB_HOST", value: "staging.internal" },
-          { name: "DB_PASSWORD", value: "hunter2" },
-        ],
-      },
-    ]);
+    // The program is started through Catervas's go-between program, which checks each tool call first.
+    const [server] = await connectorsSeenBy(agent.id);
+    expect(server.name).toBe("database");
+    expect(server.args[0]).toMatch(/connector-gate\.mjs$/);
+    expect(server.args.slice(1)).toEqual(["db-mcp", "--read-only"]);
+    expect(server.env).toEqual(
+      expect.arrayContaining([
+        { name: "DB_HOST", value: "staging.internal" },
+        { name: "DB_PASSWORD", value: "hunter2" },
+      ]),
+    );
   });
 
   it("never show a secret value in the dashboard's data or in plain text on disk", async () => {
@@ -230,7 +237,8 @@ describe("duplicating an agent with connectors and skills", () => {
     await client.call("POST", `/api/agents/${original.id}/skills`, { name: "code-review" });
     const copy = await client.call<AgentView>("POST", `/api/agents/${original.id}/duplicate`);
 
-    expect((await connectorsSeenBy(copy.id))[0].headers[0].value).toBe("Bearer original");
+    const [seenByCopy] = await connectorsSeenBy(copy.id);
+    expect(await keyAddedFor(copy.id, seenByCopy, "Authorization")).toBe("Bearer original");
     expect(await skillsSeenBy(copy.id)).toBe(withFileSkills("code-review"));
 
     // Taking the connector from the original leaves the copy's untouched.

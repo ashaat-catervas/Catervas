@@ -46,7 +46,7 @@ import { OwnerToken, StandInPeople, sameToken, sessionValueFor, type Call, type 
 import type { GitHub } from "./github.js";
 import { SkillInput, type Library } from "./library.js";
 import { CatervasError, type AgentManager, type AgentView, type BoardView, type GroupView } from "./manager.js";
-import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, DesignError, newDesign, refusalSentence, sizeFrom, type DesignChange } from "@catervas/core";
+import { AccessChange, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, DesignError, newDesign, refusalSentence, sizeFrom, type DesignChange } from "@catervas/core";
 import type { WorkspaceItem, WorkspaceItemSummary } from "./items.js";
 import { downloadDisposition, isPicture, MAX_FILE_BYTES, tooLarge } from "./files.js";
 import { registerConnectorProxy } from "./proxy.js";
@@ -694,6 +694,14 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       request.params.name!,
       KeysBody.parse(request.body).secrets,
     ),
+  );
+  routes.get<{ Params: Params }>("/api/agents/:id/access", async (request) => manager.accessOf(request.params.id));
+  routes.put<{ Params: Params }>("/api/agents/:id/access/:name", async (request) =>
+    manager.setAccess(request.params.id, request.params.name!, AccessChange.parse(request.body)),
+  );
+  routes.get<{ Params: Params }>("/api/groups/:id/access", async (request) => manager.groupAccessOf(request.params.id));
+  routes.put<{ Params: Params }>("/api/groups/:id/access/:name", async (request) =>
+    manager.setGroupAccess(request.params.id, request.params.name!, AccessChange.parse(request.body)),
   );
   routes.get<{ Params: Params }>("/api/agents/:id/export", async (request) =>
     manager.exportAgent(request.params.id),
