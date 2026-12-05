@@ -27,6 +27,8 @@ export interface ViewsHost {
   /** The questions an agent asked inside its chats that wait for the person. */
   chatQuestions(agentId: string): OpenChatQuestion[];
   readonly workspaces: WorkspaceManager;
+  /** The sign-ins of Catervas's own for an agent's harness (null when it has none), one under way and one it has. */
+  ownSignIns(spec: AgentRecord["spec"]): Pick<AgentView["account"], "signingIn" | "signedIn"> & { methods: AgentView["account"]["methods"] | null };
 }
 
 export interface ManagerViewsOptions {
@@ -133,7 +135,8 @@ export class ManagerViews {
       workspacePath: agentPaths(spec.id, this.catervasHome).workspace,
       prTemplate: spec.prTemplate,
       account: {
-        methods: running && live ? live.signInMethods : [],
+        ...this.host.ownSignIns(spec),
+        methods: this.host.ownSignIns(spec).methods ?? (running && live ? live.signInMethods : []),
         acceptsKey: getAdapter(spec.harness.id)?.keyEnv !== undefined,
         hasKey: this.vault.has(harnessKeyKey(spec.id)),
         keyHelp: getAdapter(spec.harness.id)?.keyHelp ?? null,
@@ -146,7 +149,7 @@ export class ManagerViews {
       // What is shown as chosen is the agent's own choice where it made one.
       // What is shown as chosen is the agent's own choice where it made one,
       // unless the harness has since changed it by itself in this run.
-      options: record.options.map((option) => {
+      options: record.options.filter((option) => !getAdapter(spec.harness.id)?.hideOptions?.includes(option.id)).map((option) => {
         const byHarness = running ? this.host.live.get(spec.id)?.changedByHarness.get(option.id) : undefined;
         const chosen = byHarness ?? spec.settings[option.id];
         const askMode = getAdapter(spec.harness.id)?.askMode;

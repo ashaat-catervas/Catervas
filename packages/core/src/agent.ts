@@ -198,6 +198,12 @@ export interface SignInMethod {
    * in this way and no other.
    */
   terminal?: string[];
+  /**
+   * Set for a sign-in that Catervas offers itself in place of the harness's own list (see HarnessAdapter.signIns):
+   * "harness" when the harness runs it on a request from Catervas, "openrouter" when Catervas runs OpenRouter's
+   * sign-in itself and saves the key it gives as an account.
+   */
+  via?: "harness" | "openrouter";
 }
 
 const ConnectorName = z

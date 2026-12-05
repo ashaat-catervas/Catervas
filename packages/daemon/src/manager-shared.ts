@@ -183,8 +183,15 @@ export interface AgentView {
   commands: SlashCommand[];
   /** How the account behind the harness can be signed in to for this agent. */
   account: {
-    /** Ways the harness itself offers, while the agent is running. */
+    /**
+     * Ways the harness itself offers, while the agent is running; or, for a harness with sign-ins of Catervas's own
+     * (HarnessAdapter.signIns, such as Goose's ChatGPT and OpenRouter), those, at any time.
+     */
     methods: SignInMethod[];
+    /** A sign-in of Catervas's own that is under way: which, and the page to open once the harness has given it. */
+    signingIn: { id: string; page: string | null } | null;
+    /** A sign-in that the harness keeps itself and this agent has, such as ChatGPT for Goose. */
+    signedIn: { id: string; name: string } | null;
     /** Whether the harness accepts a key, and whether this agent has been given one of its own. */
     acceptsKey: boolean;
     hasKey: boolean;

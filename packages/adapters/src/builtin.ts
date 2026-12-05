@@ -48,6 +48,36 @@ const MANIFESTS: HarnessManifestInput[] = [
     },
     directories: ["{{profile}}/.goose/config"],
     skillsDir: "{{profile}}/.agents/skills",
+    // Goose acts without asking in its default mode, "auto". "approve" asks before every tool call.
+    askMode: { option: "mode", value: "approve", neverAsks: ["auto"] },
+    // The sign-ins offered for now are a ChatGPT plan and OpenRouter (owner, 5 December 2026). An OpenRouter key,
+    // from its sign-in or pasted, goes in as Goose's OpenRouter key, with OpenRouter chosen as the service.
+    // The service follows the sign-in, so Goose's own choice of service (91 of them) is not shown.
+    hideOptions: ["provider"],
+    keyEnv: "OPENROUTER_API_KEY",
+    keyExtraEnv: { GOOSE_PROVIDER: "openrouter" },
+    keyHelp: "Or paste a key from openrouter.ai/keys.",
+    signIns: [
+      {
+        id: "chatgpt",
+        name: "ChatGPT",
+        description: "Use your ChatGPT plan. Goose runs this sign-in itself.",
+        via: "harness",
+        // Goose's own request for a service's sign-in (goose-acp 1.62.0). It opens the ChatGPT page through the
+        // BROWSER program and waits for the browser to come back to port 1455 on the agent's computer.
+        request: { method: "_goose/unstable/providers/config/authenticate", params: { providerId: "chatgpt_codex" } },
+        pageOrigin: "https://auth.openai.com",
+        signedInFile: "{{profile}}/.goose/config/chatgpt_codex/tokens.json",
+        env: { GOOSE_PROVIDER: "chatgpt_codex" },
+        port: 1455,
+      },
+      {
+        id: "openrouter",
+        name: "OpenRouter",
+        description: "Use an OpenRouter account, which reaches models of many makers.",
+        via: "openrouter",
+      },
+    ],
     files: [
       {
         path: "{{profile}}/.goose/config/AGENTS.md",

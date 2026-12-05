@@ -12,7 +12,7 @@ You need these things:
 
 - A computer with Linux or macOS, or Windows with WSL2 (Windows Subsystem for Linux).
 - Node.js 22 or newer, and Git. [Install Catervas](/guide/getting-started#new-to-the-terminal-prepare-your-computer-first) shows how to get them.
-- An agent program, such as Claude Code or Codex. Catervas offers to install one if it is not there.
+- An agent program, such as Goose, the default, or Claude Code. Catervas offers to install one if it is not there.
 - Your own AI account or key, such as a Claude or ChatGPT account. Catervas provides no AI model, and you pay the model's maker directly.
 
 Docker is optional. You need it only to run an agent inside its own container.

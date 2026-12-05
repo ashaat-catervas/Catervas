@@ -77,6 +77,29 @@ export const HarnessManifest = z.object({
   keyEnvFor: z.array(z.object({ prefix: z.string(), env: z.string() })).default([]),
   /** A sentence telling a person where to get a key for this harness. */
   keyHelp: z.string().optional(),
+  /** Variables set beside a key. See HarnessAdapter.keyExtraEnv. */
+  keyExtraEnv: z.record(z.string(), z.string()).optional(),
+  /** The harness's own options that the dashboard does not show. See HarnessAdapter.hideOptions. */
+  hideOptions: z.array(z.string()).optional(),
+  /** The ways to sign in that Catervas offers itself. See HarnessAdapter.signIns. */
+  signIns: z
+    .array(
+      z.discriminatedUnion("via", [
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          description: z.string(),
+          via: z.literal("harness"),
+          request: z.object({ method: z.string(), params: z.record(z.string(), z.unknown()) }),
+          pageOrigin: z.string().url().startsWith("https://"),
+          signedInFile: z.string(),
+          env: z.record(z.string(), z.string()),
+          port: z.number().int().optional(),
+        }),
+        z.object({ id: z.string(), name: z.string(), description: z.string(), via: z.literal("openrouter") }),
+      ]),
+    )
+    .optional(),
   /** The harness's own option that decides whether it asks before acting, and the choice that makes it ask. */
   askMode: z
     .object({
@@ -205,6 +228,9 @@ export function manifestAdapter(input: HarnessManifestInput): HarnessAdapter {
     keyEnv: manifest.keyEnv,
     keyEnvFor: manifest.keyEnvFor,
     keyHelp: manifest.keyHelp,
+    ...(manifest.keyExtraEnv && { keyExtraEnv: manifest.keyExtraEnv }),
+    ...(manifest.signIns && { signIns: manifest.signIns }),
+    ...(manifest.hideOptions && { hideOptions: manifest.hideOptions }),
     askMode: manifest.askMode,
     effort: manifest.effort,
     briefing: manifest.briefing,
