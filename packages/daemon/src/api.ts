@@ -27,7 +27,7 @@ import {
 import type { Toolchain } from "@catervas/runtimes";
 import { createBackup, listBackups } from "./backup.js";
 import { catalogOffered, skillCatalogEntries } from "./catalog.js";
-import { kanbanPageQuery } from "./kanban.js";
+import { kanbanPageQuery, type KanbanBoard } from "./kanban.js";
 import { isAppProvider, type AppProvider, type OwnApps } from "./own-apps.js";
 import type { SignInRelay } from "./sign-in-relay.js";
 import { ECOSYSTEMS } from "./ecosystems.js";
@@ -339,6 +339,25 @@ function eventFrame(agentId: string, stored: StoredEvent): string {
 }
 
 export async function buildApi(options: ApiOptions): Promise<Api> {
+  /**
+   * Each board's first page of each column since its last change, worked out when the first dashboard is told of the
+   * change and kept for the others. The board's answer is the same for every person.
+   */
+  const firstBoards = new Map<string, KanbanBoard>();
+  options.manager.kanban.on("changed", (groupId: string) => firstBoards.delete(groupId));
+  const firstBoardPage = (groupId: string): KanbanBoard | null => {
+    let board = firstBoards.get(groupId);
+    if (board === undefined) {
+      try {
+        board = options.manager.kanban.boardPage(groupId);
+      } catch {
+        // A board that can no longer be read, as when its workspace was just deleted, is read by nobody.
+        return null;
+      }
+      firstBoards.set(groupId, board);
+    }
+    return board;
+  };
   /** Each changed item's sidebar entry, worked out once however many dashboards are told of the change. */
   const sidebarEntries = new WeakMap<WorkspaceItem, WorkspaceItemSummary | null>();
   const sidebarEntry = (item: WorkspaceItem): WorkspaceItemSummary | null => {
@@ -1454,10 +1473,12 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       if (inGroup(item.groupId)) send({ type: "itemChanged", groupId: item.groupId, id: item.id, revision: item.revision, entry: sidebarEntry(item) });
     };
     manager.items.on("item", onItem);
-    // A change to a workspace's board of cards: the dashboard reads the pages it shows again. The board itself
-    // is not sent, because it can hold thousands of cards and the dashboard keeps only the pages it shows.
+    // A change to a workspace's board of cards comes with the board's first page of each column, worked out once for
+    // every dashboard: a dashboard that shows those keeps them, and only one that shows another page or a search
+    // reads its pages again. Before, every open dashboard read the board again after each change, so a card move
+    // cost 1,000 reads of the board at 1,000 open dashboards (scaling study, step 2).
     const onKanban = (groupId: string) => {
-      if (inGroup(groupId)) send({ type: "kanban", groupId });
+      if (inGroup(groupId)) send({ type: "kanban", groupId, board: firstBoardPage(groupId) });
     };
     manager.kanban.on("changed", onKanban);
     const onJobs = (jobs: JobStatus[]) =>

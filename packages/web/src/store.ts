@@ -1075,9 +1075,17 @@ class Store {
     } else if (message.type === "goal") {
       this.keepGoal(message.goal as GoalView);
     } else if (message.type === "kanban") {
-      // Only that the board changed comes, so a board this page holds reads the pages it shows again.
+      // The change comes with the board's first page of each column. A board this page holds keeps those when it
+      // shows them; one that shows another page or a search reads its pages again.
       const groupId = message.groupId as string;
-      if (this.state.kanban[groupId]) void this.loadKanban(groupId, true);
+      const board = message.board as KanbanBoard | null | undefined;
+      if (this.state.kanban[groupId]) {
+        if (board && this.kanbanAsFirstRead(groupId)) {
+          // A read asked for before the change would answer the board as it was, so it is no longer kept.
+          this.kanbanReads.set(groupId, (this.kanbanReads.get(groupId) ?? 0) + 1);
+          this.keepKanban(board);
+        } else void this.loadKanban(groupId, true);
+      }
     } else if (message.type === "presence") {
       const viewers = message as ItemViewers & { type: string };
       this.set({ viewers: { ...this.state.viewers, [viewers.itemId]: { itemId: viewers.itemId, people: viewers.people, agents: viewers.agents } } });
