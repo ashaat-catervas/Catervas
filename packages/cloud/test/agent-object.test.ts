@@ -436,6 +436,60 @@ describe("an agent's object", () => {
     expect(refused.status).toBe(403);
     expect(refused.body.error).toMatch(/Only an Owner/);
   });
+  it("sends its chat over the workspace's connection to a dashboard that follows it, in order, and to no other", async () => {
+    agentSettings.idleMs = 60_000;
+    const { id, groupId, sessionId } = await agent();
+    const open = async () => {
+      const opened = await worker.fetch(`https://catervas.test/api/groups/${groupId}/stream`, { headers: { [STAND_IN_HEADER]: "ada", upgrade: "websocket" } });
+      const socket = opened.webSocket!;
+      socket.accept();
+      const heard: { type: string; agentId?: string; seq?: number; from?: number; event?: { type: string; role?: string; text?: string } }[] = [];
+      socket.addEventListener("message", (message) => {
+        if (message.data !== "pong") heard.push(JSON.parse(message.data as string));
+      });
+      return { socket, heard };
+    };
+    const follower = await open();
+    const other = await open();
+    follower.socket.send(JSON.stringify({ type: "subscribe", agentId: id }));
+    const subscribed = await until(() => follower.heard.find((each) => each.type === "subscribed"));
+    // The number of the last event kept: what came before it is the dashboard's to read once.
+    const kept = (await call("ada", "GET", `/api/agents/${id}/events?limit=2000`)).body as { seq: number }[];
+    expect(subscribed.from).toBe(kept.at(-1)?.seq ?? 0);
+
+    await send(id, sessionId, "hello");
+    const live = () => follower.heard.filter((each) => each.type === "event" && each.agentId === id);
+    await until(() => live().some((each) => each.event?.role === "assistant" && each.event.text === "echo: hello"));
+    await until(() => live().some((each) => each.event?.type === "turn.end"));
+    // Every event after the number given came over the connection, once each and in order.
+    const all = (await call("ada", "GET", `/api/agents/${id}/events?after=${subscribed.from}&limit=2000`)).body as { seq: number }[];
+    expect(live().map((each) => each.seq)).toEqual(all.map((each) => each.seq));
+    // The dashboard that does not follow the agent hears that it changed, but none of its chat.
+    expect(other.heard.some((each) => each.type === "agent")).toBe(true);
+    expect(other.heard.some((each) => each.type === "event")).toBe(false);
+
+    // Nothing is left on its way when the test ends: wait until nothing more comes, then close both.
+    let count = -1;
+    await until(async () => {
+      const now = follower.heard.length + other.heard.length;
+      const quiet = now === count;
+      count = now;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return quiet && follower.heard.length + other.heard.length === now;
+    });
+    for (const { socket } of [follower, other]) {
+      const closed = new Promise((resolve) => socket.addEventListener("close", resolve));
+      socket.close(1000, "Done.");
+      await closed;
+    }
+    const workspaceStub = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+    await until(() => runInDurableObject(workspaceStub, (_instance, state) => state.getWebSockets().length === 0));
+    // With nobody following, the agent's next events go nowhere, and the agent stops sending them.
+    await send(id, sessionId, "after");
+    await until(async () => (await said(id, sessionId)).includes("echo: after"));
+    await until(() => runInDurableObject(env.AGENTS.get(env.AGENTS.idFromName(id)), (_instance, state) => state.storage.kv.get("agent.watched") === undefined));
+  });
+
   it("tells open dashboards the model, effort and mode as soon as a conversation opens, and at once when an Owner changes one", async () => {
     // The agent sleeps only when the test puts it to sleep, not by itself between two calls.
     agentSettings.idleMs = 60_000;
