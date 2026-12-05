@@ -97,7 +97,9 @@ Only an Owner of the workspace can connect OpenRouter.
 
 If the workspace's agent runs Claude Code on your own Claude sign-in, Visibility can also ask Claude through it. You do not need OpenRouter for this. On the window that connects OpenRouter, choose **Claude, through** your agent among the models, or press **Use only Claude through** your agent. Under **Settings**, tick or untick **Also ask Claude through** your agent.
 
-Each question opens a new conversation of your agent, with nothing of the workspace in it: no pages, no connectors, no notes and no project folder. So Claude answers as it answers anyone. In these conversations the agent may search the web and read pages, and no other tool. Nobody is asked about a tool there. Claude searches the web when it chooses to, while the OpenRouter models always search. The conversations show in the agent's list of conversations.
+Each question opens a new conversation of your agent, with nothing of the workspace in it: no pages, no connectors, no notes and no project folder. So Claude answers as it answers anyone. In these conversations the agent may search the web and read pages, and no other tool. Nobody is asked about a tool there. Claude searches the web when it chooses to, while the OpenRouter models always search.
+
+Once Visibility has kept the answer, it deletes that conversation, so these conversations do not fill your agent's list. If the agent was stopped, Visibility starts it for the questions and stops it again after them. Each answer shows which Claude model gave it, such as "Claude (sonnet), through your agent".
 
 This way costs nothing on OpenRouter. It uses your Claude plan's usage, or it costs money if Claude Code signs in with a pay-as-you-go Console account. If your plan reaches its limit for now, or the agent does not answer within 5 minutes, Visibility keeps no answer and asks again in the next run. It is not offered for an agent that has a pay-as-you-go Anthropic key in Catervas, because each question would then cost money outside the monthly limit.
 

@@ -484,7 +484,12 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       searchConsoleUrl: options.searchConsoleUrl,
       openRouterUrl: options.openRouterUrl,
       baseUrl: options.baseUrl,
-      claudeAgents: { route: (groupId) => this.claudeRoute(groupId), ask: (agentId, text, timeoutMs) => this.askPlain(agentId, text, timeoutMs) },
+      claudeAgents: {
+        route: (groupId) => this.claudeRoute(groupId),
+        ask: (agentId, text, timeoutMs) => this.askPlain(agentId, text, timeoutMs),
+        wake: (agentId) => this.wakeForPlain(agentId),
+        rest: (agentId) => this.restAfterPlain(agentId),
+      },
       host: {
         emit: (event: "groups" | "board", view: GroupView[] | BoardView) => this.emit(event as "groups", view as GroupView[]),
         record: (agentId) => this.record(agentId),
@@ -3614,6 +3619,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   private readonly sessionConnectors = new Map<string, { jobId: string; names: string[] }>();
   /** Plain conversations of this run of Catervas, by Catervas's id, and the tool requests refused in them. */
   private readonly plainSessions = new Set<string>();
+  /** The model each plain conversation opened with, as the harness named it, such as "haiku". */
+  private readonly plainModels = new Map<string, string>();
   private readonly plainRefused = new Set<string>();
 
   /**
@@ -3733,7 +3740,11 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     };
     this.store.insertSession(session, record.spec.ownerId);
     this.liveState(agentId).sessions.set(harnessSessionId, session.id);
-    if (choices.plain) this.plainSessions.add(session.id);
+    if (choices.plain) {
+      this.plainSessions.add(session.id);
+      const model = Array.isArray(options) ? options.find((option) => option.category === "model")?.value : undefined;
+      if (typeof model === "string" && model !== "") this.plainModels.set(session.id, model);
+    }
     return this.views.sessionView(record, session);
   }
 
@@ -3891,36 +3902,62 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
    * usage limit or a lost sign-in makes Claude Code's bridge fail the reply (claude-agent-acp 0.102.0). At the time
    * limit, the reply is stopped and refused too.
    */
-  async askPlain(agentId: string, text: string, timeoutMs: number): Promise<string> {
+  async askPlain(agentId: string, text: string, timeoutMs: number): Promise<{ text: string; model: string | null }> {
     if (this.get(agentId).state !== "running") await this.start(agentId);
     const session = await this.newSession(agentId, { plain: true, effort: "low" });
-    return new Promise<string>((resolve, reject) => {
-      let reply = "";
-      let failure: string | null = null;
-      const done = (error: Error | null, answer?: string) => {
-        clearTimeout(timer);
-        this.off("event", listen);
-        if (error) reject(error);
-        else resolve(answer!);
-      };
-      const listen = (eventAgent: string, stored: StoredEvent) => {
-        if (eventAgent !== agentId || stored.sessionId !== session.id) return;
-        const { event } = stored;
-        if (event.type === "message.delta" && event.role === "assistant") reply += event.text;
-        else if (event.type === "error") failure = event.message;
-        else if (event.type === "turn.end") {
-          if (failure !== null || event.reason !== "done") done(new CatervasError(502, `The agent did not answer: ${(failure ?? event.reason).slice(0, 300)}`));
-          else if (reply.trim() === "") done(new CatervasError(502, "The agent gave an empty answer."));
-          else done(null, reply);
-        }
-      };
-      const timer = setTimeout(() => {
-        done(new CatervasError(504, `The agent did not answer within ${Math.round(timeoutMs / 60_000)} minutes, so its reply was stopped.`));
-        void this.cancel(agentId, session.id).catch(() => undefined);
-      }, timeoutMs);
-      this.on("event", listen);
-      this.prompt(agentId, session.id, text).catch((error: Error) => done(error));
-    });
+    const model = this.plainModels.get(session.id) ?? null;
+    try {
+      const reply = await new Promise<string>((resolve, reject) => {
+        let words = "";
+        let failure: string | null = null;
+        const done = (error: Error | null, answer?: string) => {
+          clearTimeout(timer);
+          this.off("event", listen);
+          if (error) reject(error);
+          else resolve(answer!);
+        };
+        const listen = (eventAgent: string, stored: StoredEvent) => {
+          if (eventAgent !== agentId || stored.sessionId !== session.id) return;
+          const { event } = stored;
+          if (event.type === "message.delta" && event.role === "assistant") words += event.text;
+          else if (event.type === "error") failure = event.message;
+          else if (event.type === "turn.end") {
+            if (failure !== null || event.reason !== "done") done(new CatervasError(502, `The agent did not answer: ${(failure ?? event.reason).slice(0, 300)}`));
+            else if (words.trim() === "") done(new CatervasError(502, "The agent gave an empty answer."));
+            else done(null, words);
+          }
+        };
+        const timer = setTimeout(() => {
+          done(new CatervasError(504, `The agent did not answer within ${Math.round(timeoutMs / 60_000)} minutes, so its reply was stopped.`));
+        }, timeoutMs);
+        this.on("event", listen);
+        this.prompt(agentId, session.id, text).catch((error: Error) => done(error));
+      });
+      return { text: reply, model };
+    } finally {
+      // The answer is kept where it was asked for, such as Visibility. The conversation itself goes, so that one
+      // conversation for each question does not fill the agent's list and push the person's own chats down.
+      this.plainModels.delete(session.id);
+      await this.deleteSession(agentId, session.id).catch(() => undefined);
+      this.plainSessions.delete(session.id);
+    }
+  }
+
+  /** Start an agent for a series of plain questions. True when it was stopped, so that it is stopped again after. */
+  async wakeForPlain(agentId: string): Promise<boolean> {
+    if (this.get(agentId).state === "running") return false;
+    await this.start(agentId);
+    return true;
+  }
+
+  /**
+   * Stop an agent that was started only for plain questions, once they are done, unless something else uses it
+   * now: a reply under way in another conversation, or a job's run.
+   */
+  async restAfterPlain(agentId: string): Promise<void> {
+    const live = this.live.get(agentId);
+    if (!live || live.busy.size > 0 || this.jobs.runsFor(agentId)) return;
+    await this.stop(agentId).catch(() => undefined);
   }
 
   /** Stop a reply because the person asked. The turn is theirs to start again, so it is never carried on. */

@@ -52,7 +52,11 @@ const AGENT_ANSWER_MS = 5 * 60_000;
 /** What the AI part needs of the agents: Visibility's route to Claude, and one plain question to an agent. */
 export interface ClaudeAgentRoute {
   route(groupId: string): { agentId: string; name: string } | { reason: string };
-  ask(agentId: string, text: string, timeoutMs: number): Promise<string>;
+  /** One plain question: the reply, and the model it was asked with, such as "haiku", when the harness says. */
+  ask(agentId: string, text: string, timeoutMs: number): Promise<{ text: string; model: string | null }>;
+  /** Start the agent for a series of questions; true when it was stopped, so that `rest` stops it again after. */
+  wake(agentId: string): Promise<boolean>;
+  rest(agentId: string): Promise<void>;
 }
 
 /** The models a new workspace asks, one from each maker on slide 10, all checked against OpenRouter's list on 5 December 2026. */
@@ -453,7 +457,7 @@ export class VisibilityAi {
       text = (await this.complete(groupId, key, model, prompt, false, worst, "Suggest buyer questions")).text;
     } else if (record.models.includes(CLAUDE_AGENT) && "agentId" in route) {
       // Without OpenRouter, the workspace's agent suggests them, on the person's Claude subscription.
-      text = await this.claude!.ask(route.agentId, prompt, AGENT_ANSWER_MS);
+      text = (await this.claude!.ask(route.agentId, prompt, AGENT_ANSWER_MS)).text;
     } else {
       throw new CatervasError(400, "Connect OpenRouter, or choose Claude through your agent, first.");
     }
@@ -534,7 +538,10 @@ export class VisibilityAi {
       // Once OpenRouter answered, the week counts as begun, so that the timer never starts it again; Ask now goes on
       // with what is missing. A run that could not even read the models leaves the week for the next tick.
       this.store.saveVisibilityAi(groupId, this.defaults(), { lastWeek: week, lastRunAt: at }, at);
-      const done = new Set(this.store.visibilityAnswers(groupId, week, week).map((answer) => `${answer.questionId} ${answer.model}`));
+      // Claude's answers are kept with the model that gave them, such as "agent:claude-code:haiku", and count as one source.
+      const done = new Set(
+        this.store.visibilityAnswers(groupId, week, week).map((answer) => `${answer.questionId} ${answer.model.startsWith(CLAUDE_AGENT) ? CLAUDE_AGENT : answer.model}`),
+      );
       const offered = record.models.filter((model) => prices.has(model) || (model === CLAUDE_AGENT && claudeOn));
       this.progress.set(groupId, { answered: offered.length * questions.length - offered.flatMap((model) => questions.filter((question) => !done.has(`${question.id} ${model}`))).length, expected: offered.length * questions.length });
       for (const model of record.models) {
@@ -622,19 +629,32 @@ export class VisibilityAi {
     hosts: string[],
     failures: string[],
   ): Promise<void> {
-    for (const question of questions) {
-      if (done.has(`${question.id} ${CLAUDE_AGENT}`)) continue;
-      let text: string;
-      try {
-        text = await this.claude!.ask(route.agentId, question.text, AGENT_ANSWER_MS);
-      } catch (error) {
-        failures.push(`Claude through ${route.name}: ${(error as Error).message}`);
-        return;
+    if (questions.every((question) => done.has(`${question.id} ${CLAUDE_AGENT}`))) return;
+    // An agent that was stopped is started for the questions, and stopped again after them.
+    let started = false;
+    try {
+      started = await this.claude!.wake(route.agentId);
+      for (const question of questions) {
+        if (done.has(`${question.id} ${CLAUDE_AGENT}`)) continue;
+        let reply: { text: string; model: string | null };
+        try {
+          reply = await this.claude!.ask(route.agentId, question.text, AGENT_ANSWER_MS);
+        } catch (error) {
+          failures.push(`Claude through ${route.name}: ${(error as Error).message}`);
+          return;
+        }
+        const text = reply.text;
+        const citations = [...new Set([...text.matchAll(/https?:\/\/[^\s)\]>"']+/g)].map((match) => match[0].replace(/[.,;:]+$/, "")))]
+          .slice(0, 20)
+          .map((url) => ({ url: url.slice(0, 500), title: "" }));
+        // The model is part of the name, so that a change of the agent's model shows beside its answers.
+        const model = reply.model ? `${CLAUDE_AGENT}:${reply.model.replace(/[^\w.:-]/g, "").slice(0, 60)}` : CLAUDE_AGENT;
+        this.keep(groupId, week, question.id, model, { text: text.slice(0, 20_000), citations, cost: 0 }, brand, hosts);
       }
-      const citations = [...new Set([...text.matchAll(/https?:\/\/[^\s)\]>"']+/g)].map((match) => match[0].replace(/[.,;:]+$/, "")))]
-        .slice(0, 20)
-        .map((url) => ({ url: url.slice(0, 500), title: "" }));
-      this.keep(groupId, week, question.id, CLAUDE_AGENT, { text: text.slice(0, 20_000), citations, cost: 0 }, brand, hosts);
+    } catch (error) {
+      failures.push(`Claude through ${route.name}: ${(error as Error).message}`);
+    } finally {
+      if (started) await this.claude!.rest(route.agentId).catch(() => undefined);
     }
   }
 
