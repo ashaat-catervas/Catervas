@@ -21,7 +21,7 @@ import { refuseSecondAgent } from "../../daemon/src/one-agent.js";
 import { Accounts, type PlaceKind } from "./accounts.js";
 import { agentsFromMirror, mirrorSpec, type AgentMirror, type AgentsDoor } from "./agents-door.js";
 import type { AgentObject, Answer, CloudAgentView } from "./agent-object.js";
-import { withFirstReaders } from "./inbox.js";
+import { withFirstReaders, type AnsweredApproval } from "./inbox.js";
 import type { ContainerCountObject } from "./container-count.js";
 import { AlarmWakeups } from "./alarm-wakeups.js";
 import { cloudJobHost, jobClock, type LentConnector } from "./job-host.js";
@@ -153,6 +153,8 @@ export const PEOPLE_HEADER = "x-catervas-people";
 const PEOPLE_KEY = "catervas.people";
 const RUNNING_KEY = "catervas.containers-running";
 const AGENTS_KEY = "catervas.agents";
+/** The requests people answered lately, by agent, which each agent sends with its view, for the Inbox. */
+const ANSWERED_KEY = "catervas.answered.";
 /**
  * Where each agent's last view is kept, one key per agent, so that the list of agents is answered from here in one
  * call however many agents there are (scaling step 3, 3 December 2026). A key each, because the views of 1000 agents
@@ -439,13 +441,16 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
    * that exists already, so it is never refused, even where a workspace made before the one-agent rule holds
    * several agents the person talks to.
    */
-  async agentChanged(agentId: string, mirror: AgentMirror | null, view?: CloudAgentView): Promise<void> {
+  async agentChanged(agentId: string, mirror: AgentMirror | null, view?: CloudAgentView, answered?: AnsweredApproval[]): Promise<void> {
     const all = { ...(this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {}) };
     if (mirror === null) delete all[agentId];
     else all[agentId] = mirror;
     this.ctx.storage.kv.put(AGENTS_KEY, all);
-    if (mirror === null) this.ctx.storage.kv.delete(VIEW_KEY + agentId);
-    else if (view) this.ctx.storage.kv.put(VIEW_KEY + agentId, view);
+    if (mirror === null) {
+      this.ctx.storage.kv.delete(VIEW_KEY + agentId);
+      this.ctx.storage.kv.delete(ANSWERED_KEY + agentId);
+    } else if (view) this.ctx.storage.kv.put(VIEW_KEY + agentId, view);
+    if (mirror !== null && answered) this.ctx.storage.kv.put(ANSWERED_KEY + agentId, answered);
     // The agent has told the workspace about itself as it was claimed, so it no longer needs to be noted.
     if (mirror === null || this.claims()[agentId]?.jobsOnly === (mirror.jobsOnly === true)) await this.releaseAgentClaim(agentId);
     // The notices' own rows name the agent, so the workspace's database keeps a row for each agent too:
@@ -471,6 +476,20 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   /** Keep the view of an agent the workspace knows, read by the Worker when the workspace did not hold it yet. */
   async keepAgentView(view: CloudAgentView): Promise<void> {
     if (view.id in (this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {})) this.ctx.storage.kv.put(VIEW_KEY + view.id, view);
+  }
+
+  /**
+   * What the Inbox shows for this workspace, from what its agents sent: each agent's last view, with what it waits
+   * on, and the requests people answered lately. The Worker then makes one call to each workspace, not one to each
+   * agent, one after another (scaling study, step 3). `answered` lists the agents that sent their answers.
+   */
+  async inbox(): Promise<{ views: CloudAgentView[]; answered: AnsweredApproval[]; answeredBy: string[] }> {
+    const kept = [...this.ctx.storage.kv.list<AnsweredApproval[]>({ prefix: ANSWERED_KEY })];
+    return {
+      views: await this.agentViews(),
+      answered: kept.flatMap(([, list]) => list),
+      answeredBy: kept.map(([key]) => key.slice(ANSWERED_KEY.length)),
+    };
   }
 
   async agentViews(): Promise<CloudAgentView[]> {

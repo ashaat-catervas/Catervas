@@ -608,6 +608,12 @@ describe("the Inbox on the cloud host", () => {
     await allow(agentId, "notes.md");
     const answered = await until(async () => ((await call("bo", "GET", "/api/approvals")).body.answered as { by: { name: string }; choiceLabel: string }[])[0]);
     expect(answered).toMatchObject({ by: { name: "Ada" }, choiceLabel: "Allow" });
+    // The workspace's object holds the agent's answers and its view, so the Inbox is one call to it, not one call to
+    // each agent (scaling study, step 3).
+    const inbox = await runInDurableObject(env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId)), (instance) => instance.inbox());
+    expect(inbox.answeredBy).toContain(agentId);
+    expect(inbox.answered[0]).toMatchObject({ agentId, by: { name: "Ada" }, choiceLabel: "Allow" });
+    expect(inbox.views.find((view) => view.id === agentId)?.pendingPermissions).toEqual([]);
     socket.close();
   });
 });
