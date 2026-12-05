@@ -61,9 +61,11 @@ export type RunnerRequest =
       method: "session.new";
       /**
        * `settings` are the agent's chosen harness options, applied to the new conversation. `conversation` is
-       * Catervas's own id for it, put in place of `CONVERSATION_PLACEHOLDER` in its connectors' headers.
+       * Catervas's own id for it, put in place of `CONVERSATION_PLACEHOLDER` in its connectors' headers. `plain`
+       * opens it with no connectors, no briefing and an empty folder of the runner's, and the answer then carries
+       * `plain: true`; a runner from before the word leaves it out.
        */
-      params: { cwd?: string; settings?: Record<string, string>; conversation?: string; extraServers?: McpServerSpec[] };
+      params: { cwd?: string; settings?: Record<string, string>; conversation?: string; extraServers?: McpServerSpec[]; plain?: boolean };
     }
   | {
       method: "session.load";

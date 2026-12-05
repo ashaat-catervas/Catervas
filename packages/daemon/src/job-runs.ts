@@ -183,6 +183,11 @@ export interface SessionChoices {
   effort?: string;
   model?: string;
   connectors?: { jobId: string; names: string[] };
+  /**
+   * A plain conversation (Visibility's questions to Claude): no connectors, no briefing, no workspace note, an empty
+   * folder, the harness set to ask, and every tool request refused by Catervas itself.
+   */
+  plain?: boolean;
 }
 
 /** A run as the dashboard shows it. */

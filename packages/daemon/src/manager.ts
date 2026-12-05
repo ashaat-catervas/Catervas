@@ -3587,6 +3587,9 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
 
   /** The connectors a job gave each of its run's conversations, by Catervas's id for it, to give them again on pick-up. */
   private readonly sessionConnectors = new Map<string, { jobId: string; names: string[] }>();
+  /** Plain conversations of this run of Catervas, by Catervas's id, and the tool requests refused in them. */
+  private readonly plainSessions = new Set<string>();
+  private readonly plainRefused = new Set<string>();
 
   /**
    * The connectors a job gave one of its run's conversations: from memory, or, after Catervas was restarted, from
@@ -3617,15 +3620,19 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     const record = this.record(agentId);
     const client = this.client(agentId);
     const settings = this.sessionSettings(record);
+    // A plain conversation reads pages of the web without anyone watching, so its harness is told to ask, whatever
+    // the agent's own mode, and Catervas refuses each request itself (see ingest).
+    const askMode = getAdapter(record.spec.harness.id)?.askMode;
+    if (choices.plain && askMode) settings[askMode.option] = askMode.value;
     // The options are learnt from the harness, so the very first conversation may not know them yet.
     const effortKnown = choices.effort !== undefined && this.withEffort(record, settings, choices.effort);
     const modelKnown = choices.model !== undefined && this.withChoice(record, settings, "model", choices.model);
     let opened: { sessionId: string; options?: HarnessOption[] };
     // The id is chosen first, so that the conversation's connectors are told it when it opens.
     const id = newId("ses");
-    const extraServers = choices.connectors ? this.jobServers(record.spec, choices.connectors) : [];
+    const extraServers = choices.connectors && !choices.plain ? this.jobServers(record.spec, choices.connectors) : [];
     try {
-      opened = await client.request("session.new", { settings, conversation: id, ...(extraServers.length > 0 && { extraServers }) });
+      opened = await client.request("session.new", { settings, conversation: id, ...(extraServers.length > 0 && { extraServers }), ...(choices.plain && { plain: true }) });
     } catch (error) {
       const harness = getAdapter(record.spec.harness.id)?.displayName ?? "The harness";
       const said = (error as Error).message;
@@ -3651,6 +3658,11 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       throw error;
     }
     const harnessSessionId = opened.sessionId;
+    if (choices.plain && (opened as { plain?: unknown }).plain !== true) {
+      // A runner from before plain conversations opened an ordinary one, with the workspace in it. It is dropped.
+      this.liveState(agentId).deleted.add(harnessSessionId);
+      throw new CatervasError(409, `${record.spec.name} runs an older part of Catervas, which cannot open a plain conversation. Restart the agent, then try again.`);
+    }
     let options = opened.options;
     if (choices.model !== undefined && !modelKnown && Array.isArray(options)) {
       const model = options.find((each) => each.category === "model" && each.choices.some((choice) => choice.value === choices.model));
@@ -3677,7 +3689,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     // an effort of its own leaves the options shown for the agent as they were,
     // so that the agent does not seem to have been set to that effort.
     this.liveState(agentId).changedByHarness.clear();
-    if (Array.isArray(options) && options.length > 0 && ((choices.effort === undefined && choices.model === undefined) || record.options.length === 0)) {
+    if (Array.isArray(options) && options.length > 0 && !choices.plain && ((choices.effort === undefined && choices.model === undefined) || record.options.length === 0)) {
       this.store.setOptions(agentId, options);
       this.changed(agentId);
     }
@@ -3691,6 +3703,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     };
     this.store.insertSession(session, record.spec.ownerId);
     this.liveState(agentId).sessions.set(harnessSessionId, session.id);
+    if (choices.plain) this.plainSessions.add(session.id);
     return this.views.sessionView(record, session);
   }
 
@@ -3793,7 +3806,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     // the workspace's knowledge, so that the agent does not start blind. A run of a job or a loop is left as it is
     // (owner, 29 November 2026): its steps say what to do, and it must go on doing exactly that.
     // A command to the agent's program, such as /compact, is left as it is too: what follows its name are its arguments.
-    if (first && record.spec.group && takesWorkspaceNote(text) && !this.store.runSessions(agentId).has(sessionId)) {
+    if (first && record.spec.group && takesWorkspaceNote(text) && !this.store.runSessions(agentId).has(sessionId) && !this.plainSessions.has(sessionId)) {
       sent = withWorkspaceNote(sent, this.workspaceNoteFor(record.spec));
     }
     await this.client(agentId).request("session.prompt", {
@@ -4229,10 +4242,27 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       }
       sessionId = live.sessions.get(raw.sessionId) ?? null;
     }
+    if (sessionId !== null && this.plainSessions.has(sessionId) && this.refusedInPlain(agentId, raw)) return;
     // The runner numbers its events by itself. Each one is moved up by the
     // number of events Catervas has added to the history since the runner
     // started, so that the two never claim the same number.
     this.commit(agentId, live, { ...raw, seq: raw.seq + this.store.seqOffset(agentId), sessionId });
+  }
+
+  /**
+   * In a plain conversation nobody is asked: each tool request is refused at once, before it reaches Waiting on you,
+   * and its answer is dropped too. True when the event was such a request or answer.
+   */
+  private refusedInPlain(agentId: string, raw: StoredEvent): boolean {
+    const { event } = raw;
+    if (event.type === "permission.resolved") return this.plainRefused.delete(event.id);
+    if (event.type !== "permission.request") return false;
+    const refuse = event.options.find((option) => option.kind === "reject_once") ?? event.options.find((option) => option.kind === "reject_always");
+    this.plainRefused.add(event.id);
+    void this.client(agentId)
+      .request("permission.resolve", { id: event.id, optionId: refuse?.id ?? null })
+      .catch(() => undefined);
+    return true;
   }
 
   /** The number of the last event the agent's runner sent, in the runner's own numbering. */

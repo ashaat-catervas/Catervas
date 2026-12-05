@@ -195,6 +195,8 @@ export interface HarnessConnection {
     conversation?: string,
     /** Connectors this conversation alone is given, on top of the agent's, such as a job's own. */
     extraServers?: McpServerSpec[],
+    /** A plain conversation: no connectors and no system prompt of Catervas's. */
+    plain?: boolean,
   ): Promise<{ sessionId: string; options: HarnessOption[] }>;
   /** Whether the harness can pick up a conversation from before it was restarted. */
   canResume(): boolean;
@@ -205,6 +207,7 @@ export interface HarnessConnection {
     settings: Record<string, string>,
     conversation?: string,
     extraServers?: McpServerSpec[],
+    plain?: boolean,
   ): Promise<{ sessionId: string; options: HarnessOption[] }>;
   /** Change one option in an open conversation, from its next message on. */
   setOption(sessionId: string, configId: string, value: string): Promise<HarnessOption[]>;

@@ -10,6 +10,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 // Only the protocol client is taken from the adapters, so that the one-file
 // build of the runner does not carry the rest of them.
@@ -78,7 +79,22 @@ function broadcast(frame: RunnerFrame): void {
   for (const link of attached) link.send(frame);
 }
 
+/** The harness's ids of plain conversations, and the tool requests refused in them. */
+const plainSessions = new Set<string>();
+const plainRefused = new Set<string>();
+
 function emit(sessionId: string | null, event: AgentEvent): void {
+  // In a plain conversation nobody is asked and no policy applies: every tool request is refused at once, and
+  // neither it nor its answer is kept, so it never reaches a person.
+  if (sessionId !== null && plainSessions.has(sessionId)) {
+    if (event.type === "permission.request") {
+      const refuse = event.options.find((option) => option.kind === "reject_once") ?? event.options.find((option) => option.kind === "reject_always");
+      plainRefused.add(event.id);
+      queueMicrotask(() => connection.resolvePermission(event.id, refuse?.id ?? null));
+      return;
+    }
+    if (event.type === "permission.resolved" && plainRefused.delete(event.id)) return;
+  }
   const stored: StoredEvent = { seq: ++seq, sessionId, ts: Date.now(), event };
   fs.writeSync(journal, JSON.stringify(stored) + "\n");
   tail.push(stored);
@@ -226,10 +242,26 @@ async function requireReady(): Promise<void> {
   if (!(await ready) || exiting) throw new Error("The harness is not running.");
 }
 
+/** The empty folder of plain conversations: outside the agent's home and project, so that neither is read. */
+function plainFolder(): string {
+  const folder = path.join(os.tmpdir(), `catervas-plain-${process.pid}`);
+  fs.mkdirSync(folder, { recursive: true });
+  return folder;
+}
+
 async function handleRequest(frame: Extract<DaemonFrame, { t: "req" }>): Promise<unknown> {
   switch (frame.method) {
     case "session.new": {
       await requireReady();
+      if (frame.params.plain === true) {
+        // A plain conversation (Visibility's questions to Claude): no connectors, no briefing, and an empty folder of
+        // its own outside the agent's project, so that no project file or memory is read. The answer says it was
+        // plain, so that Catervas can tell this runner from an older one, which leaves the word out.
+        const cwd = plainFolder();
+        const opened = await connection.newSession(cwd, frame.params.settings ?? {}, frame.params.conversation, [], true);
+        plainSessions.add(opened.sessionId);
+        return { ...opened, plain: true };
+      }
       return connection.newSession(frame.params.cwd ?? launch.cwd, frame.params.settings ?? {}, frame.params.conversation, frame.params.extraServers ?? []);
     }
     case "session.load": {
