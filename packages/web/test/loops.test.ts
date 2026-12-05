@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LoopView } from "@catervas/daemon";
 import { agentTabsFor } from "../src/agentTabs";
-import { answered, draftFromTemplate, fillTemplate, templateAnswers, draftOfLoop, emptyLoop, hoursText, limitsOf, loopRunLine, loopStateWords, loopToSave, sameLoopDraft, workedWords } from "../src/loops";
+import { answered, draftFromTemplate, fillTemplate, templateAnswers, draftOfLoop, emptyLoop, hoursText, limitsOf, loopRunLine, loopStateWords, loopToSave, roundLinks, sameLoopDraft, workedWords } from "../src/loops";
 
 const loop = (more: Partial<LoopView> = {}): LoopView => ({
   id: "w_1",
@@ -12,6 +12,7 @@ const loop = (more: Partial<LoopView> = {}): LoopView => ({
   rounds: null,
   minutes: null,
   limits: { rounds: 20, minutes: 120, words: "20 rounds or 2 hours" },
+  conversations: "each",
   effort: "agent",
   efforts: null,
   state: "stopped",
@@ -33,6 +34,7 @@ const run = (more: Partial<NonNullable<LoopView["run"]>> = {}): NonNullable<Loop
   waitingFor: null,
   lastSummary: "Moved card 12 to Done.",
   sessionId: "ses_1",
+  rounds: [],
   ...more,
 });
 
@@ -46,7 +48,7 @@ describe("the Loops tab", () => {
 
   it("saves a loop's words, and its own limits only when it has them", () => {
     const draft = { ...emptyLoop({ rounds: 20, minutes: 120 }), name: " Board ", work: "Do a card.", goOn: "More?" };
-    expect(loopToSave(draft)).toEqual({ save: { name: "Board", work: "Do a card.", goOn: "More?", rounds: null, minutes: null, effort: "agent" } });
+    expect(loopToSave(draft)).toEqual({ save: { name: "Board", work: "Do a card.", goOn: "More?", rounds: null, minutes: null, effort: "agent", conversations: "each" } });
     expect(loopToSave({ ...draft, ownLimits: true, rounds: "5", hours: "1,5" })).toMatchObject({ save: { rounds: 5, minutes: 90 } });
     expect(loopToSave({ ...draft, goOn: " " })).toEqual({ problem: "Write the yes-or-no question the agent answers after each round." });
     expect(loopToSave({ ...draft, ownLimits: true, rounds: "0" })).toEqual({ problem: "Rounds must be a whole number from 1 to 500." });
@@ -61,6 +63,22 @@ describe("the Loops tab", () => {
     expect(sameLoopDraft(follows, { ...follows })).toBe(true);
     expect(sameLoopDraft(follows, { ...follows, goOn: "Any cards left?" })).toBe(false);
     expect(hoursText(100)).toBe("1.67");
+  });
+
+  it("starts a new loop with a new conversation for each round, and keeps a saved loop's choice", () => {
+    expect(emptyLoop({ rounds: 20, minutes: 120 }).conversations).toBe("each");
+    const one = draftOfLoop(loop({ conversations: "one" }));
+    expect(one.conversations).toBe("one");
+    expect(sameLoopDraft(one, { ...one, conversations: "each" })).toBe(false);
+  });
+
+  it("links the newest rounds to their conversations, and none when every round shared one", () => {
+    expect(roundLinks(run())).toEqual({ shown: [], hidden: 0 });
+    expect(roundLinks(null)).toEqual({ shown: [], hidden: 0 });
+    const rounds = Array.from({ length: 10 }, (_, index) => ({ round: index + 1, sessionId: `ses_${index + 1}` }));
+    const links = roundLinks(run({ rounds }));
+    expect(links.hidden).toBe(2);
+    expect(links.shown.map((each) => each.round)).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
   });
 
   it("says in words how a loop stands", () => {
@@ -105,6 +123,7 @@ describe("the Loops tab", () => {
       rounds: "20",
       hours: "2",
       effort: "agent",
+      conversations: "each",
     });
     expect(draftFromTemplate({ ...template, rounds: 30 }, {}, { rounds: 20, minutes: 120 })).toMatchObject({ ownLimits: true, rounds: "30", hours: "2" });
   });

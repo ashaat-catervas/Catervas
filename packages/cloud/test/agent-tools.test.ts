@@ -188,10 +188,16 @@ describe("loops on the cloud host", () => {
     expect((await call("ada", "POST", `/api/agents/${agentId}/loops/${loopId}/start`)).status).toBe(202);
     // The stand-in answers yes after each round, so the loop goes on until its two rounds are done and asks the person.
     const asking = await until(async () => {
-      const [loop] = (await call("ada", "GET", `/api/agents/${agentId}/loops`)).body as { state: string; run: { round: number; waitingFor: string | null } | null }[];
+      const [loop] = (await call("ada", "GET", `/api/agents/${agentId}/loops`)).body as {
+        state: string;
+        run: { round: number; waitingFor: string | null; rounds: { round: number; sessionId: string }[] } | null;
+      }[];
       return loop?.state === "asking" ? loop : null;
     }, 20_000);
     expect(asking.run).toMatchObject({ round: 2, waitingFor: "limit" });
+    // A new loop gives each round a new conversation of the same agent.
+    expect(asking.run!.rounds.map((each) => each.round)).toEqual([1, 2]);
+    expect(new Set(asking.run!.rounds.map((each) => each.sessionId)).size).toBe(2);
     const stopped = await call("ada", "POST", `/api/agents/${agentId}/loops/${loopId}/stop`, { now: true });
     expect(stopped.status, JSON.stringify(stopped.body)).toBe(200);
     await until(async () => (await call("ada", "GET", `/api/agents/${agentId}/loops`)).body[0].state === "stopped");
@@ -608,6 +614,12 @@ describe("the Inbox on the cloud host", () => {
     await allow(agentId, "notes.md");
     const answered = await until(async () => ((await call("bo", "GET", "/api/approvals")).body.answered as { by: { name: string }; choiceLabel: string }[])[0]);
     expect(answered).toMatchObject({ by: { name: "Ada" }, choiceLabel: "Allow" });
+    // The workspace's object holds the agent's answers and its view, so the Inbox is one call to it, not one call to
+    // each agent (scaling study, step 3).
+    const inbox = await runInDurableObject(env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId)), (instance) => instance.inbox());
+    expect(inbox.answeredBy).toContain(agentId);
+    expect(inbox.answered[0]).toMatchObject({ agentId, by: { name: "Ada" }, choiceLabel: "Allow" });
+    expect(inbox.views.find((view) => view.id === agentId)?.pendingPermissions).toEqual([]);
     socket.close();
   });
 });

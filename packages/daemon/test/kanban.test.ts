@@ -217,7 +217,7 @@ describe("a workspace's board, from the dashboard", () => {
     ).rejects.toMatchObject({ status: 404 });
   });
 
-  it("tells an open dashboard when the board changes, without sending the board, which it reads again", async () => {
+  it("tells an open dashboard when the board changes, with the first page of each column, as a read of the board answers", async () => {
     const socket = new WebSocket(client.daemon.url.replace("http", "ws") + "/api/stream", {
       headers: { authorization: `Bearer ${client.daemon.token}`, host: new URL(client.daemon.url).host },
     });
@@ -230,8 +230,11 @@ describe("a workspace's board, from the dashboard", () => {
     });
     await addCard(billing.id, { title: "Seen live" });
     const event = await seen;
-    expect(event.board).toBeUndefined();
-    expect((await board(billing.id)).cards.some((card) => card.title === "Seen live")).toBe(true);
+    // The first page of each column, not the whole board, which can hold thousands of cards: a dashboard that shows
+    // those keeps them, and one that shows another page reads its pages again (scaling study, step 2).
+    expect(event.board).toEqual(await board(billing.id));
+    expect(event.board.cards.some((card: { title: string }) => card.title === "Seen live")).toBe(true);
+    expect(event.board.pages.size).toBeGreaterThan(0);
     socket.close();
   });
 

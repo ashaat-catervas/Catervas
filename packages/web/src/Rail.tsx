@@ -401,6 +401,7 @@ const PLACE_HEADINGS: Record<Place, string> = {
   board: "Board",
   jobs: "Schedule",
   whiteboards: "Whiteboards",
+  visibility: "Visibility",
   library: "Library",
   voice: "Voice",
   settings: "Settings",

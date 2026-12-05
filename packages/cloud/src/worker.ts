@@ -16,6 +16,7 @@ import {
   roleMay,
   type HostOffers,
   type Right,
+  type FirstReader,
 } from "@catervas/core";
 import { ROUTE_ACCESS, type Access } from "../../daemon/src/access.js";
 import type { HarnessView } from "../../daemon/src/manager-shared.js";
@@ -64,6 +65,7 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     loops: Boolean(env.AGENTS),
     // The export in the cloud is to be made in parts, through Catervas's own file storage; it is not built yet.
     exports: false,
+    visibility: false,
     firstUse: false,
     settings: false,
     live: false,
@@ -439,12 +441,27 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     });
     // The Inbox: what every agent of the caller's workspaces waits on, those put to the caller first at the top,
     // and what people answered lately, as on the daemon.
+    // One call to each workspace's object, which keeps every agent's last view and the requests people answered
+    // lately (scaling study, step 3). An agent the workspace holds neither for, such as one that has not changed
+    // since before the workspace kept them, is asked itself, as before.
     table.get("/api/approvals", async () => {
       const waiting = [];
       const answered = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
-        const people = await peopleOf(entry.spec.id);
+        const inbox = await stubOf(entry.spec.id).inbox();
+        const views = new Map(inbox.views.map((view) => [view.id, view]));
+        const sentAnswers = new Set(inbox.answeredBy);
+        answered.push(...inbox.answered);
+        let people: Awaited<ReturnType<typeof peopleOf>> | null = null;
         for (const agent of await accounts.agentsOf(entry.spec.id)) {
+          const view = views.get(agent.id);
+          if (view && sentAnswers.has(agent.id)) {
+            for (const request of view.pendingPermissions as (typeof view.pendingPermissions[number] & { askFirst: FirstReader })[]) {
+              waiting.push({ ...request, agentId: agent.id, agentName: agent.name, groupId: entry.spec.id, asksYou: asksYou(request.askFirst, person.id) });
+            }
+            continue;
+          }
+          people ??= await peopleOf(entry.spec.id);
           const stub = agentStub(agent.id);
           // For some minutes after a release, a running agent's object still has the code from before, which has
           // no list of answers: what it waits on is read from its view, and its answers are left out until then.

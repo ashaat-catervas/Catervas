@@ -202,8 +202,12 @@ export interface KanbanBoard {
    * (Kanban.boardPage), only the cards of each column's page, with their sub-cards.
    */
   cards: KanbanCardView[];
-  /** The people of the workspace, whom a card can be given to. */
-  people: KanbanPerson[];
+  /**
+   * The people of the workspace, whom a card can be given to. Left out of a board read a page at a time
+   * (Kanban.boardPage): the dashboard has the workspace's list of members, and at 1,000 people the list made every
+   * read of the board, and every change sent to open dashboards, long (scaling study, step 2).
+   */
+  people?: KanbanPerson[];
   /**
    * On a board read a page at a time: how many cards a page holds, and for each column by its id, where its page
    * starts from the newest card and how many of its cards match the search and the "whose cards" choice.
@@ -456,7 +460,6 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string] }> {
         updatedBy: column.updatedBy,
       })),
       cards: inBoardOrder([...top, ...subs], columns).map(toView),
-      people: this.people(groupId),
       pages: { size: KANBAN_PAGE_SIZE, columns: pages },
       waiting: waiting.map(toView),
     };

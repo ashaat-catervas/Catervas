@@ -850,6 +850,57 @@ export class FakeGoogle {
     }
   }
 
+  /** Each account's Search Console sites, with Google's word for what it may do with each. Tests fill it in. */
+  readonly searchSites = new Map<string, { siteUrl: string; permissionLevel: string }[]>();
+  /** The Search Console requests made so far: method, path and, for a query, its body. */
+  readonly searchRequests: Array<{ method: string; path: string; body: any }> = [];
+  /** The newest day the stand-in has numbers for; days after it have none, as in Google, whose numbers lag. */
+  searchLastDay = "2026-12-03";
+  /** When set, every Search Console request is answered with this status, and Google's message below. */
+  searchRefuse: number | null = null;
+  searchRefuseMessage = "User does not have sufficient permission for site 'sc-domain:harbourbakery.com'.";
+
+  /**
+   * Google's Search Console service, as its reference describes it: a key with a webmasters permission is needed,
+   * the site in the path is encoded, sites.list answers "siteEntry", and a query answers "rows" with "keys" in the
+   * order of its dimensions. The numbers are made from the day and the key, so that a test can work them out.
+   */
+  private searchConsole(request: http.IncomingMessage, url: URL, body: string, json: (status: number, data: unknown) => void) {
+    const sent = body ? JSON.parse(body) : null;
+    this.searchRequests.push({ method: request.method!, path: url.pathname, body: sent });
+    const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
+    const entry = this.access.get(token);
+    if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (!entry.scopes.split(" ").some((scope) => scope.startsWith("https://www.googleapis.com/auth/webmasters"))) {
+      return json(403, { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED" } });
+    }
+    if (this.searchRefuse !== null) return json(this.searchRefuse, { error: { code: this.searchRefuse, message: this.searchRefuseMessage } });
+    const sites = this.searchSites.get(entry.account) ?? [];
+    const rest = url.pathname.slice("/webmasters/v3/".length);
+    if (request.method === "GET" && rest === "sites") return json(200, sites.length > 0 ? { siteEntry: sites } : {});
+    const match = /^sites\/([^/]+)\/searchAnalytics\/query$/.exec(rest);
+    if (request.method !== "POST" || !match) return json(404, { error: { code: 404, message: "Not Found" } });
+    const siteUrl = decodeURIComponent(match[1]!);
+    if (!sites.some((site) => site.siteUrl === siteUrl && site.permissionLevel !== "siteUnverifiedUser")) {
+      return json(403, { error: { code: 403, message: `User does not have sufficient permission for site '${siteUrl}'.` } });
+    }
+    const start: string = sent.startDate;
+    const end: string = sent.endDate < this.searchLastDay ? sent.endDate : this.searchLastDay;
+    const dimension: string = sent.dimensions?.[0];
+    if (dimension === "date") {
+      const rows = [];
+      for (let day = start; day <= end; day = new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)) {
+        const n = Number(day.slice(8, 10));
+        rows.push({ keys: [day], clicks: 10 + n, impressions: 100 + 10 * n, ctr: (10 + n) / (100 + 10 * n), position: 10 });
+      }
+      return json(200, { rows: rows.slice(0, sent.rowLimit ?? 1000), responseAggregationType: "byProperty" });
+    }
+    if (start > end) return json(200, { responseAggregationType: "byProperty" });
+    const keys = dimension === "query" ? ["sourdough near me", "harbour bakery", "wedding cakes"] : [`${siteUrl.replace("sc-domain:", "https://")}/`, `${siteUrl.replace("sc-domain:", "https://")}/menu`];
+    const rows = keys.map((key, index) => ({ keys: [key], clicks: 30 - 10 * index, impressions: 300 - 50 * index, ctr: 0.1, position: index === 0 ? 9 : 3 + index }));
+    return json(200, { rows: rows.slice(0, sent.rowLimit ?? 1000), responseAggregationType: "byProperty" });
+  }
+
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
     const url = new URL(request.url ?? "/", this.origin);
     const chunks: Buffer[] = [];
@@ -861,6 +912,7 @@ export class FakeGoogle {
     };
 
     if (url.pathname.startsWith("/calendar/v3/")) return this.calendarService(request, url, body, json, response);
+    if (url.pathname.startsWith("/webmasters/v3/")) return this.searchConsole(request, url, body, json);
 
     switch (url.pathname) {
       case "/o/oauth2/v2/auth": {

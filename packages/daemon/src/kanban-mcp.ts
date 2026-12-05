@@ -311,8 +311,8 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
       return {
         whoGivesOutCards: kanban.handOutWords(groupId),
         // In a workspace of several people, who they are, so that a card can be given to one by name.
-        ...(board.people.length > 1 && {
-          people: board.people.map((person) => `${person.name} (${person.role === "owner" ? "Owner" : "Member"})`),
+        ...((board.people ?? []).length > 1 && {
+          people: (board.people ?? []).map((person) => `${person.name} (${person.role === "owner" ? "Owner" : "Member"})`),
         }),
         columns: board.columns.map((each) => ({
           id: each.id,

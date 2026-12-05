@@ -9,9 +9,10 @@ interface CountEnv {
 }
 
 /**
- * One count, for the whole deployment, of the agents' containers that are awake. Cloudflare sets no upper limit
+ * A count of the agents' containers that are awake: `idFromName("all")` for the whole deployment, and
+ * `idFromName("organisation:<id>")` for each organisation, against `ORGANISATION_CONTAINER_CEILING`. Cloudflare sets no upper limit
  * on running containers in the mode that gives each agent a size of its own, so the ceiling is kept here, in our
- * own code: a workspace's object asks this object before a container wakes, and tells it when one sleeps. The
+ * own code: a workspace's object asks these objects before a container wakes, and tells it when one sleeps. The
  * number is the deployment's to give, as `CONTAINER_CEILING`.
  *
  * The count heals itself (scaling step 4, 4 December 2026). A container can stop without its slot being given back,

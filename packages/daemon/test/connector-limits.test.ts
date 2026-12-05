@@ -26,7 +26,7 @@ interface Connector {
 }
 
 const OFFERS: WorkspaceOffers[] = [];
-for (const goal of [false, true]) OFFERS.push({ goal });
+for (const goal of [false, true]) for (const visibility of [false, true]) OFFERS.push({ goal, visibility });
 
 const CONNECTORS: Connector[] = [
   ...OFFERS.map((offers) => ({
@@ -70,13 +70,13 @@ describe("what each connector Catervas serves tells an agent", () => {
   });
 
   it("send an agent in a workspace to the tools for every kind of request, even in the shortest form", () => {
-    const text = workspaceInstructions({ goal: true });
+    const text = workspaceInstructions({ goal: true, visibility: true });
     for (const tool of ["create_page", "create_spreadsheet", "create_design", "give_file", "create_board_card", "move_board_card", "ask_the_person", "ask_in_chat", "create_job", "read_goal", "report_goal"]) {
       expect(text).toContain(tool);
     }
     // The calendar and the mailbox left Catervas for its launch (owner, 29 November 2026), and the goal is named only where offered.
     expect(text).not.toMatch(/calendar|email|mailbox/i);
-    const base = workspaceInstructions({ goal: false });
+    const base = workspaceInstructions({ goal: false, visibility: false });
     expect(base).not.toMatch(/calendar|email|goal/i);
   });
 });
