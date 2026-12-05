@@ -9,6 +9,7 @@ import {
 import type { SqlDatabase, SqlValue } from "./sql.js";
 import type { ExportRecord, ExportSettings } from "./workspace-exports.js";
 import type { SearchDimension, SearchRow, VisibilityBrand, VisibilityInspection, VisibilityRecord, VisibilitySite } from "./visibility.js";
+import type { AiAnswer, AiQuestion, AiRecord } from "./visibility-ai.js";
 import type {
   BoardEntry,
   BoardRecord,
@@ -153,6 +154,29 @@ function toVisibility(row: VisibilityRow): VisibilityRecord {
     lastSuccessAt: row.last_success_at,
     lastError: row.last_error,
     readyCard: row.ready_card,
+  };
+}
+
+function toAiRecord(row: Record<string, unknown>): AiRecord {
+  let models: string[] = [];
+  try {
+    models = (JSON.parse(row.models as string) as unknown[]).filter((each): each is string => typeof each === "string");
+  } catch {
+    // Kept as none: the person chooses the models again.
+  }
+  return {
+    groupId: row.group_id as string,
+    models,
+    monthlyLimit: row.monthly_limit as number,
+    askDay: row.ask_day as number,
+    askTime: row.ask_time as string,
+    keyWay: (row.key_way as AiRecord["keyWay"]) ?? null,
+    createdAt: row.created_at as number,
+    lastWeek: (row.last_week as string | null) ?? null,
+    lastRunAt: (row.last_run_at as number | null) ?? null,
+    lastError: (row.last_error as string | null) ?? null,
+    stopped: (row.stopped as AiRecord["stopped"]) ?? null,
+    limitCard: (row.limit_card as string | null) ?? null,
   };
 }
 
@@ -1745,13 +1769,18 @@ export class WorkspaceData {
     if (change.connectedBy !== undefined) this.db.prepare(`UPDATE visibility_settings SET connected_by = ? WHERE group_id = ?`).run(change.connectedBy, groupId);
   }
 
-  /** Forget a workspace's Visibility: its settings, its sites and every number kept for them. */
+  /**
+   * Forget a workspace's Google part of Visibility: its sites, every number kept for them and the state of its
+   * readings. The brand and the daily time stay, because asking AI assistants uses the brand without Google.
+   */
   deleteVisibility(groupId: string): void {
     this.db.transaction(() => {
       this.db.prepare(`DELETE FROM visibility_weeks WHERE group_id = ?`).run(groupId);
       this.db.prepare(`DELETE FROM visibility_days WHERE group_id = ?`).run(groupId);
       this.db.prepare(`DELETE FROM visibility_sites WHERE group_id = ?`).run(groupId);
-      this.db.prepare(`DELETE FROM visibility_settings WHERE group_id = ?`).run(groupId);
+      this.db
+        .prepare(`UPDATE visibility_settings SET connected_by = NULL, last_attempt_at = NULL, last_success_at = NULL, last_error = NULL, ready_card = NULL WHERE group_id = ?`)
+        .run(groupId);
       this.db.prepare(`DELETE FROM visibility_reports WHERE group_id = ?`).run(groupId);
       this.db.prepare(`DELETE FROM visibility_report_times WHERE group_id = ?`).run(groupId);
       this.db.prepare(`DELETE FROM visibility_inspections WHERE group_id = ?`).run(groupId);
@@ -1902,6 +1931,137 @@ export class WorkspaceData {
           GROUP BY key ORDER BY clicks DESC, impressions DESC, key LIMIT ?`,
       )
       .all(groupId, siteUrl, dimension, fromWeek, toWeek, limit) as (SearchRow & { key: string })[];
+  }
+
+  // Visibility's AI answers (visibility-ai.ts): settings, buyer questions, answers and what each call cost.
+
+  getVisibilityAi(groupId: string): AiRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM visibility_ai WHERE group_id = ?`).get(groupId) as Record<string, unknown> | undefined;
+    return row ? toAiRecord(row) : undefined;
+  }
+
+  listVisibilityAi(): AiRecord[] {
+    return (this.db.prepare(`SELECT * FROM visibility_ai ORDER BY created_at`).all() as Record<string, unknown>[]).map(toAiRecord);
+  }
+
+  /** Make a workspace's AI settings with the defaults given, or change the parts given. */
+  saveVisibilityAi(groupId: string, defaults: { models: string[]; monthlyLimit: number; askDay: number; askTime: string }, change: Partial<Omit<AiRecord, "groupId" | "createdAt">>, at: number): void {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO visibility_ai (group_id, models, monthly_limit, ask_day, ask_time, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(groupId, JSON.stringify(defaults.models), defaults.monthlyLimit, defaults.askDay, defaults.askTime, at);
+    const columns: Record<string, string> = {
+      models: "models",
+      monthlyLimit: "monthly_limit",
+      askDay: "ask_day",
+      askTime: "ask_time",
+      keyWay: "key_way",
+      lastWeek: "last_week",
+      lastRunAt: "last_run_at",
+      lastError: "last_error",
+      stopped: "stopped",
+      limitCard: "limit_card",
+    };
+    for (const [name, value] of Object.entries(change)) {
+      const column = columns[name];
+      if (!column || value === undefined) continue;
+      this.db.prepare(`UPDATE visibility_ai SET ${column} = ? WHERE group_id = ?`).run(name === "models" ? JSON.stringify(value) : (value as string | number | null), groupId);
+    }
+  }
+
+  /** Forget a workspace's AI answers: settings, questions, answers and spending. */
+  deleteVisibilityAi(groupId: string): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM visibility_answers WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_questions WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_spend WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_ai WHERE group_id = ?`).run(groupId);
+    });
+  }
+
+  visibilityQuestions(groupId: string): AiQuestion[] {
+    return this.db.prepare(`SELECT id, text, kind FROM visibility_questions WHERE group_id = ? ORDER BY position, created_at`).all(groupId) as AiQuestion[];
+  }
+
+  /** Keep exactly these questions, in this order. A question left out goes, with its answers. */
+  setVisibilityQuestions(groupId: string, questions: AiQuestion[], at: number): void {
+    this.db.transaction(() => {
+      const keep = new Set(questions.map((question) => question.id));
+      for (const old of this.visibilityQuestions(groupId)) {
+        if (!keep.has(old.id)) this.db.prepare(`DELETE FROM visibility_questions WHERE id = ? AND group_id = ?`).run(old.id, groupId);
+      }
+      questions.forEach((question, position) => {
+        this.db
+          .prepare(
+            `INSERT INTO visibility_questions (id, group_id, text, kind, position, created_at) VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET text = excluded.text, kind = excluded.kind, position = excluded.position WHERE group_id = excluded.group_id`,
+          )
+          .run(question.id, groupId, question.text, question.kind, position, at);
+      });
+    });
+  }
+
+  putVisibilityAnswer(groupId: string, answer: AiAnswer): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO visibility_answers (group_id, week, question_id, model, asked_at, text, citations, named, competitors, linked, recommends, cost)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        groupId,
+        answer.week,
+        answer.questionId,
+        answer.model,
+        answer.askedAt,
+        answer.text,
+        JSON.stringify(answer.citations),
+        JSON.stringify(answer.named),
+        JSON.stringify(answer.competitors),
+        answer.linked ? 1 : 0,
+        answer.recommends === null ? null : JSON.stringify(answer.recommends),
+        answer.cost,
+      );
+  }
+
+  /** The answers of a workspace, of one week or of every week from one on. */
+  visibilityAnswers(groupId: string, fromWeek: string, toWeek = "9999"): AiAnswer[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM visibility_answers WHERE group_id = ? AND week >= ? AND week <= ? ORDER BY week, question_id, model`)
+      .all(groupId, fromWeek, toWeek) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      week: row.week as string,
+      questionId: row.question_id as string,
+      model: row.model as string,
+      askedAt: row.asked_at as number,
+      text: row.text as string,
+      citations: JSON.parse(row.citations as string) as AiAnswer["citations"],
+      named: JSON.parse(row.named as string) as string[],
+      competitors: JSON.parse(row.competitors as string) as string[],
+      linked: row.linked === 1,
+      recommends: row.recommends === null ? null : (JSON.parse(row.recommends as string) as string[]),
+      cost: row.cost as number,
+    }));
+  }
+
+  /** The weeks that have answers, newest first. */
+  visibilityAnswerWeeks(groupId: string): string[] {
+    return (this.db.prepare(`SELECT DISTINCT week FROM visibility_answers WHERE group_id = ? ORDER BY week DESC LIMIT 60`).all(groupId) as { week: string }[]).map((row) => row.week);
+  }
+
+  setVisibilityRecommends(groupId: string, week: string, questionId: string, model: string, recommends: string[]): boolean {
+    const result = this.db
+      .prepare(`UPDATE visibility_answers SET recommends = ? WHERE group_id = ? AND week = ? AND question_id = ? AND model = ?`)
+      .run(JSON.stringify(recommends), groupId, week, questionId, model);
+    return result.changes > 0;
+  }
+
+  noteVisibilitySpend(groupId: string, at: number, cost: number, estimated: boolean, what: string): void {
+    this.db.prepare(`INSERT INTO visibility_spend (group_id, at, cost, estimated, what) VALUES (?, ?, ?, ?, ?)`).run(groupId, at, cost, estimated ? 1 : 0, what);
+  }
+
+  /** What a workspace's AI calls cost since a moment, in US dollars. */
+  visibilitySpendSince(groupId: string, since: number): number {
+    const row = this.db.prepare(`SELECT COALESCE(SUM(cost), 0) AS cost FROM visibility_spend WHERE group_id = ? AND at >= ?`).get(groupId, since) as { cost: number };
+    return row.cost;
   }
 
   /** Keep the person who made a change to a card, or forget the last one when an agent made it. */

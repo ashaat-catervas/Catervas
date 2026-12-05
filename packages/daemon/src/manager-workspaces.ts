@@ -1,5 +1,6 @@
 import { WorkspaceExports } from "./workspace-exports.js";
 import { Visibility } from "./visibility.js";
+import { VisibilityAi } from "./visibility-ai.js";
 import type { ExportSource } from "./workspace-export.js";
 import { CardMoves } from "./kanban-moves.js";
 import fs from "node:fs";
@@ -131,6 +132,10 @@ export interface WorkspaceManagerOptions {
   sockets: Pick<Sockets, "limits" | "usage">;
   /** Google's Search Console service, which Visibility reads; a stand-in in the tests. */
   searchConsoleUrl?: string;
+  /** OpenRouter, which Visibility asks AI questions through; a stand-in in the tests. */
+  openRouterUrl?: string;
+  /** This Catervas's own address, where OpenRouter's sign-in sends the browser back. Without it, no AI part. */
+  baseUrl?: () => string;
 }
 
 /**
@@ -193,6 +198,10 @@ export class WorkspaceManager {
     }, (groupId) => this.store.account.members(groupId).map((member) => ({ id: member.personId, name: member.name, role: member.role })));
     this.exports = new WorkspaceExports(this.store, this.vault, this.kanban, (groupId) => this.exportSource(groupId));
     this.visibility = new Visibility(this.store, this.signIn, this.kanban, this.items, options.searchConsoleUrl);
+    if (options.baseUrl) {
+      const visibility = this.visibility;
+      visibility.ai = new VisibilityAi(this.store, this.vault, this.kanban, options.baseUrl, (groupId) => visibility.brandOf(groupId), options.openRouterUrl);
+    }
     this.cardMoves = new CardMoves(
       this.store,
       this.kanban,

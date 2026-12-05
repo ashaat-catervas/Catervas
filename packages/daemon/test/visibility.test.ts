@@ -390,7 +390,8 @@ describe("the weekly report page and the agent's tool", () => {
     expect(WORKSPACE_TEXT.tools().find((tool) => tool.name === "read_visibility")!.description).toContain('"open"');
     const read = visibility.forAgent("grp_week", undefined) as { open: { address: string }; nextStep: string };
     expect(read.open.address).toBe("/workspaces/grp_week/visibility");
-    expect(read.nextStep).toContain("later part");
+    // Without the AI part on this host, nothing comes next.
+    expect(read.nextStep).toBeNull();
   });
 
   it("writes the report on the day the person chose, and never twice in one week when the day moves", () => {
