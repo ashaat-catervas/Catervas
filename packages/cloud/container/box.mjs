@@ -21,7 +21,8 @@
 // - GET /file?path=<path>&most=<bytes>: the bytes of a file the agent named, absolute or from the project folder.
 //   Refused, as {problem}, when it leads outside the project folder (also through a link), is missing, is a
 //   folder or not an ordinary file, or is larger than `most`.
-// - GET /instructions: the text of Claude Code's instructions file for this agent; POST /instructions writes it.
+// - GET /instructions?file=: the text of the harness's instructions file for this agent (Claude Code's CLAUDE.md or
+//   Goose's AGENTS.md); POST /instructions?file= writes it.
 // - POST /stop-runner: stop the runner and its harness, so that the next /launch starts them in this container.
 // - On SIGTERM, Cloudflare's warning before a planned stop, it saves the home folder and the whole project.
 // - At start it starts Docker's daemon, so that the agent can build and run containers inside its own.
@@ -283,10 +284,15 @@ function canConnect(port) {
 
 /** Where the image keeps every ready-made skill, and the list of those this program copied into the agent's folder. */
 const SKILLS_FROM = process.env.CATERVAS_SKILLS ?? "/opt/catervas/skills";
-const SKILLS_INTO = path.join(CLAUDE_DIR, "skills");
-/** Claude Code's instructions file for this agent, which the person reads and changes in the agent's Details. */
-const INSTRUCTIONS = path.join(CLAUDE_DIR, "CLAUDE.md");
-const SKILLS_GIVEN = path.join(SKILLS_INTO, ".catervas-given.json");
+/** Where each harness reads skills: Claude Code in its own folder, Goose in ~/.agents/skills. */
+const SKILLS_DIRS = { "claude-code": path.join(CLAUDE_DIR, "skills"), goose: path.join(HOME, ".agents", "skills") };
+let SKILLS_INTO = SKILLS_DIRS["claude-code"];
+/**
+ * The harnesses' instructions files, which the person reads and changes in the agent's Details: Claude Code's
+ * CLAUDE.md and Goose's AGENTS.md. Only these may be read or written through /instructions.
+ */
+const INSTRUCTIONS_FILES = { "~/.claude/CLAUDE.md": path.join(CLAUDE_DIR, "CLAUDE.md"), "~/.goose/config/AGENTS.md": path.join(HOME, ".goose", "config", "AGENTS.md") };
+const instructionsFile = (url) => INSTRUCTIONS_FILES[url.searchParams.get("file") ?? "~/.claude/CLAUDE.md"];
 
 /**
  * Copy the ready-made skills the agent has from the image into its own skills folder, fresh at each start, and take
@@ -294,6 +300,7 @@ const SKILLS_GIVEN = path.join(SKILLS_INTO, ".catervas-given.json");
  * the agent wrote itself, is never touched, even when it has the same name.
  */
 function giveSkills(names) {
+  const SKILLS_GIVEN = path.join(SKILLS_INTO, ".catervas-given.json");
   fs.mkdirSync(SKILLS_INTO, { recursive: true });
   let before = [];
   try {
@@ -389,6 +396,7 @@ function readFile(asked, most) {
 /** Start the runner from a launch file, with the files the agent object gives written first. */
 async function launch(body) {
   if (runner && runner.exitCode === null) return { already: true };
+  SKILLS_INTO = SKILLS_DIRS[body.launch?.harnessId] ?? SKILLS_DIRS["claude-code"];
   if (Array.isArray(body.skills)) giveSkills(body.skills);
   for (const file of body.files ?? []) {
     const where = file.path.replace(/^~(?=\/)/, HOME);
@@ -662,7 +670,9 @@ const server = http
         return send(attach(url.searchParams.get("path"), await bytesOf(request, MOST_FILE_BYTES)));
       }
       if (url.pathname === "/instructions" && request.method === "GET") {
-        return send({ content: fs.existsSync(INSTRUCTIONS) ? fs.readFileSync(INSTRUCTIONS, "utf8") : "" });
+        const file = instructionsFile(url);
+        if (!file) return send({ error: "That is not an instructions file." }, 400);
+        return send({ content: fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "" });
       }
       if (request.method !== "POST") return send({ error: "There is nothing at this address." }, 404);
       if (url.pathname === "/launch") return send(await launch(await body(request)));
@@ -678,8 +688,10 @@ const server = http
       if (url.pathname === "/claude-sign-out") return send(await claude(["auth", "logout"]));
       if (url.pathname === "/stop-runner") return send(await stopRunner());
       if (url.pathname === "/instructions") {
-        fs.mkdirSync(path.dirname(INSTRUCTIONS), { recursive: true });
-        fs.writeFileSync(INSTRUCTIONS, String((await body(request)).content ?? ""));
+        const file = instructionsFile(url);
+        if (!file) return send({ error: "That is not an instructions file." }, 400);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, String((await body(request)).content ?? ""));
         return send({ ok: true });
       }
       if (url.pathname === "/run") {

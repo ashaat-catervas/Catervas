@@ -83,10 +83,24 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
 }
 
 /**
- * The agent programs an agent in the cloud can run, in the form of the daemon's `HarnessView`: Claude Code only, for
- * now, which the shared image holds, so it is always installed and never installed by a person.
+ * The agent programs an agent in the cloud can run, in the form of the daemon's `HarnessView`. The shared image holds
+ * both, so each is always installed and never installed by a person. Which ones new agents may run is the
+ * deployment's choice (`CLOUD_PROGRAMS`): Goose only, unless it says otherwise (owner, 5 December 2026).
  */
-export const CLOUD_HARNESSES: HarnessView[] = [
+const ALL_CLOUD_HARNESSES: HarnessView[] = [
+  {
+    id: "goose",
+    name: "Goose",
+    installed: true,
+    version: null,
+    supported: true,
+    reason: null,
+    container: true,
+    context: [],
+    install: null,
+    effort: null,
+    extraFiles: false,
+  },
   {
     id: "claude-code",
     name: "Claude Code",
@@ -100,6 +114,17 @@ export const CLOUD_HARNESSES: HarnessView[] = [
     effort: null,
   },
 ];
+
+/** The programs new agents of this deployment may run, Goose first. */
+export function cloudHarnesses(env: { CLOUD_PROGRAMS?: string }): HarnessView[] {
+  const allowed = (env.CLOUD_PROGRAMS ?? "goose").split(",").map((each) => each.trim());
+  return ALL_CLOUD_HARNESSES.filter((harness) => allowed.includes(harness.id));
+}
+
+/** The refusal of a program the deployment does not offer, naming those it does. */
+function notOffered(env: { CLOUD_PROGRAMS?: string }): CatervasError {
+  return new CatervasError(400, `Agents in the cloud run ${cloudHarnesses(env).map((harness) => harness.name).join(" or ")} for now.`);
+}
 
 const SIGNED_OUT = { error: "Not signed in.", signedOut: true };
 const NOT_HERE = "This is not offered by Catervas in the cloud yet.";
@@ -309,7 +334,7 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
   const makeAgent = env.AGENTS
     ? async (groupId: string, input: Pick<CreateAgentInput, "name" | "harness" | "settings" | "approvals" | "jobsOnly">): Promise<CloudAgentView> => {
         const agents = env.AGENTS!;
-        if (input.harness.id !== "claude-code") throw new CatervasError(400, "Agents in the cloud run Claude Code for now.");
+        if (!cloudHarnesses(env).some((harness) => harness.id === input.harness.id)) throw notOffered(env);
         const taken = new Set((await accounts.agentsOf(groupId)).map((agent) => agent.name.toLowerCase()));
         let name = input.name ?? "Agent";
         for (let count = 2; input.name === undefined && taken.has(name.toLowerCase()); count++) name = `Agent ${count}`;
@@ -365,8 +390,8 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
   table.post("/api/groups", async (call: RouteRequest, reply) => {
     const input = CreateGroupInput.parse(call.body);
     // Refused before anything is made, so that no workspace is left without the agent that was asked for.
-    if (input.firstAgent && input.agentHarness !== undefined && input.agentHarness !== "claude-code") {
-      throw new CatervasError(400, "Agents in the cloud run Claude Code for now.");
+    if (input.firstAgent && input.agentHarness !== undefined && !cloudHarnesses(env).some((harness) => harness.id === input.agentHarness)) {
+      throw notOffered(env);
     }
     const spec = GroupSpec.parse({
       id: newId("grp"),
@@ -382,12 +407,14 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     });
     await accounts.createWorkspace(spec, person.id);
     let view = await stubOf(spec.id).setUp(spec, await peopleOf(spec.id));
-    // As on a person's computer: the workspace's first agent, named after it, and its Welcome page. The cloud runs
-    // Claude Code only. An agent that cannot be made is only logged, and the workspace is made all the same.
+    // As on a person's computer: the workspace's first agent, named after it, and its Welcome page, on the program
+    // asked for, or else the first the deployment offers (Goose). An agent that cannot be made is only logged, and the
+    // workspace is made all the same.
     let agentName: string | null = null;
     if (input.firstAgent && makeAgent) {
       try {
-        agentName = (await makeAgent(spec.id, { name: workspaceAgentName(spec.name), harness: { id: "claude-code" } })).name;
+        const program = input.agentHarness ?? cloudHarnesses(env)[0]?.id ?? "goose";
+        agentName = (await makeAgent(spec.id, { name: workspaceAgentName(spec.name), harness: { id: program } })).name;
       } catch (error) {
         console.error(JSON.stringify({ workspace: "first-agent-not-made", message: String(error) }));
       }
@@ -409,7 +436,7 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
   if (env.AGENTS) {
     const agents = env.AGENTS;
     const agentStub = (agentId: string) => agents.get(agents.idFromName(agentId));
-    table.get("/api/harnesses", async () => CLOUD_HARNESSES);
+    table.get("/api/harnesses", async () => cloudHarnesses(env));
     // The ready-made lists, read by the Ecosystems section for each part's name and description, and the bundles,
     // with the parts an agent in the cloud cannot be given yet and why.
     table.get("/api/catalog", async () => CATALOG);

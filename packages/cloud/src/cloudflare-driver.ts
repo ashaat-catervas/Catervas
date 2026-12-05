@@ -138,13 +138,13 @@ export class CloudflareDriver implements RuntimeDriver {
     return { cpuPercent: 0, memoryBytes: stats.memory.programsBytes ?? stats.memory.usedBytes ?? 0, memoryLimitBytes: stats.memory.limitBytes };
   }
 
-  /** The text of the harness's instructions file in the container. */
-  async readInstructions(): Promise<string> {
-    return String(((await this.get("/instructions")) as { content?: unknown }).content ?? "");
+  /** The text of the harness's instructions file in the container, from the home folder, such as ~/.claude/CLAUDE.md. */
+  async readInstructions(file = "~/.claude/CLAUDE.md"): Promise<string> {
+    return String(((await this.get(`/instructions?file=${encodeURIComponent(file)}`)) as { content?: unknown }).content ?? "");
   }
 
-  async writeInstructions(content: string): Promise<void> {
-    await this.post("/instructions", { content });
+  async writeInstructions(content: string, file = "~/.claude/CLAUDE.md"): Promise<void> {
+    await this.post(`/instructions?file=${encodeURIComponent(file)}`, { content });
   }
 
   /** Write a person's attached file at `relative` (attachments/<folder>/<name>) in the project folder. */

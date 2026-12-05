@@ -46,6 +46,13 @@ export interface CloudHarness {
    * that is meant to ask has its conversations opened with it, unless its own settings choose the option.
    */
   askMode?: { option: string; value: string };
+  /** The harness's instructions file, which a person changes in the agent's Details, from the home folder (~). Left out, Claude Code's. */
+  instructionsFile?: string;
+  /**
+   * Where Catervas writes its note to the agent at each start, for a harness that takes no note when a conversation
+   * opens (Goose). Left out, the note goes with each conversation, as Claude Code's helper takes it.
+   */
+  briefingFile?: string;
 }
 
 /** Claude Code, as the shared image holds it, through its ACP helper. */
@@ -58,7 +65,32 @@ export const CLAUDE_CODE_IN_BOX: CloudHarness = {
   env: { CLAUDE_CONFIG_DIR: `${IN_BOX.home}/.claude`, CLAUDE_CODE_EXECUTABLE: "/usr/local/bin/claude", MCP_TIMEOUT: "120000" },
   // As the daemon's adapter says: in its "default" mode Claude Code asks before it writes or runs anything.
   askMode: { option: "mode", value: "default" },
+  instructionsFile: "~/.claude/CLAUDE.md",
 };
+
+/**
+ * Goose, the default agent program (owner, 5 December 2026), as the shared image holds it: its ACP build, which speaks
+ * ACP on its input and output. Every file Goose keeps goes under its own folder in the agent's home, its keys out of
+ * the computer's keyring. Goose reads every file named in CONTEXT_FILE_NAMES from that folder at the start of a
+ * conversation, so Catervas's note goes in a file of its own, CATERVAS.md, beside the person's AGENTS.md.
+ */
+export const GOOSE_IN_BOX: CloudHarness = {
+  id: "goose",
+  command: "/usr/local/bin/goose-acp",
+  args: [],
+  env: {
+    GOOSE_PATH_ROOT: `${IN_BOX.home}/.goose`,
+    GOOSE_DISABLE_KEYRING: "1",
+    CONTEXT_FILE_NAMES: JSON.stringify([".goosehints", "AGENTS.md", "CATERVAS.md"]),
+  },
+  // Goose acts without asking in its default mode, "auto"; "approve" asks before every tool call.
+  askMode: { option: "mode", value: "approve" },
+  instructionsFile: "~/.goose/config/AGENTS.md",
+  briefingFile: "~/.goose/config/CATERVAS.md",
+};
+
+/** The model names Goose needs for the deployment's short ones, which Claude Code understands by themselves. */
+const GOOSE_MODELS: Record<string, string> = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5" };
 
 /** The times an agent's object works to. Each has a default from the hosting plan. */
 export interface AgentTimings {
@@ -983,7 +1015,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
         if (typeof content !== "string") throw new CatervasError(400, "Give the file's text.");
         if (content.length > INSTRUCTIONS_MAX) throw new CatervasError(400, `The instructions are too long. Keep them under ${INSTRUCTIONS_MAX.toLocaleString("en")} characters.`);
         if (this.box?.running === true) {
-          await this.driver!.writeInstructions(content);
+          await this.driver!.writeInstructions(content, this.harness().instructionsFile);
           this.kv(K.instructions, { content, pending: false });
         } else this.kv(K.instructions, { content, pending: true });
         return [await this.instructionsView()];
@@ -997,7 +1029,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // A person's save that is still waiting for the next start is newer than what the container holds.
     if (this.box?.running === true && kept?.pending !== true) {
       try {
-        content = await this.driver!.readInstructions();
+        content = await this.driver!.readInstructions(this.harness().instructionsFile);
         this.kv(K.instructions, { content, pending: false });
       } catch {
         // The container is busy starting or stopping: the kept text is shown.
@@ -1017,7 +1049,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
   private async keepInstructions(): Promise<void> {
     if (this.get<KeptInstructions>(K.instructions)?.pending === true) return;
     try {
-      this.kv(K.instructions, { content: await this.driver!.readInstructions(), pending: false });
+      this.kv(K.instructions, { content: await this.driver!.readInstructions(this.harness().instructionsFile), pending: false });
     } catch {
       // Not read: the text kept earlier stays.
     }
@@ -1988,6 +2020,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
     return (this.ctx as unknown as { exports?: Record<string, ((options: { props: unknown }) => Fetcher) | undefined> }).exports;
   }
 
+  /**
+   * How this agent's harness runs in the container: Goose for an agent on Goose, otherwise the deployment's own
+   * harness (Claude Code), so that agents made before Goose keep running as they did.
+   */
+  private harness(): CloudHarness & { instructionsFile: string } {
+    const harness = this.record().spec.harness.id === GOOSE_IN_BOX.id ? GOOSE_IN_BOX : this.made.harness;
+    return { ...harness, instructionsFile: harness.instructionsFile ?? "~/.claude/CLAUDE.md" };
+  }
+
   /** Whether this deployment has the proxy, which adds keys outside the containers. */
   private proxy(): boolean {
     return this.made?.keysOutside ?? (this.exports()?.AgentProxy !== undefined && this.ctx.container !== undefined);
@@ -1999,9 +2040,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const agentId = record.spec.id;
     const token = randomToken();
     this.store.setSeqOffset(agentId, 0);
-    const harness = this.made.harness;
+    const harness = this.harness();
     const servers = await this.toolServers();
     const waiting = this.get<KeptInstructions>(K.instructions);
+    const files = [
+      // Instructions a person saved while the agent slept, written over the file its saved home folder brought back.
+      ...(waiting?.pending === true ? [{ path: harness.instructionsFile, content: waiting.content }] : []),
+      // A harness that takes no note when a conversation opens reads it from its own file, written fresh each start.
+      ...(harness.briefingFile ? [{ path: harness.briefingFile, content: this.briefing(record.spec) }] : []),
+    ];
     await this.driver!.start(
       record.spec,
       { command: harness.command, args: harness.args, env: harness.env, cwd: IN_BOX.project },
@@ -2010,12 +2057,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
         protocol: "acp",
         startSeq: this.store.maxSeq(agentId),
         mcpServers: servers,
-        systemPrompt: this.briefing(record.spec),
+        ...(!harness.briefingFile && { systemPrompt: this.briefing(record.spec) }),
         skills: record.spec.skills ?? [],
         token,
         env: await this.startEnv(record.spec),
-        // Instructions a person saved while the agent slept, written over the file its saved home folder brought back.
-        ...(waiting?.pending === true && { files: [{ path: "~/.claude/CLAUDE.md", content: waiting.content }] }),
+        ...(files.length > 0 && { files }),
       },
     );
     if (waiting?.pending === true) this.kv(K.instructions, { content: waiting.content, pending: false });
@@ -2289,6 +2335,12 @@ export class AgentObject extends DurableObject<CloudEnv> {
     if (spec.harness.id === SUBSCRIPTION_HARNESS) {
       if (chosen.AGENT_MODEL && env.ANTHROPIC_MODEL === undefined) env.ANTHROPIC_MODEL = chosen.AGENT_MODEL;
       if (chosen.AGENT_EFFORT && env.CLAUDE_CODE_EFFORT_LEVEL === undefined) env.CLAUDE_CODE_EFFORT_LEVEL = chosen.AGENT_EFFORT;
+    }
+    if (spec.harness.id === GOOSE_IN_BOX.id && "ANTHROPIC_API_KEY" in env) {
+      // Goose on the workspace's model key: Anthropic, whose calls the proxy takes and puts the key in, with the
+      // deployment's model. Goose needs a model's full name, not the short one Claude Code understands.
+      env.GOOSE_PROVIDER = "anthropic";
+      if (chosen.AGENT_MODEL) env.GOOSE_MODEL = GOOSE_MODELS[chosen.AGENT_MODEL] ?? chosen.AGENT_MODEL;
     }
     return env;
   }

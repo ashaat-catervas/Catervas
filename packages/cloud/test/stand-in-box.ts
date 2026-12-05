@@ -131,11 +131,15 @@ export class StandInBox implements AgentBox {
           commands: this.commands,
           runner: this.runner !== null,
         } satisfies BoxStats);
-      case "/instructions":
-        // As the box program does: the instructions file in the home folder, read with GET and written with POST.
-        if ((init?.method ?? "GET") === "GET") return Response.json({ content: this.disk.home.get(INSTRUCTIONS_FILE) ?? "" });
-        this.disk.home.set(INSTRUCTIONS_FILE, String(body.content ?? ""));
+      case "/instructions": {
+        // As the box program does: the harness's instructions file in the home folder (Claude Code's or Goose's),
+        // read with GET and written with POST.
+        const file = (url.searchParams.get("file") ?? `~/${INSTRUCTIONS_FILE}`).replace(/^~\//, "");
+        if (![INSTRUCTIONS_FILE, ".goose/config/AGENTS.md"].includes(file)) return Response.json({ error: "That is not an instructions file." }, { status: 400 });
+        if ((init?.method ?? "GET") === "GET") return Response.json({ content: this.disk.home.get(file) ?? "" });
+        this.disk.home.set(file, String(body.content ?? ""));
         return Response.json({ ok: true });
+      }
       case "/launch":
         for (const file of (body.files as { path: string; content: string }[] | undefined) ?? []) this.disk.home.set(file.path.replace(/^~\//, ""), file.content);
         this.launches.push({ skills: (body.skills as string[] | undefined) ?? null, launch: body.launch as RunnerLaunch });
