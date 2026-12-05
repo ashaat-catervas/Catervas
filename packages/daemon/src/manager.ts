@@ -263,6 +263,8 @@ export interface ManagerOptions {
   catervasHome: string;
   /** Google's Search Console service, which Visibility reads; a stand-in in the tests. */
   searchConsoleUrl?: string;
+  /** OpenRouter, which Visibility asks AI questions through; a stand-in in the tests. */
+  openRouterUrl?: string;
   store: Store;
   runtimes: Partial<Record<AgentSpec["runtime"]["type"], RuntimeDriver>>;
   /** The first port of the first block given to an agent. Tests give each run its own, apart from a real Catervas's. */
@@ -452,6 +454,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       notices: options.notices,
       sockets: { limits: this.limits, usage: this.costs },
       searchConsoleUrl: options.searchConsoleUrl,
+      openRouterUrl: options.openRouterUrl,
+      baseUrl: options.baseUrl,
       host: {
         emit: (event: "groups" | "board", view: GroupView[] | BoardView) => this.emit(event as "groups", view as GroupView[]),
         record: (agentId) => this.record(agentId),

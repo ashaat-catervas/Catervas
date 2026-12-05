@@ -62,6 +62,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/auth": open,
   "GET /api/oauth/callback": open,
   "GET /api/openrouter/callback": open,
+  "GET /api/visibility/openrouter/back/:state": open,
 
   // What any signed-in person may read: what Catervas offers, and the lists cut to what they may see.
   "GET /api/harnesses": signedIn,
@@ -264,6 +265,15 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "DELETE /api/groups/:id/visibility/connect": at("group", "manage-connections"),
   "GET /api/groups/:id/visibility/google-sites": at("group", "manage-connections"),
   "PUT /api/groups/:id/visibility/sites": at("group", "manage-connections"),
+  "POST /api/groups/:id/visibility/openrouter": at("group", "manage-connections"),
+  "PUT /api/groups/:id/visibility/openrouter": at("group", "manage-connections"),
+  "DELETE /api/groups/:id/visibility/openrouter": at("group", "manage-connections"),
+  "PUT /api/groups/:id/visibility/ai": at("group", "manage-connections"),
+  "PUT /api/groups/:id/visibility/questions": at("group", "write"),
+  "POST /api/groups/:id/visibility/questions/suggest": at("group", "write"),
+  "POST /api/groups/:id/visibility/ask": at("group", "write"),
+  "GET /api/groups/:id/visibility/answers": at("group", "write"),
+  "PUT /api/groups/:id/visibility/answers/recommends": at("group", "write"),
   "GET /api/groups/:id/export": at("group", "settings"),
   "PUT /api/groups/:id/export": at("group", "settings"),
   "DELETE /api/groups/:id/export": at("group", "settings"),

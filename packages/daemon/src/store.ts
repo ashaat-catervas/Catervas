@@ -1077,6 +1077,55 @@ const MIGRATIONS: string[] = [
      PRIMARY KEY (group_id, site_url, page),
      FOREIGN KEY (group_id, site_url) REFERENCES visibility_sites(group_id, site_url) ON DELETE CASCADE
    );`,
+  // Visibility's Phase 2 (5 December 2026): asking AI assistants through the workspace's own OpenRouter account. The
+  // settings (models, monthly limit, the weekly day and time), the buyer questions, each answer of each week, and
+  // what each call cost, so that Visibility stops at the person's monthly limit. The OpenRouter key is in the vault.
+  `CREATE TABLE IF NOT EXISTS visibility_ai (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     models TEXT NOT NULL,
+     monthly_limit REAL NOT NULL,
+     ask_day INTEGER NOT NULL,
+     ask_time TEXT NOT NULL,
+     key_way TEXT,
+     created_at INTEGER NOT NULL,
+     last_week TEXT,
+     last_run_at INTEGER,
+     last_error TEXT,
+     stopped TEXT,
+     limit_card TEXT
+   );
+   CREATE TABLE IF NOT EXISTS visibility_questions (
+     id TEXT PRIMARY KEY,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     text TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     position INTEGER NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS visibility_questions_group ON visibility_questions(group_id, position);
+   CREATE TABLE IF NOT EXISTS visibility_answers (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     week TEXT NOT NULL,
+     question_id TEXT NOT NULL REFERENCES visibility_questions(id) ON DELETE CASCADE,
+     model TEXT NOT NULL,
+     asked_at INTEGER NOT NULL,
+     text TEXT NOT NULL,
+     citations TEXT NOT NULL,
+     named TEXT NOT NULL,
+     competitors TEXT NOT NULL,
+     linked INTEGER NOT NULL,
+     recommends TEXT,
+     cost REAL NOT NULL,
+     PRIMARY KEY (group_id, week, question_id, model)
+   );
+   CREATE TABLE IF NOT EXISTS visibility_spend (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     at INTEGER NOT NULL,
+     cost REAL NOT NULL,
+     estimated INTEGER NOT NULL,
+     what TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS visibility_spend_group ON visibility_spend(group_id, at);`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -1894,7 +1943,11 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   job_loops: "workspace",
   job_loop_choices: "workspace",
   visibility_days: "workspace",
+  visibility_ai: "workspace",
+  visibility_answers: "workspace",
   visibility_inspections: "workspace",
+  visibility_questions: "workspace",
+  visibility_spend: "workspace",
   visibility_report_times: "workspace",
   visibility_reports: "workspace",
   visibility_settings: "workspace",

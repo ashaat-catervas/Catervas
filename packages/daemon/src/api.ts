@@ -412,7 +412,9 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   // another site, which carries no cookie; an unguessable one-time value
   // protects it instead.
   const needsSignIn = (path: string) =>
-    path.startsWith("/api/") && !["/api/health", "/api/auth", "/api/oauth/callback", "/api/openrouter/callback"].includes(path);
+    path.startsWith("/api/") &&
+    !["/api/health", "/api/auth", "/api/oauth/callback", "/api/openrouter/callback"].includes(path) &&
+    !/^\/api\/visibility\/openrouter\/back\/[\w-]+$/.test(path);
   // Who made a call. A person seen for the first time is kept, and their invitations become memberships.
   const caller = async (headers: Record<string, string | string[] | undefined>): Promise<Person | null> => {
     const person = await identity.who(callOf(headers));
@@ -646,6 +648,20 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       }
     },
   );
+
+  // Where OpenRouter sends the browser back after the person approves Visibility's key (visibility-ai.ts). Like the
+  // routes above, it carries no cookie; the one-time value in the path, made for one workspace, protects it.
+  routes.get<{ Params: { state: string }; Querystring: { code?: string } }>("/api/visibility/openrouter/back/:state", async (request, reply) => {
+    if (!manager.visibility.ai || !request.query.code) {
+      return signInResultPage(reply, "Not connected", "OpenRouter did not finish the sign-in. You can close this tab and press Connect OpenRouter again.");
+    }
+    try {
+      await manager.visibility.ai.completeSignIn(request.params.state, request.query.code);
+      return signInResultPage(reply, "Connected", "OpenRouter is connected to Visibility. You can close this tab.");
+    } catch (failure) {
+      return signInResultPage(reply, "Not connected", (failure as Error).message);
+    }
+  });
 
   // Where OpenRouter sends the browser back to after the person approves (see openrouter.ts). Like the route above,
   // it carries no cookie; the state, good once and for ten minutes, protects it, and the key is never shown.
@@ -1150,6 +1166,47 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   routes.get<{ Params: Params }>("/api/groups/:id/visibility/google-sites", async (request) => {
     manager.group(request.params.id);
     return manager.visibility.googleSites(request.params.id);
+  });
+  // Visibility's AI answers (visibility-ai.ts), through the workspace's own OpenRouter account.
+  const ai = () => {
+    if (!manager.visibility.ai) throw new CatervasError(404, "This Catervas does not ask AI assistants for Visibility.");
+    return manager.visibility.ai;
+  };
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/openrouter", async (request) => {
+    manager.group(request.params.id);
+    return { url: ai().connect(request.params.id) };
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/openrouter", async (request) => {
+    manager.group(request.params.id);
+    return ai().pasteKey(request.params.id, request.body ?? {});
+  });
+  routes.delete<{ Params: Params }>("/api/groups/:id/visibility/openrouter", async (request) => {
+    manager.group(request.params.id);
+    return ai().disconnect(request.params.id);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/ai", async (request) => {
+    manager.group(request.params.id);
+    return ai().saveSettings(request.params.id, request.body ?? {});
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/questions", async (request) => {
+    manager.group(request.params.id);
+    return ai().saveQuestions(request.params.id, request.body ?? {});
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/questions/suggest", async (request) => {
+    manager.group(request.params.id);
+    return ai().suggestQuestions(request.params.id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/ask", async (request) => {
+    manager.group(request.params.id);
+    return ai().askNow(request.params.id);
+  });
+  routes.get<{ Params: Params; Querystring: { week?: string } }>("/api/groups/:id/visibility/answers", async (request) => {
+    manager.group(request.params.id);
+    return ai().report(request.params.id, request.query.week);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/answers/recommends", async (request) => {
+    manager.group(request.params.id);
+    return ai().markRecommends(request.params.id, request.body ?? {});
   });
   routes.put<{ Params: Params }>("/api/groups/:id/visibility/sites", async (request) => {
     manager.group(request.params.id);

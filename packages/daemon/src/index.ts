@@ -148,6 +148,8 @@ export interface DaemonOptions {
   github?: { clientId?: string; webUrl?: string; apiUrl?: string; cloneUrl?: string };
   /** A stand-in for Google's sign-in and the app that signs in there, for tests. */
   google?: Partial<GoogleEndpoints> & { app?: GoogleClient | null };
+  /** A stand-in for OpenRouter, which Visibility asks AI questions through, for tests. */
+  openRouterUrl?: string;
   /** A stand-in for Microsoft's sign-in and the app that signs in there, for tests. */
   microsoft?: Partial<MicrosoftEndpoints> & { app?: MicrosoftClient | null };
   /**
@@ -346,6 +348,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     jobs: options.jobs,
     notices: options.notices,
     ...(googleEndpoints.serviceOrigin && { searchConsoleUrl: `${googleEndpoints.serviceOrigin}/webmasters/v3` }),
+    ...(options.openRouterUrl && { openRouterUrl: options.openRouterUrl }),
     limits: options.sockets?.limits,
     usage: options.sockets?.usage,
   });

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Check, Circle, Plus, RefreshCw, X } from "lucide-react";
 import { VisibilitySymbol } from "./placeSymbols";
 import { countryName, deviceName } from "./countries";
+import { AiAnswersTab, AiSettings, ConnectAi, NamedByAiTile, QuestionsStep } from "./VisibilityAi";
+import { call, when, type AiReport, type AiView } from "./visibilityApi";
 import type { GroupView } from "@catervas/daemon";
 import { mayManagePeople, type Members } from "./people";
 import { store } from "./store";
@@ -11,8 +13,9 @@ import { Button, ConfirmButton, FIELD } from "./ui";
  * Visibility, the app under Apps that shows how Google finds the workspace's site (owner, 5 December 2026). The
  * screens follow the slides "Visibility: how people find, start and set up the app". In order: the first open shows a
  * list of tasks. The person connects Google Search Console, chooses the workspace's sites, and describes the brand.
- * Catervas then reads the numbers, and the app shows the report with three tabs: Overview, Google and Settings.
- * Asking AI assistants and publishing posts come in later parts, so their tasks say "Coming soon". The daily reading
+ * Catervas then reads the numbers, and the app shows the report with its tabs: Overview, Google, AI answers and
+ * Settings. Asking AI assistants (VisibilityAi.tsx) works alone too, with the workspace's own OpenRouter account.
+ * Publishing posts comes in a later part, so its task says "Coming soon". The daily reading
  * and the weekly report also show on the workspace's Schedule, as work Catervas does itself (VisibilityTimers).
  */
 
@@ -39,6 +42,7 @@ interface View {
   refresh: { running: boolean; time: string; lastSuccessAt: number | null; lastAttemptAt: number | null; lastError: string | null };
   schedule: { read: Timer; report: Timer & { day: number } };
   inspectionError: string | null;
+  ai: AiView | null;
 }
 
 interface Timer {
@@ -92,19 +96,13 @@ interface Report {
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-type Tab = "overview" | "google" | "settings";
+type Tab = "overview" | "google" | "ai" | "settings";
+type Step = "list" | "connect" | "sites" | "brand" | "ai" | "questions";
 type Range = "28d" | "3m" | "16m";
 
-async function call<T>(method: string, route: string, body?: unknown): Promise<T> {
-  const response = await fetch(route, { method, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  const data = await response.json().catch(() => undefined);
-  if (!response.ok) throw new Error(data?.error ?? "Something went wrong.");
-  return data as T;
-}
 
 const number = (value: number) => Math.round(value).toLocaleString();
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
-const when = (at: number) => new Date(at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 /** The change from one number to another in words, such as "8% more than the week before". */
 function change(now: number, before: number, better: "more" | "less" = "more"): { words: string; good: boolean | null } {
@@ -127,7 +125,7 @@ export function openVisibilitySettings(groupId: string): void {
 export function VisibilityApp({ group, people }: { group: GroupView; people: Members | undefined }) {
   const [view, setView] = useState<View | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [step, setStep] = useState<"list" | "connect" | "sites" | "brand" | null>(null);
+  const [step, setStep] = useState<Step | null>(null);
   const [tab, setTab] = useState<Tab>(() => {
     const asked = tabToOpen ?? "overview";
     tabToOpen = null;
@@ -150,7 +148,8 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
     void load();
   }, [load]);
   // While Google is being connected, or numbers read, the view is read again every two seconds.
-  const waiting = step === "connect" || (view?.refresh.running ?? false) || (view !== null && view.sites.some((site) => site.importedAt === null));
+  const waiting =
+    step === "connect" || step === "ai" || (view?.refresh.running ?? false) || (view?.ai?.running ?? false) || (view !== null && view.sites.some((site) => site.importedAt === null));
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(() => void load(), 2000);
@@ -159,8 +158,9 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
 
   if (!view) return <p className="text-[13px] text-ink-3">{problem ?? "Opening Visibility…"}</p>;
 
-  // Each task works alone: the report shows once Google is connected and a site chosen, with or without the brand.
-  const ready = view.google.connected && view.sites.length > 0;
+  // Each task works alone: the report shows once Google is connected and a site chosen, or once AI assistants have
+  // questions to ask, with or without the other.
+  const ready = (view.google.connected && view.sites.length > 0) || (view.ai !== null && view.ai.connected && view.ai.questions.length > 0);
   const shown = step ?? (ready ? null : "list");
   const take = (next: View) => {
     setView(next);
@@ -190,6 +190,31 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
       )}
       {shown === "sites" && <ChooseSites base={base} onDone={(next) => (take(next), setStep(next.brand ? null : "brand"))} onCancel={() => setStep(null)} onProblem={setProblem} />}
       {shown === "brand" && <BrandStep view={view} base={base} onDone={(next) => (take(next), setStep(null))} onCancel={() => setStep(null)} onProblem={setProblem} />}
+      {shown === "ai" && view.ai && (
+        <ConnectAi
+          ai={view.ai}
+          base={base}
+          onDone={() => {
+            void load();
+            setStep(view.brand ? "questions" : "brand");
+          }}
+          onCancel={() => setStep(null)}
+          onProblem={setProblem}
+        />
+      )}
+      {shown === "questions" && view.ai && (
+        <QuestionsStep
+          ai={view.ai}
+          base={base}
+          onDone={() => {
+            void load();
+            setStep(null);
+            setTab("ai");
+          }}
+          onCancel={() => setStep(null)}
+          onProblem={setProblem}
+        />
+      )}
       {shown === null && (
         <>
           <nav role="tablist" aria-label="Visibility" className="flex gap-1 border-b border-line pb-2">
@@ -197,6 +222,7 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
               [
                 ["overview", "Overview"],
                 ["google", "Google"],
+                ...(view.ai ? ([["ai", "AI answers"]] as const) : []),
                 ["settings", "Settings"],
               ] as const
             ).map(([id, label]) => (
@@ -212,9 +238,23 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
             ))}
           </nav>
           {tab === "settings" ? (
-            <SettingsTab view={view} base={base} owner={owner} onChange={take} onStep={setStep} onProblem={setProblem} />
+            <SettingsTab view={view} base={base} owner={owner} onChange={take} onReload={load} onStep={setStep} onProblem={setProblem} />
+          ) : tab === "ai" && view.ai ? (
+            view.ai.connected && view.ai.questions.length > 0 ? (
+              <AiAnswersTab
+                ai={view.ai}
+                base={base}
+                brandNames={{ brand: view.brand ? [view.brand.name, ...view.brand.otherNames] : [], competitors: view.brand?.competitors ?? [] }}
+                onChange={() => void load()}
+                onProblem={setProblem}
+              />
+            ) : (
+              <NotSetUp words={view.ai.connected ? "Add the buyer questions that Visibility asks each week." : "Connect your own OpenRouter account to ask AI assistants about your site."} button={view.ai.connected ? "Add buyer questions" : "Connect OpenRouter"} onPress={() => setStep(view.ai!.connected ? "questions" : "ai")} />
+            )
+          ) : view.sites.length === 0 ? (
+            <NotSetUp words="Connect Google Search Console to see how Google finds your site." button={view.google.connected ? "Choose sites" : "Connect Google Search Console"} onPress={() => setStep(view.google.connected ? "sites" : "connect")} />
           ) : (
-            <ReportTabs view={view} base={base} tab={tab} onProblem={setProblem} />
+            <ReportTabs view={view} base={base} tab={tab} onProblem={setProblem} onStep={setStep} />
           )}
         </>
       )}
@@ -222,8 +262,20 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
   );
 }
 
+/** A tab whose task is not done yet: what it needs, and the button that starts it. */
+function NotSetUp({ words, button, onPress }: { words: string; button: string; onPress: () => void }) {
+  return (
+    <div className="space-y-3 rounded-xl border border-line bg-panel p-6">
+      <p className="text-ink-2">{words}</p>
+      <Button variant="primary" onClick={onPress}>
+        {button}
+      </Button>
+    </div>
+  );
+}
+
 /** The first open: four tasks, each of which works alone. */
-function SetupList({ view, owner, groupName, onStep }: { view: View; owner: boolean; groupName: string; onStep: (step: "connect" | "sites" | "brand") => void }) {
+function SetupList({ view, owner, groupName, onStep }: { view: View; owner: boolean; groupName: string; onStep: (step: Step) => void }) {
   const connected = view.google.connected && view.sites.length > 0;
   const tasks: { title: string; words: string; done: boolean; button: ReactNode; optional?: boolean }[] = [
     {
@@ -248,7 +300,21 @@ function SetupList({ view, owner, groupName, onStep }: { view: View; owner: bool
         </Button>
       ),
     },
-    { title: "Ask AI assistants", words: "Needs your own OpenRouter account", done: false, optional: true, button: <ComingSoon /> },
+    view.ai
+      ? {
+          title: "Ask AI assistants",
+          words: view.ai.connected ? `${view.ai.questions.length} buyer questions, ${view.ai.ask.words.toLowerCase()}` : "Needs your own OpenRouter account",
+          done: view.ai.connected && view.ai.questions.length > 0,
+          optional: true,
+          button: owner || view.ai.connected ? (
+            <Button variant="plain" onClick={() => onStep(view.ai!.connected ? "questions" : "ai")}>
+              {view.ai.connected ? (view.ai.questions.length > 0 ? "Change" : "Add questions") : "Connect"}
+            </Button>
+          ) : (
+            <span className="text-ink-3">An Owner of {groupName} connects it</span>
+          ),
+        }
+      : { title: "Ask AI assistants", words: "Needs your own OpenRouter account", done: false, optional: true, button: <ComingSoon /> },
     { title: "Choose where posts go", words: "WordPress or a GitHub pull request", done: false, optional: true, button: <ComingSoon /> },
   ];
   return (
@@ -525,7 +591,14 @@ function BrandStep({ view, base, onDone, onCancel, onProblem }: { view: View; ba
 }
 
 /** The Overview and Google tabs, which read the report of the site chosen at the top. */
-function ReportTabs({ view, base, tab, onProblem }: { view: View; base: string; tab: Tab; onProblem: (words: string) => void }) {
+function ReportTabs({ view, base, tab, onProblem, onStep }: { view: View; base: string; tab: Tab; onProblem: (words: string) => void; onStep: (step: Step) => void }) {
+  const [aiReport, setAiReport] = useState<AiReport | null>(null);
+  const aiReady = (view.ai?.connected ?? false) && (view.ai?.questions.length ?? 0) > 0;
+  const aiRun = view.ai?.lastRunAt;
+  useEffect(() => {
+    if (!aiReady) return;
+    void call<AiReport>("GET", `${base}/answers`).then(setAiReport, () => setAiReport(null));
+  }, [base, aiReady, aiRun]);
   const [site, setSite] = useState(view.sites[0]?.siteUrl ?? "");
   const [range, setRange] = useState<Range>("28d");
   const [report, setReport] = useState<Report | null>(null);
@@ -572,7 +645,10 @@ function ReportTabs({ view, base, tab, onProblem }: { view: View; base: string; 
           <p className="mt-1">You can leave this page. Waiting on you says when the report is ready.</p>
         </div>
       ) : tab === "overview" ? (
-        <Overview report={report} />
+        <Overview
+          report={report}
+          ai={<NamedByAiTile ai={view.ai} report={aiReport} onConnect={() => onStep(view.ai?.connected ? "questions" : "ai")} tile={(props) => <Tile {...props} />} />}
+        />
       ) : (
         <GoogleTab report={report} inspectionError={view.inspectionError} />
       )}
@@ -580,7 +656,7 @@ function ReportTabs({ view, base, tab, onProblem }: { view: View; base: string; 
   );
 }
 
-function Tile({ label, value, note, good }: { label: string; value: string; note: string; good?: boolean | null }) {
+function Tile({ label, value, note, good }: { label: string; value: string; note: ReactNode; good?: boolean | null }) {
   return (
     <div className="rounded-xl border border-line bg-panel p-4">
       <p className="text-ink-3">{label}</p>
@@ -598,7 +674,7 @@ function positionWords(now: number, before: number | null): string {
   return `${moved > 0 ? "Better" : "Worse"} by ${Math.abs(moved).toFixed(1)} than the week before`;
 }
 
-function Overview({ report }: { report: Report }) {
+function Overview({ report, ai }: { report: Report; ai: ReactNode }) {
   const week = report.week;
   const before = report.weekBefore;
   if (!week) return <p className="text-ink-3">Google has no numbers for this site yet.</p>;
@@ -611,7 +687,7 @@ function Overview({ report }: { report: Report }) {
         <Tile label="Clicks, last 7 days" value={number(week.clicks)} note={clicks.words} good={clicks.good} />
         <Tile label="Times shown in Google" value={number(week.impressions)} note={shown.words} good={shown.good} />
         <Tile label="Average position" value={week.position.toFixed(1)} note={positionWords(week.position, before?.position ?? null)} good={position.good} />
-        <Tile label="Named by AI" value="Coming soon" note="Needs AI answers, a later part of Visibility" />
+        {ai}
       </div>
       <section className="space-y-2">
         <h3 className="text-[15px] font-semibold text-ink">Closest to Google's first page</h3>
@@ -792,6 +868,7 @@ function SettingsTab({
   base,
   owner,
   onChange,
+  onReload,
   onStep,
   onProblem,
 }: {
@@ -799,7 +876,8 @@ function SettingsTab({
   base: string;
   owner: boolean;
   onChange: (next: View) => void;
-  onStep: (step: "connect" | "sites" | "brand") => void;
+  onReload: () => Promise<void>;
+  onStep: (step: Step) => void;
   onProblem: (words: string) => void;
 }) {
   const [time, setTime] = useState(view.refresh.time);
@@ -861,6 +939,11 @@ function SettingsTab({
             ))}
         </>,
       )}
+      {view.ai &&
+        section(
+          "AI assistants",
+          <AiSettings ai={view.ai} base={base} owner={owner} onChange={() => void onReload()} onStep={onStep} onProblem={onProblem} />,
+        )}
       {section(
         "Schedule",
         <>
@@ -897,7 +980,10 @@ function SettingsTab({
               Save the day and time
             </Button>
           </div>
-          <p className="pt-1 text-ink-3">Catervas does both by itself, without an agent or an AI model. Both also show on the workspace's Schedule.</p>
+          <p className="pt-1 text-ink-3">
+            Catervas does both by itself, without an agent or an AI model. Both also show on the workspace's Schedule
+            {view.ai?.connected ? `, with asking the AI assistants (${view.ai.ask.words.toLowerCase()}), which is set under AI assistants` : ""}.
+          </p>
         </>,
       )}
     </div>
@@ -979,13 +1065,19 @@ export function VisibilityTimers({ group }: { group: GroupView }) {
       current = false;
     };
   }, [group.id]);
-  if (!view || view.sites.length === 0) return null;
+  const aiOn = view?.ai?.connected === true && view.ai.questions.length > 0;
+  if (!view || (view.sites.length === 0 && !aiOn)) return null;
   const rows: { name: string; timer: Timer; last: string }[] = [
-    {
-      name: "Read new Google data",
-      timer: view.schedule.read,
-      last: view.refresh.lastError ? "Failed" : view.refresh.lastSuccessAt ? when(view.refresh.lastSuccessAt) : "Not yet",
-    },
+    ...(view.sites.length > 0
+      ? [
+          {
+            name: "Read new Google data",
+            timer: view.schedule.read,
+            last: view.refresh.lastError ? "Failed" : view.refresh.lastSuccessAt ? when(view.refresh.lastSuccessAt) : "Not yet",
+          },
+        ]
+      : []),
+    ...(aiOn ? [{ name: "Ask the AI assistants", timer: view.ai!.ask, last: view.ai!.stopped ? "Stopped" : view.ai!.lastRunAt ? when(view.ai!.lastRunAt) : "Not yet" }] : []),
     { name: "Write the weekly report page", timer: view.schedule.report, last: "" },
   ];
   return (
@@ -994,7 +1086,7 @@ export function VisibilityTimers({ group }: { group: GroupView }) {
         <h3 id="visibility-timers" className="flex items-center gap-2 text-[14px] font-semibold">
           <VisibilitySymbol size={16} /> Visibility
         </h3>
-        <p className="text-[12px] text-ink-3">Work that Catervas does by itself for Visibility, without an agent or an AI model.</p>
+        <p className="text-[12px] text-ink-3">Work that Catervas does by itself for Visibility, without an agent. Asking AI assistants uses your own OpenRouter account.</p>
       </div>
       <ul className="panel divide-y divide-line text-[13px]">
         {rows.map((row) => (
