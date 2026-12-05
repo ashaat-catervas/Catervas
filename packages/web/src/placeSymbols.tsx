@@ -264,6 +264,19 @@ export function ScheduleSymbol(props: SymbolProps) {
   );
 }
 
+/** Visibility: a cyan tile with three rising bars and a magnifying glass, for how Google finds the site. */
+export function VisibilitySymbol({ size = 20, className }: SymbolProps) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" aria-hidden className={className}>
+      <rect x="1.5" y="1.5" width="21" height="21" rx="5" fill={COLOURS.cyan} />
+      <rect x="5" y="13" width="3" height="6" rx="1" fill="#ffffff" />
+      <rect x="10" y="9.5" width="3" height="9.5" rx="1" fill="#ffffff" />
+      <circle cx="17" cy="8.5" r="3" fill="none" stroke="#ffffff" strokeWidth="2" />
+      <path d="M19.2 10.7l2 2" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 /** Apps: four shapes in the colours of the places it holds, yellow, pink, blue and green. It needs no cut-outs. */
 export function AppsSymbol({ size = 20, className }: SymbolProps) {
   return (

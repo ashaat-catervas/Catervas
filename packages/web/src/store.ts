@@ -2367,6 +2367,11 @@ class Store {
     if (removed !== undefined) await this.loadOwnApps();
   }
 
+  /** The tab for a Google sign-in that belongs to a workspace rather than a connector, such as Visibility's. */
+  googleSignInTab(): Promise<Window | null | undefined> {
+    return this.signInTab("google");
+  }
+
   /**
    * The tab for a service's sign-in page. The tab is opened at once, while the press still counts as the
    * person's; where the person must register an app first, the steps are shown, and the press that saves the app
@@ -3614,7 +3619,7 @@ const MOVES: (keyof State)[] = [
 ];
 
 /** The tabs of a workspace's page. */
-export type WorkspaceTab = "overview" | "list" | "goal" | "board" | "jobs" | "pages" | "files" | "whiteboards" | "items" | "access" | "members" | "keys" | "settings";
+export type WorkspaceTab = "overview" | "list" | "goal" | "board" | "jobs" | "pages" | "files" | "whiteboards" | "visibility" | "items" | "access" | "members" | "keys" | "settings";
 
 export const store = new Store();
 
