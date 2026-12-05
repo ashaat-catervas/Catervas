@@ -825,8 +825,9 @@ export class FakeGoogle {
   readonly searchRequests: Array<{ method: string; path: string; body: any }> = [];
   /** The newest day the stand-in has numbers for; days after it have none, as in Google, whose numbers lag. */
   searchLastDay = "2026-12-03";
-  /** When set, every Search Console request is answered with this status. */
+  /** When set, every Search Console request is answered with this status, and Google's message below. */
   searchRefuse: number | null = null;
+  searchRefuseMessage = "User does not have sufficient permission for site 'sc-domain:harbourbakery.com'.";
 
   /**
    * Google's Search Console service, as its reference describes it: a key with a webmasters permission is needed,
@@ -842,7 +843,7 @@ export class FakeGoogle {
     if (!entry.scopes.split(" ").some((scope) => scope.startsWith("https://www.googleapis.com/auth/webmasters"))) {
       return json(403, { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED" } });
     }
-    if (this.searchRefuse !== null) return json(this.searchRefuse, { error: { code: this.searchRefuse, message: "Refused by the test." } });
+    if (this.searchRefuse !== null) return json(this.searchRefuse, { error: { code: this.searchRefuse, message: this.searchRefuseMessage } });
     const sites = this.searchSites.get(entry.account) ?? [];
     const rest = url.pathname.slice("/webmasters/v3/".length);
     if (request.method === "GET" && rest === "sites") return json(200, sites.length > 0 ? { siteEntry: sites } : {});

@@ -120,7 +120,8 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
 
   if (!view) return <p className="text-[13px] text-ink-3">{problem ?? "Opening Visibility…"}</p>;
 
-  const ready = view.google.connected && view.sites.length > 0 && view.brand !== null;
+  // Each task works alone: the report shows once Google is connected and a site chosen, with or without the brand.
+  const ready = view.google.connected && view.sites.length > 0;
   const shown = step ?? (ready ? null : "list");
   const take = (next: View) => {
     setView(next);
@@ -577,7 +578,7 @@ function Overview({ report }: { report: Report }) {
         <h3 className="text-[15px] font-semibold text-ink">Closest to Google's first page</h3>
         <p className="text-ink-3">These searches show your site at positions 8 to 20. A better title or page can bring them to the first page.</p>
         {report.nearFirstPage.length === 0 ? (
-          <p className="text-ink-3">No search is at positions 8 to 20 in the last 4 weeks.</p>
+          <p className="text-ink-3">No search is at positions 8 to 20 in the last 4 full weeks.</p>
         ) : (
           <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
             {report.nearFirstPage.slice(0, 5).map((row) => (
@@ -625,7 +626,7 @@ function RowsTable({ title, rows, keyLabel }: { title: string; rows: Row[]; keyL
     <section className="space-y-2">
       <h3 className="text-[15px] font-semibold text-ink">{title}</h3>
       {rows.length === 0 ? (
-        <p className="text-ink-3">None in the last 4 weeks.</p>
+        <p className="text-ink-3">None in the last 4 full weeks.</p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-line bg-panel">
           <table className="w-full text-left">
@@ -664,8 +665,8 @@ function GoogleTab({ report }: { report: Report }) {
   return (
     <div className="space-y-5">
       <ClicksChart days={report.days} />
-      <RowsTable title="Top searches, last 4 weeks" rows={report.queries} keyLabel="Search" />
-      <RowsTable title="Top pages, last 4 weeks" rows={report.pages} keyLabel="Page" />
+      <RowsTable title="Top searches, last 4 full weeks" rows={report.queries} keyLabel="Search" />
+      <RowsTable title="Top pages, last 4 full weeks" rows={report.pages} keyLabel="Page" />
     </div>
   );
 }

@@ -1050,6 +1050,13 @@ const MIGRATIONS: string[] = [
      PRIMARY KEY (group_id, site_url, week, dimension, key),
      FOREIGN KEY (group_id, site_url) REFERENCES visibility_sites(group_id, site_url) ON DELETE CASCADE
    );`,
+  // Visibility's weekly report page: the Monday of the last week it wrote, so that a report the person deleted is
+  // not written again, and the page that holds the reports.
+  `CREATE TABLE IF NOT EXISTS visibility_reports (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     week TEXT NOT NULL,
+     page_id TEXT
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -1867,6 +1874,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   job_loops: "workspace",
   job_loop_choices: "workspace",
   visibility_days: "workspace",
+  visibility_reports: "workspace",
   visibility_settings: "workspace",
   visibility_sites: "workspace",
   visibility_weeks: "workspace",

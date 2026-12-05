@@ -115,7 +115,7 @@ export function setupSteps(provider: AppProvider, app: Pick<OwnAppView, "returnA
         steps: [
           <>
             Open <Link href="https://console.cloud.google.com/auth/overview/personal">Google&rsquo;s page for a personal app</Link> and sign in with the
-            Google account whose calendar you want to connect.
+            Google account whose calendar or Search Console you want to connect.
           </>,
           <>Keep the project name Google suggests.</>,
           <>
@@ -133,6 +133,10 @@ export function setupSteps(provider: AppProvider, app: Pick<OwnAppView, "returnA
           <>
             Open <Link href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">the Google Calendar API</Link> and press{" "}
             <B>Enable</B>. If Google asks which project, choose the one it just made.
+          </>,
+          <>
+            For Visibility, also open <Link href="https://console.cloud.google.com/apis/library/searchconsole.googleapis.com">the Google Search Console API</Link>{" "}
+            and press <B>Enable</B>, in the same project.
           </>,
         ],
         note: <>Only the Google account that made the app can sign in with it, so use the same account in step 1 and when you sign in.</>,
