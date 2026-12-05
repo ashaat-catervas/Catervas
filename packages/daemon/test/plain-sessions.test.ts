@@ -27,7 +27,7 @@ afterAll(async () => {
 });
 
 async function plain(agent: AgentView): Promise<string> {
-  const session = await client.daemon.manager.newSession(agent.id, { plain: true });
+  const session = await client.call<{ id: string }>("POST", `/api/agents/${agent.id}/sessions`, { plain: true });
   return session.id;
 }
 
