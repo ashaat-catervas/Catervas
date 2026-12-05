@@ -76,6 +76,13 @@ export type RunnerRequest =
       params: { sessionId: string; cwd?: string; settings?: Record<string, string>; conversation?: string; extraServers?: McpServerSpec[] };
     }
   | { method: "session.prompt"; params: { sessionId: string; text: string } }
+  /**
+   * Give a conversation's turn that is going a message, which the harness reads at its next pause and works on
+   * without stopping. The answer's `outcome` is "injected" when the harness took it, "idle" when no turn was going
+   * (the message was not sent, so the caller sends it as an ordinary message), and "unsupported" when the harness
+   * has no way to take one. A runner from before this request refuses it.
+   */
+  | { method: "session.steer"; params: { sessionId: string; text: string } }
   | { method: "session.cancel"; params: { sessionId: string } }
   | { method: "session.setOption"; params: { sessionId: string; configId: string; value: string } }
   | { method: "permission.resolve"; params: { id: string; optionId: string | null } }
@@ -103,7 +110,12 @@ export interface RunnerStatus {
   signInMethods: SignInMethod[];
   /** Whether the harness can pick up a conversation from before it was restarted. */
   canResume: boolean;
+  /** Whether the harness can read a message in the middle of a turn (session.steer). Missing from older runners. */
+  canSteer?: boolean;
 }
+
+/** What became of a message given to a turn that is going (session.steer). */
+export type SteerOutcome = "injected" | "idle" | "unsupported";
 
 export type RunnerFrame =
   | {

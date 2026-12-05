@@ -61,6 +61,7 @@ import {
   type AccessView,
   type SignInMethod,
   type SlashCommand,
+  type SteerOutcome,
   type StoredEvent,
   type ToolKind,
   type UpdateAgentInput,
@@ -3241,6 +3242,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
           : [];
         this.liveState(id).signInMethods = methods;
         this.liveState(id).canResume = status.canResume === true;
+        this.liveState(id).canSteer = status.canSteer === true;
         // A harness given a key still has to be told to use it: some only pick
         // the key up when their "key" way of signing in is chosen.
         const keyMethod = methods.find((method) => /key/i.test(method.id));
@@ -3482,6 +3484,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
             ? status.signInMethods
             : [];
           this.liveState(spec.id).canResume = status.canResume === true;
+          this.liveState(spec.id).canSteer = status.canSteer === true;
           this.setState(spec.id, "running");
           // A message Catervas still owed when it went down, in the middle of a restart.
           this.carryOn(spec.id);
@@ -3821,6 +3824,49 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       // Until the harness names the conversation, it goes by the start of the first message.
       this.store.setSessionTitle(agentId, sessionId, shortTitle(text.trim() === "" ? files[0]?.name ?? text : text));
     }
+  }
+
+  /**
+   * Give a message to the agent's turn that is going in a conversation, which it reads at its next pause, such as
+   * after a tool has finished, and works on without stopping (owner, 5 December 2026). The turn stays one turn: the
+   * conversation is busy until the steered work is over too, so a waiting message, a job's next step or a notice
+   * still waits for its end. When the turn ended on the way, the message is sent as an ordinary one, and the answer
+   * says "sent". A harness that cannot steer is refused, and the dashboard keeps the message waiting instead.
+   */
+  async steer(agentId: string, sessionId: string, text: string, author?: { personId: string }): Promise<"steered" | "sent"> {
+    const record = this.record(agentId);
+    const stored = this.store.getSession(agentId, sessionId);
+    if (!stored) throw new CatervasError(404, "There is no conversation with that id.");
+    const live = this.liveState(agentId);
+    if (record.state !== "running" || stored.epoch !== record.epoch || !live.busy.has(sessionId)) {
+      // Nothing is going in it, so the message starts the next reply as any message does.
+      await this.prompt(agentId, sessionId, text, author);
+      return "sent";
+    }
+    if (!live.canSteer) {
+      throw new CatervasError(409, `${record.spec.name}'s agent program cannot read a message in the middle of its work. The message waits until it has finished.`);
+    }
+    if (text.trim() === "") throw new CatervasError(400, "Write a message to send.");
+    let sent = text;
+    const shared = author ? this.sharedWith(record, author.personId) : null;
+    if (author && shared) {
+      sent = personLine(shared.name, shared.role) + text;
+      this.append(agentId, sessionId, { type: "message.author", personId: author.personId, name: shared.name });
+    }
+    const answer = (await this.client(agentId).request("session.steer", {
+      sessionId: stored.harnessSessionId,
+      text: sent,
+    })) as { outcome?: SteerOutcome } | undefined;
+    if (answer?.outcome === "injected") return "steered";
+    if (answer?.outcome === "idle") {
+      // The turn ended while the message was on its way, so nothing was sent: it starts the next reply instead.
+      await this.prompt(agentId, sessionId, text, author);
+      return "sent";
+    }
+    // "unsupported", or a runner from before steering, which answers nothing for a request it does not know.
+    live.canSteer = false;
+    this.changed(agentId);
+    throw new CatervasError(409, `${record.spec.name}'s agent program cannot read a message in the middle of its work. The message waits until it has finished.`);
   }
 
   /**
@@ -4209,6 +4255,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       permissions: new Map(),
       signInMethods: [],
       canResume: false,
+      canSteer: false,
       sessions: new Map(),
       deleted: new Set(),
       ackPending: false,

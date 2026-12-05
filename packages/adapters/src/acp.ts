@@ -9,6 +9,7 @@ import {
   type McpServerSpec,
   type SignInMethod,
   type SlashCommand,
+  type SteerOutcome,
   type ToolKind,
 } from "@catervas/core";
 import type { EmitFn, HarnessConnection } from "./types.js";
@@ -165,6 +166,14 @@ export class AcpConnection implements HarnessConnection {
   private readonly prompting = new Set<string>();
   /** What each conversation still waits on once its reply has ended. */
   private readonly waiting: WaitingTracker;
+  /**
+   * How the harness takes a message in the middle of a turn, if it can. "standard" is the request `_session/steering`,
+   * which claude-agent-acp 0.102.0 and codex-acp 2.6.0 offer and announce at the handshake. "goose" is goose-acp
+   * 1.62.0's own request `_goose/unstable/session/steer`, which names the turn by the run id Goose tells as it starts.
+   */
+  private steering: "standard" | "goose" | null = null;
+  /** The run id of each conversation's turn that is going, as Goose tells it. */
+  private readonly runs = new Map<string, string>();
 
   constructor(
     input: Readable,
@@ -193,6 +202,9 @@ export class AcpConnection implements HarnessConnection {
     });
     this.supportsHttpMcp = result?.agentCapabilities?.mcpCapabilities?.http === true;
     this.canLoad = result?.agentCapabilities?.loadSession === true;
+    // Goose announces nothing; it names itself, and its steering request is its own.
+    if (result?._meta?.steering?.supported === true) this.steering = "standard";
+    else if (result?.agentInfo?.name === "goose") this.steering = "goose";
     const sessionCapabilities = result?.agentCapabilities?.sessionCapabilities;
     this.supportsSystemPrompt =
       typeof sessionCapabilities === "object" && sessionCapabilities !== null && "systemPrompt" in sessionCapabilities;
@@ -431,6 +443,39 @@ export class AcpConnection implements HarnessConnection {
     }
   }
 
+  canSteer(): boolean {
+    return this.steering !== null;
+  }
+
+  /**
+   * Give the turn that is going a message, which the harness reads at its next pause, such as after a tool has
+   * finished, and works on without stopping. The turn stays one turn: the harness answers the message that began it
+   * only once the steered work is over too. A turn that ended on the way answers "idle", with nothing sent.
+   */
+  async steer(sessionId: string, text: string): Promise<SteerOutcome> {
+    if (this.steering === null) return "unsupported";
+    if (!this.prompting.has(sessionId)) return "idle";
+    const prompt = [{ type: "text", text }];
+    if (this.steering === "standard") {
+      // With "promptRequired", a harness whose turn has just ended hands the message back instead of starting a turn
+      // of its own, which Catervas would not know of.
+      const result = await this.request("_session/steering", { sessionId, prompt, _meta: { steering: { idleBehavior: "promptRequired" } } });
+      if (result?.outcome === "promptRequired") return "idle";
+    } else {
+      const run = this.runs.get(sessionId);
+      // Goose tells the run id as the turn starts, so for a moment after a message is sent it is not known yet.
+      if (run === undefined) throw new HarnessRefusal("The agent is only beginning its work. Try again in a moment.");
+      try {
+        await this.request("_goose/unstable/session/steer", { sessionId, prompt, expectedRunId: run });
+      } catch (error) {
+        if (error instanceof HarnessRefusal && /no active run/i.test(error.message)) return "idle";
+        throw error;
+      }
+    }
+    this.emit(sessionId, { type: "message.delta", role: "user", text, steer: true });
+    return "injected";
+  }
+
   cancel(sessionId: string): void {
     // A cancelled turn must not be left waiting on a question nobody will answer.
     for (const [id, permission] of this.permissions) {
@@ -509,8 +554,11 @@ export class AcpConnection implements HarnessConnection {
     if (message.error) {
       // Some harnesses say only "Internal error" and put the reason beside it.
       const said = message.error.message ?? "The harness reported an error.";
-      const details = (message.error as { data?: { details?: unknown } }).data?.details;
-      waiting.reject(new HarnessRefusal(typeof details === "string" && details !== "" ? `${said}: ${details}` : said));
+      const data = (message.error as { data?: unknown }).data;
+      const details = (data as { details?: unknown } | undefined)?.details ?? (data as { message?: unknown } | undefined)?.message;
+      // Goose gives the reason as the data itself, such as "no active run to steer", or as its "message".
+      const reason = typeof details === "string" && details !== "" ? details : typeof data === "string" && data !== "" ? data : null;
+      waiting.reject(new HarnessRefusal(reason !== null ? `${said}: ${reason}` : said));
     } else {
       waiting.resolve(message.result);
     }
@@ -571,6 +619,12 @@ export class AcpConnection implements HarnessConnection {
     // The harness's own title for the conversation. Claude Code's bridge sends it
     // a few seconds into the first answer, and again when a conversation is picked up.
     if (update.sessionUpdate === "session_info_update") {
+      // Goose tells the run id of the turn that is going, and null once it has ended.
+      const goose = update._meta?.goose;
+      if (sessionId !== null && goose && typeof goose === "object" && "activeRunId" in goose) {
+        if (typeof goose.activeRunId === "string") this.runs.set(sessionId, goose.activeRunId);
+        else this.runs.delete(sessionId);
+      }
       const title = typeof update.title === "string" ? update.title.replace(/\s+/g, " ").trim() : "";
       if (title !== "") this.emit(sessionId, { type: "title.update", title });
       return;
@@ -662,6 +716,8 @@ export class AcpConnection implements HarnessConnection {
         return text === null ? [] : [{ type: "message.delta", role: "assistant", text }];
       }
       case "user_message_chunk": {
+        // Goose shows a steered message again when it reads it. Catervas showed it already, when it was taken.
+        if (update._meta?.goose?.steer === true) return [];
         const text = contentText(update.content);
         return text === null ? [] : [{ type: "message.delta", role: "user", text }];
       }

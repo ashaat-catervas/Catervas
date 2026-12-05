@@ -181,6 +181,11 @@ export interface AgentView {
    * as it last listed them. Empty while the agent is stopped.
    */
   commands: SlashCommand[];
+  /**
+   * Whether a message can reach the agent in the middle of its work, which it reads at its next pause without
+   * stopping. Known while it runs; missing where a host does not offer it, as the cloud does not yet.
+   */
+  canSteer?: boolean;
   /** How the account behind the harness can be signed in to for this agent. */
   account: {
     /**
@@ -315,6 +320,8 @@ export interface Live {
   signInMethods: SignInMethod[];
   /** Whether the harness can pick up a conversation from before it was restarted. */
   canResume: boolean;
+  /** Whether the harness can read a message in the middle of a turn, as its runner said when it started. */
+  canSteer: boolean;
   /** Harness session id -> Catervas session id, for the current run. */
   sessions: Map<string, string | null>;
   /** Harness session ids of conversations deleted in this run. What the harness still says in them is dropped. */
