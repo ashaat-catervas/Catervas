@@ -29,6 +29,10 @@ import type {
   VersionInfo,
   WorkspaceFileSummary,
   WorkspaceItem,
+  MailboxSettings,
+  MailboxView,
+  MailListView,
+  MailMessageView,
 } from "@catervas/daemon";
 import { moveCardLocally, placeToSend, type ShownPlace } from "./kanbanBoard";
 import { membersFromStream, type ItemViewers, type Me, type Members } from "./people";
@@ -70,6 +74,7 @@ import { appProviderOf, needsOwnApp, type AppProvider, type OwnAppView } from ".
 import { anyLost, liveEventStep, mergeGroups, NO_LONGER_A_MEMBER, PING_MS, streamsToChange, TRIES_BEFORE_CHECK } from "./workspaceStreams";
 import { wantAgentTab, type AgentTab } from "./agentTabs";
 import { sleepsWhenIdle, withWakes, type Wake } from "./wake";
+import { MAIL_CHECK_EVERY, MailKeeper, failedRead, isFolder, joinFirstPage, listKey, type MailRefresh } from "./emailView";
 import { previewAddress } from "./previewAddress";
 import { checkedSignInPage } from "./signInPage";
 
@@ -150,6 +155,13 @@ export interface State {
   openAgentJob: { agentId: string; jobId: string } | null;
   /** Each workspace's board of cards ("Board"), by the workspace's id, once it has been opened. */
   kanban: Record<string, KanbanBoard>;
+  /** How many times each workspace's mailbox changed, so that the Email place reads it again. */
+  emailChanges: Record<string, number>;
+  /**
+   * How many times the store read each workspace's kept mail in the background, so that an open Email place shows
+   * what was read. Unlike emailChanges, a move of this count asks the place to read nothing.
+   */
+  mailChecks: Record<string, number>;
   /** A card to open on its board as soon as the board is shown, as Waiting on you asks; null when none. */
   cardToOpen: { groupId: string; cardId: string } | null;
   /** "board" is one of a workspace's whiteboards: `selectedBoardId`, in the selected group. */
@@ -243,6 +255,9 @@ function base(id: string): string {
   return id.startsWith("grp_") ? `/api/groups/${id}` : `/api/agents/${id}`;
 }
 
+/** How often the store looks whether a kept mailbox is due to be checked for new email, in milliseconds. */
+const MAIL_TICK = 5_000;
+
 
 async function call<T>(method: string, route: string, body?: unknown): Promise<T> {
   let response: Response;
@@ -311,6 +326,8 @@ class Store {
     openJobId: null,
     openAgentJob: null,
     kanban: {},
+    emailChanges: {},
+    mailChecks: {},
     cardToOpen: null,
     selectedBoardId: null,
     boards: {},
@@ -1069,6 +1086,9 @@ class Store {
     if (this.state.page === "board" && boardId !== null) {
       await quietly<BoardView>(boardPath({ kind: "board", id: boardId } as BoardScope), (board) => this.keepBoard(board));
     }
+    // The Email place keeps what it read between visits, so every workspace's kept mail is marked out of date: an
+    // open place reads again now, and another reads again when it is next opened. Nothing is read for a closed one.
+    for (const group of this.state.groups) this.emailChanged(group.id);
     // Where each workspace has its own connection, the board of cards, the people and the notices come only on it.
     if (this.state.offers.workspaceLive) {
       for (const groupId of Object.keys(this.state.kanban)) void this.loadKanban(groupId);
@@ -1173,6 +1193,8 @@ class Store {
           this.keepKanban(board);
         } else void this.loadKanban(groupId, true);
       }
+    } else if (message.type === "email") {
+      this.emailChanged(message.groupId as string);
     } else if (message.type === "presence") {
       const viewers = message as ItemViewers & { type: string };
       this.set({ viewers: { ...this.state.viewers, [viewers.itemId]: { itemId: viewers.itemId, people: viewers.people, agents: viewers.agents } } });
@@ -2425,6 +2447,120 @@ class Store {
     if ((tab === "board" || tab === "list") && this.state.selectedGroupId !== null) void this.loadKanban(this.state.selectedGroupId);
   }
 
+  /** A workspace's mailbox changed: the Email place reads what it shows again. */
+  emailChanged(groupId: string): void {
+    this.set({ emailChanges: { ...this.state.emailChanges, [groupId]: (this.state.emailChanges[groupId] ?? 0) + 1 } });
+    // Mail kept for a place that is not open is read again now, so that coming back to the place reads nothing.
+    if (groupId !== this.mailOpen) this.checkKeptMail(groupId);
+  }
+
+  /** What the Email place read, kept while the dashboard is open, so that coming back to it shows the mailbox at once. */
+  readonly mail = new MailKeeper();
+
+  /** The workspace whose Email place is open, which reads what it shows itself, or null. */
+  private mailOpen: string | null = null;
+  private mailTimer: ReturnType<typeof setInterval> | null = null;
+  /** Workspaces whose kept mail is being read in the background. */
+  private readonly mailReading = new Set<string>();
+  /** When a background read of each workspace's mail last failed, so that it is tried again a minute later. */
+  private readonly mailFailed = new Map<string, number>();
+
+  /**
+   * The Email place of a workspace opened, or closed with null. From its first opening, every kept mailbox is
+   * checked for new email once a minute in the background, until the dashboard closes.
+   */
+  showingMail(groupId: string | null): void {
+    this.mailOpen = groupId;
+    if (this.mailTimer === null) this.mailTimer = setInterval(() => this.checkAllKeptMail(), MAIL_TICK);
+  }
+
+  private checkAllKeptMail(): void {
+    for (const groupId of this.mail.groups()) this.checkKeptMail(groupId);
+  }
+
+  /** Read a workspace's kept mail again in the background, when a minute has passed or it changed while away. */
+  private checkKeptMail(groupId: string): void {
+    if (!this.state.offers.email || this.state.phase !== "ready" || this.state.connection === "lost" || this.mailReading.has(groupId)) return;
+    const now = Date.now();
+    const failed = this.mailFailed.get(groupId);
+    if (failed !== undefined && now - failed < MAIL_CHECK_EVERY) return;
+    const changes = this.state.emailChanges[groupId] ?? 0;
+    const due = this.mail.due(groupId, changes, now, this.mailOpen === groupId);
+    if (!due) return;
+    this.mailReading.add(groupId);
+    void this.readKeptMail(groupId, changes, now, due).finally(() => this.mailReading.delete(groupId));
+  }
+
+  /**
+   * Read the folders, the list the place shows or would show on coming back, and when it changed, the email open.
+   * This happens without the person asking, so a failure shows nothing and is tried again a minute later, and
+   * nothing here ever starts a sign-in.
+   */
+  private async readKeptMail(groupId: string, changes: number, now: number, due: MailRefresh): Promise<void> {
+    const quietly = <T>(read: () => Promise<T>): Promise<T | undefined> => read().catch(() => undefined);
+    // What was read for a later change of the mailbox is never replaced by this older read.
+    const newer = (kept: { at: number } | null) => kept !== null && kept.at > changes;
+    const view = await quietly(() => call<MailboxView>("GET", `/api/groups/${groupId}/email${due.fresh ? "?fresh=1" : ""}`));
+    // A mailbox still signed in that Microsoft did not answer for comes with a note and no folders: the kept one
+    // stays, rather than an empty place. A sign-in Microsoft ended is kept, so that the place says so.
+    if (!view || failedRead(view)) {
+      this.mailFailed.set(groupId, now);
+      return;
+    }
+    this.mailFailed.delete(groupId);
+    if (!newer(this.mail.view(groupId))) this.mail.keepView(groupId, changes, view, now);
+    if (view.signedIn) {
+      let done = true;
+      const place = this.mail.place(groupId);
+      if (place.box !== null) {
+        const folder = isFolder(place.box);
+        const filter = folder ? place.filter : "all";
+        const search = folder ? place.search : "";
+        const key = listKey(place.box, filter, search);
+        const read = await quietly(() => this.readMailList(groupId, place.box as string, folder ? { unread: filter === "unread", agents: filter === "agents", search } : {}));
+        const kept = this.mail.list(groupId, key);
+        if (read && !newer(kept)) this.mail.keepList(groupId, key, changes, joinFirstPage(read, kept, changes), now);
+        // A list that could not be read stays older than the check, so the check is not counted as done.
+        if (!read) {
+          this.mailFailed.set(groupId, now);
+          done = false;
+        }
+      }
+      if (due.message && place.openId !== null) {
+        const openId = place.openId;
+        const read = await quietly(() => call<MailMessageView>("POST", `/api/groups/${groupId}/email/message`, { id: openId }));
+        if (read && !newer(this.mail.message(groupId, openId))) this.mail.keepMessage(groupId, openId, changes, read, now);
+        if (!read) this.mailFailed.set(groupId, now);
+      }
+      if (due.fresh && done) this.mail.keepChecked(groupId, now);
+    }
+    this.set({ mailChecks: { ...this.state.mailChecks, [groupId]: (this.state.mailChecks[groupId] ?? 0) + 1 } });
+  }
+
+  /** The workspace's mailbox: whether one is connected, its account, folders and what agents may do. */
+  loadMailbox(groupId: string): Promise<MailboxView | undefined> {
+    if (!this.state.offers.email) return Promise.resolve(undefined);
+    return this.attempt(() => call<MailboxView>("GET", `/api/groups/${groupId}/email`), "loadMailbox");
+  }
+
+  private readMailList(groupId: string, box: string, options: { unread?: boolean; agents?: boolean; search?: string; page?: string | null }): Promise<MailListView> {
+    const query = new URLSearchParams({ box });
+    if (options.unread) query.set("unread", "1");
+    if (options.agents) query.set("agents", "1");
+    if (options.search) query.set("search", options.search);
+    if (options.page) query.set("page", options.page);
+    return call<MailListView>("GET", `/api/groups/${groupId}/email/messages?${query}`);
+  }
+
+  /** One list of the Email place: a folder, the agents' drafts, the emails waiting to send, or the flagged ones. */
+  loadMailList(groupId: string, box: string, options: { unread?: boolean; agents?: boolean; search?: string; page?: string | null } = {}): Promise<MailListView | undefined> {
+    return this.attempt(() => this.readMailList(groupId, box, options), "loadMailList");
+  }
+
+  loadMailMessage(groupId: string, id: string): Promise<MailMessageView | undefined> {
+    return this.attempt(() => call<MailMessageView>("POST", `/api/groups/${groupId}/email/message`, { id }), "loadMailMessage");
+  }
+
   /* ---------- The person's own apps with each service ---------- */
 
   /** Called when the steps for registering an app are closed: with the tab the save opened, or null when cancelled. */
@@ -2506,6 +2642,53 @@ class Store {
   }
 
 
+  async signInMailbox(groupId: string): Promise<void> {
+    const tab = await this.signInTab("microsoft");
+    if (tab === undefined) return;
+    const started = await this.attempt(async () => ({ url: checkedSignInPage((await call<{ url: string }>("POST", `/api/groups/${groupId}/email/sign-in`)).url) }), "signInMailbox");
+    if (!started) tab?.close();
+    else if (tab) tab.location.href = started.url;
+    else window.location.href = started.url;
+  }
+
+  async signOutMailbox(groupId: string): Promise<MailboxView | undefined> {
+    const view = await this.attempt(() => call<MailboxView>("DELETE", `/api/groups/${groupId}/email/sign-in`), "signOutMailbox");
+    if (view) this.emailChanged(groupId);
+    return view;
+  }
+
+  async setMailboxSettings(groupId: string, change: Partial<MailboxSettings>): Promise<MailboxView | undefined> {
+    return this.attempt(() => call<MailboxView>("PUT", `/api/groups/${groupId}/email/settings`, change), "setMailboxSettings");
+  }
+
+  /** Write an email: a new one, a reply or a forward, sent at once or kept as a draft. */
+  async composeMail(
+    groupId: string,
+    email: { to: string[]; cc?: string[]; subject?: string; body: string; replyTo?: string | null; replyAll?: boolean; forward?: string | null; send: boolean },
+  ): Promise<boolean> {
+    const made = await this.attempt(() => call("POST", `/api/groups/${groupId}/email/compose`, email), "composeMail");
+    return made !== undefined;
+  }
+
+  async changeMailDraft(groupId: string, change: { id: string; to?: string[]; cc?: string[]; subject?: string; body?: string }): Promise<boolean> {
+    return (await this.attempt(() => call("PATCH", `/api/groups/${groupId}/email/drafts`, change), "changeMailDraft")) !== undefined;
+  }
+
+  async sendMailDraft(groupId: string, id: string): Promise<boolean> {
+    return (await this.attempt(() => call("POST", `/api/groups/${groupId}/email/drafts/send`, { id }), "sendMailDraft")) !== undefined;
+  }
+
+  async deleteMailDraft(groupId: string, id: string): Promise<boolean> {
+    return (await this.attempt(() => call("POST", `/api/groups/${groupId}/email/drafts/delete`, { id }), "deleteMailDraft")) !== undefined;
+  }
+
+  async archiveMail(groupId: string, id: string): Promise<boolean> {
+    return (await this.attempt(() => call("POST", `/api/groups/${groupId}/email/archive`, { id }), "archiveMail")) !== undefined;
+  }
+
+  async markMail(groupId: string, id: string, change: { read?: boolean; flagged?: boolean }): Promise<boolean> {
+    return (await this.attempt(() => call("POST", `/api/groups/${groupId}/email/mark`, { id, ...change }), "markMail")) !== undefined;
+  }
   /* ---------- A workspace's board of cards ("Board"; "kanban" in the code) ---------- */
 
   /** Read who is using this dashboard and the people of these workspaces. A part that cannot be read stays as it was. */
@@ -2948,7 +3131,10 @@ class Store {
    * one was written. The card then leaves Waiting on you, and the agent that asked is told.
    */
   async answerKanbanCard(groupId: string, cardId: string, answer: { choices?: string[]; text?: string }): Promise<KanbanCardDetail | undefined> {
-    const card = await this.attempt(() => call<KanbanCardDetail>("POST", `/api/groups/${groupId}/kanban/cards/${cardId}/answer`, answer));
+    const card = await this.attempt(() => call<KanbanCardDetail & { outcome?: { done: boolean; words: string } }>("POST", `/api/groups/${groupId}/kanban/cards/${cardId}/answer`, answer));
+    // A yes to an email an agent asked to send that could not be sent is said plainly, as the card leaves Waiting on
+    // you at once. A no is no failure.
+    if (card?.outcome && !card.outcome.done && answer.choices?.[0] === "Yes") this.raise(card.outcome.words, "answerKanbanCard");
     await this.loadKanban(groupId);
     return card;
   }
@@ -3749,7 +3935,7 @@ const MOVES: (keyof State)[] = [
 ];
 
 /** The tabs of a workspace's page. */
-export type WorkspaceTab = "overview" | "list" | "goal" | "board" | "jobs" | "pages" | "files" | "whiteboards" | "visibility" | "items" | "access" | "members" | "keys" | "settings";
+export type WorkspaceTab = "overview" | "list" | "goal" | "board" | "email" | "jobs" | "pages" | "files" | "whiteboards" | "visibility" | "items" | "access" | "members" | "keys" | "settings";
 
 export const store = new Store();
 

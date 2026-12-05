@@ -220,6 +220,26 @@ const KanbanMoveCardsBody = z
   .refine((body) => body.wholeBoard === true || (body.cardIds ?? []).length > 0, "Choose the cards to move, or the whole board.");
 /** The person's answer to a card's question, or the note with which they mark an ordinary card done. */
 const KanbanAnswerBody = z.object({ choices: z.array(z.string().max(200)).max(20).optional(), text: z.string().max(20_000).optional() });
+const MailId = z.string().min(1).max(2000);
+const MailAddresses = z.array(z.string().max(320)).max(100);
+const MailIdBody = z.object({ id: MailId });
+const MailComposeBody = z.object({
+  to: MailAddresses.default([]),
+  cc: MailAddresses.optional(),
+  subject: z.string().max(400).optional(),
+  body: z.string().max(100_000).default(""),
+  replyTo: MailId.nullish(),
+  replyAll: z.boolean().optional(),
+  forward: MailId.nullish(),
+  send: z.boolean(),
+});
+const MailDraftChangeBody = z.object({ id: MailId, to: MailAddresses.optional(), cc: MailAddresses.optional(), subject: z.string().max(400).optional(), body: z.string().max(100_000).optional() });
+const MailMarkBody = z.object({ id: MailId, read: z.boolean().optional(), flagged: z.boolean().optional() });
+const MailSettingsBody = z.object({
+  off: z.array(z.string().min(1).max(200)).max(500).optional(),
+  level: z.enum(["read", "draft", "send"]).optional(),
+  folders: z.enum(["main", "all"]).optional(),
+});
 /** A new design: whether it is slides or a creative, and its page size. */
 const NewDesignBody = z.object({
   name: z.string().min(1).max(200),
@@ -1266,7 +1286,10 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/answer", async (request) => {
     const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
     manager.group(id);
-    return manager.kanban.answer(id, card, KanbanAnswerBody.parse(request.body), personOf(request).id);
+    const answered = manager.kanban.answer(id, card, KanbanAnswerBody.parse(request.body), personOf(request).id);
+    // A yes to an email an agent asked to send is carried out now: the answer says how it went.
+    const outcome = manager.mail.outcome(answered.id);
+    return outcome ? { ...answered, outcome: await outcome } : answered;
   });
   routes.delete<{ Params: Params }>("/api/groups/:id/kanban/cards/:card", async (request) => {
     const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
@@ -1287,6 +1310,74 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     const { id, card, fileId } = request.params as Required<Pick<Params, "id" | "card">> & { fileId: string };
     manager.group(id);
     return manager.kanban.detachFile(id, card, fileId, null, personOf(request).id);
+  });
+
+  // A workspace's mailbox: the Outlook account an Owner signed in to on its Email place. The workspace owns it, and
+  // everything but the short view needs an Owner (access.ts). What the person does here is done at once.
+  routes.get<{ Params: Params; Querystring: { fresh?: string } }>("/api/groups/:id/email", async (request) => {
+    manager.group(request.params.id);
+    return manager.mail.view(request.params.id, { fresh: request.query.fresh === "1" });
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/sign-in", async (request) => {
+    manager.group(request.params.id);
+    return { url: await manager.mail.begin(request.params.id) };
+  });
+  routes.delete<{ Params: Params }>("/api/groups/:id/email/sign-in", async (request) => {
+    manager.group(request.params.id);
+    return manager.mail.signOut(request.params.id);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/email/settings", async (request) => {
+    manager.group(request.params.id);
+    return manager.mail.setSettings(request.params.id, MailSettingsBody.parse(request.body));
+  });
+  routes.get<{ Params: Params; Querystring: { box?: string; unread?: string; agents?: string; search?: string; page?: string } }>(
+    "/api/groups/:id/email/messages",
+    async (request) => {
+      manager.group(request.params.id);
+      const query = request.query ?? {};
+      if (!query.box) throw new CatervasError(400, "Say which folder to list.");
+      return manager.mail.list(request.params.id, query.box, {
+        unread: query.unread === "1",
+        agents: query.agents === "1",
+        search: query.search,
+        page: query.page ?? null,
+      });
+    },
+  );
+  // An email is named in the body, as its id at Microsoft can hold any character.
+  routes.post<{ Params: Params }>("/api/groups/:id/email/message", async (request) => {
+    manager.group(request.params.id);
+    return manager.mail.message(request.params.id, MailIdBody.parse(request.body).id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/compose", async (request, reply) => {
+    manager.group(request.params.id);
+    return reply.code(201).send(await manager.mail.compose(request.params.id, MailComposeBody.parse(request.body)));
+  });
+  routes.patch<{ Params: Params }>("/api/groups/:id/email/drafts", async (request) => {
+    manager.group(request.params.id);
+    const { id, ...change } = MailDraftChangeBody.parse(request.body);
+    return manager.mail.changeDraft(request.params.id, id, change);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/drafts/send", async (request) => {
+    manager.group(request.params.id);
+    await manager.mail.sendDraft(request.params.id, MailIdBody.parse(request.body).id);
+    return { sent: true };
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/drafts/delete", async (request) => {
+    manager.group(request.params.id);
+    await manager.mail.deleteDraft(request.params.id, MailIdBody.parse(request.body).id);
+    return { deleted: true };
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/archive", async (request) => {
+    manager.group(request.params.id);
+    await manager.mail.archive(request.params.id, MailIdBody.parse(request.body).id);
+    return { archived: true };
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/mark", async (request) => {
+    manager.group(request.params.id);
+    const { id, ...change } = MailMarkBody.parse(request.body);
+    await manager.mail.mark(request.params.id, id, change);
+    return { marked: true };
   });
 
   // A workspace's folders, for sorting its spreadsheets, slides and creatives. Pages do not go in folders.
@@ -1585,6 +1676,11 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       if (inGroup(groupId)) send({ type: "kanban", groupId, board: firstBoardPage(groupId) });
     };
     manager.kanban.on("changed", onKanban);
+    // A change to a workspace's mailbox, by the person or an agent: the dashboard reads what it shows again.
+    const onMail = (groupId: string) => {
+      if (inGroup(groupId)) send({ type: "email", groupId });
+    };
+    manager.mail.on("changed", onMail);
     const onJobs = (jobs: JobStatus[]) =>
       send({ type: "jobs", jobs: jobs.filter((job) => (job.groupId ? inGroup(job.groupId) : job.agentId !== null && seesAgentId(job.agentId))) });
     manager.jobs.on("jobs", onJobs);
@@ -1617,6 +1713,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       manager.off("board", onBoard);
       manager.items.off("item", onItem);
       manager.kanban.off("changed", onKanban);
+      manager.mail.off("changed", onMail);
       manager.jobs.off("jobs", onJobs);
       manager.notices.off("goal", onGoal);
       options.firstUse.off("changed", onFirstUse);
@@ -1674,6 +1771,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     (agentId, secret, conversation) => manager.workspaceCaller(agentId, secret, conversation),
     manager.notices,
     manager.visibility,
+    manager.mail,
   );
   await registerWhiteboardMcp(routes, manager.whiteboards, (agentId, secret) => manager.whiteboardCaller(agentId, secret));
   await registerJobsMcp(routes, manager.jobs, (agentId, secret) => manager.jobsCaller(agentId, secret), manager.loops);

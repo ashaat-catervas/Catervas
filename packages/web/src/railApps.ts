@@ -3,17 +3,17 @@ import { useEffect, useState } from "react";
 /**
  * Which places sit on the dark rail and which wait behind its Apps button, in the order the person put them.
  * Home and Waiting on you always stay at the top of the rail, and Voice and Settings at its foot, so only these move.
- * The owner's wish of 2026-11-27: a short rail, with the Board and Schedule behind Apps, that the person can
- * rearrange by dragging. Calendar and Email were among them until 29 November 2026, when they left for the launch; a
- * saved layout that still names them is read without them.
+ * The owner's wish of 2026-11-27: a short rail, with the Board, Email and Schedule behind Apps, that the person can
+ * rearrange by dragging. The Calendar was among them until 29 November 2026, when it left for the launch; a saved
+ * layout that still names it is read without it. Email came back on 5 December 2026.
  */
-export type RailApp = "pages" | "files" | "board" | "jobs" | "whiteboards" | "visibility" | "library";
+export type RailApp = "pages" | "files" | "board" | "email" | "jobs" | "whiteboards" | "visibility" | "library";
 
 /** Every place that can move, in the order a new browser shows them. */
-export const RAIL_APPS: RailApp[] = ["pages", "files", "board", "jobs", "whiteboards", "visibility", "library"];
+export const RAIL_APPS: RailApp[] = ["pages", "files", "board", "email", "jobs", "whiteboards", "visibility", "library"];
 
 /** What a new browser keeps behind Apps. */
-export const IN_APPS_AT_FIRST: RailApp[] = ["board", "jobs", "whiteboards", "visibility"];
+export const IN_APPS_AT_FIRST: RailApp[] = ["board", "email", "jobs", "whiteboards", "visibility"];
 
 export interface RailLayout {
   /** The places on the rail, from top to bottom. */
