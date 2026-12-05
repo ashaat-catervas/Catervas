@@ -1,4 +1,4 @@
-import { Archive, ArrowLeft, ShieldCheck, BookOpen, Bot, Check, ChevronRight, FileText, Folder, FolderPlus, GalleryVerticalEnd, GitBranch, Image as ImageIcon, Layers, MessageSquare, Plug, Plus, Share2, Sheet, Trash2, Workflow as WorkflowIcon } from "lucide-react";
+import { Archive, ArrowLeft, ShieldCheck, BookOpen, Bot, Check, ChevronRight, FileText, Folder, FolderPlus, GalleryVerticalEnd, GitBranch, Image as ImageIcon, Layers, MessageSquare, Plug, Plus, Share2, Sheet, Trash2 } from "lucide-react";
 import { PagesDashboard } from "./PagesDashboard";
 import { FilesDashboard } from "./FilesDashboard";
 import { WhiteboardsDashboard } from "./WhiteboardsDashboard";
@@ -24,6 +24,8 @@ import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspacePr
 import { Panel, PanelEmpty, RecentList, SharedAccess, StateBar, usePeek } from "./Dashboard";
 import { AgentListRow } from "./Home";
 import { HomeHero } from "./HomePrompt";
+import { PageMark } from "./PageTree";
+import { PagesSymbol, ScheduleSymbol } from "./placeSymbols";
 import { groupJobCount, recentConversations, runningCount } from "./overview";
 import { FolderMenu, ItemMenu } from "./Folders";
 import { FOLDER_TONE, iconFor, MAKE_TONE, toneFor } from "./itemIcon";
@@ -563,7 +565,7 @@ function Workspace({
                     {card === "pages" && items !== null && (
                   <Panel
                     title="Pages, sheets and slides"
-                    icon={<FileText size={14} aria-hidden />}
+                    icon={<PagesSymbol size={16} />}
                     action={
                       <Button variant="quiet" dense onClick={() => setTab("items")}>
                         {items.length > 0 ? "Open all" : "Open the list"}
@@ -583,7 +585,7 @@ function Workspace({
                     {card === "jobs" && (
                 <Panel
                     title="Coming up on the schedule"
-                    icon={<WorkflowIcon size={14} aria-hidden />}
+                    icon={<ScheduleSymbol size={16} />}
                     count={jobs?.length}
                     action={
                       jobs && jobs.length > 0 ? (
@@ -710,7 +712,8 @@ function RecentFiles({ group, items }: { group: GroupView; items: WorkspaceItemS
               className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover"
             >
               <span className={`inline-flex size-6 shrink-0 items-center justify-center ${toneFor(item)}`}>
-                <Icon size={14} aria-hidden />
+                {/* A page shows its own emoji, as in the sidebar; the kind's symbol stands in when it has none. */}
+                {item.kind === "page" ? <PageMark page={item} size={14} /> : <Icon size={14} aria-hidden />}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px]">{item.name}</span>
