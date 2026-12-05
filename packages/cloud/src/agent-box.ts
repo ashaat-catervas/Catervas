@@ -27,9 +27,22 @@ export interface AgentBox {
   snapshot(name: string): Promise<{ id: string } | null>;
 }
 
-/** The sizes of Cloudflare's containers, smallest first, as the hosting plan steps an agent up through them. */
-export const SIZES = ["standard-1", "standard-2", "standard-3", "standard-4"] as const;
+/**
+ * The sizes of an agent's container, smallest first, as the hosting plan steps an agent up through them. A new agent
+ * starts at "small" (owner, 5 December 2026), which a memory test on staging found enough for everyday work, and
+ * moves up to standard-1 after a program inside runs out of memory. The others are Cloudflare's own sizes.
+ */
+export const SIZES = ["small", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 export type BoxSize = (typeof SIZES)[number];
+
+/**
+ * What Cloudflare is given for each size. "small" has the memory and processor of Cloudflare's "basic" size, 1 GiB
+ * and a quarter processor, which a container of an object cannot be given by that name, and keeps standard-1's 8 GB
+ * of disk, so that the image and a project still fit.
+ */
+export function instanceOf(size: BoxSize): string | { vcpu: number; memoryMib: number; diskMb: number } {
+  return size === "small" ? { vcpu: 0.25, memoryMib: 1024, diskMb: 8000 } : size;
+}
 
 /** The size after this one, or null at the largest. */
 export function nextSize(size: BoxSize): BoxSize | null {
@@ -62,7 +75,7 @@ export class CloudflareBox implements AgentBox {
 
   async start(options: BoxStart): Promise<void> {
     if (this.container.running) return;
-    const common = { instance: options.size, enableInternet: options.internet ?? true, env: options.env, labels: options.labels };
+    const common = { instance: instanceOf(options.size) as never, enableInternet: options.internet ?? true, env: options.env, labels: options.labels };
     if (options.snapshot) this.container.start({ ...common, containerSnapshot: { id: options.snapshot.id } });
     else {
       const image = this.container.images[this.image] ?? Object.values(this.container.images)[0];
