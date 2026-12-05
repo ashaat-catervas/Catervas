@@ -324,6 +324,20 @@ function personOf(request: RouteRequest): { id: string } {
   return request.person;
 }
 
+/**
+ * The text of an event as the live stream sends it. Every open dashboard that follows the agent gets the same event,
+ * so its text is written once and kept with the event, instead of once for each dashboard.
+ */
+const eventFrames = new WeakMap<StoredEvent, string>();
+function eventFrame(agentId: string, stored: StoredEvent): string {
+  let frame = eventFrames.get(stored);
+  if (frame === undefined) {
+    frame = JSON.stringify({ type: "event", agentId, ...stored });
+    eventFrames.set(stored, frame);
+  }
+  return frame;
+}
+
 export async function buildApi(options: ApiOptions): Promise<Api> {
   const { manager, library, github, token } = options;
   // Who has which page open, as each dashboard says through the live stream.
@@ -1375,33 +1389,47 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   // after, so that it can read the history it wants through the route above.
   app.get("/api/stream", { websocket: true }, (socket, upgrade) => {
     // Each reader is sent only what its person may see: the workspaces they are in and the agents of those, and
-    // their own agents in no workspace. What they may see is asked afresh at each change, so a person removed
-    // from a workspace stops hearing of it at once.
+    // their own agents in no workspace. Whether they may see an agent is remembered for this reader until the agent
+    // or the people of a workspace change, which is asked afresh then, so a person removed from a workspace stops
+    // hearing of it at once. Before, it was asked for every event and every reader: one reply to 1,000 open
+    // dashboards read and parsed the agent 55,000 times (scaling study, step 5).
     const personId = personOfSocket(upgrade).id;
     const inGroup = (groupId: string | null) => groupId !== null && manager.people.roleIn(groupId, personId) !== undefined;
+    const sees = new Map<string, boolean>();
     const seesAgentId = (agentId: string) => {
-      const place = manager.rights.placeOfAgent(agentId);
-      return place !== null && manager.rights.may(personId, "converse", place);
+      let yes = sees.get(agentId);
+      if (yes === undefined) {
+        const place = manager.rights.placeOfAgent(agentId);
+        yes = place !== null && manager.rights.may(personId, "converse", place);
+        sees.set(agentId, yes);
+      }
+      return yes;
     };
     const subscribed = new Set<string>();
     const send = (message: unknown) => {
       if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
     };
     const onEvent = (agentId: string, stored: StoredEvent) => {
-      if (subscribed.has(agentId) && seesAgentId(agentId)) send({ type: "event", agentId, ...stored });
+      if (subscribed.has(agentId) && seesAgentId(agentId) && socket.readyState === socket.OPEN) socket.send(eventFrame(agentId, stored));
     };
     const onAgent = (agent: AgentView) => {
+      // A change to the agent, such as a move to another workspace, can change who may see it.
+      sees.delete(agent.id);
       if (seesAgentId(agent.id)) send({ type: "agent", agent });
     };
     // Only the id of a deleted agent is sent, to every reader, because whose it was is gone with it.
     const onRemoved = (agentId: string) => {
       subscribed.delete(agentId);
+      sees.delete(agentId);
       send({ type: "removed", agentId });
     };
     manager.on("event", onEvent);
     manager.on("agent", onAgent);
     manager.on("removed", onRemoved);
-    const onGroups = (groups: GroupView[]) => send({ type: "groups", groups: groups.filter((group) => inGroup(group.id)) });
+    const onGroups = (groups: GroupView[]) => {
+      sees.clear();
+      send({ type: "groups", groups: groups.filter((group) => inGroup(group.id)) });
+    };
     manager.on("groups", onGroups);
     const onBoard = (board: BoardView) => {
       if (board.groupId !== null ? inGroup(board.groupId) : board.scope.kind === "agent" && seesAgentId(board.scope.id)) send({ type: "board", board });
@@ -1430,6 +1458,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     // The people of a workspace changed: its people are sent them, and every reader its list of workspaces
     // again, so that a person who was removed loses the workspace at once and one who joined gains it.
     const onPeople = (groupId: string) => {
+      sees.clear();
       if (inGroup(groupId)) send({ type: "members", groupId, ...manager.people.members(groupId) });
       send({ type: "groups", groups: manager.groups().filter((group) => inGroup(group.id)) });
     };
