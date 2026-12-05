@@ -1154,7 +1154,7 @@ function Composer({
                 ? `Message ${agent.name}. A message wakes it up…`
                 : later
                 ? agent.canSteer === true
-                  ? `Write a message. Send it now into ${agent.name}'s work, or when it has finished…`
+                  ? `Message ${agent.name}. Send now, or it waits for the end…`
                   : `Write your next message. It is sent when ${agent.name} has finished…`
                 : (agent.commands ?? []).length > 0
                 ? `Message ${agent.name}, or type / for commands…`

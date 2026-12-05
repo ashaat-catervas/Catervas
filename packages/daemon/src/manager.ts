@@ -3853,10 +3853,14 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       sent = personLine(shared.name, shared.role) + text;
       this.append(agentId, sessionId, { type: "message.author", personId: author.personId, name: shared.name });
     }
-    const answer = (await this.client(agentId).request("session.steer", {
-      sessionId: stored.harnessSessionId,
-      text: sent,
-    })) as { outcome?: SteerOutcome } | undefined;
+    let answer: { outcome?: SteerOutcome } | undefined;
+    try {
+      answer = await this.client(agentId).request("session.steer", { sessionId: stored.harnessSessionId, text: sent });
+    } catch (error) {
+      // The program refused the message, such as Goose in the moment before it tells which turn is going.
+      if (error instanceof RequestRefused) throw new CatervasError(409, `The message did not reach ${record.spec.name}: ${(error as Error).message}`);
+      throw error;
+    }
     if (answer?.outcome === "injected") return "steered";
     if (answer?.outcome === "idle") {
       // The turn ended while the message was on its way, so nothing was sent: it starts the next reply instead.

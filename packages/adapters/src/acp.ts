@@ -461,6 +461,7 @@ export class AcpConnection implements HarnessConnection {
       // of its own, which Catervas would not know of.
       const result = await this.request("_session/steering", { sessionId, prompt, _meta: { steering: { idleBehavior: "promptRequired" } } });
       if (result?.outcome === "promptRequired") return "idle";
+      if (result?.outcome !== "injected") throw new HarnessRefusal(`The agent program did not take the message (it answered "${String(result?.outcome)}").`);
     } else {
       const run = this.runs.get(sessionId);
       // Goose tells the run id as the turn starts, so for a moment after a message is sent it is not known yet.
