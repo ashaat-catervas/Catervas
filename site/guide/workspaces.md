@@ -34,11 +34,11 @@ Catervas shows one workspace at a time. To move to another workspace, open the s
 
 ### Arranging the dark bar
 
-At first the dark bar shows **Home**, **Waiting on you**, **Pages**, **Sheets and slides** and **Library**. The other places, **Board**, **Schedule**, **Whiteboards** and **[Visibility](/guide/visibility)**, are behind **Apps**. **Apps** is the button under these places, with four small shapes in yellow, pink, blue and green. Press it and choose one.
+At first the dark bar shows **Home**, **Waiting on you**, **Pages**, **Sheets and slides** and **Library**. The other places, **Board**, **[Email](/guide/email)**, **Schedule**, **Whiteboards** and **[Visibility](/guide/visibility)**, are behind **Apps**. **Apps** is the button under these places, with four small shapes in yellow, pink, blue and green. Press it and choose one.
 
 Each place has a symbol in a colour of its own, so you can find it at a glance. The symbol of **Home** is a yellow house, and the symbol of **Waiting on you** is a pink clock. The symbol of **Pages** is a blue page. **Apps** stays lit while one of its places is open, so you can still see where you are.
 
-**Calendar** and **Email** will come soon. The **Apps** menu already lists them, in grey and marked **Coming soon**, but you cannot open them yet.
+**Calendar** will come soon. The **Apps** menu already lists it, in grey and marked **Coming soon**, but you cannot open it yet.
 
 You choose which places sit on the dark bar. To keep a place there, drag it from the **Apps** menu onto the dark bar. To put a place away, drag it from the dark bar onto **Apps**. Drag a place up or down to change the order. A line shows where it will land. You can also arrange the places without dragging:
 
@@ -91,9 +91,9 @@ If an agent has no sets, its row says so, with **Add one**. **Add one** opens th
 
 **Home** on the dark bar on the left opens a workspace's Home, which starts on its **Overview**. The Overview opens with a greeting and a large message box in the middle of the page. Below them are a few cards that show at a glance how the workspace stands. On a wide screen the cards sit three in a row, and on a narrower screen two.
 
-The row of tabs across the top of a workspace's Home holds only **Overview**, **Board**, **Pages** and **Sheets and slides**. Every other tab is behind the **+** at the end of the row, such as **List**, **Schedule**, **Goal**, **Whiteboards**, **All files** and **Shared access**. When you choose one there, it joins the row and opens. It stays in the row until you choose it again under **Added to the row** in the same menu.
+The row of tabs across the top of a workspace's Home holds only **Overview**, **Board**, **Pages** and **Sheets and slides**. Every other tab is behind the **+** at the end of the row, such as **List**, **Email**, **Schedule**, **Goal**, **Whiteboards**, **All files** and **Shared access**. When you choose one there, it joins the row and opens. It stays in the row until you choose it again under **Added to the row** in the same menu.
 
-A tab that you open from another place shows in the row while it is open, even if you never added it. An example is **Schedule** from the sidebar. Catervas remembers the tabs that you added in this browser, for every workspace. The same menu lists **Calendar** and **Email** under **Coming soon**. You cannot add them yet.
+A tab that you open from another place shows in the row while it is open, even if you never added it. An example is **Schedule** from the sidebar. Catervas remembers the tabs that you added in this browser, for every workspace. The same menu lists **Calendar** under **Coming soon**. You cannot add it yet.
 
 To send a message to an agent from the Overview, do these steps:
 
@@ -318,7 +318,7 @@ Changes wait in a bar at the bottom, **You changed this job**, until you press *
 
 ### A job that wakes when an email arrives
 
-Jobs that wake up for each email that arrives will come soon, together with the **Email** place. Until then, under **Wakes up**, the choice **When an email arrives** shows in grey. Every job wakes on the days and at the time that you choose.
+Jobs that wake up for each email that arrives will come soon. The **[Email](/guide/email)** place is already here, but a job cannot wake for its email yet. Until then, under **Wakes up**, the choice **When an email arrives** shows in grey. Every job wakes on the days and at the time that you choose.
 
 ### An agent that only runs jobs
 

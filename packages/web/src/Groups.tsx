@@ -46,6 +46,7 @@ import { WorkspaceGitHubButton } from "./WorkspaceGitHub";
 import { store, useCatervas, type State, type WorkspaceTab } from "./store";
 import { KanbanView } from "./Kanban";
 import { JobsComingUp, JobsView, useListedJobs } from "./JobsView";
+import { EmailView } from "./Email";
 import { WorkspaceDeleteQuestion } from "./WorkspaceDelete";
 import { Checklist } from "./FirstUse";
 import { CustomiseCards, homeCardsFor, PinnedCard, useHiddenCards, WaitingCard } from "./HomeCards";
@@ -264,10 +265,10 @@ function MoreTabs({
               ))}
             </>
           )}
-          {/* The owner's decision of 29 November 2026: Calendar and Email come after the launch, greyed out until then. */}
+          {/* The owner's decision of 29 November 2026: the Calendar comes after the launch, greyed out until then. Email came back on 5 December 2026. */}
           <MenuSeparator />
           <p className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-ink-3">Coming soon</p>
-          {["Calendar", "Email"].map((label) => (
+          {["Calendar"].map((label) => (
             <button key={label} role="menuitem" tabIndex={-1} disabled aria-disabled title="Coming soon" className={MENU_ITEM}>
               <Plus size={15} aria-hidden className="text-ink-3 opacity-50" />
               <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -362,6 +363,7 @@ function Workspace({
     { id: "overview", label: "Overview" },
     { id: "list", label: "List" },
     { id: "board", label: "Board" },
+    ...(offers.email ? [{ id: "email" as const, label: "Email" }] : []),
     ...(offers.jobs ? [{ id: "jobs" as const, label: "Schedule", count: jobCount }] : []),
     ...(offers.agents ? [{ id: "goal" as const, label: "Goal" }] : []),
     ...(items !== null ? [{ id: "pages" as const, label: "Pages", count: items.filter((item) => item.kind === "page").length }] : []),
@@ -484,6 +486,7 @@ function Workspace({
         )}
         {tab === "board" && <KanbanView group={group} agents={agents} />}
         {tab === "list" && <KanbanView group={group} agents={agents} layout="list" />}
+        {tab === "email" && offers.email && <EmailView group={group} agents={agents} />}
         {tab === "jobs" && <JobsView group={group} agents={agents} />}
         {tab === "overview" && (
           <div className="@container">

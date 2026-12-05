@@ -4,7 +4,7 @@ Microsoft, Google, Slack and GitHub each ask a program that signs a person in to
 
 | Service | For |
 | --- | --- |
-| Microsoft | Outlook email and your Outlook calendar, on the **Email** and **Calendar** places (coming soon) |
+| Microsoft | The workspace's Outlook email on the **Email** place, and your Outlook calendar on the **Calendar** place (coming soon) |
 | Google | Your Google Search Console, in [Visibility](/guide/visibility), and your Google calendar, on the **Calendar** place (coming soon) |
 | Slack | The Slack connector, which lets an agent read Slack as you ([Connectors and skills](/guide/connectors-and-skills)) |
 | GitHub | Connecting your agents to [GitHub](/guide/github) |
