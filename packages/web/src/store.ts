@@ -450,6 +450,16 @@ class Store {
     return true;
   }
 
+  /**
+   * Open the dashboard place an address names, such as a link an agent gave in chat. False when it names none, or a
+   * place that can no longer be shown, so that the browser follows the link instead.
+   */
+  openAddress(href: string): boolean {
+    const [pathname, search = ""] = href.split("?", 2);
+    const place = placeAt(pathname!, search ? `?${search}` : "");
+    return place !== null && this.openPlace(place);
+  }
+
   private followingAddress = false;
 
   /** Back and Forward: show the place the address now names, or the first page where it names none any more. */

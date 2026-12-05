@@ -13,10 +13,10 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { AgentView, GroupView } from "@catervas/daemon";
-import { ComingSoonTag } from "./comingSoon";
+import { ComingSoonTag, NewTag } from "./comingSoon";
 import { FloatingMenu, MENU_ITEM, MenuItem, MenuSeparator, anchorBelow, useContextMenu } from "./Menu";
 import { AppsSymbol, BoardSymbol, CalendarSymbol, EmailSymbol, HomeSymbol, LibrarySymbol, PagesSymbol, ScheduleSymbol, SheetsAndSlidesSymbol, WaitingSymbol, WhiteboardsSymbol, VisibilitySymbol } from "./placeSymbols";
-import { RAIL_APPS, movePlace, useRailLayout, type RailApp, type RailLayout } from "./railApps";
+import { RAIL_APPS, movePlace, useNewPlaces, useRailLayout, type RailApp, type RailLayout } from "./railApps";
 import { COMMAND_KEY, WorkspaceMark } from "./Rail";
 import { LOOSE_SPACE, store, useCatervas } from "./store";
 import { agentsOn, looseAgents, placeOf, type Place } from "./space";
@@ -385,6 +385,7 @@ function AppsPlaces({
   const button = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ top: number; left: number } | null>(null);
   const [arranging, setArranging] = useState<RailApp | null>(null);
+  const fresh = useNewPlaces();
   const open = places.find((each) => each.place === here);
   const active = open !== undefined;
   const label = open ? `Apps, ${open.label} open` : "Apps";
@@ -451,6 +452,7 @@ function AppsPlaces({
                       }}
                     >
                       {each.label}
+                      {fresh.includes(place) && <NewTag />}
                     </MenuItem>
                     <button
                       type="button"

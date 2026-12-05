@@ -51,7 +51,7 @@ import { CustomiseCards, homeCardsFor, PinnedCard, useHiddenCards, WaitingCard }
 import { MembersView } from "./Members";
 import { WorkspaceKeysView } from "./WorkspaceKeys";
 import { WorkspaceExport } from "./WorkspaceExport";
-import { VisibilityApp } from "./Visibility";
+import { VisibilityApp, VisibilityInvite } from "./Visibility";
 import { WorkspaceNameSection, WorkspaceSettings } from "./WorkspaceSettings";
 import { showsMembers } from "./people";
 import { Button, FIELD, PageHeader, ROW, rowTone, Seal, StatusDot, statusOf } from "./ui";
@@ -495,6 +495,12 @@ function Workspace({
             <div className="mb-4 empty:hidden">
               <Checklist />
             </div>
+            {/* The card that leads to Visibility, until a site is chosen or the person closes it. */}
+            {offers.visibility && (
+              <div className="mb-4 empty:hidden">
+                <VisibilityInvite group={group} />
+              </div>
+            )}
             <div className="mb-3 flex items-center justify-end gap-1">
               <CustomiseCards offered={offeredCards} hidden={hiddenCards} onChange={setHiddenCards} />
             </div>

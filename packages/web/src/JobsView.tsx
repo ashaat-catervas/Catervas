@@ -16,6 +16,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { ComingSoonTag } from "./comingSoon";
+import { VisibilityTimers } from "./Visibility";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentView, GroupView, JobDetail, JobRunEntry, JobSummary } from "@catervas/daemon";
 import {
@@ -81,9 +82,19 @@ function askWho(owner: JobsOwner): string {
 
 /** A workspace's Jobs tab: the list of its jobs, or one job open. */
 export function JobsView({ group, agents }: { group: GroupView; agents: AgentView[] }) {
-  const { openJobId } = useCatervas();
+  const { openJobId, offers } = useCatervas();
   const owner: JobsOwner = { kind: "group", id: group.id, name: group.name, members: group.members };
-  return <OwnerJobs owner={owner} agents={agents} openJobId={openJobId} />;
+  return (
+    <>
+      <OwnerJobs owner={owner} agents={agents} openJobId={openJobId} />
+      {/* Visibility's daily reading and weekly report, which Catervas does by itself; they are not jobs. */}
+      {openJobId === null && offers.visibility && (
+        <div className="mt-6 empty:hidden">
+          <VisibilityTimers group={group} />
+        </div>
+      )}
+    </>
+  );
 }
 
 /** The Jobs tab of an agent in no workspace: its own jobs, which it runs itself. */

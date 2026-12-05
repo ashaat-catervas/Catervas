@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Circle, Plus, RefreshCw, X } from "lucide-react";
+import { VisibilitySymbol } from "./placeSymbols";
+import { countryName, deviceName } from "./countries";
 import type { GroupView } from "@catervas/daemon";
 import { mayManagePeople, type Members } from "./people";
 import { store } from "./store";
@@ -10,7 +12,8 @@ import { Button, ConfirmButton, FIELD } from "./ui";
  * screens follow the slides "Visibility: how people find, start and set up the app". In order: the first open shows a
  * list of tasks. The person connects Google Search Console, chooses the workspace's sites, and describes the brand.
  * Catervas then reads the numbers, and the app shows the report with three tabs: Overview, Google and Settings.
- * Asking AI assistants and publishing posts come in later parts, so their tasks say "Coming soon".
+ * Asking AI assistants and publishing posts come in later parts, so their tasks say "Coming soon". The daily reading
+ * and the weekly report also show on the workspace's Schedule, as work Catervas does itself (VisibilityTimers).
  */
 
 interface Brand {
@@ -34,6 +37,24 @@ interface View {
   brand: Brand | null;
   brandSuggestion: Brand;
   refresh: { running: boolean; time: string; lastSuccessAt: number | null; lastAttemptAt: number | null; lastError: string | null };
+  schedule: { read: Timer; report: Timer & { day: number } };
+  inspectionError: string | null;
+}
+
+interface Timer {
+  days: number[];
+  time: string;
+  words: string;
+  nextWake: number | null;
+}
+
+interface Inspection {
+  page: string;
+  verdict: string;
+  coverage: string;
+  lastCrawl: string | null;
+  link: string | null;
+  checkedAt: number;
 }
 
 interface GoogleSite {
@@ -64,7 +85,12 @@ interface Report {
   queries: Row[];
   pages: Row[];
   nearFirstPage: Row[];
+  countries: Row[];
+  devices: Row[];
+  indexing: { checked: number; problems: Inspection[] };
 }
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 type Tab = "overview" | "google" | "settings";
 type Range = "28d" | "3m" | "16m";
@@ -89,11 +115,24 @@ function change(now: number, before: number, better: "more" | "less" = "more"): 
   return { words, good: better === "more" ? ratio > 0 : ratio < 0 };
 }
 
+/** The tab the next open of Visibility shows, such as Settings from the Schedule's Change button; read once. */
+let tabToOpen: Tab | null = null;
+
+/** Open a workspace's Visibility on its Settings tab, where its schedule is changed. */
+export function openVisibilitySettings(groupId: string): void {
+  tabToOpen = "settings";
+  store.showGroup(groupId, "visibility");
+}
+
 export function VisibilityApp({ group, people }: { group: GroupView; people: Members | undefined }) {
   const [view, setView] = useState<View | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [step, setStep] = useState<"list" | "connect" | "sites" | "brand" | null>(null);
-  const [tab, setTab] = useState<Tab>("overview");
+  const [tab, setTab] = useState<Tab>(() => {
+    const asked = tabToOpen ?? "overview";
+    tabToOpen = null;
+    return asked;
+  });
   // On a person's own computer there is one person, the Owner. Where others share the workspace, only an Owner connects Google.
   const owner = people === undefined || mayManagePeople(people);
   const base = `/api/groups/${group.id}/visibility`;
@@ -535,7 +574,7 @@ function ReportTabs({ view, base, tab, onProblem }: { view: View; base: string; 
       ) : tab === "overview" ? (
         <Overview report={report} />
       ) : (
-        <GoogleTab report={report} />
+        <GoogleTab report={report} inspectionError={view.inspectionError} />
       )}
     </div>
   );
@@ -621,12 +660,12 @@ function ClicksChart({ days }: { days: Report["days"] }) {
   );
 }
 
-function RowsTable({ title, rows, keyLabel }: { title: string; rows: Row[]; keyLabel: string }) {
+function RowsTable({ title, rows, keyLabel, name = (key) => key, empty = "None in the last 4 full weeks." }: { title: string; rows: Row[]; keyLabel: string; name?: (key: string) => string; empty?: string }) {
   return (
     <section className="space-y-2">
       <h3 className="text-[15px] font-semibold text-ink">{title}</h3>
       {rows.length === 0 ? (
-        <p className="text-ink-3">None in the last 4 full weeks.</p>
+        <p className="text-ink-3">{empty}</p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-line bg-panel">
           <table className="w-full text-left">
@@ -644,7 +683,7 @@ function RowsTable({ title, rows, keyLabel }: { title: string; rows: Row[]; keyL
               {rows.map((row) => (
                 <tr key={row.key} className="border-b border-line last:border-0">
                   <td className="max-w-[22rem] truncate px-4 py-2 text-ink" title={row.key}>
-                    {row.key}
+                    {name(row.key)}
                   </td>
                   <td className="px-3 py-2 text-right">{number(row.clicks)}</td>
                   <td className="px-3 py-2 text-right">{number(row.impressions)}</td>
@@ -661,13 +700,89 @@ function RowsTable({ title, rows, keyLabel }: { title: string; rows: Row[]; keyL
   );
 }
 
-function GoogleTab({ report }: { report: Report }) {
+type Kind = "queries" | "pages" | "countries" | "devices";
+
+const KINDS: { id: Kind; label: string; title: string; key: string; name?: (key: string) => string }[] = [
+  { id: "queries", label: "Searches", title: "Top searches, last 4 full weeks", key: "Search" },
+  { id: "pages", label: "Pages", title: "Top pages, last 4 full weeks", key: "Page" },
+  { id: "countries", label: "Countries", title: "Countries, last 4 full weeks", key: "Country", name: countryName },
+  { id: "devices", label: "Devices", title: "Devices, last 4 full weeks", key: "Device", name: deviceName },
+];
+
+/**
+ * The Google tab: clicks each day, then one table at a time, of searches, pages, countries or devices, with a field
+ * that keeps only the rows whose words hold what the person types. Under it, the pages that Google does not show.
+ */
+function GoogleTab({ report, inspectionError }: { report: Report; inspectionError: string | null }) {
+  const [kind, setKind] = useState<Kind>("queries");
+  const [words, setWords] = useState("");
+  const chosen = KINDS.find((each) => each.id === kind)!;
+  const wanted = words.trim().toLowerCase();
+  const rows = report[kind].filter((row) => wanted === "" || `${row.key} ${chosen.name?.(row.key) ?? ""}`.toLowerCase().includes(wanted));
   return (
     <div className="space-y-5">
       <ClicksChart days={report.days} />
-      <RowsTable title="Top searches, last 4 full weeks" rows={report.queries} keyLabel="Search" />
-      <RowsTable title="Top pages, last 4 full weeks" rows={report.pages} keyLabel="Page" />
+      <div className="flex flex-wrap items-center gap-2">
+        <span role="tablist" aria-label="What to show" className="flex gap-1">
+          {KINDS.map((each) => (
+            <button
+              key={each.id}
+              role="tab"
+              aria-selected={kind === each.id}
+              className={`rounded-md px-2.5 py-1 ${kind === each.id ? "bg-hover font-medium text-ink" : "text-ink-2 hover:text-ink"}`}
+              onClick={() => setKind(each.id)}
+            >
+              {each.label}
+            </button>
+          ))}
+        </span>
+        <input className={`${FIELD} ml-auto w-56`} value={words} placeholder="Filter by words" aria-label="Filter by words" onChange={(event) => setWords(event.target.value)} />
+      </div>
+      <RowsTable
+        title={chosen.title}
+        rows={rows}
+        keyLabel={chosen.key}
+        name={chosen.name}
+        empty={wanted ? `No row holds "${words.trim()}".` : "None in the last 4 full weeks."}
+      />
+      <IndexingProblems indexing={report.indexing} error={inspectionError} />
     </div>
+  );
+}
+
+/** The pages that Google's URL Inspection says are not in Google's results, each with Google's reason. */
+function IndexingProblems({ indexing, error }: { indexing: Report["indexing"]; error: string | null }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-[15px] font-semibold text-ink">Pages Google does not show</h3>
+      {error && <p className="rounded-lg bg-fail-soft px-3 py-2 text-fail-ink">The last check of your pages failed: {error}</p>}
+      {indexing.checked === 0 ? (
+        <p className="text-ink-3">After each reading, Visibility asks Google about up to 50 pages from your sitemaps and your top pages.</p>
+      ) : indexing.problems.length === 0 ? (
+        <p className="text-ink-3">Google shows all {number(indexing.checked)} pages that Visibility checked.</p>
+      ) : (
+        <>
+          <p className="text-ink-3">
+            Visibility checked {number(indexing.checked)} pages. Google does not show these {number(indexing.problems.length)} in its results, for the reason Google gives.
+          </p>
+          <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
+            {indexing.problems.map((problem) => (
+              <li key={problem.page} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-4 py-2.5">
+                <span className="min-w-0 flex-1 truncate font-medium text-ink" title={problem.page}>
+                  {problem.page}
+                </span>
+                <span className="text-ink-2">{problem.coverage || "Google gives no reason"}</span>
+                {problem.link && (
+                  <a className="font-medium text-[var(--color-focus)] underline-offset-2 hover:underline" href={problem.link} target="_blank" rel="noreferrer">
+                    See why
+                  </a>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -688,6 +803,8 @@ function SettingsTab({
   onProblem: (words: string) => void;
 }) {
   const [time, setTime] = useState(view.refresh.time);
+  const [reportDay, setReportDay] = useState(view.schedule.report.day);
+  const [reportTime, setReportTime] = useState(view.schedule.report.time);
   const [busy, setBusy] = useState(false);
   const run = async (work: () => Promise<View>) => {
     setBusy(true);
@@ -747,6 +864,7 @@ function SettingsTab({
       {section(
         "Schedule",
         <>
+          <p className="font-medium text-ink">Read new Google data</p>
           <p className="text-ink-2">
             Visibility reads new numbers from Google every day at this time.
             {view.refresh.lastSuccessAt ? ` Last read: ${when(view.refresh.lastSuccessAt)}.` : ""}
@@ -760,8 +878,137 @@ function SettingsTab({
               <RefreshCw size={14} /> Read now
             </Button>
           </div>
+          <p className="pt-2 font-medium text-ink">Write the weekly report page</p>
+          <p className="text-ink-2">Visibility writes the week's report as a page, inside the page "Visibility reports", on this day and at this time.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <select className={`${FIELD} w-44`} value={reportDay} aria-label="Day of the weekly report" onChange={(event) => setReportDay(Number(event.target.value))}>
+              {WEEKDAYS.map((name, day) => (
+                <option key={name} value={day}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <input type="time" className={`${FIELD} w-36`} value={reportTime} aria-label="Time of the weekly report" onChange={(event) => setReportTime(event.target.value)} />
+            <Button
+              variant="plain"
+              disabled={busy || (reportDay === view.schedule.report.day && reportTime === view.schedule.report.time)}
+              onClick={() => void run(() => call<View>("PUT", `${base}/settings`, { reportDay, reportTime }))}
+            >
+              Save the day and time
+            </Button>
+          </div>
+          <p className="pt-1 text-ink-3">Catervas does both by itself, without an agent or an AI model. Both also show on the workspace's Schedule.</p>
         </>,
       )}
     </div>
+  );
+}
+
+const INVITE_CLOSED_KEY = "catervas.visibility.invite.closed";
+
+/** The workspaces whose Overview card the person closed in this browser. */
+function closedInvites(): string[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(INVITE_CLOSED_KEY) ?? "[]") as unknown;
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The card on a workspace's Overview that leads to Visibility (slide 3 of its design). It shows until a site is
+ * chosen, or until the person closes it, which this browser remembers for the workspace.
+ */
+export function VisibilityInvite({ group }: { group: GroupView }) {
+  const [closed, setClosed] = useState(() => closedInvites().includes(group.id));
+  const [setUp, setSetUp] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (closed) return;
+    let current = true;
+    setSetUp(null);
+    void call<View>("GET", `/api/groups/${group.id}/visibility`).then(
+      (view) => current && setSetUp(view.sites.length > 0),
+      // A person who may not open Visibility, or a host without it, sees no card.
+      () => current && setSetUp(true),
+    );
+    return () => {
+      current = false;
+    };
+  }, [group.id, closed]);
+  if (closed || setUp !== false) return null;
+  const close = () => {
+    try {
+      localStorage.setItem(INVITE_CLOSED_KEY, JSON.stringify([...new Set([...closedInvites(), group.id])]));
+    } catch {
+      // Closed for this visit only.
+    }
+    setClosed(true);
+  };
+  return (
+    <section aria-label="Visibility" className="relative flex flex-wrap items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3 text-[13px]">
+      <VisibilitySymbol size={28} />
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium text-ink">See how Google and AI assistants find your site</span>
+        <span className="block text-ink-3">Visibility reads your site's numbers from Google Search Console, and changes nothing there.</span>
+      </span>
+      <Button variant="primary" onClick={() => store.showGroup(group.id, "visibility")}>
+        Open Visibility
+      </Button>
+      <button aria-label="Close this card" title="Close this card" className="rounded-md p-1 text-ink-3 hover:bg-hover hover:text-ink" onClick={close}>
+        <X size={16} />
+      </button>
+    </section>
+  );
+}
+
+/**
+ * The two pieces of work Catervas does for Visibility by itself, for the workspace's Schedule: the daily reading and
+ * the weekly report. They are not jobs, because they need no agent and no AI model, so they have no switch and no
+ * editor there; Change opens Visibility's Settings. Nothing shows until a site is chosen.
+ */
+export function VisibilityTimers({ group }: { group: GroupView }) {
+  const [view, setView] = useState<View | null>(null);
+  useEffect(() => {
+    let current = true;
+    void call<View>("GET", `/api/groups/${group.id}/visibility`).then(
+      (seen) => current && setView(seen),
+      () => current && setView(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [group.id]);
+  if (!view || view.sites.length === 0) return null;
+  const rows: { name: string; timer: Timer; last: string }[] = [
+    {
+      name: "Read new Google data",
+      timer: view.schedule.read,
+      last: view.refresh.lastError ? "Failed" : view.refresh.lastSuccessAt ? when(view.refresh.lastSuccessAt) : "Not yet",
+    },
+    { name: "Write the weekly report page", timer: view.schedule.report, last: "" },
+  ];
+  return (
+    <section aria-labelledby="visibility-timers" className="space-y-2">
+      <div>
+        <h3 id="visibility-timers" className="flex items-center gap-2 text-[14px] font-semibold">
+          <VisibilitySymbol size={16} /> Visibility
+        </h3>
+        <p className="text-[12px] text-ink-3">Work that Catervas does by itself for Visibility, without an agent or an AI model.</p>
+      </div>
+      <ul className="panel divide-y divide-line text-[13px]">
+        {rows.map((row) => (
+          <li key={row.name} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2">
+            <span className="min-w-0 flex-1 font-medium">{row.name}</span>
+            <span className="text-ink-2">{row.timer.words}</span>
+            <span className="text-ink-3">{row.timer.nextWake ? `Next: ${when(row.timer.nextWake)}` : ""}</span>
+            {row.last && <span className="text-ink-3">Last: {row.last}</span>}
+            <Button variant="quiet" dense onClick={() => openVisibilitySettings(group.id)}>
+              Change
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

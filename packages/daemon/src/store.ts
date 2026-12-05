@@ -1057,6 +1057,26 @@ const MIGRATIONS: string[] = [
      week TEXT NOT NULL,
      page_id TEXT
    );`,
+  // Visibility's leftovers of Phase 1 (5 December 2026). The day and time of a workspace's weekly report, which the
+  // person chooses under Visibility's Settings; a workspace with no row keeps Monday at 08:00. And what Google's URL
+  // Inspection said about each page that Visibility checked: whether Google has it in its results, and why not.
+  `CREATE TABLE IF NOT EXISTS visibility_report_times (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     day INTEGER NOT NULL,
+     time TEXT NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS visibility_inspections (
+     group_id TEXT NOT NULL,
+     site_url TEXT NOT NULL,
+     page TEXT NOT NULL,
+     verdict TEXT NOT NULL,
+     coverage TEXT NOT NULL,
+     last_crawl TEXT,
+     link TEXT,
+     checked_at INTEGER NOT NULL,
+     PRIMARY KEY (group_id, site_url, page),
+     FOREIGN KEY (group_id, site_url) REFERENCES visibility_sites(group_id, site_url) ON DELETE CASCADE
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -1874,6 +1894,8 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   job_loops: "workspace",
   job_loop_choices: "workspace",
   visibility_days: "workspace",
+  visibility_inspections: "workspace",
+  visibility_report_times: "workspace",
   visibility_reports: "workspace",
   visibility_settings: "workspace",
   visibility_sites: "workspace",

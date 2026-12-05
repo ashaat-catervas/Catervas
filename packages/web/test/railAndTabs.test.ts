@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { IN_APPS_AT_FIRST, movePlace, railLayoutFrom } from "../src/railApps";
+import { IN_APPS_AT_FIRST, movePlace, NEW_FOR_MS, newPlaces, railLayoutFrom } from "../src/railApps";
 import { addedTabsFrom, ALL_TABS, MAIN_TABS, tabRow } from "../src/tabRow";
+
+describe("the New tag in the Apps menu", () => {
+  it("shows Visibility as new for two weeks from the first time this browser shows it", () => {
+    const first = newPlaces(null, 1000);
+    expect(first.shown).toEqual(["visibility"]);
+    expect(newPlaces(first.save, 1000 + NEW_FOR_MS - 1).shown).toEqual(["visibility"]);
+    expect(newPlaces(first.save, 1000 + NEW_FOR_MS).shown).toEqual([]);
+    // The first time is kept, not moved on by later visits.
+    expect(JSON.parse(newPlaces(first.save, 5000).save)).toEqual({ visibility: 1000 });
+    expect(newPlaces("not json", 7).shown).toEqual(["visibility"]);
+  });
+});
 
 describe("the places on the dark rail and behind Apps", () => {
   it("keeps Board, Schedule, Whiteboards and Visibility behind Apps in a new browser", () => {
