@@ -5,7 +5,7 @@ import { nextWake } from "@catervas/core";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
 import type { ProxyProps } from "../src/proxy.js";
 import { StandInBox, StandInRunner } from "./stand-in-box.js";
-import { agentSettings } from "./worker.js";
+import { agentSettings, workspaceCaps } from "./worker.js";
 
 type Answer = { status: number; body: any };
 const worker = (exports as unknown as { default: Fetcher }).default;
@@ -371,6 +371,35 @@ describe("jobs on the cloud host", () => {
       return all[0]?.state === "done" ? all : null;
     });
     expect(runs[0]!.reports.map((report) => report.result)).toEqual(["done", "done"]);
+  });
+
+  // Card kcard_63d1d7a386: a run whose agent could not wake for a cap failed at once. Now it waits for a place.
+  it("waits while a cap keeps the agent asleep, and begins when a place frees", async () => {
+    const { groupId, agentId } = await workspace();
+    const space = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+    const filler = `filler-${agentId}`;
+    StandInBox.for(env.AGENTS.idFromName(filler).toString(), env.FILES).running = true;
+    workspaceCaps.workspace = 1;
+    try {
+      expect(await space.mayWake(filler)).toEqual({ allowed: true });
+      const made = await call("ada", "POST", `/api/groups/${groupId}/jobs`, job(agentId, [{ key: "first", kind: "task", title: "First", instructions: "Do the first part." }]));
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect((await call("ada", "POST", `/api/jobs/${made.body.id}/run`)).status).toBe(202);
+      const waiting = await until(async () => {
+        const all = (await call("ada", "GET", `/api/jobs/${made.body.id}/runs`)).body as { state: string; reason: string | null }[];
+        return all[0]?.reason?.includes("waits for a place to wake") ? all[0] : null;
+      });
+      expect(waiting.state).toBe("waiting");
+      expect((await call("ada", "GET", `/api/agents/${agentId}`)).body.asleep).toBe(true);
+      await space.containerSlept(filler);
+      const runs = await until(async () => {
+        const all = (await call("ada", "GET", `/api/jobs/${made.body.id}/runs`)).body as { state: string; reports: { result: string }[] }[];
+        return all[0]?.state === "done" ? all : null;
+      });
+      expect(runs[0]!.reports.map((report) => report.result)).toEqual(["done"]);
+    } finally {
+      delete workspaceCaps.workspace;
+    }
   });
 
   it("puts an Ask a person step to the person in the agent's chat, and goes on when they approve", async () => {

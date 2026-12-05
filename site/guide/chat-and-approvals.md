@@ -163,6 +163,18 @@ Some commands are useful only in the program's own terminal window, for example 
 
 When an agent waits for a result, its conversation shows the turning circle in the conversations menu, under **Working now**. The conversation itself also says so above the message box. If you do not want the agent to continue, press **Stop** there. You can still write to the agent while it waits.
 
+### When too many agents are awake in the cloud
+
+In Catervas Cloud, an agent sleeps after a few minutes without work, and your next message wakes it. The cloud lets only a limited number of agents be awake at the same time. There is a limit for each workspace and one for the whole cloud.
+
+If the limit is reached when you send a message, the agent stays asleep, and Catervas keeps your message. The conversation says one time that your message waits. When another agent goes to sleep, its place becomes free, and your agent wakes by itself. Then it answers each message that waited. You do not have to send the message again.
+
+A message waits for up to one hour. If no place becomes free in that time, the conversation says that the message was not given, and you can send it again. If you stop the conversation while the message waits, Catervas removes the message, and the agent stays asleep.
+
+A job or a notice from Catervas waits in the same way. A run of a job that cannot wake its agent waits, and its reason says so. The run begins when the agent wakes. If the agent does not wake within one hour, the run ends as **Skipped**.
+
+If you press **Wake up** while the limit is reached, Catervas refuses at once. Nothing waits in that case, so try again in a few minutes.
+
 ### The panel beside the chat
 
 When a conversation has content, a panel on the right of the chat shows the progress of the work. To fold a part at the top of the panel, click its name. The checkpoints card stays at the bottom of the panel, where you can always see it.

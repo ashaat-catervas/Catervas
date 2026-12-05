@@ -1566,6 +1566,11 @@ export interface JobRunProgress {
   /** When the run began to wait for its agent to be free. */
   waitingSince: number | null;
   /**
+   * When the run began to wait for its agent to find a place to wake, because as many agents were awake as a cap
+   * allows, in the cloud. Left out while it does not wait for that.
+   */
+  placeWaitSince?: number;
+  /**
    * How hard the agent thinks in this run: the job's effort when the run was made, where the agent's harness
    * offers it, or null to run as the agent is set. Runs made before efforts could be chosen have none, and
    * were run at low effort.

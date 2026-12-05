@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { GOAL_REPORT_LIMIT, catervasOpenings, peopleList, type AgentSpec, type GoalState, type GroupSpec, type StoredEvent } from "@catervas/core";
-import { CatervasError } from "./errors.js";
+import { CatervasError, waitsToWake } from "./errors.js";
 import { timerWakeups, type Wakeups, type WakeupsFor } from "./wakeups.js";
 import type { AgentRecord, Store, TeamMessageRecord } from "./store.js";
 
@@ -32,6 +32,9 @@ export interface NoticeLimits {
   /** How many notices of one workspace are kept. */
   keep: number;
 }
+
+/** How long notices for an agent that waits for a place go untried, when nobody says that it woke. */
+export const PLACE_RECHECK_MS = 5 * 60_000;
 
 export const NOTICE_LIMITS: NoticeLimits = { batch: 10, attempts: 4, tickMs: 20_000, keep: 2000 };
 
@@ -148,6 +151,12 @@ export class Notices extends EventEmitter<{ goal: [view: GoalView] }> {
   private readonly limits: NoticeLimits;
   private readonly now: () => number;
   private readonly queues = new Map<string, Promise<unknown>>();
+  /**
+   * The agents that wait for a place to wake, as their host said when asked to start them, and when it said so.
+   * Their notices are not tried on every look at the clock: the agent wakes by itself when a place frees, and the
+   * host then calls `onStarted`. They are tried again after `PLACE_RECHECK_MS` all the same.
+   */
+  private readonly waitingForPlace = new Map<string, number>();
   /** Notices that are being handed over at this moment, so that none is handed over twice. */
   private readonly sending: Sending;
   /** When waiting notices are next looked at, under the key "tick". */
@@ -450,6 +459,7 @@ export class Notices extends EventEmitter<{ goal: [view: GoalView] }> {
 
   /** The agent has just started: what was waiting for it can be handed over. */
   onStarted(agentId: string): void {
+    this.waitingForPlace.delete(agentId);
     this.pump(agentId);
   }
 
@@ -565,9 +575,17 @@ export class Notices extends EventEmitter<{ goal: [view: GoalView] }> {
     let agent = this.host.agent(agentId);
     if (!agent) return;
     if (agent.state !== "running") {
+      const since = this.waitingForPlace.get(agentId);
+      if (since !== undefined && this.now() - since < PLACE_RECHECK_MS) return;
       try {
         await this.host.start(agentId);
+        this.waitingForPlace.delete(agentId);
       } catch (error) {
+        // Too many agents are awake for a cap. That is no failed try: the notices wait for the agent's place.
+        if (waitsToWake(error)) {
+          this.waitingForPlace.set(agentId, this.now());
+          return;
+        }
         for (const message of waiting) {
           if (this.store.bumpTeamMessageAttempts(message.id) >= this.limits.attempts) {
             this.store.setTeamMessageFailed(message.id, `${name} was not running and could not be started: ${(error as Error).message}`);
@@ -643,6 +661,12 @@ export class Notices extends EventEmitter<{ goal: [view: GoalView] }> {
           }
         }
       } catch (error) {
+        if (waitsToWake(error)) {
+          // The agent fell asleep meanwhile and waits for a place to wake: no failed try, as above.
+          for (const message of messages) this.sending.delete(message.id);
+          this.waitingForPlace.set(agentId, this.now());
+          return;
+        }
         for (const message of messages) {
           this.sending.delete(message.id);
           if (this.store.bumpTeamMessageAttempts(message.id) >= this.limits.attempts) {

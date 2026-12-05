@@ -26,7 +26,10 @@ export class TestAgentProxy extends AgentProxy {
 }
 
 /** What the tests change for every agent's object: the image's version, as after a release, and the idle time. */
-export const agentSettings = { imageVersion: "v1", idleMs: 1_000 as number | undefined, subscriptions: true };
+export const agentSettings = { imageVersion: "v1", idleMs: 1_000 as number | undefined, subscriptions: true, waitRetryMs: 60_000, waitLimitMs: 3_600_000 };
+
+/** The cap on agents awake in each workspace of `WorkspaceObject`, the binding agents use. None unless a test sets one. */
+export const workspaceCaps: { workspace?: number; organisation?: number } = {};
 
 /**
  * Stand-ins for GitHub and for a connector's service with a browser sign-in, which the agents' objects reach in
@@ -120,7 +123,20 @@ export class TestAgentObject extends AgentObject {
       // As where the proxy adds the keys: the agents are given Catervas's own tools through it.
       keysOutside: true,
       send: standInServices,
-      timings: { ...AGENT_TIMINGS, lookMs: 150, idleMs: 60_000, projectSaveMs: 400, bootMs: 2_000, stopMs: 500 },
+      timings: {
+        ...AGENT_TIMINGS,
+        lookMs: 150,
+        idleMs: 60_000,
+        projectSaveMs: 400,
+        bootMs: 2_000,
+        stopMs: 500,
+        get waitRetryMs() {
+          return agentSettings.waitRetryMs;
+        },
+        get waitLimitMs() {
+          return agentSettings.waitLimitMs;
+        },
+      },
     };
   }
 }
@@ -137,7 +153,7 @@ export const TEST_PRICES: PriceTable = {
 /** A workspace's object as a deployment plugs its prices in. */
 export class WorkspaceObject extends CloudWorkspaceObject {
   protected override pieces(): WorkspacePieces {
-    return { ...super.pieces(), prices: TEST_PRICES };
+    return { ...super.pieces(), prices: TEST_PRICES, containerCaps: workspaceCaps };
   }
 }
 

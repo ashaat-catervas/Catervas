@@ -7,3 +7,15 @@ export class CatervasError extends Error {
     super(message);
   }
 }
+
+/**
+ * The status of a waking refused because as many agents are awake as a cap allows, in a workspace, an organisation or
+ * the whole cloud. The agent is not refused for good: it waits, and wakes by itself when a place frees, so what
+ * wanted it awake, a person's message, a notice or a job's run, waits with it instead of failing.
+ */
+export const WAITS_TO_WAKE = 429;
+
+/** Whether an error says that the agent waits for a place to wake (`WAITS_TO_WAKE`). */
+export function waitsToWake(error: unknown): boolean {
+  return error instanceof CatervasError && error.status === WAITS_TO_WAKE;
+}

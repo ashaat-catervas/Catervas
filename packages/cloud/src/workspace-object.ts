@@ -22,7 +22,7 @@ import { Accounts, type PlaceKind } from "./accounts.js";
 import { agentsFromMirror, mirrorSpec, type AgentMirror, type AgentsDoor } from "./agents-door.js";
 import type { AgentObject, Answer, CloudAgentView } from "./agent-object.js";
 import { withFirstReaders, type AnsweredApproval } from "./inbox.js";
-import type { ContainerCountObject } from "./container-count.js";
+import { TOLD_OF_A_PLACE, type ContainerCountObject } from "./container-count.js";
 import { AlarmWakeups } from "./alarm-wakeups.js";
 import { cloudJobHost, jobClock, type LentConnector } from "./job-host.js";
 import { cloudJobConnector, cloudJobShelf } from "./ecosystems.js";
@@ -115,13 +115,14 @@ function settingNumber(value: string | undefined): number | undefined {
   return value !== undefined && value !== "" && Number.isInteger(number) && number > 0 ? number : undefined;
 }
 
-/** What a person reads when a waking is refused for a cap. "Your message is kept" is left out by `wakeRefusal` when no message woke the agent. */
+/**
+ * What a person reads when a waking is refused for a cap. `wakeRefusal` in `agent-object.ts` adds what happens next:
+ * that a message waits and the agent wakes by itself, or, for a waking that nothing waits on, to try again later.
+ */
 export const CAP_WORDS = {
-  workspace: (most: number) =>
-    `This workspace already has ${most} agents awake, which is as many as it may have at once. Your message is kept; try again when one of them goes to sleep, a few minutes after it finishes its work.`,
-  organisation: (most: number) =>
-    `Your organisation already has ${most} agents awake across its workspaces, which is as many as it may have at once. Your message is kept; try again in a few minutes.`,
-  deployment: "Catervas in the cloud has as many agents awake as it may have at once just now. Your message is kept; try again in a few minutes.",
+  workspace: (most: number) => `This workspace already has ${most} agents awake, which is as many as it may have at once.`,
+  organisation: (most: number) => `Your organisation already has ${most} agents awake across its workspaces, which is as many as it may have at once.`,
+  deployment: "Catervas in the cloud has as many agents awake as it may have at once just now.",
 };
 
 /** A notice for one person, shown in their Inbox, such as the warning that most of the spending limit is used. */
@@ -189,6 +190,8 @@ export const PEOPLE_HEADER = "x-catervas-people";
 /** Where among the object's own values the people of the workspace, and the containers running, are kept. */
 const PEOPLE_KEY = "catervas.people";
 const RUNNING_KEY = "catervas.containers-running";
+/** The agents refused a waking for the workspace's cap, oldest first. Each is told when a place frees. */
+const WAITING_KEY = "catervas.containers-waiting";
 const AGENTS_KEY = "catervas.agents";
 /** The requests people answered lately, by agent, which each agent sends with its view, for the Inbox. */
 const ANSWERED_KEY = "catervas.answered.";
@@ -600,6 +603,10 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
    * running now; when it allows, the container is counted as running until `containerSlept`. Then come the caps, in
    * order: this workspace's, its organisation's and the deployment's. A place taken in one count is given back when
    * a later one refuses.
+   *
+   * A refusal for a cap is marked `full`, and the agent is put on the list of the count that refused, in the same
+   * step: this workspace's here, the organisation's or the deployment's in their own objects. When a place frees in
+   * that count, the agents on its list are told, and the agent wakes by itself (card kcard_63d1d7a386).
    */
   async mayWake(agentId: string): Promise<Verdict> {
     let running = this.running();
@@ -614,39 +621,102 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       running = await this.healRunning(running);
       verdict = await ask();
     }
-    if (!verdict.allowed) return verdict;
-    if (full(running)) return { allowed: false, reason: CAP_WORDS.workspace(most!) };
+    if (!verdict.allowed) {
+      if (verdict.full === "workspace") this.addWaiting(agentId);
+      return verdict;
+    }
+    if (full(running)) return this.workspaceFull(agentId, most!);
     const organisation = await this.organisationCount();
     if (organisation) {
       const taken = await organisation.count.take(agentId, organisation.most);
-      if (!taken.allowed) return { allowed: false, reason: CAP_WORDS.organisation(organisation.most) };
+      if (!taken.allowed) return { allowed: false, reason: CAP_WORDS.organisation(organisation.most), full: "organisation" };
     }
     const count = this.count();
     if (count) {
       const ceiling = Number(this.env.CONTAINER_CEILING);
       const taken = await count.take(agentId, Number.isFinite(ceiling) && ceiling > 0 ? ceiling : Number.POSITIVE_INFINITY);
       if (!taken.allowed) {
-        await organisation?.count.give(agentId);
-        return { allowed: false, reason: CAP_WORDS.deployment };
+        // Given back quietly: no place was freed, so nobody waiting is told.
+        await organisation?.count.give(agentId, true);
+        return { allowed: false, reason: CAP_WORDS.deployment, full: "deployment" };
       }
     }
     // Read again after the waits: two agents of this workspace that asked at the same moment both passed the check
     // above, and only one of them may take the last place.
     const now = this.running();
     if (!now.includes(agentId) && full(now)) {
-      await organisation?.count.give(agentId);
-      await count?.give(agentId);
-      return { allowed: false, reason: CAP_WORDS.workspace(most!) };
+      await organisation?.count.give(agentId, true);
+      await count?.give(agentId, true);
+      return this.workspaceFull(agentId, most!);
     }
     this.ctx.storage.kv.put(RUNNING_KEY, [...new Set([...now, agentId])]);
+    this.leaveWaiting(agentId);
     return verdict;
   }
 
-  /** An agent's container went to sleep, stopped or died. */
+  /** An agent's container went to sleep, stopped or died, or the agent was deleted. The agents waiting are told. */
   async containerSlept(agentId: string): Promise<void> {
-    this.ctx.storage.kv.put(RUNNING_KEY, this.running().filter((id) => id !== agentId));
+    const was = this.running();
+    this.ctx.storage.kv.put(RUNNING_KEY, was.filter((id) => id !== agentId));
+    this.leaveWaiting(agentId);
     await this.count()?.give(agentId);
     await (await this.organisationCount())?.count.give(agentId);
+    if (was.includes(agentId)) this.tellWaiting();
+  }
+
+  /**
+   * The agent no longer waits for a place: what wanted it awake was taken back. It leaves every list it is on, and
+   * the next agents waiting are told in its stead, since it may have been told of a place it now leaves unused.
+   */
+  async stopWaiting(agentId: string): Promise<void> {
+    this.leaveWaiting(agentId);
+    this.tellWaiting();
+    await this.count()?.stopWaiting(agentId);
+    await (await this.organisationCount())?.count.stopWaiting(agentId);
+  }
+
+  /** The agents waiting for a place in this workspace, oldest first. */
+  async containersWaiting(): Promise<string[]> {
+    return this.waitingList();
+  }
+
+  /**
+   * Told by an agent's object that it woke after waiting for a place. What else waited for it, notices from Catervas
+   * and job runs, goes now, as on a person's own computer when an agent has just started. The agent was asleep until
+   * now, so no reply of a run can be open in it, and a run that lost its step is given it again.
+   */
+  async agentWokeAfterWaiting(agentId: string): Promise<void> {
+    if (!this.isAgent(agentId) || !this.workspace.specOrNull()) return;
+    this.workspace.notices.onStarted(agentId);
+    this.workspace.jobs.onStarted(agentId);
+  }
+
+  private workspaceFull(agentId: string, most: number): Verdict {
+    this.addWaiting(agentId);
+    return { allowed: false, reason: CAP_WORDS.workspace(most), full: "workspace" };
+  }
+
+  private waitingList(): string[] {
+    return this.ctx.storage.kv.get<string[]>(WAITING_KEY) ?? [];
+  }
+
+  private addWaiting(agentId: string): void {
+    const waiting = this.waitingList();
+    if (!waiting.includes(agentId)) this.ctx.storage.kv.put(WAITING_KEY, [...waiting, agentId]);
+  }
+
+  private leaveWaiting(agentId: string): void {
+    const waiting = this.waitingList();
+    if (waiting.includes(agentId)) this.ctx.storage.kv.put(WAITING_KEY, waiting.filter((id) => id !== agentId));
+  }
+
+  /** Tell the first agents waiting for a place in this workspace that one is free, without waiting for them to wake. */
+  private tellWaiting(): void {
+    const agents = this.env.AGENTS;
+    if (!agents) return;
+    for (const id of this.waitingList().slice(0, TOLD_OF_A_PLACE)) {
+      this.ctx.waitUntil(agents.get(agents.idFromName(id)).placeFreed().catch(() => undefined));
+    }
   }
 
   /** Give back the place of each agent counted as running whose container does not run. One that cannot be asked keeps it. */
