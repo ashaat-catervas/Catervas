@@ -48,7 +48,7 @@ After you choose a site, Catervas reads up to 16 months of numbers from Google, 
 The report has three tabs:
 
 - **Overview** shows the clicks and the times your site was shown in Google over the last 7 days, compared with the 7 days before, and your average position. It also lists the searches closest to Google's first page, at positions 8 to 20. A better title or page can often bring these to the first page.
-- **Google** shows the clicks of each day for 28 days, 3 months or 16 months, and the top searches and pages of the last 4 weeks.
+- **Google** shows the clicks of each day for 28 days, 3 months or 16 months, and the top searches and pages of the last 4 full weeks.
 - **Settings** lets you change the sites, the brand and the time of the daily reading. It also has **Disconnect**.
 
 Google's newest numbers are about two to three days old. Catervas reads new numbers every day at 06:00, unless you choose another time under **Settings**. Press **Read now** to read them at once.

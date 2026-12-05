@@ -177,6 +177,17 @@ describe("reading a site's numbers", () => {
     expect((await view(groupId)).refresh.lastError).toContain("may not read that site");
   });
 
+  it("says plainly when one's own Google app has not enabled the Search Console API", async () => {
+    google.searchRefuse = 403;
+    google.searchRefuseMessage = "Google Search Console API has not been used in project 1234 before or it is disabled.";
+    try {
+      await expect(client.call("POST", `/api/groups/${groupId}/visibility/refresh`)).rejects.toMatchObject({ status: 502 });
+    } finally {
+      google.searchRefuse = null;
+    }
+    expect((await view(groupId)).refresh.lastError).toContain("Search Console API is not enabled in your Google app's project");
+  });
+
   it("refuses a report of a site the workspace did not choose", async () => {
     await expect(client.call("GET", `/api/groups/${groupId}/visibility/report?site=${encodeURIComponent("https://shop.harbourbakery.com/")}`)).rejects.toMatchObject({ status: 404 });
   });
@@ -250,7 +261,7 @@ describe("the weekly report page and the agent's tool", () => {
   let store: Store;
   let items: WorkspaceItems;
   // A Wednesday, so that Monday 08:00 of the same week has passed.
-  let now = new Date(2026, 11, 9, 10, 0).getTime();
+  let now = new Date(2026, 11, 16, 10, 0).getTime();
   let visibility: Visibility;
 
   beforeAll(() => {
@@ -263,7 +274,8 @@ describe("the weekly report page and the agent's tool", () => {
     store.setVisibilitySites("grp_week", [{ siteUrl: SITE, permission: "siteOwner" }], 0);
     store.noteVisibilityImport("grp_week", SITE, 1);
     const days = [];
-    for (let back = 0; back < 14; back++) days.push({ day: addDays("2026-12-07", -back), clicks: back < 7 ? 20 : 10, impressions: 200, position: back < 7 ? 9 : 11 });
+    // Google's numbers end on Sunday 13 December, so the week of 7 December is whole.
+    for (let back = 0; back < 14; back++) days.push({ day: addDays("2026-12-13", -back), clicks: back < 7 ? 20 : 10, impressions: 200, position: back < 7 ? 9 : 11 });
     store.putVisibilityDays("grp_week", SITE, days);
     store.putVisibilityWeek("grp_week", SITE, "2026-12-07", "query", [
       { key: "sourdough near me", clicks: 30, impressions: 300, position: 9.5 },
@@ -280,9 +292,9 @@ describe("the weekly report page and the agent's tool", () => {
     const pageId = visibility.writeWeekly(store.getVisibility("grp_week")!);
     expect(pageId).not.toBeNull();
     const page = items.readPage("grp_week", pageId!);
-    expect(page.name).toBe("Visibility report, week of 7 December 2026");
-    expect(page.item.path).toBe("Visibility reports/Visibility report, week of 7 December 2026");
-    expect(page.markdown).toContain("In the 7 days to 7 December 2026, people clicked on the site 140 times in Google's results. That is 100% more than the 7 days before.");
+    expect(page.name).toBe("Visibility report, week of 14 December 2026");
+    expect(page.item.path).toBe("Visibility reports/Visibility report, week of 14 December 2026");
+    expect(page.markdown).toContain("In the 7 days to 13 December 2026, people clicked on the site 140 times in Google's results. That is 100% more than the 7 days before.");
     expect(page.markdown).toContain("The average position was 9.0, 2.0 better than the 7 days before.");
     // The page keeps tables with their columns lined up.
     expect(page.markdown).toMatch(/\| sourdough near me +\| 30 +\| 0 +\| 9\.5 +\|/);
@@ -292,11 +304,11 @@ describe("the weekly report page and the agent's tool", () => {
   });
 
   it("writes the next week's report inside the same page, and none before Monday 08:00", () => {
-    now = new Date(2026, 11, 14, 7, 0).getTime();
+    now = new Date(2026, 11, 21, 7, 0).getTime();
     expect(visibility.writeWeekly(store.getVisibility("grp_week")!)).toBeNull();
-    now = new Date(2026, 11, 14, 9, 0).getTime();
+    now = new Date(2026, 11, 21, 9, 0).getTime();
     const pageId = visibility.writeWeekly(store.getVisibility("grp_week")!);
-    expect(items.readPage("grp_week", pageId!).item.path).toBe("Visibility reports/Visibility report, week of 14 December 2026");
+    expect(items.readPage("grp_week", pageId!).item.path).toBe("Visibility reports/Visibility report, week of 21 December 2026");
     expect(items.summaries("grp_week").filter((item) => item.name === "Visibility reports")).toHaveLength(1);
   });
 

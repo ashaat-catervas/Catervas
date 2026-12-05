@@ -195,7 +195,15 @@ function total(days: SearchRow[]): (SearchRow & { ctr: number }) | null {
 /** What Google's answer says went wrong, in plain words. */
 function googleSaid(status: number, body: unknown): string {
   const message = (body as { error?: { message?: unknown } } | null)?.error?.message;
-  if (status === 403) return "Google refused: this Google account may not read that site in Search Console.";
+  const said = typeof message === "string" ? message : "";
+  // Google refuses an app whose project has not enabled the Search Console API, which is a step of one's own app.
+  if (status === 403 && /has not been used|is disabled|SERVICE_DISABLED|accessNotConfigured/i.test(said)) {
+    return "Google refused, because the Google Search Console API is not enabled in your Google app's project. Enable it in Google Cloud's console, then press Read now.";
+  }
+  if (status === 403 && /permission for site|sufficient permission|not.*(owner|verified)/i.test(said)) {
+    return "Google refused: this Google account may not read that site in Search Console.";
+  }
+  if (status === 403) return `Google refused${said ? `: ${said.slice(0, 200)}` : "."}`;
   if (status === 429) return "Google asked Catervas to wait, because of too many requests. Catervas tries again later.";
   return `Google answered ${status}${typeof message === "string" ? `: ${message.slice(0, 200)}` : "."}`;
 }
@@ -314,7 +322,7 @@ export class Visibility {
 
   /**
    * The report of one site, from the numbers kept: the last 7 days against the 7 before, the daily totals over the
-   * range, and the top searches and pages of the last 4 weeks against the 4 before. Reading it takes away the card
+   * range, and the top searches and pages of the last 4 full weeks against the 4 before. Reading it takes away the card
    * that said the first report was ready.
    */
   report(groupId: string, siteUrl: string, range: unknown): VisibilityReport {
@@ -357,7 +365,10 @@ export class Visibility {
     const days = this.store.visibilityDays(groupId, siteUrl, addDays(lastDay, -(span - 1)), lastDay);
     const week = total(this.store.visibilityDays(groupId, siteUrl, addDays(lastDay, -6), lastDay));
     const weekBefore = total(this.store.visibilityDays(groupId, siteUrl, addDays(lastDay, -13), addDays(lastDay, -7)));
-    const thisWeek = weekOf(lastDay);
+    // The top rows compare whole weeks only: the 4 weeks up to the last week that Google has every day of, against
+    // the 4 weeks before. A week that has only some of its days would make the later 4 weeks look smaller.
+    const lastWhole = new Date(`${lastDay}T00:00:00Z`).getUTCDay() === 0 ? weekOf(lastDay) : addDays(weekOf(lastDay), -7);
+    const thisWeek = lastWhole;
     const rows = (dimension: "query" | "page", limit: number): ReportRow[] => {
       const now = this.store.visibilityTop(groupId, siteUrl, dimension, addDays(thisWeek, -21), thisWeek, limit);
       const before = new Map(this.store.visibilityTop(groupId, siteUrl, dimension, addDays(thisWeek, -49), addDays(thisWeek, -28), limit * 4).map((row) => [row.key, row.clicks]));
@@ -537,7 +548,7 @@ export class Visibility {
         ].join(" "),
       );
       if (report.queries.length > 0) {
-        parts.push("### The top searches of the last 4 weeks");
+        parts.push("### The top searches of the last 4 full weeks");
         parts.push(table(["Search", "Clicks", "The 4 weeks before", "Position"], report.queries.slice(0, 10).map((row) => [row.key, whole(row.clicks), whole(row.clicksBefore), row.position.toFixed(1)])));
       }
       if (report.nearFirstPage.length > 0) {
