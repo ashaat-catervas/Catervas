@@ -745,6 +745,45 @@ describe("an agent that a cap keeps asleep", () => {
     expect(await said(id, sessionId)).not.toContain("echo: hello");
   });
 
+  it("stops waiting for a message taken back after its own tries, which do not count as Catervas wanting it awake", async () => {
+    agentSettings.waitRetryMs = 150;
+    const { id, sessionId, workspace, filler } = await crowded();
+    await send(id, sessionId, "hello");
+    await until(async () => (await errors(id, sessionId)).length > 0);
+    // Let it try again by itself a few times while the place is still taken.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect((await call("ada", "POST", `/api/agents/${id}/sessions/${sessionId}/cancel`)).status).toBeLessThan(300);
+    await until(async () => (await workspace.containersWaiting()).length === 0);
+    await workspace.containerSlept(filler);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);
+  });
+
+  it("waits for a place in the whole cloud, and wakes when the count of the cloud frees one", async () => {
+    const { id, sessionId } = await agent();
+    await env.AGENTS.get(env.AGENTS.idFromName(id)).sleepNow();
+    await asleep(id);
+    const all = env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("all"));
+    // The cloud is full: its ceiling in the tests is 50, taken by agents whose containers run.
+    const fillers = Array.from({ length: 50 }, (_, at) => `cloud_fill_${id}_${at}`);
+    for (const each of fillers) {
+      StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
+      await all.take(each, 1_000);
+    }
+    try {
+      await send(id, sessionId, "hello");
+      await until(async () => (await errors(id, sessionId)).length > 0);
+      expect((await errors(id, sessionId))[0]).toContain("Catervas in the cloud has as many agents awake as it may have at once just now.");
+      expect(await all.waiting()).toContain(id);
+      // One agent of the cloud goes to sleep: the count tells the waiting agent, which wakes and answers.
+      await all.give(fillers[0]!);
+      await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+      expect(await all.waiting()).not.toContain(id);
+    } finally {
+      for (const each of fillers) await all.give(each, true);
+    }
+  });
+
   it("gives up after waiting as long as it may, and says that the message was not given", async () => {
     agentSettings.waitRetryMs = 200;
     agentSettings.waitLimitMs = 600;
@@ -764,6 +803,8 @@ describe("an agent that a cap keeps asleep", () => {
     const pressed = await call("ada", "POST", `/api/agents/${id}/start`);
     expect(pressed.status).toBe(403);
     expect(pressed.body.error).toContain("Try again in a few minutes.");
+    // Nothing waits for it, so it holds no place in the list of those waiting.
+    await until(async () => (await workspace.containersWaiting()).length === 0);
     await workspace.containerSlept(filler);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);

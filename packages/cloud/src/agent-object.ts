@@ -1836,7 +1836,12 @@ export class AgentObject extends DurableObject<CloudEnv> {
    */
   private async tryWaiting(): Promise<void> {
     const wants = this.get<WantsWake>(K.wantsWake);
-    if (!wants || !this.agentIdOrNull()) return;
+    if (!this.agentIdOrNull()) return;
+    if (!wants) {
+      // Told of a place it does not want: it leaves the lists, and the next agents are told in its stead.
+      await this.workspace()?.stopWaiting(this.agentId()).catch(() => undefined);
+      return;
+    }
     if (this.box?.running && this.link && !this.link.isClosed) {
       this.kv(K.wantsWake, null);
       return;
@@ -2094,10 +2099,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
       // agent wakes when the count that refused it tells it a place is free, or when it next tries by itself.
       if (verdict.full && wait) {
         const before = this.get<WantsWake>(K.wantsWake);
-        this.kv(K.wantsWake, { since: before?.since ?? Date.now(), catervas: (before?.catervas ?? false) || why !== "a message" } satisfies WantsWake);
+        // Its own next try ("a place freed") keeps the reason it had: only a notice or a job's run is Catervas's own.
+        const forCatervas = why !== "a message" && why !== "a place freed";
+        this.kv(K.wantsWake, { since: before?.since ?? Date.now(), catervas: (before?.catervas ?? false) || forCatervas } satisfies WantsWake);
         this.arm(Date.now() + (this.made.timings.waitRetryMs ?? WAIT_RETRY_MS));
         throw new CatervasError(WAITS_TO_WAKE, wakeRefusal(verdict.reason, why, true, true));
       }
+      // Nothing waits for this waking, as for a pressed Wake up, so the agent leaves the list the refusal put it on,
+      // unless something else waits for it already. Otherwise it would hold a place in the list it never takes.
+      if (verdict.full && !this.get<WantsWake>(K.wantsWake)) await this.workspace()?.stopWaiting(agentId).catch(() => undefined);
       throw new CatervasError(403, wakeRefusal(verdict.reason, why, verdict.full !== undefined));
     }
     this.store.setState(agentId, "starting");
