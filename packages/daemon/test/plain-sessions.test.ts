@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AgentView, GroupView } from "../src/index.js";
+import { getAdapter } from "@catervas/adapters";
 import { Client, boot, tempHome } from "./helpers.js";
 
 /*
@@ -70,5 +71,20 @@ describe("a plain conversation", () => {
     // The agent's own conversations keep its own mode.
     const later = await client.call<{ id: string }>("POST", `/api/agents/${agent.id}/sessions`, {});
     expect(await client.ask(agent.id, later.id, "mode")).toBe("auto");
+  });
+
+  it("is refused for a harness that cannot be limited to web tools", async () => {
+    const other = await client.call<GroupView>("POST", "/api/groups", { name: "No limits" });
+    const agent = await client.createAgent({ name: "nolimit", groupId: other.id });
+    const fake = getAdapter("fake")! as { plainMeta?: Record<string, unknown> };
+    const kept = fake.plainMeta;
+    delete fake.plainMeta;
+    try {
+      await expect(client.call("POST", `/api/agents/${agent.id}/sessions`, { plain: true })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("cannot be limited to web tools") });
+      // Visibility does not offer such an agent for Claude either.
+      expect(client.daemon.manager.claudeRoute(other.id)).toMatchObject({ reason: expect.stringContaining("not Claude Code") });
+    } finally {
+      fake.plainMeta = kept;
+    }
   });
 });
