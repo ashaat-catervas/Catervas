@@ -95,11 +95,11 @@ Only an Owner of the workspace can connect OpenRouter.
 
 ### Claude through your agent
 
-If the workspace's agent runs Claude Code on your Claude subscription, Visibility can also ask Claude through it. You do not need OpenRouter for this. On the window that connects OpenRouter, choose **Claude, through** your agent among the models, or press **Use only Claude through** your agent. Under **Settings**, tick or untick **Also ask Claude through** your agent.
+If the workspace's agent runs Claude Code on your own Claude sign-in, Visibility can also ask Claude through it. You do not need OpenRouter for this. On the window that connects OpenRouter, choose **Claude, through** your agent among the models, or press **Use only Claude through** your agent. Under **Settings**, tick or untick **Also ask Claude through** your agent.
 
-Each question opens a new conversation of your agent, with nothing of the workspace in it: no pages, no connectors, no notes and no project folder. So Claude answers as it answers anyone. In these conversations the agent may search the web and read pages, as the OpenRouter models do, and no other tool. Nobody is asked about a tool there. The conversations show in the agent's list of conversations.
+Each question opens a new conversation of your agent, with nothing of the workspace in it: no pages, no connectors, no notes and no project folder. So Claude answers as it answers anyone. In these conversations the agent may search the web and read pages, and no other tool. Nobody is asked about a tool there. Claude searches the web when it chooses to, while the OpenRouter models always search. The conversations show in the agent's list of conversations.
 
-This way costs nothing on OpenRouter, but it uses your Claude subscription's usage. If the subscription reaches its limit for now, or the agent does not answer within 5 minutes, Visibility keeps no answer and asks again in the next run. It is not offered for an agent that uses a pay-as-you-go Anthropic key, because each question would then cost money outside the monthly limit.
+This way costs nothing on OpenRouter. It uses your Claude plan's usage, or it costs money if Claude Code signs in with a pay-as-you-go Console account. If your plan reaches its limit for now, or the agent does not answer within 5 minutes, Visibility keeps no answer and asks again in the next run. It is not offered for an agent that has a pay-as-you-go Anthropic key in Catervas, because each question would then cost money outside the monthly limit.
 
 ### The OpenRouter key
 

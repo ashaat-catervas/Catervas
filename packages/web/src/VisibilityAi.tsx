@@ -101,7 +101,7 @@ export function ConnectAi({ ai, base, onDone, onCancel, onProblem }: { ai: AiVie
       {ai.claude.available ? (
         <div className="space-y-2 rounded-xl bg-sunken p-4">
           <p className="text-ink-2">
-            {ai.claude.agent} runs Claude Code on your Claude subscription, so Visibility can also ask Claude through it. Each question goes to {ai.claude.agent} in a new conversation with nothing of this workspace in it. It costs nothing on OpenRouter.
+            {ai.claude.agent} runs Claude Code on your own Claude sign-in, so Visibility can also ask Claude through it. Each question goes to {ai.claude.agent} in a new conversation with nothing of this workspace in it, and Claude searches the web when it chooses to. It costs nothing on OpenRouter. It uses your Claude plan's usage, or costs money if Claude Code signs in with a pay-as-you-go Console account.
           </p>
           <Button variant="plain" onClick={() => void onlyClaude()}>
             Use only Claude through {ai.claude.agent}
@@ -262,7 +262,7 @@ export function AiAnswersTab({ ai, base, brandNames, onChange, onProblem }: { ai
       {ai.lastError && <p className="rounded-lg bg-fail-soft px-3 py-2 text-fail-ink">{ai.lastError}</p>}
       <p className="text-ink-3">
         {SAMPLE} Questions about the brand by name are left out of the share that names it.{" "}
-        {ai.connected ? PAYS : `Claude through your agent uses your Claude subscription's usage, and costs nothing on OpenRouter.`}
+        {ai.connected ? PAYS : `Claude through your agent uses your own Claude sign-in, and costs nothing on OpenRouter. Claude searches the web when it chooses to.`}
       </p>
       {!report || report.week === null ? (
         <div className="rounded-xl border border-line bg-panel p-6 text-ink-2">
@@ -418,7 +418,7 @@ export function AiSettings({ ai, base, owner, onChange, onStep, onProblem }: { a
         disabled={busy || !owner}
         onChange={() => void run(() => call("PUT", `${base}/ai`, { models: ai.claude.chosen ? ai.models.filter((model) => model !== CLAUDE_AGENT) : [...ai.models, CLAUDE_AGENT] }))}
       />
-      Also ask Claude through {ai.claude.agent}, on your Claude subscription. Each question opens a new conversation of {ai.claude.agent} with nothing of this workspace in it.
+      Also ask Claude through {ai.claude.agent}, on your own Claude sign-in. Each question opens a new conversation of {ai.claude.agent} with nothing of this workspace in it.
     </label>
   );
   if (!ai.connected && !ai.claude.chosen) {

@@ -3644,6 +3644,11 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   async newSession(agentId: string, choices: SessionChoices = {}): Promise<SessionView> {
     const record = this.record(agentId);
     const client = this.client(agentId);
+    // A plain conversation reads pages of the web without anyone watching, so it is opened only where the harness can
+    // be limited to its web tools (the adapter's plainMeta). Elsewhere a page could make it run a command unseen.
+    if (choices.plain && !getAdapter(record.spec.harness.id)?.plainMeta) {
+      throw new CatervasError(400, `${getAdapter(record.spec.harness.id)?.displayName ?? record.spec.harness.id} cannot open a plain conversation, because it cannot be limited to web tools.`);
+    }
     const settings = this.sessionSettings(record);
     // A plain conversation reads pages of the web without anyone watching, so its harness is told to ask, whatever
     // the agent's own mode, and the runner answers each request itself: web searches yes, anything else no.
@@ -3870,7 +3875,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     const agent = chatAgentOf(this.workspaces.members(groupId));
     if (!agent) return { reason: "This workspace has no agent to ask." };
     const adapter = getAdapter(agent.harness.id);
-    if (!adapter?.answersAsClaude) {
+    if (!adapter?.answersAsClaude || !adapter.plainMeta) {
       return { reason: `${agent.name} runs ${adapter?.displayName ?? agent.harness.id}, not Claude Code.` };
     }
     const key = this.harnessKey(agent);
