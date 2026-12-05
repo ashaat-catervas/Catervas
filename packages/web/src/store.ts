@@ -57,7 +57,7 @@ import type { GlobalSection } from "./globalSettings";
 import { historyKey, mergeEvents, type HistoryPart, type HistoryState } from "./history";
 import type { Attached, UploadAnswer } from "./attach";
 import { followConversation, freeFor, lastSeq, type WaitingMessage } from "./waiting";
-import { pollDelay, readAfter } from "./polling";
+import { nextPoll, readAfter } from "./polling";
 import { placeToOpen, readPlace, shownPlace, writePlace, type Place } from "./place";
 import { addsStep, placeAt, showAddress } from "./address";
 import type { ModelKeyStatus, Spending, SpendingNotice } from "./workspaceKeys";
@@ -714,26 +714,36 @@ class Store {
   /** Whether a try to connect again is waiting for its turn. */
   private reconnecting = false;
 
-  /** The wait before the next look at the host, where it has no live connection. */
+  /** The wait before the next look at the host, where it has no live connection, or null while none is set. */
   private poller: ReturnType<typeof setTimeout> | null = null;
+  /** Whether this dashboard looks at the host from time to time, for a host with agents but no live connection. */
+  private polling = false;
 
   /** Ask the host again from time to time, for a host with agents but no live connection, such as the cloud's. */
   private startPolling(): void {
-    if (this.poller !== null) return;
+    if (this.polling) return;
+    this.polling = true;
     this.pollAfter();
   }
 
-  /** Wait for the next look at the host: as long as `pollDelay` says, or the given time. */
+  /** Wait for the next look at the host: as long as `nextPoll` says, or the given time. No look is set while it says none. */
   private pollAfter(wait?: number): void {
     const open = this.state.agents.find((agent) => agent.id === this.state.selectedAgentId);
-    this.poller = setTimeout(() => void this.pollOnce().finally(() => this.pollAfter()), wait ?? pollDelay(open, document.hidden));
+    const delay = wait ?? nextPoll(open, document.hidden, this.streamsLive());
+    this.poller = delay === null ? null : setTimeout(() => void this.pollOnce().finally(() => this.pollAfter()), delay);
   }
 
   /** Look at the host now, rather than at the next turn: the open agent has changed, so its answer may be coming. */
   private pollNow(): void {
-    if (this.poller === null) return;
-    clearTimeout(this.poller);
+    if (!this.polling) return;
+    if (this.poller !== null) clearTimeout(this.poller);
     this.pollAfter(0);
+  }
+
+  /** Whether every workspace's live connection is open, so that it brings the agents' changes and the notices. */
+  private streamsLive(): boolean {
+    if (!this.state.offers.workspaceLive || this.workspaceStreams.size === 0) return false;
+    return [...this.workspaceStreams.values()].every((stream) => stream.socket?.readyState === WebSocket.OPEN);
   }
 
   /**
@@ -803,6 +813,8 @@ class Store {
       if (!opened) stream.failing = true;
       stream.retry += 1;
       this.showWhetherLost();
+      // While the connection is down it brings nothing, so the dashboard asks the host from time to time again.
+      if (!this.poller) this.pollNow();
       // A workspace that keeps refusing may have been deleted or left in another tab: the list is read again.
       if (stream.retry % TRIES_BEFORE_CHECK === 0) void this.rereadGroups();
       setTimeout(() => this.openWorkspaceStream(groupId), retryDelay(stream.retry));
@@ -851,9 +863,17 @@ class Store {
   /** One look at the host: the agents as they stand, and the open agent's new events. */
   async pollOnce(): Promise<void> {
     try {
+      // Where the workspaces' live connections are open, they bring the agents and the notices: only the open
+      // agent's new chat events are read, once its history has been read.
+      const selected = this.state.selectedAgentId;
+      if (selected !== null && this.streamsLive() && this.live.has(selected)) {
+        const held = Math.max(this.liveFrom.get(selected) ?? 0, lastSeq(this.state.events[selected] ?? []));
+        const news = await call<StoredEvent[]>("GET", `/api/agents/${selected}/events?after=${held}`);
+        for (const stored of news) this.receive({ type: "event", agentId: selected, ...stored });
+        return;
+      }
       const agents = await call<AgentView[]>("GET", "/api/agents");
       for (const agent of agents) if (agent.state !== "running") this.clearRestart(agent.id);
-      const selected = this.state.selectedAgentId;
       this.set({
         agents,
         ...(selected !== null && !agents.some((agent) => agent.id === selected) && { selectedAgentId: agents[0]?.id ?? null }),
@@ -1177,6 +1197,8 @@ class Store {
     const agentTab = tab ?? (this.state.selectedAgentId === agentId ? this.state.agentTab : "chat");
     this.set({ selectedAgentId: agentId, page: "agents", settingsPanel: panel, agentTab });
     this.follow(agentId);
+    // Where the dashboard asks the host from time to time, the newly open agent may be busy: it looks now.
+    this.pollNow();
     await this.loadSessions(agentId);
   }
 
@@ -1352,7 +1374,9 @@ class Store {
       this.wakeFailed(agentId, (error as Error).message);
       return;
     }
-    void this.pollOnce();
+    // The agent wakes: the dashboard looks now, and goes on looking while it is busy.
+    if (this.polling) this.pollNow();
+    else void this.pollOnce();
     await this.loadSessions(agentId);
   }
 
@@ -1584,6 +1608,8 @@ class Store {
       this.set({ wakes: rest });
     }
     void this.loadSessions(agentId);
+    // The agent's answer is coming: where the dashboard asks the host from time to time, it looks now.
+    if (sent !== null) this.pollNow();
     return sent;
   }
 
