@@ -6,7 +6,7 @@ import { ATTACHMENTS_FOLDER, attachmentNote, UPLOAD_LIFETIME_MS, type SavedAttac
 import type { HarnessFileView, OpenChatQuestion } from "../../daemon/src/manager-shared.js";
 import { answersMessage, conversationOverview, readChatAnswers, takesWorkspaceNote, withWorkspaceNote, writesNotion, type ChatQuestion } from "@catervas/core";
 import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
-import { CatervasError } from "../../daemon/src/errors.js";
+import { CatervasError, WAITS_TO_WAKE, waitsToWake } from "../../daemon/src/errors.js";
 import { tooLarge } from "../../daemon/src/files.js";
 import { newId } from "../../daemon/src/names.js";
 import { answerFetch } from "../../daemon/src/routes-fetch.js";
@@ -125,6 +125,13 @@ export interface AgentTimings {
    * has ended. The stop was seen never to answer after a program inside ran out of memory (23 November 2026).
    */
   stopMs: number;
+  /**
+   * While the agent waits for a place to wake, how often it tries again by itself, beside being told when a place
+   * frees. A place can also free with nobody told, as when a count heals or a cap is raised. One minute if left out.
+   */
+  waitRetryMs?: number;
+  /** How long the agent waits for a place before what waited for it is given up. One hour if left out. */
+  waitLimitMs?: number;
 }
 
 export const AGENT_TIMINGS: AgentTimings = { lookMs: 30_000, idleMs: 180_000, projectSaveMs: 600_000, bootMs: 90_000, stopMs: 30_000, signedInIdleMs: 1_800_000 };
@@ -278,13 +285,30 @@ interface OpenRequest {
  * the cloud's own fields beside them.
  */
 /**
- * A refused waking's reason, as the person who caused it reads it. The reason speaks of "your message", which is
- * true when a message woke the agent. A pressed Wake up, an opened terminal or a new conversation sent none, so the
- * sentence about the message is left out there.
+ * A refused waking's reason, as the person who caused it reads it. A refusal for a cap (`full`) says what happens
+ * next. When something waits for the agent (`waits`), the agent wakes by itself, and a person's message says that the
+ * message waits. A pressed Wake up, an opened terminal or a new conversation waits for nothing, so it says to try
+ * again later. Any other refusal is passed on as it is.
  */
-export function wakeRefusal(reason: string, why: string): string {
-  return why === "a message" ? reason : reason.replace(/\s*Your message is kept;\s*try/, " Try");
+export function wakeRefusal(reason: string, why: string, full = false, waits = false): string {
+  if (!full) return reason;
+  if (waits && why === "a message") return `${reason} Your message waits, and the agent wakes by itself to answer it when a place frees.`;
+  if (waits) return `${reason} The agent wakes by itself when a place frees.`;
+  return `${reason} Try again in a few minutes.`;
 }
+
+/** Why the agent waits for a place to wake, kept until it wakes. */
+interface WantsWake {
+  /** When it was first refused, in milliseconds since 1970. */
+  since: number;
+  /** True when Catervas wants it awake too, for a notice or a job's run, not only for a person's message. */
+  catervas: boolean;
+}
+
+/** How often an agent that waits for a place tries again by itself, where its timings name no other time. */
+const WAIT_RETRY_MS = 60_000;
+/** How long an agent waits for a place before what waited for it is given up, where its timings name no other time. */
+const WAIT_LIMIT_MS = 60 * 60_000;
 
 /** The longest instructions file the cloud keeps for an agent, in characters. */
 const INSTRUCTIONS_MAX = 100_000;
@@ -408,6 +432,10 @@ const K = {
   /** A ChatGPT sign-in under way inside the container: the page Goose gave, and who started it. */
   chatgptSignIn: "agent.chatgpt-sign-in",
   heldForSignIn: "agent.held-for-sign-in",
+  /** Set while the agent waits for a place to wake after a cap refused it (`WantsWake`). */
+  wantsWake: "agent.wants-wake",
+  /** The conversations already told that the agent waits for a place, so that each is told once. */
+  waitLines: "agent.wait-lines",
   /**
    * Whether an open dashboard follows the agent's chat over its workspace's live connection, and a number that grows
    * each time one starts to follow. New events go to the workspace only while one follows (scaling study, step 3).
@@ -1169,9 +1197,27 @@ export class AgentObject extends DurableObject<CloudEnv> {
 
   // ---- Called by the workspace's notices and job runner ----------------
 
-  /** Wake the agent for a notice from Catervas or a job's run. */
-  async wakeForCatervas(): Promise<void> {
-    await this.serial(() => this.wake("a notice from Catervas"));
+  /**
+   * Wake the agent for a notice from Catervas or a job's run. A refusal comes back as an answer with its status, as
+   * from `promptFromCatervas`, so that the caller can tell an agent that waits for a place from one refused for good.
+   */
+  async wakeForCatervas(): Promise<{ woke: true } | { refused: { status: number; message: string } }> {
+    try {
+      await this.serial(() => this.wake("a notice from Catervas", true));
+      return { woke: true };
+    } catch (error) {
+      return { refused: { status: error instanceof CatervasError ? error.status : 502, message: (error as Error).message } };
+    }
+  }
+
+  /**
+   * Told by a count of awake containers that a place freed. The agent tries to wake, if it waits for a place, after
+   * this answer, so that the sleep that freed the place never waits for this agent's whole waking.
+   */
+  async placeFreed(): Promise<void> {
+    // Not checked here: a waking refused a moment ago writes that it waits only once the refusal reaches it, and
+    // `tryWaiting` runs after that waking, in turn, so a place freed between the two is not missed.
+    this.ctx.waitUntil(this.serial(() => this.tryWaiting()).catch(() => undefined));
   }
 
   /** A container started before it had Catervas's own tools sleeps and wakes with them. */
@@ -1210,7 +1256,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
         if (!stored) throw new CatervasError(404, "There is no conversation with that id.");
         const turn = turnIdFrom(turnId) ?? newTurnId();
         const began = Date.now();
-        await this.wake("a notice from Catervas");
+        await this.wake("a notice from Catervas", true);
         const session = await this.resume(stored);
         await this.giveTurn(sessionId, turn, { wokeMs: Date.now() - began, why: messageIds.length > 0 ? "notice" : "job" });
         await this.link!.request("session.prompt", { sessionId: session.harnessSessionId, text: await this.withWorkspaceNote(sessionId, text) });
@@ -1305,7 +1351,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
   }
 
   override async alarm(): Promise<void> {
-    await this.serial(() => this.look());
+    // A sleeping agent that waits for a place tries again; an awake one is looked at as before.
+    if (this.get<WantsWake>(K.wantsWake) && !this.box?.running) await this.serial(() => this.tryWaiting());
+    else await this.serial(() => this.look());
   }
 
   // ---- The agent's routes -----------------------------------------------
@@ -1708,6 +1756,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
     if (!session) throw new CatervasError(404, "There is no conversation with that id.");
     // A message still waiting for the agent to wake is taken back.
     this.kv(K.inbox, this.inbox().filter((each) => each.sessionId !== sessionId));
+    await this.stopWaitingIfNothingWaits();
     if (this.link && session.epoch === this.record().epoch) await this.link.request("session.cancel", { sessionId: session.harnessSessionId }).catch(() => undefined);
   }
 
@@ -1723,7 +1772,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       if (!next) return;
       try {
         const began = Date.now();
-        await this.wake("a message");
+        await this.wake("a message", true);
         // On a person's subscription, a message waits, kept, until that person has signed the agent in again.
         const mine = this.subscription();
         if (mine && !(await this.signedIn())) {
@@ -1747,6 +1796,12 @@ export class AgentObject extends DurableObject<CloudEnv> {
           if (this.store.getSession(agentId, next.sessionId)?.title === null && next.author) this.store.setSessionTitle(agentId, next.sessionId, shortTitle(next.text));
         }
       } catch (error) {
+        // Too many agents are awake for a cap: every message stays saved, each conversation is told once that the
+        // agent waits, and the agent wakes by itself when a place frees (`tryWaiting`).
+        if (waitsToWake(error)) {
+          this.tellWaiting((error as Error).message);
+          return;
+        }
         // The harness is still busy with the message before. If that reply is still going, its end gives this one;
         // if its end was recorded a moment before the harness let go of it, this one is tried again shortly.
         if (STILL_WORKING.test((error as Error).message)) {
@@ -1762,6 +1817,73 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.stillWorkingTries = 0;
       this.kv(K.inbox, this.inbox().filter((each) => each.id !== next.id));
     }
+  }
+
+  /** Tell each conversation with a message saved for it, once, that the agent waits for a place to wake. */
+  private tellWaiting(message: string): void {
+    const told = new Set(this.get<string[]>(K.waitLines) ?? []);
+    for (const sessionId of new Set(this.inbox().map((each) => each.sessionId))) {
+      if (told.has(sessionId)) continue;
+      this.append(sessionId, { type: "error", message });
+      told.add(sessionId);
+    }
+    this.kv(K.waitLines, [...told]);
+  }
+
+  /**
+   * The agent waits for a place to wake, and a place may be free: told so by a count, or at its own next try. It
+   * wakes, and gives the messages saved for it. Still refused, it waits on. After `waitLimitMs` it gives up.
+   */
+  private async tryWaiting(): Promise<void> {
+    const wants = this.get<WantsWake>(K.wantsWake);
+    if (!this.agentIdOrNull()) return;
+    if (!wants) {
+      // Told of a place it does not want: it leaves the lists, and the next agents are told in its stead.
+      await this.workspace()?.stopWaiting(this.agentId()).catch(() => undefined);
+      return;
+    }
+    if (this.box?.running && this.link && !this.link.isClosed) {
+      this.kv(K.wantsWake, null);
+      return;
+    }
+    if (Date.now() - wants.since >= (this.made.timings.waitLimitMs ?? WAIT_LIMIT_MS)) return this.giveUpWaiting();
+    if (await this.stopWaitingIfNothingWaits()) return;
+    try {
+      await this.wake("a place freed", true);
+    } catch (error) {
+      if (waitsToWake(error)) return;
+      // Refused for another reason, or the waking failed: the saved messages are given, or said not to be, below.
+      this.kv(K.wantsWake, null);
+      this.kv(K.waitLines, null);
+      await this.workspace()?.stopWaiting(this.agentId()).catch(() => undefined);
+    }
+    if (this.inbox().length > 0) await this.deliver();
+  }
+
+  /**
+   * Nothing waits for the agent any more: no message is saved for it and Catervas does not want it awake. It stops
+   * waiting, and the next agent on each list is told of the place in its stead. True when it stopped.
+   */
+  private async stopWaitingIfNothingWaits(): Promise<boolean> {
+    const wants = this.get<WantsWake>(K.wantsWake);
+    if (!wants || wants.catervas || this.inbox().length > 0) return false;
+    this.kv(K.wantsWake, null);
+    this.kv(K.waitLines, null);
+    await this.workspace()?.stopWaiting(this.agentId()).catch(() => undefined);
+    return true;
+  }
+
+  /** The agent waited for a place for as long as it may. Each message saved for it is said not to be given. */
+  private async giveUpWaiting(): Promise<void> {
+    const hours = Math.round((this.made.timings.waitLimitMs ?? WAIT_LIMIT_MS) / 3_600_000);
+    const sessions = new Set(this.inbox().map((each) => each.sessionId));
+    for (const sessionId of sessions) {
+      this.append(sessionId, { type: "error", message: `Your message could not be given to the agent: no place freed for it to wake within ${hours === 1 ? "an hour" : `${hours} hours`}. Send it again.` });
+    }
+    this.kv(K.inbox, []);
+    this.kv(K.wantsWake, null);
+    this.kv(K.waitLines, null);
+    await this.workspace()?.stopWaiting(this.agentId()).catch(() => undefined);
   }
 
   /** A conversation from an earlier run of the container is picked up again by the harness, where it can. */
@@ -1959,7 +2081,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
    * Wake the agent: ask whether its container may wake, start it at its size, from a snapshot taken on the same
    * image or else from the shared image with its saves brought back, start the runner, and connect to it.
    */
-  private async wake(why: string): Promise<void> {
+  private async wake(why: string, wait = false): Promise<void> {
     if (this.box?.running && this.link && !this.link.isClosed) return;
     if (!this.box) throw new CatervasError(503, "Agents cannot be woken here: this deployment gives them no containers.");
     const record = this.record();
@@ -1972,7 +2094,22 @@ export class AgentObject extends DurableObject<CloudEnv> {
     }
     const started = Date.now();
     const verdict = (await this.workspace()?.mayWake(agentId)) ?? (await this.made.limits.check({ kind: "container.wake", agentId, groupId: "", running: 0 }));
-    if (!verdict.allowed) throw new CatervasError(403, wakeRefusal(verdict.reason, why));
+    if (!verdict.allowed) {
+      // Refused only because as many agents are awake as a cap allows: what wanted the agent awake waits, and the
+      // agent wakes when the count that refused it tells it a place is free, or when it next tries by itself.
+      if (verdict.full && wait) {
+        const before = this.get<WantsWake>(K.wantsWake);
+        // Its own next try ("a place freed") keeps the reason it had: only a notice or a job's run is Catervas's own.
+        const forCatervas = why !== "a message" && why !== "a place freed";
+        this.kv(K.wantsWake, { since: before?.since ?? Date.now(), catervas: (before?.catervas ?? false) || forCatervas } satisfies WantsWake);
+        this.arm(Date.now() + (this.made.timings.waitRetryMs ?? WAIT_RETRY_MS));
+        throw new CatervasError(WAITS_TO_WAKE, wakeRefusal(verdict.reason, why, true, true));
+      }
+      // Nothing waits for this waking, as for a pressed Wake up, so the agent leaves the list the refusal put it on,
+      // unless something else waits for it already. Otherwise it would hold a place in the list it never takes.
+      if (verdict.full && !this.get<WantsWake>(K.wantsWake)) await this.workspace()?.stopWaiting(agentId).catch(() => undefined);
+      throw new CatervasError(403, wakeRefusal(verdict.reason, why, verdict.full !== undefined));
+    }
     this.store.setState(agentId, "starting");
     try {
       const snapshot = this.made.snapshots ? this.get<{ id: string; image: string } | null>(K.snapshot) : null;
@@ -2012,6 +2149,13 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.note("raw", { harness: "catervas", payload: { kind: "woke", why, ms: Date.now() - started, from: fromSnapshot ? "snapshot" : restored.length > 0 ? "saves" : "empty", size: this.size() } });
       this.arm(Date.now() + this.made.timings.lookMs);
       await this.tellWorkspace();
+      // It waited for a place: what else waited with it, notices and job runs, goes now.
+      if (this.get<WantsWake>(K.wantsWake)) {
+        this.kv(K.wantsWake, null);
+        this.kv(K.waitLines, null);
+        const stub = this.workspace();
+        if (stub) this.ctx.waitUntil(stub.agentWokeAfterWaiting(agentId).catch(() => undefined));
+      }
     } catch (error) {
       this.link?.close();
       this.link = null;

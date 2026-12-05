@@ -11,7 +11,7 @@ import {
   type Workflow,
   type WorkflowStep,
 } from "@catervas/core";
-import { CatervasError } from "./errors.js";
+import { CatervasError, waitsToWake } from "./errors.js";
 import { timerWakeups, type Wakeups, type WakeupsFor } from "./wakeups.js";
 import {
   DEFAULT_JOB_EFFORT,
@@ -411,7 +411,8 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
     } else if (kind === "wait") {
       void this.enqueue(agentId, async () => {
         if (this.runs.has(run.id) && run.state === "waiting") {
-          await this.end(run, "skipped", `${this.agentName(agentId)} was busy with something else for the whole time the run could wait.`);
+          const why = run.progress.placeWaitSince !== undefined ? "could not wake, because as many agents were awake as allowed," : "was busy with something else";
+          await this.end(run, "skipped", `${this.agentName(agentId)} ${why} for the whole time the run could wait.`);
         }
       });
     } else if (kind === "restart") {
@@ -1025,9 +1026,13 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
       try {
         await this.host.start(agentId);
       } catch (error) {
+        // Too many agents are awake for a cap, in the cloud. The run waits, as for a busy agent, and begins when the
+        // agent wakes by itself, which the host tells with `onStarted`.
+        if (waitsToWake(error)) return this.waitForPlace(run, name);
         return this.end(run, "failed", `${name} was not running and could not be started: ${(error as Error).message}`);
       }
     }
+    delete run.progress.placeWaitSince;
     // A loop is started by the person, who expects it to begin now, so it does not wait for the agent's other
     // conversations: it opens a conversation of its own beside them (owner, 1 December 2026). It still waits when the
     // agent must be started again to be given the tool it reports with, since that would cut those replies short.
@@ -1063,6 +1068,16 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
     const first = wake && run.workflow.links.find((link) => link.from === wake.id && link.exit === "next");
     if (!first) return this.end(run, "failed", "The job has no step after Wake up.");
     await this.toStep(run, first.to);
+  }
+
+  /** The run's agent waits for a place to wake: the run waits for it, as for a busy agent, for up to an hour. */
+  private waitForPlace(run: JobRunRecord, name: string): void {
+    run.progress.waitingSince ??= this.now();
+    run.progress.placeWaitSince ??= this.now();
+    run.reason = `${name} waits for a place to wake, because as many agents are awake as allowed. The run begins when it wakes.`;
+    this.store.saveRun(run);
+    this.changed();
+    this.wakeups.set(`wait:${run.id}`, run.progress.waitingSince + this.limits.busyWaitMs);
   }
 
   /** Go to a step: send it to the agent, ask the person, or finish at an End. */
@@ -1179,8 +1194,24 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
       try {
         await this.host.start(agentId);
       } catch (error) {
+        // Too many agents are awake for a cap, in the cloud: the step goes when the agent wakes by itself, which the
+        // host tells with `onStarted`, for as long as a run waits for a busy agent.
+        if (waitsToWake(error)) {
+          progress.placeWaitSince ??= this.now();
+          if (this.now() - progress.placeWaitSince < this.limits.busyWaitMs) {
+            run.reason = `${agent.spec.name} waits for a place to wake, because as many agents are awake as allowed. The step goes when it wakes.`;
+            this.store.saveRun(run);
+            this.changed();
+            this.wakeups.set(`restart:${run.id}`, progress.placeWaitSince + this.limits.busyWaitMs);
+            return;
+          }
+        }
         return this.end(run, "failed", `${agent.spec.name} was not running and could not be started: ${(error as Error).message}`);
       }
+    }
+    if (progress.placeWaitSince !== undefined) {
+      delete progress.placeWaitSince;
+      run.reason = null;
     }
     for (let attempt = 0; ; attempt += 1) {
       let opened = false;

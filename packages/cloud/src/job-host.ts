@@ -47,7 +47,10 @@ export function cloudJobHost(
     },
     members: () => Object.values(read()).map((mirror) => mirror.id),
     efforts: () => null,
-    start: async (agentId) => stub(agentId).wakeForCatervas(),
+    start: async (agentId) => {
+      const answer = await stub(agentId).wakeForCatervas();
+      if ("refused" in answer) throw new CatervasError(answer.refused.status, answer.refused.message);
+    },
     stop: async (agentId) => stub(agentId).sleepNow(),
     // A container started before it had Catervas's own tools sleeps and wakes with them.
     restart: async (agentId) => stub(agentId).restartWithTools(),

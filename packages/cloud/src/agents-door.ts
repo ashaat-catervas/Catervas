@@ -112,7 +112,8 @@ export function agentsFromMirror(read: () => Record<string, AgentMirror>, worksp
     busy: (agentId) => read()[agentId]?.busy ?? [],
     start: async (agentId) => {
       if (!reach) throw new Error("This deployment has no agents' objects, so Catervas cannot reach the agent.");
-      await stub(reach, agentId).wakeForCatervas();
+      const answer = await stub(reach, agentId).wakeForCatervas();
+      if ("refused" in answer) throw new CatervasError(answer.refused.status, answer.refused.message);
     },
     ...(reach && {
       usable: (agentId: string, sessionId: string) => read()[agentId]?.sessions?.includes(sessionId) ?? false,

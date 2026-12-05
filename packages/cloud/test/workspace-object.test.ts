@@ -404,7 +404,7 @@ describe("a workspace's object", () => {
     expect(await one.stub.mayWake("cap_a1")).toEqual({ allowed: true });
     expect(await one.stub.mayWake("cap_a2")).toEqual({ allowed: true });
     const third = await one.stub.mayWake("cap_a3");
-    expect(third).toEqual({ allowed: false, reason: CAP_WORDS.workspace(2) });
+    expect(third).toEqual({ allowed: false, reason: CAP_WORDS.workspace(2), full: "workspace" });
     // The refused agent took no place anywhere, in the workspace or the deployment.
     expect(await one.stub.containersRunning()).toEqual(["cap_a1", "cap_a2"]);
     expect(await env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("all")).awake()).not.toContain("cap_a3");
@@ -440,7 +440,7 @@ describe("a workspace's object", () => {
     expect(await one.stub.mayWake("org_a2")).toEqual({ allowed: true });
     expect(await two.stub.mayWake("org_b1")).toEqual({ allowed: true });
     // The fourth in the organisation is refused, though its own workspace has room.
-    expect(await two.stub.mayWake("org_b2")).toEqual({ allowed: false, reason: CAP_WORDS.organisation(3) });
+    expect(await two.stub.mayWake("org_b2")).toEqual({ allowed: false, reason: CAP_WORDS.organisation(3), full: "organisation" });
     expect(await two.stub.containersRunning()).toEqual(["org_b1"]);
     const counted = env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("organisation:org_caps"));
     expect((await counted.awake()).sort()).toEqual(["org_a1", "org_a2", "org_b1"]);
@@ -465,7 +465,7 @@ describe("a workspace's object", () => {
       await all.take(each, 1_000);
     }
     try {
-      expect(await stub.mayWake("deep_1")).toEqual({ allowed: false, reason: CAP_WORDS.deployment });
+      expect(await stub.mayWake("deep_1")).toEqual({ allowed: false, reason: CAP_WORDS.deployment, full: "deployment" });
       expect(await env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("organisation:org_full_deployment")).awake()).toEqual([]);
       expect(await stub.containersRunning()).toEqual([]);
     } finally {

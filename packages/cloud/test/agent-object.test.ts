@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
 import { AgentSaves } from "../src/agent-files.js";
 import { StandInBox } from "./stand-in-box.js";
-import { agentSettings, services } from "./worker.js";
+import { agentSettings, services, workspaceCaps } from "./worker.js";
 
 type Answer = { status: number; body: any };
 const worker = (exports as unknown as { default: Fetcher }).default;
@@ -67,6 +67,9 @@ async function asleep(id: string): Promise<void> {
 afterEach(() => {
   agentSettings.imageVersion = "v1";
   agentSettings.idleMs = 1_000;
+  agentSettings.waitRetryMs = 60_000;
+  agentSettings.waitLimitMs = 3_600_000;
+  delete workspaceCaps.workspace;
 });
 
 describe("an agent's object", () => {
@@ -670,4 +673,140 @@ describe("an agent's object", () => {
     expect(boxOf(free.body.id).disk.project.get("free.md")).toBe("written without asking");
   });
 
+});
+
+/*
+ * Card kcard_63d1d7a386: a waking refused for a cap showed a refusal in the chat and dropped the message, so the
+ * person had to send it again. Now the message waits, the chat says so once, and the agent wakes by itself when a
+ * place frees: told by the count that refused it, or at its own next try when a place freed with nobody told.
+ */
+describe("an agent that a cap keeps asleep", () => {
+  /** An asleep agent alone in its workspace, whose one place is taken by another agent's running container. */
+  async function crowded() {
+    const made = await agent();
+    const object = env.AGENTS.get(env.AGENTS.idFromName(made.id));
+    await object.sleepNow();
+    await asleep(made.id);
+    const workspace = env.WORKSPACES.get(env.WORKSPACES.idFromName(made.groupId));
+    workspaceCaps.workspace = 1;
+    const filler = `filler-${made.id}`;
+    StandInBox.for(env.AGENTS.idFromName(filler).toString(), env.FILES).running = true;
+    expect(await workspace.mayWake(filler)).toEqual({ allowed: true });
+    return { ...made, object, workspace, filler };
+  }
+
+  /** The error lines of a conversation, in order. */
+  async function errors(id: string, sessionId: string): Promise<string[]> {
+    const events = (await call("ada", "GET", `/api/agents/${id}/events?session=${sessionId}&limit=2000`)).body as { event: { type: string; message?: string } }[];
+    return events.filter((each) => each.event.type === "error").map((each) => each.event.message!);
+  }
+
+  it("keeps the messages, says once that it waits, and answers them when a place frees", async () => {
+    const { id, sessionId, workspace, filler } = await crowded();
+    await send(id, sessionId, "hello");
+    await until(async () => (await errors(id, sessionId)).length > 0);
+    await send(id, sessionId, "again");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const lines = await errors(id, sessionId);
+    expect(lines).toEqual(["This workspace already has 1 agents awake, which is as many as it may have at once. Your message waits, and the agent wakes by itself to answer it when a place frees."]);
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);
+    expect(await workspace.containersWaiting()).toEqual([id]);
+    // The other agent goes to sleep: its place is free, and the waiting agent is told and answers both messages.
+    await workspace.containerSlept(filler);
+    await until(async () => {
+      const replies = await said(id, sessionId);
+      return replies.includes("echo: hello") && replies.includes("echo: again");
+    });
+    expect(await errors(id, sessionId)).toHaveLength(1);
+    expect(await workspace.containersWaiting()).toEqual([]);
+    expect(await workspace.containersRunning()).toEqual([id]);
+  });
+
+  it("tries again by itself when a place frees with nobody told, as when a container stopped unseen", async () => {
+    agentSettings.waitRetryMs = 300;
+    const { id, sessionId, workspace, filler } = await crowded();
+    await send(id, sessionId, "hello");
+    await until(async () => (await errors(id, sessionId)).length > 0);
+    // The other agent's container stops without telling the workspace, so its place is freed only when counted again.
+    StandInBox.for(env.AGENTS.idFromName(filler).toString(), env.FILES).running = false;
+    await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+    expect(await workspace.containersWaiting()).toEqual([]);
+  });
+
+  it("stops waiting when its message is taken back, and stays asleep when a place frees", async () => {
+    const { id, sessionId, workspace, filler } = await crowded();
+    await send(id, sessionId, "hello");
+    await until(async () => (await errors(id, sessionId)).length > 0);
+    expect((await call("ada", "POST", `/api/agents/${id}/sessions/${sessionId}/cancel`)).status).toBeLessThan(300);
+    await until(async () => (await workspace.containersWaiting()).length === 0);
+    await workspace.containerSlept(filler);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);
+    expect(await said(id, sessionId)).not.toContain("echo: hello");
+  });
+
+  it("stops waiting for a message taken back after its own tries, which do not count as Catervas wanting it awake", async () => {
+    agentSettings.waitRetryMs = 150;
+    const { id, sessionId, workspace, filler } = await crowded();
+    await send(id, sessionId, "hello");
+    await until(async () => (await errors(id, sessionId)).length > 0);
+    // Let it try again by itself a few times while the place is still taken.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect((await call("ada", "POST", `/api/agents/${id}/sessions/${sessionId}/cancel`)).status).toBeLessThan(300);
+    await until(async () => (await workspace.containersWaiting()).length === 0);
+    await workspace.containerSlept(filler);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);
+  });
+
+  it("waits for a place in the whole cloud, and wakes when the count of the cloud frees one", async () => {
+    const { id, sessionId } = await agent();
+    await env.AGENTS.get(env.AGENTS.idFromName(id)).sleepNow();
+    await asleep(id);
+    const all = env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("all"));
+    // The cloud is full: its ceiling in the tests is 50, taken by agents whose containers run.
+    const fillers = Array.from({ length: 50 }, (_, at) => `cloud_fill_${id}_${at}`);
+    for (const each of fillers) {
+      StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
+      await all.take(each, 1_000);
+    }
+    try {
+      await send(id, sessionId, "hello");
+      await until(async () => (await errors(id, sessionId)).length > 0);
+      expect((await errors(id, sessionId))[0]).toContain("Catervas in the cloud has as many agents awake as it may have at once just now.");
+      expect(await all.waiting()).toContain(id);
+      // One agent of the cloud goes to sleep: the count tells the waiting agent, which wakes and answers.
+      await all.give(fillers[0]!);
+      await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+      expect(await all.waiting()).not.toContain(id);
+    } finally {
+      for (const each of fillers) await all.give(each, true);
+    }
+  });
+
+  it("gives up after waiting as long as it may, and says that the message was not given", async () => {
+    agentSettings.waitRetryMs = 200;
+    agentSettings.waitLimitMs = 600;
+    const { id, sessionId, workspace, filler } = await crowded();
+    await send(id, sessionId, "hello");
+    await until(async () => (await errors(id, sessionId)).length === 2);
+    expect((await errors(id, sessionId))[1]).toContain("Send it again.");
+    expect(await workspace.containersWaiting()).toEqual([]);
+    // A place that frees afterwards does not wake it: nothing waits for it any more.
+    await workspace.containerSlept(filler);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);
+  });
+
+  it("refuses a pressed Wake up at once, and does not wake later by itself", async () => {
+    const { id, workspace, filler } = await crowded();
+    const pressed = await call("ada", "POST", `/api/agents/${id}/start`);
+    expect(pressed.status).toBe(403);
+    expect(pressed.body.error).toContain("Try again in a few minutes.");
+    // Nothing waits for it, so it holds no place in the list of those waiting.
+    await until(async () => (await workspace.containersWaiting()).length === 0);
+    await workspace.containerSlept(filler);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);
+  });
 });
