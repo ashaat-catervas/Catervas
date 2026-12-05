@@ -15,6 +15,9 @@
 //   `script`, speaking the daemon's terminal messages ({type:"input"|"resize"} in, {type:"output"|"exit"} out).
 //   With "program=claude", Claude Code's own sign-in to a Claude subscription runs there instead.
 // - POST /claude-sign-in: whether Claude Code is signed in, never the sign-in itself; POST /claude-sign-out ends it.
+// - POST /browser-pages: the pages a harness asked its BROWSER program to open (Goose's ChatGPT sign-in page);
+//   POST /browser-pages-clear empties the list. POST /sign-in-return passes the address a sign-in page sent the
+//   person's browser to (http://localhost:1455/auth/callback?...) on to the harness waiting inside the container.
 // - POST /attach?path=attachments/<folder>/<name>: write the body's bytes as a file a person attached, at that
 //   path inside the project folder. The folder is made here and must not lead outside the project folder; an
 //   existing file is never written over.
@@ -36,6 +39,12 @@ import path from "node:path";
 const HOME = process.env.HOME ?? "/home/agent";
 const PROJECT = process.env.CATERVAS_PROJECT ?? "/workspace";
 const RUN = "/catervas/run";
+/**
+ * Where Goose's BROWSER program writes the pages it is asked to open, such as the ChatGPT sign-in page, so that the
+ * page reaches the person's dashboard instead of a browser the container does not have.
+ */
+const BROWSER_PAGES = path.join(RUN, "browser-pages");
+const BROWSER_PROGRAM = path.join(RUN, "browser-open");
 const LOGS = "/catervas/logs";
 const RUNNER = process.env.CATERVAS_RUNNER ?? "/opt/catervas/runner.cjs";
 const FILES = process.env.CATERVAS_FILES ?? "http://files.internal";
@@ -393,9 +402,30 @@ function readFile(asked, most) {
   }
 }
 
+/** Write the BROWSER program Goose is given, which keeps each page it is asked to open in BROWSER_PAGES. */
+function writeBrowserProgram() {
+  fs.mkdirSync(RUN, { recursive: true });
+  fs.writeFileSync(BROWSER_PROGRAM, `#!/bin/sh\nprintf '%s\\n' "$1" >> '${BROWSER_PAGES}'\n`, { mode: 0o755 });
+}
+
+/**
+ * Pass a sign-in's return address on to the harness waiting on port 1455 of this container, as the person's browser
+ * would have if it ran here. Only Goose's ChatGPT return path is passed on.
+ */
+async function signInReturn(given) {
+  if (typeof given !== "string" || !/^\/auth\/callback\?[^\s]*$/.test(given)) return { error: "That is not a sign-in's return address." };
+  try {
+    const answer = await fetch(`http://127.0.0.1:1455${given}`, { signal: AbortSignal.timeout(30_000) });
+    return { status: answer.status };
+  } catch (error) {
+    return { error: `Nothing waits for the sign-in in the agent's container: ${error.message}` };
+  }
+}
+
 /** Start the runner from a launch file, with the files the agent object gives written first. */
 async function launch(body) {
   if (runner && runner.exitCode === null) return { already: true };
+  writeBrowserProgram();
   SKILLS_INTO = SKILLS_DIRS[body.launch?.harnessId] ?? SKILLS_DIRS["claude-code"];
   if (Array.isArray(body.skills)) giveSkills(body.skills);
   for (const file of body.files ?? []) {
@@ -686,6 +716,9 @@ const server = http
       if (url.pathname === "/restore") return send(await restore((await body(request)).names ?? []));
       if (url.pathname === "/claude-sign-in") return send(await claudeSignIn());
       if (url.pathname === "/claude-sign-out") return send(await claude(["auth", "logout"]));
+      if (url.pathname === "/browser-pages") return send({ pages: fs.existsSync(BROWSER_PAGES) ? fs.readFileSync(BROWSER_PAGES, "utf8").split("\n").filter(Boolean) : [] });
+      if (url.pathname === "/browser-pages-clear") return send((fs.rmSync(BROWSER_PAGES, { force: true }), { ok: true }));
+      if (url.pathname === "/sign-in-return") return send(await signInReturn((await body(request)).path));
       if (url.pathname === "/stop-runner") return send(await stopRunner());
       if (url.pathname === "/instructions") {
         const file = instructionsFile(url);

@@ -82,6 +82,8 @@ export const GOOSE_IN_BOX: CloudHarness = {
     GOOSE_PATH_ROOT: `${IN_BOX.home}/.goose`,
     GOOSE_DISABLE_KEYRING: "1",
     CONTEXT_FILE_NAMES: JSON.stringify([".goosehints", "AGENTS.md", "CATERVAS.md"]),
+    // Goose opens a sign-in page through this program, which the box writes; the page reaches the dashboard.
+    BROWSER: "/catervas/run/browser-open",
   },
   // Goose acts without asking in its default mode, "auto"; "approve" asks before every tool call.
   askMode: { option: "mode", value: "approve" },
@@ -97,6 +99,11 @@ const OPENROUTER_SECRET = "openrouter-key";
 const OPENROUTER_HOST = "openrouter.ai";
 /** How long an OpenRouter sign-in may take, from its start to the browser coming back. */
 const OPENROUTER_SIGN_IN_MS = 10 * 60_000;
+/** Goose's own request for its ChatGPT sign-in (goose-acp 1.62.0), and the only address its page may have. */
+const CHATGPT_REQUEST = { method: "_goose/unstable/providers/config/authenticate", params: { providerId: "chatgpt_codex" } };
+const CHATGPT_PAGE_ORIGIN = "https://auth.openai.com";
+/** Goose waits five minutes for the browser to come back; Catervas waits a little longer for Goose's answer. */
+const CHATGPT_SIGN_IN_MS = 330_000;
 
 /** The times an agent's object works to. Each has a default from the hosting plan. */
 export interface AgentTimings {
@@ -134,11 +141,16 @@ export type ModelAccount =
   | { uses: "subscription"; personId: string; name: string; since: number }
   // A person's own OpenRouter account, for an agent on Goose: its key is kept in the agent's vault, and the proxy puts
   // it in place of a stand-in on each call to OpenRouter (owner, 5 December 2026).
-  | { uses: "openrouter"; personId: string; name: string; since: number };
+  | { uses: "openrouter"; personId: string; name: string; since: number }
+  // A person's own ChatGPT plan, for an agent on Goose: Goose signs in itself inside the container and keeps its
+  // sign-in in the agent's home folder; its calls to OpenAI go straight out of the container.
+  | { uses: "chatgpt"; personId: string; name: string; since: number };
 
 /** What the dashboard is told of an agent's model account. Never the sign-in itself. */
 export interface ModelAccountView {
-  uses: "workspace-key" | "subscription" | "openrouter";
+  uses: "workspace-key" | "subscription" | "openrouter" | "chatgpt";
+  /** A ChatGPT sign-in under way: the page to open once Goose has given it. */
+  chatgptSignIn?: { page: string | null } | null;
   /** The person whose subscription it uses. */
   person: { id: string; name: string } | null;
   /** Whether Claude Code inside the container is signed in now: null while the agent sleeps or it is not known. */
@@ -393,6 +405,8 @@ const K = {
   claudeSignIn: "agent.claude-sign-in",
   /** An OpenRouter sign-in under way: its state, the secret behind its challenge, and when it ends. */
   openRouterSignIn: "agent.openrouter-sign-in",
+  /** A ChatGPT sign-in under way inside the container: the page Goose gave, and who started it. */
+  chatgptSignIn: "agent.chatgpt-sign-in",
   heldForSignIn: "agent.held-for-sign-in",
 } as const;
 
@@ -2271,7 +2285,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const onlyWaiting = busy.length > 0 && busy.every((sessionId) => waiting.has(sessionId)) && this.get<boolean>(K.canResume) === true;
     // Messages kept until a person signs the agent in again do not keep it awake.
     const waitingMessages = this.inbox().length > 0 && !this.get<boolean>(K.heldForSignIn);
-    const idle = this.terminals === 0 && !waitingMessages && (stats?.commands.length ?? 0) === 0 && (busy.length === 0 || onlyWaiting);
+    // A ChatGPT sign-in under way waits for the person's browser inside the container, so the agent stays awake.
+    const signingIn = this.get(K.chatgptSignIn) != null;
+    const idle = !signingIn && this.terminals === 0 && !waitingMessages && (stats?.commands.length ?? 0) === 0 && (busy.length === 0 || onlyWaiting);
 
     if (this.get<boolean>(K.raise) && busy.length === 0 && this.inbox().length === 0) {
       await this.raiseSize();
@@ -2312,6 +2328,12 @@ export class AgentObject extends DurableObject<CloudEnv> {
     return account?.uses === "subscription" ? account : null;
   }
 
+  /** The person whose ChatGPT plan the agent uses, or null. */
+  private chatgpt(): { personId: string; name: string } | null {
+    const account = this.get<ModelAccount>(K.modelAccount);
+    return account?.uses === "chatgpt" ? account : null;
+  }
+
   /** The person whose OpenRouter account the agent uses, or null. */
   private openRouter(): { personId: string; name: string } | null {
     const account = this.get<ModelAccount>(K.modelAccount);
@@ -2323,6 +2345,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const subscriptionsOffered = this.subscriptionsOffered();
     const router = this.openRouter();
     if (router) return { uses: "openrouter", person: { id: router.personId, name: router.name }, signedIn: true, email: null, waitingForSignIn: false, subscriptionsOffered };
+    const underWay = this.get<{ page: string | null }>(K.chatgptSignIn) ?? null;
+    const chat = this.chatgpt();
+    if (chat) return { uses: "chatgpt", person: { id: chat.personId, name: chat.name }, signedIn: true, email: null, waitingForSignIn: false, subscriptionsOffered, chatgptSignIn: underWay };
+    if (underWay) return { uses: "workspace-key", person: null, signedIn: null, email: null, waitingForSignIn: false, subscriptionsOffered, chatgptSignIn: underWay };
     if (!mine) return { uses: "workspace-key", person: null, signedIn: null, email: null, waitingForSignIn: false, subscriptionsOffered };
     const known = awake ? this.get<{ loggedIn: boolean; email: string | null }>(K.claudeSignIn) : undefined;
     return {
@@ -2361,7 +2387,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
       if (chosen.AGENT_MODEL && env.ANTHROPIC_MODEL === undefined) env.ANTHROPIC_MODEL = chosen.AGENT_MODEL;
       if (chosen.AGENT_EFFORT && env.CLAUDE_CODE_EFFORT_LEVEL === undefined) env.CLAUDE_CODE_EFFORT_LEVEL = chosen.AGENT_EFFORT;
     }
-    if (spec.harness.id === GOOSE_IN_BOX.id && this.openRouter()) {
+    if (spec.harness.id === GOOSE_IN_BOX.id && this.chatgpt()) {
+      // Goose on a person's ChatGPT plan, signed in inside the container: no model key at all.
+      delete env.ANTHROPIC_API_KEY;
+      env.GOOSE_PROVIDER = "chatgpt_codex";
+    } else if (spec.harness.id === GOOSE_IN_BOX.id && this.openRouter()) {
       // Goose on a person's OpenRouter account: a stand-in key, which the proxy swaps for the one in the vault.
       delete env.ANTHROPIC_API_KEY;
       env.GOOSE_PROVIDER = "openrouter";
@@ -2398,8 +2428,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
       }
       const before = this.subscription();
       const router = this.openRouter();
-      const same = uses === "workspace-key" ? before === null && router === null : before?.personId === person.id;
+      const chat = this.chatgpt();
+      const same = uses === "workspace-key" ? before === null && router === null && chat === null : before?.personId === person.id;
       if (same) return this.view();
+      // Leaving a ChatGPT plan forgets Goose's sign-in in the container, where it is awake.
+      if (chat && this.box?.running) await this.boxCall("/run", { command: "rm", args: ["-f", `${IN_BOX.home}/.goose/config/chatgpt_codex/tokens.json`] }).catch(() => undefined);
       // Leaving an OpenRouter account forgets its key.
       if (router) this.vault.remove(OPENROUTER_SECRET);
       if (this.box?.running) {
@@ -2465,6 +2498,78 @@ export class AgentObject extends DurableObject<CloudEnv> {
         return { agent: this.record().spec.name };
       }),
     );
+  }
+
+  /**
+   * Start a person's ChatGPT sign-in for an agent on Goose. The agent is woken, Goose is sent its own sign-in request,
+   * and the sign-in page it opens through its BROWSER program is given to the dashboard. ChatGPT then sends the
+   * person's browser to localhost:1455, which in the cloud is the person's own computer, so the person pastes that
+   * address into Catervas (`returnChatGptSignIn`), which passes it on to Goose. Only a page on auth.openai.com is shown.
+   */
+  async beginChatGptSignIn(person: { id: string; name?: string | null; email?: string | null }): Promise<Answer<{ page: string | null }>> {
+    return guarded(async () => {
+      if (this.record().spec.harness.id !== GOOSE_IN_BOX.id) throw new CatervasError(400, "Only an agent on Goose signs in with ChatGPT.");
+      if ((await this.internet()).locked) throw new CatervasError(409, "A locked agent reaches only the addresses an Owner lets it reach, and a ChatGPT plan needs OpenAI's own addresses. Open the agent's internet first.");
+      if (this.get(K.chatgptSignIn) != null) throw new CatervasError(409, "A ChatGPT sign-in is already under way for this agent.");
+      await this.serial(async () => {
+        if (!this.box?.running || !this.link) await this.wake("a ChatGPT sign-in");
+        await this.boxCall("/browser-pages-clear");
+        this.kv(K.chatgptSignIn, { page: null });
+      });
+      // Goose answers only when the sign-in has ended, so its answer is waited for apart from this call.
+      this.ctx.waitUntil(this.runChatGptSignIn(person));
+      for (let waited = 0; waited < 20_000; waited += 500) {
+        const pages = ((await this.boxCall("/browser-pages")) as { pages?: string[] }).pages ?? [];
+        const page = pages.find((each) => URL.canParse(each) && new URL(each).origin === CHATGPT_PAGE_ORIGIN);
+        if (page) {
+          this.kv(K.chatgptSignIn, { page });
+          await this.tellWorkspace();
+          return { page };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      return { page: null };
+    });
+  }
+
+  /** The person pasted the address ChatGPT sent their browser to: it is passed on to Goose in the container. */
+  async returnChatGptSignIn(address: unknown): Promise<Answer<{ ok: true }>> {
+    return guarded(async () => {
+      if (this.get(K.chatgptSignIn) == null || !this.box?.running) throw new CatervasError(409, "No ChatGPT sign-in is under way for this agent. Start it again.");
+      let url: URL;
+      try {
+        url = new URL(String(address ?? "").trim());
+      } catch {
+        throw new CatervasError(400, "Paste the whole address from your browser's address bar, starting with http://localhost:1455.");
+      }
+      const local = (url.hostname === "localhost" || url.hostname === "127.0.0.1") && url.port === "1455" && url.pathname === "/auth/callback";
+      if (!local || !url.searchParams.get("code") || !url.searchParams.get("state")) {
+        throw new CatervasError(400, "This is not the address ChatGPT sent you to. It starts with http://localhost:1455/auth/callback.");
+      }
+      const answer = (await this.boxCall("/sign-in-return", { path: url.pathname + url.search })) as { status?: number; error?: string };
+      if (answer.error) throw new CatervasError(502, answer.error);
+      return { ok: true as const };
+    });
+  }
+
+  /** Wait for Goose's answer to its ChatGPT sign-in, then start the agent again on the person's plan. */
+  private async runChatGptSignIn(person: { id: string; name?: string | null; email?: string | null }): Promise<void> {
+    try {
+      await this.link!.request("harness.signIn", { methodId: "chatgpt", request: CHATGPT_REQUEST }, CHATGPT_SIGN_IN_MS);
+      await this.serial(async () => {
+        this.kv<ModelAccount>(K.modelAccount, { uses: "chatgpt", personId: person.id, name: person.name ?? person.email ?? "Someone", since: Date.now() });
+        this.kv(K.chatgptSignIn, null);
+        // The container is started with its service, so it sleeps and wakes again. Its home folder, which holds
+        // Goose's new sign-in, is saved at the sleep and brought back at the wake.
+        await this.sleep("signed in to a ChatGPT plan");
+        await this.wake("signed in to a ChatGPT plan");
+        await this.tellWorkspace();
+      });
+    } catch (error) {
+      this.kv(K.chatgptSignIn, null);
+      this.note("error", { message: `The ChatGPT sign-in did not finish: ${(error as Error).message}` });
+      await this.tellWorkspace().catch(() => undefined);
+    }
   }
 
   /** OpenRouter's own site, or the tests' stand-in. */

@@ -125,4 +125,33 @@ describe("Goose in the cloud", () => {
     const begun = await call("POST", `/api/agents/${made.body.id}/harness/openrouter`);
     expect(begun.status).toBe(400);
   });
+
+  it("signs a Goose agent in to a person's ChatGPT plan inside its container, with the return address pasted back", async () => {
+    const group = (await call("POST", "/api/groups", { name: "Goose chat" })).body.id as string;
+    const made = await call("POST", "/api/agents", { name: "Chet", harness: { id: "goose" }, groupId: group });
+    const begun = await call("POST", `/api/agents/${made.body.id}/harness/chatgpt`);
+    expect(begun.status, JSON.stringify(begun.body)).toBe(200);
+    // Only the page on auth.openai.com is shown, never the page elsewhere that Goose also opened.
+    expect(begun.body.page).toBe("https://auth.openai.com/oauth/authorize?state=stand-in");
+    expect((await call("GET", `/api/agents/${made.body.id}`)).body.modelAccount.chatgptSignIn).toEqual({ page: begun.body.page });
+
+    const wrong = await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/return`, { address: "https://evil.example.com/auth/callback?code=x&state=y" });
+    expect(wrong.status).toBe(400);
+    const startsBefore = boxOf(made.body.id).starts.length;
+    const back = await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/return`, { address: "http://localhost:1455/auth/callback?code=abc&state=stand-in" });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    const box = boxOf(made.body.id);
+    expect(box.signInReturns).toEqual(["/auth/callback?code=abc&state=stand-in"]);
+
+    // Goose's answer makes the agent sleep and wake again on the person's plan, with no model key at all.
+    for (let tries = 0; tries < 200 && box.starts.length === startsBefore; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+    const view = (await call("GET", `/api/agents/${made.body.id}`)).body;
+    expect(view.modelAccount.uses).toBe("chatgpt");
+    expect(view.modelAccount.chatgptSignIn ?? null).toBeNull();
+    expect(box.disk.home.has(".goose/config/chatgpt_codex/tokens.json")).toBe(true);
+    const started = box.starts.at(-1)!.env;
+    expect(started.GOOSE_PROVIDER).toBe("chatgpt_codex");
+    expect(started.ANTHROPIC_API_KEY).toBeUndefined();
+  });
 });
+

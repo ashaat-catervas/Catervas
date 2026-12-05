@@ -616,6 +616,14 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     table.post<{ Params: { id: string } }>("/api/agents/:id/harness/openrouter", async (call) =>
       unwrap(await (await agentIn(call.params.id, "manage-connections")).beginOpenRouterSignIn(new URL(request.url).origin)),
     );
+    // A person's own ChatGPT plan for an agent on Goose: the sign-in starts inside the agent's container, and the
+    // address ChatGPT then sends the person's browser to (localhost:1455) is pasted back here and passed on.
+    table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).beginChatGptSignIn({ id: person.id, name: person.name, email: person.email })),
+    );
+    table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/return", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).returnChatGptSignIn((call.body as { address?: unknown } | undefined)?.address)),
+    );
     table.get<{ Params: { agent: string } }>("/api/openrouter/callback/:agent", async (call, reply) => {
       const query = (call.query ?? {}) as Record<string, string>;
       const page = (words: string, status = 200) =>
