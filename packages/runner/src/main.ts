@@ -262,7 +262,7 @@ async function handleRequest(frame: Extract<DaemonFrame, { t: "req" }>): Promise
         // its own outside the agent's project, so that no project file or memory is read. The answer says it was
         // plain, so that Catervas can tell this runner from an older one, which leaves the word out.
         const cwd = plainFolder();
-        const opened = await connection.newSession(cwd, frame.params.settings ?? {}, frame.params.conversation, [], true);
+        const opened = await connection.newSession(cwd, frame.params.settings ?? {}, frame.params.conversation, [], true, frame.params.plainMeta);
         plainSessions.add(opened.sessionId);
         return { ...opened, plain: true };
       }

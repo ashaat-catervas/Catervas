@@ -65,7 +65,7 @@ export type RunnerRequest =
        * opens it with no connectors, no briefing and an empty folder of the runner's, and the answer then carries
        * `plain: true`; a runner from before the word leaves it out.
        */
-      params: { cwd?: string; settings?: Record<string, string>; conversation?: string; extraServers?: McpServerSpec[]; plain?: boolean };
+      params: { cwd?: string; settings?: Record<string, string>; conversation?: string; extraServers?: McpServerSpec[]; plain?: boolean; plainMeta?: Record<string, unknown> };
     }
   | {
       method: "session.load";

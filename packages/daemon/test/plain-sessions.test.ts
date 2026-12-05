@@ -42,6 +42,9 @@ describe("a plain conversation", () => {
     const id = await plain(agent);
     expect(await client.ask(agent.id, id, "connectors")).toBe("[]");
     expect(await client.ask(agent.id, id, "system-prompt")).toBe("(none)");
+    // Only the web tools, and no setting sources of the agent's profile, as Claude Code is opened.
+    expect(JSON.parse(await client.ask(agent.id, id, "session-meta"))).toEqual({ claudeCode: { options: { tools: ["WebSearch", "WebFetch"], settingSources: [] } } });
+    expect(await client.ask(agent.id, ordinary.id, "session-meta")).toBe("null");
     const folder = await client.ask(agent.id, id, "session-cwd");
     expect(folder).toMatch(/catervas-plain-/);
     expect(folder).not.toContain(home);

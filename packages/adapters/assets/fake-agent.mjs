@@ -124,8 +124,9 @@ const offersSetup = fs.existsSync(needsSetup);
 const takesSystemPrompt = !fs.existsSync(path.join(fakeHome, "no-system-prompt"));
 /** The system prompt each conversation was opened or picked up with. */
 const systemPrompts = new Map();
-/** The folder each conversation was opened in, as the daemon asked. */
+/** The folder each conversation was opened in, as the daemon asked, and the `_meta` it was opened with. */
 const sessionCwds = new Map();
+const sessionMetas = new Map();
 const openSessions = new Set();
 const sessionFile = (sessionId) => path.join(sessionsDir, sessionId);
 let nextRequest = 1;
@@ -766,6 +767,9 @@ async function runPrompt(sessionId, text) {
     case "refused":
       // The reply fails as Claude Code's bridge fails it at a usage limit or on a refused model call.
       return { refused: `API Error: ${rest[0] ?? "400"} ${rest.slice(1).join(" ") || "refused"}` };
+    case "session-meta":
+      say(sessionId, JSON.stringify(sessionMetas.get(sessionId) ?? null));
+      return "end_turn";
     case "session-cwd":
       // The folder the conversation was opened in.
       say(sessionId, sessionCwds.get(sessionId) ?? "(none)");
@@ -1256,6 +1260,7 @@ async function handle(message) {
       connectors.set(sessionId, params.mcpServers ?? []);
       systemPrompts.set(sessionId, params.systemPrompt);
       sessionCwds.set(sessionId, params.cwd);
+      sessionMetas.set(sessionId, params._meta);
       openSessions.add(sessionId);
       fs.mkdirSync(sessionsDir, { recursive: true });
       fs.writeFileSync(sessionFile(sessionId), "");
@@ -1274,6 +1279,7 @@ async function handle(message) {
       connectors.set(sessionId, params.mcpServers ?? []);
       systemPrompts.set(sessionId, params.systemPrompt);
       sessionCwds.set(sessionId, params.cwd);
+      sessionMetas.set(sessionId, params._meta);
       openSessions.add(sessionId);
       listCommands(sessionId);
       // A real harness plays the whole conversation back while it loads it.

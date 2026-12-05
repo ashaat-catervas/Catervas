@@ -3633,7 +3633,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     const id = newId("ses");
     const extraServers = choices.connectors && !choices.plain ? this.jobServers(record.spec, choices.connectors) : [];
     try {
-      opened = await client.request("session.new", { settings, conversation: id, ...(extraServers.length > 0 && { extraServers }), ...(choices.plain && { plain: true }) });
+      opened = await client.request("session.new", { settings, conversation: id, ...(extraServers.length > 0 && { extraServers }), ...(choices.plain && { plain: true, ...(getAdapter(record.spec.harness.id)?.plainMeta && { plainMeta: getAdapter(record.spec.harness.id)!.plainMeta }) }) });
     } catch (error) {
       const harness = getAdapter(record.spec.harness.id)?.displayName ?? "The harness";
       const said = (error as Error).message;
