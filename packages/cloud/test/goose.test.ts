@@ -2,7 +2,9 @@ import { env } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
+import { standInFor } from "../src/proxy.js";
 import { cloudHarnesses } from "../src/worker.js";
+import { services } from "./worker.js";
 import { StandInBox } from "./stand-in-box.js";
 
 // Goose, the default agent program, in the cloud (owner, 5 December 2026: "the cloud version can only have Goose
@@ -19,6 +21,12 @@ async function call(method: string, path: string, body?: unknown): Promise<{ sta
   });
   const text = await response.text();
   return { status: response.status, body: text === "" ? undefined : JSON.parse(text) };
+}
+
+/** A page the browser opens, which is HTML rather than JSON. */
+async function open(path: string): Promise<{ status: number; text: string }> {
+  const response = await worker.fetch(`https://catervas.test${path}`, { headers: { [STAND_IN_HEADER]: "ada" } });
+  return { status: response.status, text: await response.text() };
 }
 
 describe("Goose in the cloud", () => {
@@ -72,5 +80,49 @@ describe("Goose in the cloud", () => {
     expect(box.disk.home.get(".claude/CLAUDE.md")).toBeUndefined();
     const files = (await call("GET", `/api/agents/${made.body.id}/files`)).body as { id: string; content: string }[];
     expect(files.find((file) => file.id === "instructions")?.content).toBe("Answer in French.");
+  });
+
+  it("signs a Goose agent in to a person's OpenRouter account, keeps the key outside the container, and starts it on OpenRouter", async () => {
+    const group = (await call("POST", "/api/groups", { name: "Goose router" })).body.id as string;
+    const made = await call("POST", "/api/agents", { name: "Rory", harness: { id: "goose" }, groupId: group });
+    const begun = await call("POST", `/api/agents/${made.body.id}/harness/openrouter`);
+    expect(begun.status, JSON.stringify(begun.body)).toBe(200);
+    const page = new URL(begun.body.url);
+    expect(page.origin + page.pathname).toBe("https://openrouter.test/auth");
+    expect(page.searchParams.get("code_challenge_method")).toBe("S256");
+    const back = new URL(page.searchParams.get("callback_url")!);
+    expect(back.pathname).toBe(`/api/openrouter/callback/${made.body.id}`);
+
+    back.searchParams.set("code", "good-code");
+    const returned = await open(back.pathname + back.search);
+    expect(returned.status, returned.text).toBe(200);
+    expect(returned.text).toContain("now uses your OpenRouter account");
+    expect(returned.text).not.toContain("sk-or-v1-stand-in-openrouter-key");
+    // The secret sent with the code is the one behind the challenge.
+    const asked = services.openRouterAsks.at(-1)!;
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(asked.code_verifier)));
+    const challenge = btoa(String.fromCharCode(...digest)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+    expect(challenge).toBe(page.searchParams.get("code_challenge"));
+
+    const view = (await call("GET", `/api/agents/${made.body.id}`)).body;
+    expect(view.modelAccount.uses).toBe("openrouter");
+    expect((await call("POST", `/api/agents/${made.body.id}/start`)).status).toBeLessThan(300);
+    const started = boxOf(made.body.id).starts.at(-1)!.env;
+    expect(started.GOOSE_PROVIDER).toBe("openrouter");
+    expect(started.OPENROUTER_API_KEY).toBe(standInFor("openrouter-key"));
+    expect(started.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(JSON.stringify(started)).not.toContain("sk-or-v1-stand-in-openrouter-key");
+
+    // The same return address works one time only.
+    const again = await open(back.pathname + back.search);
+    expect(again.status).toBe(400);
+    expect(again.text).toContain("expired or was already used");
+  });
+
+  it("refuses an OpenRouter sign-in for an agent that does not run Goose", async () => {
+    const group = (await call("POST", "/api/groups", { name: "Claude router" })).body.id as string;
+    const made = await call("POST", "/api/agents", { name: "Cleo", harness: { id: "claude-code" }, groupId: group });
+    const begun = await call("POST", `/api/agents/${made.body.id}/harness/openrouter`);
+    expect(begun.status).toBe(400);
   });
 });

@@ -22,7 +22,7 @@ import { AgentSaves, type SaveKind } from "./agent-files.js";
 import { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
 import { RunnerLink, RunnerRefused } from "./runner-link.js";
 import type { CloudLimits } from "./sockets.js";
-import { modelHeaders, PROXIED, STAND_INS, TOOLS_HOST, type ProxyProps } from "./proxy.js";
+import { modelHeaders, PROXIED, STAND_INS, standInFor, TOOLS_HOST, type ProxyProps } from "./proxy.js";
 import { objectSql } from "./sql-object.js";
 import { isModelOption, MODELS_LIST, modelIdsFrom, onlyUsableModels, PROVIDER_VERSION } from "./model-choices.js";
 import { ObjectVault, vaultKeyBytes, type VaultEntry } from "./vault.js";
@@ -92,6 +92,12 @@ export const GOOSE_IN_BOX: CloudHarness = {
 /** The model names Goose needs for the deployment's short ones, which Claude Code understands by themselves. */
 const GOOSE_MODELS: Record<string, string> = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5" };
 
+/** Where an agent's OpenRouter key is kept in its vault, and the address the proxy puts it in for. */
+const OPENROUTER_SECRET = "openrouter-key";
+const OPENROUTER_HOST = "openrouter.ai";
+/** How long an OpenRouter sign-in may take, from its start to the browser coming back. */
+const OPENROUTER_SIGN_IN_MS = 10 * 60_000;
+
 /** The times an agent's object works to. Each has a default from the hosting plan. */
 export interface AgentTimings {
   /** How often the object asks the container how it stands while it is awake; this is what keeps it awake. */
@@ -123,11 +129,16 @@ export const AGENT_TIMINGS: AgentTimings = { lookMs: 30_000, idleMs: 180_000, pr
  * passes on that sign-in, as Anthropic's terms require: the agent's calls to Anthropic then go straight out of
  * the container, not through the proxy, and the sign-in is left out of every save, so it ends when the agent sleeps.
  */
-export type ModelAccount = { uses: "workspace-key" } | { uses: "subscription"; personId: string; name: string; since: number };
+export type ModelAccount =
+  | { uses: "workspace-key" }
+  | { uses: "subscription"; personId: string; name: string; since: number }
+  // A person's own OpenRouter account, for an agent on Goose: its key is kept in the agent's vault, and the proxy puts
+  // it in place of a stand-in on each call to OpenRouter (owner, 5 December 2026).
+  | { uses: "openrouter"; personId: string; name: string; since: number };
 
 /** What the dashboard is told of an agent's model account. Never the sign-in itself. */
 export interface ModelAccountView {
-  uses: "workspace-key" | "subscription";
+  uses: "workspace-key" | "subscription" | "openrouter";
   /** The person whose subscription it uses. */
   person: { id: string; name: string } | null;
   /** Whether Claude Code inside the container is signed in now: null while the agent sleeps or it is not known. */
@@ -380,6 +391,8 @@ const K = {
   instructions: "agent.instructions",
   modelAccount: "agent.model-account",
   claudeSignIn: "agent.claude-sign-in",
+  /** An OpenRouter sign-in under way: its state, the secret behind its challenge, and when it ends. */
+  openRouterSignIn: "agent.openrouter-sign-in",
   heldForSignIn: "agent.held-for-sign-in",
 } as const;
 
@@ -437,7 +450,7 @@ export function internetFrom(body: unknown): AgentInternet {
 }
 
 /** The secrets an agent's vault may keep, by name: its GitHub token, and the keys of its connectors. */
-const SECRET_NAME = /^(github-token|connector\/[a-z0-9-]{1,64}\/[a-z0-9_-]{1,64})$/;
+const SECRET_NAME = /^(github-token|openrouter-key|connector\/[a-z0-9-]{1,64}\/[a-z0-9_-]{1,64})$/;
 
 /**
  * What a container is started with where the proxy adds the keys outside it: a stand-in in place of each key, and
@@ -2005,6 +2018,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
       // not see, add or pass on that sign-in.
       if (!this.subscription()) for (const host of PROXIED.model) await container.interceptOutboundHttps(host, to("model"));
       for (const host of PROXIED.github) await container.interceptOutboundHttps(host, to("github"));
+      // A person's OpenRouter account: its key goes in on the way out, as a connector program's does.
+      if (this.openRouter()) {
+        await container.interceptOutboundHttps(OPENROUTER_HOST, exports.AgentProxy({ props: { agentId, groupId, to: "keyed", secret: OPENROUTER_SECRET } satisfies ProxyProps }));
+      }
       await container.interceptOutboundHttp(TOOLS_HOST, to("tools"));
       // A connector program's service: its stand-in key is swapped for the real one on the way out.
       for (const { host, secret } of this.connections.keyed()) {
@@ -2295,9 +2312,17 @@ export class AgentObject extends DurableObject<CloudEnv> {
     return account?.uses === "subscription" ? account : null;
   }
 
+  /** The person whose OpenRouter account the agent uses, or null. */
+  private openRouter(): { personId: string; name: string } | null {
+    const account = this.get<ModelAccount>(K.modelAccount);
+    return account?.uses === "openrouter" ? account : null;
+  }
+
   private modelAccountView(awake: boolean): ModelAccountView {
     const mine = this.subscription();
     const subscriptionsOffered = this.subscriptionsOffered();
+    const router = this.openRouter();
+    if (router) return { uses: "openrouter", person: { id: router.personId, name: router.name }, signedIn: true, email: null, waitingForSignIn: false, subscriptionsOffered };
     if (!mine) return { uses: "workspace-key", person: null, signedIn: null, email: null, waitingForSignIn: false, subscriptionsOffered };
     const known = awake ? this.get<{ loggedIn: boolean; email: string | null }>(K.claudeSignIn) : undefined;
     return {
@@ -2336,7 +2361,12 @@ export class AgentObject extends DurableObject<CloudEnv> {
       if (chosen.AGENT_MODEL && env.ANTHROPIC_MODEL === undefined) env.ANTHROPIC_MODEL = chosen.AGENT_MODEL;
       if (chosen.AGENT_EFFORT && env.CLAUDE_CODE_EFFORT_LEVEL === undefined) env.CLAUDE_CODE_EFFORT_LEVEL = chosen.AGENT_EFFORT;
     }
-    if (spec.harness.id === GOOSE_IN_BOX.id && "ANTHROPIC_API_KEY" in env) {
+    if (spec.harness.id === GOOSE_IN_BOX.id && this.openRouter()) {
+      // Goose on a person's OpenRouter account: a stand-in key, which the proxy swaps for the one in the vault.
+      delete env.ANTHROPIC_API_KEY;
+      env.GOOSE_PROVIDER = "openrouter";
+      env.OPENROUTER_API_KEY = standInFor(OPENROUTER_SECRET);
+    } else if (spec.harness.id === GOOSE_IN_BOX.id && "ANTHROPIC_API_KEY" in env) {
       // Goose on the workspace's model key: Anthropic, whose calls the proxy takes and puts the key in, with the
       // deployment's model. Goose needs a model's full name, not the short one Claude Code understands.
       env.GOOSE_PROVIDER = "anthropic";
@@ -2367,8 +2397,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
         if ((await this.internet()).locked) throw new CatervasError(409, SUBSCRIPTION_WORDS.locked);
       }
       const before = this.subscription();
-      const same = uses === "workspace-key" ? before === null : before?.personId === person.id;
+      const router = this.openRouter();
+      const same = uses === "workspace-key" ? before === null && router === null : before?.personId === person.id;
       if (same) return this.view();
+      // Leaving an OpenRouter account forgets its key.
+      if (router) this.vault.remove(OPENROUTER_SECRET);
       if (this.box?.running) {
         if (before) await this.boxCall("/claude-sign-out").catch(() => undefined);
         await this.sleep("its model account was changed");
@@ -2381,6 +2414,62 @@ export class AgentObject extends DurableObject<CloudEnv> {
       if (uses === "workspace-key" && this.inbox().length > 0) this.ctx.waitUntil(this.serial(() => this.deliver()).catch(() => undefined));
       return this.view();
     });
+  }
+
+  /**
+   * Start a person's OpenRouter sign-in for an agent on Goose (OpenRouter's PKCE sign-in for apps, which needs no app
+   * registered with OpenRouter). Gives the OpenRouter page to open; OpenRouter sends the browser back to `origin`,
+   * to this agent, with a one-time code. The state is random, good once and for ten minutes.
+   */
+  async beginOpenRouterSignIn(origin: string): Promise<Answer<{ url: string }>> {
+    return guarded(async () => {
+      if (this.record().spec.harness.id !== GOOSE_IN_BOX.id) throw new CatervasError(400, "Only an agent on Goose signs in with OpenRouter.");
+      const state = base64url(crypto.getRandomValues(new Uint8Array(24)));
+      const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+      const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+      this.kv(K.openRouterSignIn, { state, verifier, until: Date.now() + OPENROUTER_SIGN_IN_MS });
+      const back = new URL(`${origin}/api/openrouter/callback/${encodeURIComponent(this.agentId())}`);
+      back.searchParams.set("state", state);
+      const page = new URL("/auth", this.openRouterSite());
+      page.searchParams.set("callback_url", back.toString());
+      page.searchParams.set("code_challenge", challenge);
+      page.searchParams.set("code_challenge_method", "S256");
+      return { url: page.toString() };
+    });
+  }
+
+  /**
+   * OpenRouter sent the browser back with a code: trade it for a key, keep the key in the vault, and make the agent
+   * use the person's OpenRouter account. An awake agent is put to sleep, because its container is started differently.
+   */
+  async completeOpenRouterSignIn(state: string, code: string, person: { id: string; name?: string | null; email?: string | null }): Promise<Answer<{ agent: string }>> {
+    return guarded(() =>
+      this.serial(async () => {
+        const pending = this.get<{ state: string; verifier: string; until: number }>(K.openRouterSignIn);
+        this.kv(K.openRouterSignIn, null);
+        if (!pending || pending.state !== state || pending.until < Date.now()) {
+          throw new CatervasError(400, "This sign-in has expired or was already used. Start it again from Catervas.");
+        }
+        const send = this.made.send ?? ((input, init) => fetch(input, init));
+        const answer = await send(new URL("/api/v1/auth/keys", this.openRouterSite()).toString(), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code, code_verifier: pending.verifier, code_challenge_method: "S256" }),
+        });
+        const body = (await answer.json().catch(() => null)) as { key?: unknown } | null;
+        if (!answer.ok || typeof body?.key !== "string" || body.key === "") throw new CatervasError(502, `OpenRouter did not give a key (it answered ${answer.status}).`);
+        await this.vault.set(OPENROUTER_SECRET, body.key, person.id);
+        if (this.box?.running) await this.sleep("its model account was changed");
+        this.kv<ModelAccount>(K.modelAccount, { uses: "openrouter", personId: person.id, name: person.name ?? person.email ?? "Someone", since: Date.now() });
+        await this.tellWorkspace();
+        return { agent: this.record().spec.name };
+      }),
+    );
+  }
+
+  /** OpenRouter's own site, or the tests' stand-in. */
+  private openRouterSite(): string {
+    return (this.env as { OPENROUTER_SITE?: string }).OPENROUTER_SITE ?? "https://openrouter.ai";
   }
 
   /** Whether Claude Code inside the container is signed in, as `claude auth status` says. Only a yes is remembered. */
@@ -2707,4 +2796,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
       }, view, answered)
       .catch(() => undefined);
   }
+}
+
+/** Bytes as base64url, without padding, as PKCE wants them. */
+function base64url(bytes: Uint8Array): string {
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }

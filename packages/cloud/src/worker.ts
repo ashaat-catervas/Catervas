@@ -611,6 +611,21 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       if ("refused" in done) return page(done.refused.message.replace(/[<>&]/g, ""), done.refused.status);
       return page(`${done.value.connector.replace(/[<>&]/g, "")} is connected. You can close this page; the agent uses it from its next waking.`);
     });
+    // A person's own OpenRouter account for an agent on Goose (owner, 5 December 2026): the page to open, and the
+    // address OpenRouter sends the browser back to, with a one-time code that the agent's object trades for a key.
+    table.post<{ Params: { id: string } }>("/api/agents/:id/harness/openrouter", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).beginOpenRouterSignIn(new URL(request.url).origin)),
+    );
+    table.get<{ Params: { agent: string } }>("/api/openrouter/callback/:agent", async (call, reply) => {
+      const query = (call.query ?? {}) as Record<string, string>;
+      const page = (words: string, status = 200) =>
+        reply.code(status).header("content-type", "text/html; charset=utf-8").send(`<!doctype html><meta charset="utf-8"><title>Catervas</title><p style="font:16px system-ui;margin:3em">${words}</p>`);
+      if (!query.state || !query.code) return page("OpenRouter did not send Catervas a sign-in. Close this page and try again.", 400);
+      const stub = await agentIn(call.params.agent, "manage-connections");
+      const done = await stub.completeOpenRouterSignIn(query.state, query.code, { id: person.id, name: person.name, email: person.email });
+      if ("refused" in done) return page(done.refused.message.replace(/[<>&]/g, ""), done.refused.status);
+      return page(`${done.value.agent.replace(/[<>&]/g, "")} now uses your OpenRouter account. You can close this page.`);
+    });
     table.delete<{ Params: { id: string } }>("/api/agents/:id", async (call, reply) => {
       const groupId = await accounts.workspaceOfAgent(call.params.id);
       if (!groupId) throw new CatervasError(404, "There is no such agent.");
