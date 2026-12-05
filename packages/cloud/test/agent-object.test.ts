@@ -44,7 +44,7 @@ async function agent() {
   const created = await call("ada", "POST", "/api/agents", { name: "Ann", harness: { id: "claude-code" }, groupId: group.body.id });
   expect(created.status).toBe(201);
   const id = created.body.id as string;
-  expect(created.body).toMatchObject({ name: "Ann", asleep: true, size: "standard-1", state: "stopped" });
+  expect(created.body).toMatchObject({ name: "Ann", asleep: true, size: "small", state: "stopped" });
   const session = await call("ada", "POST", `/api/agents/${id}/sessions`);
   expect(session.status).toBe(201);
   return { id, groupId: group.body.id as string, sessionId: session.body.id as string, box: boxOf(id) };
@@ -250,8 +250,9 @@ describe("an agent's object", () => {
     const { id, sessionId, box } = await agent();
     agentSettings.idleMs = 60_000;
     await send(id, sessionId, "oom");
-    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.size === "standard-2");
-    await until(() => box.running && box.size === "standard-2");
+    // A new agent starts small, with 1 GiB, and moves up to standard-1, with 4 GiB.
+    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.size === "standard-1");
+    await until(() => box.running && box.size === "standard-1");
     await until(async () => (await said(id, sessionId)).some((each) => /^echo: A command you ran was stopped/.test(each)));
   });
 
@@ -260,10 +261,10 @@ describe("an agent's object", () => {
     agentSettings.idleMs = 60_000;
     box.destroyWay = "hangs";
     await send(id, sessionId, "oom");
-    await until(() => box.running && box.size === "standard-2");
+    await until(() => box.running && box.size === "standard-1");
     box.destroyWay = "normal";
     await until(async () => (await said(id, sessionId)).some((each) => /^echo: A command you ran was stopped/.test(each)));
-    expect((await call("ada", "GET", `/api/agents/${id}`)).body).toMatchObject({ state: "running", size: "standard-2" });
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body).toMatchObject({ state: "running", size: "standard-1" });
   });
 
   it("goes to sleep when the stop of its container fails or never answers but the container ended", async () => {

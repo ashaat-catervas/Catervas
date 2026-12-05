@@ -17,7 +17,7 @@ import { turnNews } from "../../daemon/src/notices.js";
 import { isFinishStep, JOBS_CONNECTOR } from "../../daemon/src/job-runs.js";
 import { WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
 import { WHITEBOARD_CONNECTOR } from "../../daemon/src/whiteboard-mcp.js";
-import { CloudflareBox, nextSize, type AgentBox, type BoxSize } from "./agent-box.js";
+import { CloudflareBox, nextSize, SIZES, type AgentBox, type BoxSize } from "./agent-box.js";
 import { AgentSaves, type SaveKind } from "./agent-files.js";
 import { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
 import { RunnerLink, RunnerRefused } from "./runner-link.js";
@@ -554,7 +554,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
     if (group) this.store.saveGroup(group);
     this.store.insertAgent(spec, "stopped");
     this.kv(K.groupId, group?.id ?? null);
-    this.kv<BoxSize>(K.size, "standard-1");
+    // A new agent starts at the smallest size; an agent made before "small" keeps the size it has.
+    this.kv<BoxSize>(K.size, SIZES[0]);
     await this.tellWorkspace();
     return this.view();
   }
