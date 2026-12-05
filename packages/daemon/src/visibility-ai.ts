@@ -38,6 +38,23 @@ export const OPENROUTER_URL = "https://openrouter.ai";
  */
 const keyName = (groupId: string) => `agent/${groupId}/visibility/openrouter-key`;
 
+/**
+ * Claude through the workspace's own agent, when it runs Claude Code on a Claude subscription (owner, 5 December
+ * 2026). It is kept in the list of models under this name, which no OpenRouter model can have, as OpenRouter's names
+ * hold a slash. Each question goes to the agent in a plain conversation of its own: no connectors, no briefing, no
+ * workspace note and an empty folder, so that the agent answers as Claude answers anyone. It costs nothing on
+ * OpenRouter and counts nothing against the monthly limit.
+ */
+export const CLAUDE_AGENT = "agent:claude-code";
+/** How long the agent has for one answer, with its web searches, before the reply is stopped. */
+const AGENT_ANSWER_MS = 5 * 60_000;
+
+/** What the AI part needs of the agents: Visibility's route to Claude, and one plain question to an agent. */
+export interface ClaudeAgentRoute {
+  route(groupId: string): { agentId: string; name: string } | { reason: string };
+  ask(agentId: string, text: string, timeoutMs: number): Promise<string>;
+}
+
 /** The models a new workspace asks, one from each maker on slide 10, all checked against OpenRouter's list on 5 December 2026. */
 export const DEFAULT_MODELS = ["openai/gpt-chat-latest", "google/gemini-3.8-flash", "anthropic/claude-sonnet-5.5", "perplexity/sonar"];
 export const DEFAULT_MONTHLY_LIMIT = 20;
@@ -106,7 +123,12 @@ export interface AiAnswer {
 }
 
 export interface AiView {
+  /** Whether OpenRouter is connected. */
   connected: boolean;
+  /** Claude through the workspace's agent: whether it can be asked, through which agent or why not, and whether it is chosen. */
+  claude: { available: boolean; agent: string | null; reason: string | null; chosen: boolean };
+  /** Whether a run can ask anything: OpenRouter is connected, or Claude through the agent is chosen and can be asked. */
+  canAsk: boolean;
   keyWay: AiRecord["keyWay"];
   models: string[];
   monthlyLimit: number;
@@ -152,7 +174,11 @@ const TIME = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "A time is written as
 export const AiSettingsInput = z
   .object({
     models: z
-      .array(z.string().regex(/^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:-]*$/i, "A model is named as OpenRouter names it, such as openai/gpt-chat-latest."))
+      .array(
+        z
+          .string()
+          .refine((model) => model === CLAUDE_AGENT || /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:-]*$/i.test(model), "A model is named as OpenRouter names it, such as openai/gpt-chat-latest."),
+      )
       .min(1, "Choose at least one model.")
       .max(MAX_MODELS, `Choose at most ${MAX_MODELS} models.`)
       .optional(),
@@ -261,7 +287,21 @@ export class VisibilityAi {
     private readonly openRouterUrl: string = OPENROUTER_URL,
     private readonly now: () => number = Date.now,
     private readonly fetcher: typeof fetch = (input, init) => fetch(input, init),
+    /** Claude through the workspace's agent; without it, the route is not offered. */
+    private readonly claude: ClaudeAgentRoute | null = null,
   ) {}
+
+  /** The agent that answers for Claude in a workspace, or why none can. */
+  private claudeRoute(groupId: string): { agentId: string; name: string } | { reason: string } {
+    return this.claude ? this.claude.route(groupId) : { reason: "This Catervas cannot ask Claude through an agent." };
+  }
+
+  /** Whether a workspace's runs can ask anything: OpenRouter's key with a model of it, or Claude through its agent. */
+  private canAsk(groupId: string, models: string[]): boolean {
+    const openRouter = this.vault.has(keyName(groupId)) && models.some((model) => model !== CLAUDE_AGENT);
+    const claude = models.includes(CLAUDE_AGENT) && "agentId" in this.claudeRoute(groupId);
+    return openRouter || claude;
+  }
 
   private record(groupId: string): AiRecord {
     this.store.saveVisibilityAi(groupId, { models: DEFAULT_MODELS, monthlyLimit: DEFAULT_MONTHLY_LIMIT, askDay: DEFAULT_ASK.day, askTime: DEFAULT_ASK.time }, {}, this.now());
@@ -278,8 +318,11 @@ export class VisibilityAi {
     const day = record?.askDay ?? DEFAULT_ASK.day;
     const time = record?.askTime ?? DEFAULT_ASK.time;
     const wake = nextWake({ days: [day], time }, new Date(this.now()));
+    const route = this.claudeRoute(groupId);
     return {
       connected: this.vault.has(keyName(groupId)),
+      claude: { available: "agentId" in route, agent: "agentId" in route ? route.name : null, reason: "reason" in route ? route.reason : null, chosen: models.includes(CLAUDE_AGENT) },
+      canAsk: this.canAsk(groupId, models),
       keyWay: record?.keyWay ?? null,
       models,
       monthlyLimit: record?.monthlyLimit ?? DEFAULT_MONTHLY_LIMIT,
@@ -383,14 +426,8 @@ export class VisibilityAi {
    */
   async suggestQuestions(groupId: string): Promise<{ questions: { text: string; kind: string }[] }> {
     const record = this.record(groupId);
-    const key = this.needKey(groupId);
     const { brand, hosts, searches } = this.brandOf(groupId);
     if (!brand) throw new CatervasError(400, "Describe the brand first, so that the questions are about it.");
-    const prices = await this.modelPrices(key);
-    const model = [...record.models].filter((each) => prices.has(each)).sort((a, b) => this.worstCost(prices.get(a)!, false) - this.worstCost(prices.get(b)!, false))[0];
-    if (!model) throw new CatervasError(400, "OpenRouter offers none of the chosen models. Choose others under Settings.");
-    const worst = this.worstCost(prices.get(model)!, false);
-    this.checkLimit(groupId, record, worst);
     const prompt = [
       "Write 24 questions that buyers type into an AI assistant such as ChatGPT when they look for what this business offers.",
       "Mix four kinds: buying (ready to buy, such as \"Where can I buy ... near me?\"), comparing (choosing between options), brand (about this business by name), and learning (general questions in its field).",
@@ -402,10 +439,25 @@ export class VisibilityAi {
       brand.competitors.length ? `Competitors: ${brand.competitors.join(", ")}` : "",
       searches.length ? `What people search on Google to find it: ${searches.slice(0, 30).join("; ")}` : "",
     ]
-      .filter((line) => line !== null)
+      .filter((line) => line !== "")
       .join("\n");
-    const answer = await this.complete(groupId, key, model, prompt, false, worst, "Suggest buyer questions");
-    const json = /\{[\s\S]*\}/.exec(answer.text)?.[0] ?? "";
+    const key = this.key(groupId);
+    const route = this.claudeRoute(groupId);
+    let text: string;
+    if (key && record.models.some((model) => model !== CLAUDE_AGENT)) {
+      const prices = await this.modelPrices(key);
+      const model = [...record.models].filter((each) => prices.has(each)).sort((a, b) => this.worstCost(prices.get(a)!, false) - this.worstCost(prices.get(b)!, false))[0];
+      if (!model) throw new CatervasError(400, "OpenRouter offers none of the chosen models. Choose others under Settings.");
+      const worst = this.worstCost(prices.get(model)!, false);
+      this.checkLimit(groupId, record, worst);
+      text = (await this.complete(groupId, key, model, prompt, false, worst, "Suggest buyer questions")).text;
+    } else if (record.models.includes(CLAUDE_AGENT) && "agentId" in route) {
+      // Without OpenRouter, the workspace's agent suggests them, on the person's Claude subscription.
+      text = await this.claude!.ask(route.agentId, prompt, AGENT_ANSWER_MS);
+    } else {
+      throw new CatervasError(400, "Connect OpenRouter, or choose Claude through your agent, first.");
+    }
+    const json = /\{[\s\S]*\}/.exec(text)?.[0] ?? "";
     let parsed: unknown = null;
     try {
       parsed = JSON.parse(json);
@@ -416,6 +468,7 @@ export class VisibilityAi {
     const questions = listed
       .map((each) => QUESTION.safeParse(each))
       .filter((each) => each.success)
+      .filter((each) => /\p{L}/u.test(each.data!.text))
       .map((each) => ({ text: each.data.text, kind: each.data.kind }))
       .slice(0, 30);
     if (questions.length === 0) throw new CatervasError(502, "The model's answer held no list of questions. Press Suggest questions again, or add them by hand.");
@@ -433,7 +486,7 @@ export class VisibilityAi {
    */
   askNow(groupId: string): AiView {
     if (this.running.has(groupId)) throw new CatervasError(409, "Visibility is asking the AI assistants already.");
-    this.needKey(groupId);
+    this.readyToAsk(groupId, this.record(groupId));
     if (!this.brandOf(groupId).brand) throw new CatervasError(400, "Describe the brand first, so that Visibility knows which name to look for.");
     if (this.store.visibilityQuestions(groupId).length === 0) throw new CatervasError(400, "Save some buyer questions first.");
     void this.ask(groupId).catch(() => undefined);
@@ -448,7 +501,7 @@ export class VisibilityAi {
   /** Look at every workspace with a key, and ask the week's questions where their day and time have come. */
   async tick(): Promise<void> {
     for (const record of this.store.listVisibilityAi()) {
-      if (this.running.has(record.groupId) || !this.vault.has(keyName(record.groupId))) continue;
+      if (this.running.has(record.groupId) || !this.canAsk(record.groupId, record.models)) continue;
       const wake = previousWake({ days: [record.askDay], time: record.askTime }, new Date(this.now()));
       if (!wake || wake.getTime() <= record.createdAt) continue;
       const week = localMonday(wake);
@@ -464,7 +517,8 @@ export class VisibilityAi {
   private async ask(groupId: string, week = localMonday(new Date(this.now()))): Promise<void> {
     if (this.running.has(groupId)) throw new CatervasError(409, "Visibility is asking the AI assistants already.");
     const record = this.record(groupId);
-    const key = this.needKey(groupId);
+    this.readyToAsk(groupId, record);
+    const key = this.key(groupId);
     const { brand, hosts } = this.brandOf(groupId);
     if (!brand) throw new CatervasError(400, "Describe the brand first, so that Visibility knows which name to look for.");
     const questions = this.store.visibilityQuestions(groupId);
@@ -473,14 +527,26 @@ export class VisibilityAi {
     const at = this.now();
     const failures: string[] = [];
     try {
-      const prices = await this.modelPrices(key);
+      const openRouterModels = record.models.filter((model) => model !== CLAUDE_AGENT);
+      const prices = key && openRouterModels.length > 0 ? await this.modelPrices(key) : new Map<string, ModelPrice>();
+      const route = this.claudeRoute(groupId);
+      const claudeOn = record.models.includes(CLAUDE_AGENT) && "agentId" in route;
       // Once OpenRouter answered, the week counts as begun, so that the timer never starts it again; Ask now goes on
       // with what is missing. A run that could not even read the models leaves the week for the next tick.
       this.store.saveVisibilityAi(groupId, this.defaults(), { lastWeek: week, lastRunAt: at }, at);
       const done = new Set(this.store.visibilityAnswers(groupId, week, week).map((answer) => `${answer.questionId} ${answer.model}`));
-      const offered = record.models.filter((model) => prices.has(model));
+      const offered = record.models.filter((model) => prices.has(model) || (model === CLAUDE_AGENT && claudeOn));
       this.progress.set(groupId, { answered: offered.length * questions.length - offered.flatMap((model) => questions.filter((question) => !done.has(`${question.id} ${model}`))).length, expected: offered.length * questions.length });
       for (const model of record.models) {
+        if (model === CLAUDE_AGENT) {
+          if (!("agentId" in route)) failures.push(`Claude through your agent was not asked: ${route.reason}`);
+          else await this.askClaude(groupId, week, route, questions, done, brand, hosts, failures);
+          continue;
+        }
+        if (!key) {
+          failures.push(`${model} was not asked, because OpenRouter is not connected.`);
+          continue;
+        }
         const price = prices.get(model);
         if (!price) {
           failures.push(`OpenRouter no longer offers ${model}.`);
@@ -505,22 +571,7 @@ export class VisibilityAi {
             failures.push(`${model} gave an empty answer to "${question.text.slice(0, 60)}".`);
             continue;
           }
-          const names = [brand.name, ...brand.otherNames];
-          this.store.putVisibilityAnswer(groupId, {
-            week,
-            questionId: question.id,
-            model,
-            askedAt: this.now(),
-            text: answer.text,
-            citations: answer.citations,
-            named: namesIn(answer.text, names, brand.exclude),
-            competitors: namesIn(answer.text, brand.competitors, []),
-            linked: answer.citations.some((citation) => onSite(citation.url, hosts)) || [...answer.text.matchAll(/https?:\/\/[^\s)\]]+/g)].some((match) => onSite(match[0], hosts)),
-            recommends: null,
-            cost: answer.cost,
-          });
-          const progress = this.progress.get(groupId);
-          if (progress) progress.answered += 1;
+          this.keep(groupId, week, question.id, model, answer, brand, hosts);
         }
       }
       this.store.saveVisibilityAi(groupId, this.defaults(), { stopped: null, lastError: failures.length > 0 ? failures.join(" ").slice(0, 500) : null }, this.now());
@@ -534,6 +585,56 @@ export class VisibilityAi {
     } finally {
       this.running.delete(groupId);
       this.progress.delete(groupId);
+    }
+  }
+
+  /** Keep one answer, with the names and links found in it. */
+  private keep(groupId: string, week: string, questionId: string, model: string, answer: { text: string; citations: { url: string; title: string }[]; cost: number }, brand: VisibilityBrand, hosts: string[]): void {
+    this.store.putVisibilityAnswer(groupId, {
+      week,
+      questionId,
+      model,
+      askedAt: this.now(),
+      text: answer.text,
+      citations: answer.citations,
+      named: namesIn(answer.text, [brand.name, ...brand.otherNames], brand.exclude),
+      competitors: namesIn(answer.text, brand.competitors, []),
+      linked: answer.citations.some((citation) => onSite(citation.url, hosts)) || [...answer.text.matchAll(/https?:\/\/[^\s)\]>]+/g)].some((match) => onSite(match[0], hosts)),
+      recommends: null,
+      cost: answer.cost,
+    });
+    const progress = this.progress.get(groupId);
+    if (progress) progress.answered += 1;
+  }
+
+  /**
+   * The week's questions to Claude through the workspace's agent, one plain conversation for each. The links are
+   * those written in the answer, as Claude Code gives no list of them. A failed reply, such as at the end of the
+   * subscription's usage for now, ends this part of the run and is never kept as an answer.
+   */
+  private async askClaude(
+    groupId: string,
+    week: string,
+    route: { agentId: string; name: string },
+    questions: AiQuestion[],
+    done: Set<string>,
+    brand: VisibilityBrand,
+    hosts: string[],
+    failures: string[],
+  ): Promise<void> {
+    for (const question of questions) {
+      if (done.has(`${question.id} ${CLAUDE_AGENT}`)) continue;
+      let text: string;
+      try {
+        text = await this.claude!.ask(route.agentId, question.text, AGENT_ANSWER_MS);
+      } catch (error) {
+        failures.push(`Claude through ${route.name}: ${(error as Error).message}`);
+        return;
+      }
+      const citations = [...new Set([...text.matchAll(/https?:\/\/[^\s)\]>"']+/g)].map((match) => match[0].replace(/[.,;:]+$/, "")))]
+        .slice(0, 20)
+        .map((url) => ({ url: url.slice(0, 500), title: "" }));
+      this.keep(groupId, week, question.id, CLAUDE_AGENT, { text: text.slice(0, 20_000), citations, cost: 0 }, brand, hosts);
     }
   }
 
@@ -618,10 +719,14 @@ export class VisibilityAi {
     return models;
   }
 
-  private needKey(groupId: string): string {
-    const key = this.key(groupId);
-    if (!key) throw new CatervasError(400, "This workspace is not connected to OpenRouter. Press Connect OpenRouter first.");
-    return key;
+  /** A run needs OpenRouter with one of its models, or Claude through the workspace's agent. */
+  private readyToAsk(groupId: string, record: AiRecord): void {
+    if (this.canAsk(groupId, record.models)) return;
+    const route = this.claudeRoute(groupId);
+    if (record.models.includes(CLAUDE_AGENT) && "reason" in route && !this.vault.has(keyName(groupId))) {
+      throw new CatervasError(400, `Claude through your agent cannot be asked: ${route.reason}`);
+    }
+    throw new CatervasError(400, "This workspace is not connected to OpenRouter. Press Connect OpenRouter first, or choose Claude through your agent.");
   }
 
   private defaults() {

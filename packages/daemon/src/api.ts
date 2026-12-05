@@ -1398,7 +1398,9 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
 
   routes.post<{ Params: Params }>("/api/agents/:id/sessions", async (request, reply) => {
     manager.refuseChatOfJobsOnly(request.params.id, null);
-    const session = await manager.newSession(request.params.id);
+    // { plain: true } opens a plain conversation, with nothing of the workspace in it (see SessionChoices.plain).
+    const plain = (request.body as { plain?: unknown } | undefined)?.plain === true;
+    const session = await manager.newSession(request.params.id, plain ? { plain: true } : {});
     return reply.code(201).send(session);
   });
 

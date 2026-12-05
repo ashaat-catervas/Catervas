@@ -52,6 +52,7 @@
 //   describe               report done, with a summary saying the conversation's model, the names of its
 //                          connectors, and the skills paths the message named, as JSON
 //   ask-first              ask permission to use finish_step, as a harness set to ask does
+//   search <words>         search the web as Claude Code does: a "fetch" tool call, asked for when set to ask
 //   ask-other              ask permission for another connector's tool of the same name
 //   crash                  exit with code 3
 //   once <name> <what>     do <what> the first time any step with this line is sent, counted by the name, and
@@ -123,6 +124,9 @@ const offersSetup = fs.existsSync(needsSetup);
 const takesSystemPrompt = !fs.existsSync(path.join(fakeHome, "no-system-prompt"));
 /** The system prompt each conversation was opened or picked up with. */
 const systemPrompts = new Map();
+/** The folder each conversation was opened in, as the daemon asked, and the `_meta` it was opened with. */
+const sessionCwds = new Map();
+const sessionMetas = new Map();
 const openSessions = new Set();
 const sessionFile = (sessionId) => path.join(sessionsDir, sessionId);
 let nextRequest = 1;
@@ -760,6 +764,41 @@ async function runPrompt(sessionId, text) {
     case "cwd":
       say(sessionId, process.cwd());
       return "end_turn";
+    case "refused":
+      // The reply fails as Claude Code's bridge fails it at a usage limit or on a refused model call.
+      return { refused: `API Error: ${rest[0] ?? "400"} ${rest.slice(1).join(" ") || "refused"}` };
+    case "session-meta":
+      say(sessionId, JSON.stringify(sessionMetas.get(sessionId) ?? null));
+      return "end_turn";
+    case "session-cwd":
+      // The folder the conversation was opened in.
+      say(sessionId, sessionCwds.get(sessionId) ?? "(none)");
+      return "end_turn";
+    case "search": {
+      // A web search, as Claude Code makes one: a tool call of the kind "fetch", which a harness set to ask asks for.
+      const toolCallId = `search-${Date.now()}`;
+      const title = `Search "${rest.join(" ")}"`;
+      update(sessionId, { sessionUpdate: "tool_call", toolCallId, title, kind: "fetch", status: "pending" });
+      if ((modes.get(sessionId) ?? "auto") !== "auto") {
+        const answer = await ask("session/request_permission", {
+          sessionId,
+          toolCall: { toolCallId, title, kind: "fetch", _meta: { claudeCode: { toolName: "WebSearch" } } },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "reject", name: "Reject", kind: "reject_once" },
+          ],
+        });
+        const outcome = answer?.outcome ?? {};
+        if (outcome.outcome !== "selected" || outcome.optionId !== "allow") {
+          update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+          say(sessionId, "I was not allowed to search, so I answer from what I know.");
+          return outcome.outcome === "cancelled" ? "cancelled" : "end_turn";
+        }
+      }
+      update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+      say(sessionId, `searched: ${rest.join(" ")}`);
+      return "end_turn";
+    }
     case "write":
       fs.mkdirSync(home, { recursive: true });
       fs.writeFileSync(path.join(home, rest[0]), rest.slice(1).join(" "));
@@ -1220,6 +1259,8 @@ async function handle(message) {
       const sessionId = `fake-session-${Date.now().toString(36)}-${process.pid}-${nextSession++}`;
       connectors.set(sessionId, params.mcpServers ?? []);
       systemPrompts.set(sessionId, params.systemPrompt);
+      sessionCwds.set(sessionId, params.cwd);
+      sessionMetas.set(sessionId, params._meta);
       openSessions.add(sessionId);
       fs.mkdirSync(sessionsDir, { recursive: true });
       fs.writeFileSync(sessionFile(sessionId), "");
@@ -1237,6 +1278,8 @@ async function handle(message) {
       }
       connectors.set(sessionId, params.mcpServers ?? []);
       systemPrompts.set(sessionId, params.systemPrompt);
+      sessionCwds.set(sessionId, params.cwd);
+      sessionMetas.set(sessionId, params._meta);
       openSessions.add(sessionId);
       listCommands(sessionId);
       // A real harness plays the whole conversation back while it loads it.

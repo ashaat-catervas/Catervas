@@ -1,6 +1,6 @@
 import { WorkspaceExports } from "./workspace-exports.js";
 import { Visibility } from "./visibility.js";
-import { VisibilityAi } from "./visibility-ai.js";
+import { VisibilityAi, type ClaudeAgentRoute } from "./visibility-ai.js";
 import type { ExportSource } from "./workspace-export.js";
 import { CardMoves } from "./kanban-moves.js";
 import fs from "node:fs";
@@ -136,6 +136,8 @@ export interface WorkspaceManagerOptions {
   openRouterUrl?: string;
   /** This Catervas's own address, where OpenRouter's sign-in sends the browser back. Without it, no AI part. */
   baseUrl?: () => string;
+  /** Visibility's route to Claude through a workspace's own agent. Without it, the route is not offered. */
+  claudeAgents?: ClaudeAgentRoute;
 }
 
 /**
@@ -200,7 +202,17 @@ export class WorkspaceManager {
     this.visibility = new Visibility(this.store, this.signIn, this.kanban, this.items, options.searchConsoleUrl);
     if (options.baseUrl) {
       const visibility = this.visibility;
-      visibility.ai = new VisibilityAi(this.store, this.vault, this.kanban, options.baseUrl, (groupId) => visibility.brandOf(groupId), options.openRouterUrl);
+      visibility.ai = new VisibilityAi(
+        this.store,
+        this.vault,
+        this.kanban,
+        options.baseUrl,
+        (groupId) => visibility.brandOf(groupId),
+        options.openRouterUrl,
+        undefined,
+        undefined,
+        options.claudeAgents ?? null,
+      );
     }
     this.cardMoves = new CardMoves(
       this.store,

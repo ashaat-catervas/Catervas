@@ -93,7 +93,7 @@ import { WHITEBOARD_CONNECTOR, type WhiteboardCaller, type WhiteboardHost } from
 import type { LoopBook } from "./loop-book.js";
 import { JOB_QUESTION, JOB_RUN_EFFORT, JOBS_CONNECTOR, JobRunner, type JobLimits, type SessionChoices } from "./job-runs.js";
 import { refuseSecondAgent } from "./one-agent.js";
-import { Notices, turnNews, type NoticeCaller, type NoticeLimits } from "./notices.js";
+import { Notices, chatAgentOf, turnNews, type NoticeCaller, type NoticeLimits } from "./notices.js";
 import { JobBook, type JobOwner } from "./job-book.js";
 import { syncSkills, type Library } from "./library.js";
 import { CATALOG } from "./catalog.js";
@@ -481,6 +481,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       searchConsoleUrl: options.searchConsoleUrl,
       openRouterUrl: options.openRouterUrl,
       baseUrl: options.baseUrl,
+      claudeAgents: { route: (groupId) => this.claudeRoute(groupId), ask: (agentId, text, timeoutMs) => this.askPlain(agentId, text, timeoutMs) },
       host: {
         emit: (event: "groups" | "board", view: GroupView[] | BoardView) => this.emit(event as "groups", view as GroupView[]),
         record: (agentId) => this.record(agentId),
@@ -3587,6 +3588,9 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
 
   /** The connectors a job gave each of its run's conversations, by Catervas's id for it, to give them again on pick-up. */
   private readonly sessionConnectors = new Map<string, { jobId: string; names: string[] }>();
+  /** Plain conversations of this run of Catervas, by Catervas's id, and the tool requests refused in them. */
+  private readonly plainSessions = new Set<string>();
+  private readonly plainRefused = new Set<string>();
 
   /**
    * The connectors a job gave one of its run's conversations: from memory, or, after Catervas was restarted, from
@@ -3617,15 +3621,19 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     const record = this.record(agentId);
     const client = this.client(agentId);
     const settings = this.sessionSettings(record);
+    // A plain conversation reads pages of the web without anyone watching, so its harness is told to ask, whatever
+    // the agent's own mode, and the runner answers each request itself: web searches yes, anything else no.
+    const askMode = getAdapter(record.spec.harness.id)?.askMode;
+    if (choices.plain && askMode) settings[askMode.option] = askMode.value;
     // The options are learnt from the harness, so the very first conversation may not know them yet.
     const effortKnown = choices.effort !== undefined && this.withEffort(record, settings, choices.effort);
     const modelKnown = choices.model !== undefined && this.withChoice(record, settings, "model", choices.model);
     let opened: { sessionId: string; options?: HarnessOption[] };
     // The id is chosen first, so that the conversation's connectors are told it when it opens.
     const id = newId("ses");
-    const extraServers = choices.connectors ? this.jobServers(record.spec, choices.connectors) : [];
+    const extraServers = choices.connectors && !choices.plain ? this.jobServers(record.spec, choices.connectors) : [];
     try {
-      opened = await client.request("session.new", { settings, conversation: id, ...(extraServers.length > 0 && { extraServers }) });
+      opened = await client.request("session.new", { settings, conversation: id, ...(extraServers.length > 0 && { extraServers }), ...(choices.plain && { plain: true, ...(getAdapter(record.spec.harness.id)?.plainMeta && { plainMeta: getAdapter(record.spec.harness.id)!.plainMeta }) }) });
     } catch (error) {
       const harness = getAdapter(record.spec.harness.id)?.displayName ?? "The harness";
       const said = (error as Error).message;
@@ -3651,6 +3659,11 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       throw error;
     }
     const harnessSessionId = opened.sessionId;
+    if (choices.plain && (opened as { plain?: unknown }).plain !== true) {
+      // A runner from before plain conversations opened an ordinary one, with the workspace in it. It is dropped.
+      this.liveState(agentId).deleted.add(harnessSessionId);
+      throw new CatervasError(409, `${record.spec.name} runs an older part of Catervas, which cannot open a plain conversation. Restart the agent, then try again.`);
+    }
     let options = opened.options;
     if (choices.model !== undefined && !modelKnown && Array.isArray(options)) {
       const model = options.find((each) => each.category === "model" && each.choices.some((choice) => choice.value === choices.model));
@@ -3677,7 +3690,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     // an effort of its own leaves the options shown for the agent as they were,
     // so that the agent does not seem to have been set to that effort.
     this.liveState(agentId).changedByHarness.clear();
-    if (Array.isArray(options) && options.length > 0 && ((choices.effort === undefined && choices.model === undefined) || record.options.length === 0)) {
+    if (Array.isArray(options) && options.length > 0 && !choices.plain && ((choices.effort === undefined && choices.model === undefined) || record.options.length === 0)) {
       this.store.setOptions(agentId, options);
       this.changed(agentId);
     }
@@ -3691,6 +3704,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     };
     this.store.insertSession(session, record.spec.ownerId);
     this.liveState(agentId).sessions.set(harnessSessionId, session.id);
+    if (choices.plain) this.plainSessions.add(session.id);
     return this.views.sessionView(record, session);
   }
 
@@ -3793,7 +3807,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     // the workspace's knowledge, so that the agent does not start blind. A run of a job or a loop is left as it is
     // (owner, 29 November 2026): its steps say what to do, and it must go on doing exactly that.
     // A command to the agent's program, such as /compact, is left as it is too: what follows its name are its arguments.
-    if (first && record.spec.group && takesWorkspaceNote(text) && !this.store.runSessions(agentId).has(sessionId)) {
+    if (first && record.spec.group && takesWorkspaceNote(text) && !this.store.runSessions(agentId).has(sessionId) && !this.plainSessions.has(sessionId)) {
       sent = withWorkspaceNote(sent, this.workspaceNoteFor(record.spec));
     }
     await this.client(agentId).request("session.prompt", {
@@ -3821,6 +3835,63 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     await this.prompt(agentId, sessionId, text);
     this.store.acceptTeamMessages(agentId, messageIds, sessionId, Date.now());
     return "accepted";
+  }
+
+  /**
+   * Visibility's route to Claude (owner, 5 December 2026): the workspace's agent, when it runs Claude Code on a
+   * Claude subscription, either a long-lived sign-in pasted in Catervas or Claude Code's own sign-in. An agent with
+   * a pay-as-you-go Anthropic key is not offered, because each question would cost money outside Visibility's limit.
+   */
+  claudeRoute(groupId: string): { agentId: string; name: string } | { reason: string } {
+    const agent = chatAgentOf(this.workspaces.members(groupId));
+    if (!agent) return { reason: "This workspace has no agent to ask." };
+    const adapter = getAdapter(agent.harness.id);
+    if (!adapter?.answersAsClaude) {
+      return { reason: `${agent.name} runs ${adapter?.displayName ?? agent.harness.id}, not Claude Code.` };
+    }
+    const key = this.harnessKey(agent);
+    if (key !== undefined && !(adapter.keyEnvFor ?? []).some((kind) => key.startsWith(kind.prefix))) {
+      return { reason: `${agent.name} uses a pay-as-you-go Anthropic key, not a Claude subscription, so each question would cost money.` };
+    }
+    return { agentId: agent.id, name: agent.name };
+  }
+
+  /**
+   * Ask an agent one question in a plain conversation of its own, and give back its whole reply. A stopped agent is
+   * started first. A reply that fails, ends early or is empty is refused, never given as an answer, because a
+   * usage limit or a lost sign-in makes Claude Code's bridge fail the reply (claude-agent-acp 0.102.0). At the time
+   * limit, the reply is stopped and refused too.
+   */
+  async askPlain(agentId: string, text: string, timeoutMs: number): Promise<string> {
+    if (this.get(agentId).state !== "running") await this.start(agentId);
+    const session = await this.newSession(agentId, { plain: true, effort: "low" });
+    return new Promise<string>((resolve, reject) => {
+      let reply = "";
+      let failure: string | null = null;
+      const done = (error: Error | null, answer?: string) => {
+        clearTimeout(timer);
+        this.off("event", listen);
+        if (error) reject(error);
+        else resolve(answer!);
+      };
+      const listen = (eventAgent: string, stored: StoredEvent) => {
+        if (eventAgent !== agentId || stored.sessionId !== session.id) return;
+        const { event } = stored;
+        if (event.type === "message.delta" && event.role === "assistant") reply += event.text;
+        else if (event.type === "error") failure = event.message;
+        else if (event.type === "turn.end") {
+          if (failure !== null || event.reason !== "done") done(new CatervasError(502, `The agent did not answer: ${(failure ?? event.reason).slice(0, 300)}`));
+          else if (reply.trim() === "") done(new CatervasError(502, "The agent gave an empty answer."));
+          else done(null, reply);
+        }
+      };
+      const timer = setTimeout(() => {
+        done(new CatervasError(504, `The agent did not answer within ${Math.round(timeoutMs / 60_000)} minutes, so its reply was stopped.`));
+        void this.cancel(agentId, session.id).catch(() => undefined);
+      }, timeoutMs);
+      this.on("event", listen);
+      this.prompt(agentId, session.id, text).catch((error: Error) => done(error));
+    });
   }
 
   /** Stop a reply because the person asked. The turn is theirs to start again, so it is never carried on. */
@@ -4229,10 +4300,32 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       }
       sessionId = live.sessions.get(raw.sessionId) ?? null;
     }
+    if (sessionId !== null && this.plainSessions.has(sessionId) && this.refusedInPlain(agentId, raw)) return;
     // The runner numbers its events by itself. Each one is moved up by the
     // number of events Catervas has added to the history since the runner
     // started, so that the two never claim the same number.
     this.commit(agentId, live, { ...raw, seq: raw.seq + this.store.seqOffset(agentId), sessionId });
+  }
+
+  /**
+   * In a plain conversation nobody is asked. The runner answers each tool request itself; should one still arrive
+   * here, it is answered the same way: a web search or page read (the kind "fetch") is allowed once, anything else
+   * refused, before it reaches Waiting on you, and its answer is dropped too. True when the event was such a request
+   * or answer.
+   */
+  private refusedInPlain(agentId: string, raw: StoredEvent): boolean {
+    const { event } = raw;
+    if (event.type === "permission.resolved") return this.plainRefused.delete(event.id);
+    if (event.type !== "permission.request") return false;
+    const choice =
+      event.toolKind === "fetch"
+        ? event.options.find((option) => option.kind === "allow_once")
+        : (event.options.find((option) => option.kind === "reject_once") ?? event.options.find((option) => option.kind === "reject_always"));
+    this.plainRefused.add(event.id);
+    void this.client(agentId)
+      .request("permission.resolve", { id: event.id, optionId: choice?.id ?? null })
+      .catch(() => undefined);
+    return true;
   }
 
   /** The number of the last event the agent's runner sent, in the runner's own numbering. */
@@ -4254,7 +4347,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     if (!this.store.insertEvent(agentId, stored)) return;
     // The harness changed an option by itself. The agent's own choice stays what
     // new conversations open with; the dashboard shows what is in effect now.
-    if (stored.event.type === "options.update" && stored.sessionId !== null) {
+    // A plain conversation's options, such as its forced ask mode, are its own and never shown as the agent's.
+    if (stored.event.type === "options.update" && stored.sessionId !== null && !this.plainSessions.has(stored.sessionId)) {
       const record = this.store.getAgent(agentId);
       if (record) {
         this.store.setOptions(agentId, stored.event.options);

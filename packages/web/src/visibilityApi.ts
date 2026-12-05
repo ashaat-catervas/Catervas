@@ -16,7 +16,11 @@ export interface AiQuestion {
 }
 
 export interface AiView {
+  /** Whether OpenRouter is connected. */
   connected: boolean;
+  claude: { available: boolean; agent: string | null; reason: string | null; chosen: boolean };
+  /** Whether a run can ask anything: OpenRouter, or Claude through the workspace's agent. */
+  canAsk: boolean;
   keyWay: "sign-in" | "pasted" | null;
   models: string[];
   monthlyLimit: number;
@@ -60,8 +64,12 @@ export const MAKERS: { id: string; name: string; model: string }[] = [
   { id: "perplexity", name: "Perplexity", model: "perplexity/sonar" },
 ];
 
+/** Claude through the workspace's own agent, as the service names it among the models. */
+export const CLAUDE_AGENT = "agent:claude-code";
+
 /** A model's name in plain words, such as "OpenAI, gpt-chat-latest". */
 export function modelName(model: string): string {
+  if (model === CLAUDE_AGENT) return "Claude, through your agent";
   const [maker, name] = model.split("/", 2);
   const known = MAKERS.find((each) => each.id === maker);
   return `${known?.name ?? maker}, ${name ?? model}`;

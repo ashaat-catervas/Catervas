@@ -93,6 +93,16 @@ Only an Owner of the workspace can connect OpenRouter.
 7. Keep, change or untick the questions, and choose each one's kind.
 8. Press **Save**.
 
+### Claude through your agent
+
+If the workspace's agent runs Claude Code on your Claude subscription, Visibility can also ask Claude through it. You do not need OpenRouter for this. On the window that connects OpenRouter, choose **Claude, through** your agent among the models, or press **Use only Claude through** your agent. Under **Settings**, tick or untick **Also ask Claude through** your agent.
+
+Each question opens a new conversation of your agent, with nothing of the workspace in it: no pages, no connectors, no notes and no project folder. So Claude answers as it answers anyone. In these conversations the agent may search the web and read pages, as the OpenRouter models do, and no other tool. Nobody is asked about a tool there. The conversations show in the agent's list of conversations.
+
+This way costs nothing on OpenRouter, but it uses your Claude subscription's usage. If the subscription reaches its limit for now, or the agent does not answer within 5 minutes, Visibility keeps no answer and asks again in the next run. It is not offered for an agent that uses a pay-as-you-go Anthropic key, because each question would then cost money outside the monthly limit.
+
+### The OpenRouter key
+
 OpenRouter gives the workspace a key of your account. Catervas keeps it for this workspace only, and never shows it. Under **Settings**, you can also paste a key that you made on OpenRouter. A management key, which can make other keys, is refused.
 
 Each week, on Monday at 07:00 unless you choose another day and time under **Settings**, Visibility asks each question to each model once, with web search on. Press **Ask now** on the **AI answers** tab to ask at once. A run takes a few minutes, and the tab shows how far it is. Visibility never pays twice for the same question and model in one week.

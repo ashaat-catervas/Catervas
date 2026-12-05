@@ -151,6 +151,18 @@ export interface HarnessAdapter {
    */
   askMode?: { option: string; value: string; neverAsks?: string[] };
   /**
+   * Whether its answers are Claude's, so that Visibility can ask Claude through an agent of this harness on the
+   * person's own subscription (owner, 5 December 2026). A key that starts with one of `keyEnvFor`'s prefixes is a
+   * subscription's sign-in; any other key pays as it goes, and the route is then not offered.
+   */
+  answersAsClaude?: boolean;
+  /**
+   * What a plain conversation adds to the harness's own request to open it, as ACP's `_meta`: for Claude Code, only
+   * its web tools and no setting sources, so that a page it reads cannot make it run a shell command or read a file,
+   * and no instructions or allow rules of the agent's profile are loaded.
+   */
+  plainMeta?: Record<string, unknown>;
+  /**
    * The effort levels a job's run can be given, each with its plain name, in
    * order from least to most. The harness must offer the same values in its
    * own option of the kind "thought_level" when a conversation opens. Absent
@@ -195,6 +207,10 @@ export interface HarnessConnection {
     conversation?: string,
     /** Connectors this conversation alone is given, on top of the agent's, such as a job's own. */
     extraServers?: McpServerSpec[],
+    /** A plain conversation: no connectors and no system prompt of Catervas's. */
+    plain?: boolean,
+    /** For a plain conversation: the harness's own `_meta`, from the adapter's `plainMeta`. */
+    plainMeta?: Record<string, unknown>,
   ): Promise<{ sessionId: string; options: HarnessOption[] }>;
   /** Whether the harness can pick up a conversation from before it was restarted. */
   canResume(): boolean;
@@ -205,6 +221,8 @@ export interface HarnessConnection {
     settings: Record<string, string>,
     conversation?: string,
     extraServers?: McpServerSpec[],
+    plain?: boolean,
+    plainMeta?: Record<string, unknown>,
   ): Promise<{ sessionId: string; options: HarnessOption[] }>;
   /** Change one option in an open conversation, from its next message on. */
   setOption(sessionId: string, configId: string, value: string): Promise<HarnessOption[]>;

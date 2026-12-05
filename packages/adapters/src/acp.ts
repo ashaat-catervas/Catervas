@@ -149,7 +149,10 @@ export class AcpConnection implements HarnessConnection {
   /** Conversations being picked up again right now, whose playback is not recorded. */
   private readonly replaying = new Set<string>();
   /** How each conversation was opened or picked up, to pick it up again after the harness forgot it. */
-  private readonly opened = new Map<string, { cwd: string; settings: Record<string, string>; conversation?: string; extraServers: McpServerSpec[] }>();
+  private readonly opened = new Map<
+    string,
+    { cwd: string; settings: Record<string, string>; conversation?: string; extraServers: McpServerSpec[]; plain?: boolean; plainMeta?: Record<string, unknown> }
+  >();
   /** The options each conversation was last known to have. */
   private readonly known = new Map<string, HarnessOption[]>();
   private methods: SignInMethod[] = [];
@@ -256,22 +259,29 @@ export class AcpConnection implements HarnessConnection {
     return { systemPrompt: { mode: "append", content: [{ type: "text", text: this.systemPrompt }] } };
   }
 
+  /**
+   * Open a conversation. A plain one gets no connectors and no system prompt of Catervas's, so that the harness
+   * answers as it would anyone, such as Visibility's buyer questions; its folder is the caller's to choose.
+   */
   async newSession(
     cwd: string,
     settings: Record<string, string>,
     conversation?: string,
     extraServers: McpServerSpec[] = [],
+    plain = false,
+    plainMeta?: Record<string, unknown>,
   ): Promise<{ sessionId: string; options: HarnessOption[] }> {
     const result = await this.request("session/new", {
       cwd,
-      mcpServers: this.usableServers(conversation, extraServers),
-      ...this.systemPromptParams(),
+      mcpServers: plain ? [] : this.usableServers(conversation, extraServers),
+      ...(plain ? {} : this.systemPromptParams()),
+      ...(plain && plainMeta && { _meta: plainMeta }),
     });
     if (!result || typeof result.sessionId !== "string") {
       throw new Error("The harness did not return a session id.");
     }
     const sessionId: string = result.sessionId;
-    this.opened.set(sessionId, { cwd, settings, ...(conversation !== undefined && { conversation }), extraServers });
+    this.opened.set(sessionId, { cwd, settings, ...(conversation !== undefined && { conversation }), extraServers, ...(plain && { plain, plainMeta }) });
     return { sessionId, options: this.remember(sessionId, await this.applySettings(sessionId, result.configOptions, settings)) };
   }
 
@@ -286,6 +296,8 @@ export class AcpConnection implements HarnessConnection {
     settings: Record<string, string>,
     conversation?: string,
     extraServers: McpServerSpec[] = [],
+    plain = false,
+    plainMeta?: Record<string, unknown>,
   ): Promise<{ sessionId: string; options: HarnessOption[] }> {
     if (!this.canLoad) throw new HarnessRefusal("This harness cannot pick a conversation up again.");
     this.replaying.add(sessionId);
@@ -294,13 +306,14 @@ export class AcpConnection implements HarnessConnection {
       result = await this.request("session/load", {
         sessionId,
         cwd,
-        mcpServers: this.usableServers(conversation, extraServers),
-        ...this.systemPromptParams(),
+        mcpServers: plain ? [] : this.usableServers(conversation, extraServers),
+        ...(plain ? {} : this.systemPromptParams()),
+        ...(plain && plainMeta && { _meta: plainMeta }),
       });
     } finally {
       this.replaying.delete(sessionId);
     }
-    this.opened.set(sessionId, { cwd, settings, ...(conversation !== undefined && { conversation }), extraServers });
+    this.opened.set(sessionId, { cwd, settings, ...(conversation !== undefined && { conversation }), extraServers, ...(plain && { plain, plainMeta }) });
     return {
       sessionId,
       options: this.remember(sessionId, await this.applySettings(sessionId, result?.configOptions, settings)),
@@ -406,7 +419,7 @@ export class AcpConnection implements HarnessConnection {
       const opened = this.opened.get(sessionId);
       if (!this.canLoad || !opened || !FORGOTTEN.test((error as Error).message)) throw error;
       try {
-        await this.loadSession(sessionId, opened.cwd, opened.settings, opened.conversation, opened.extraServers);
+        await this.loadSession(sessionId, opened.cwd, opened.settings, opened.conversation, opened.extraServers, opened.plain === true, opened.plainMeta);
       } catch (loadError) {
         throw new Error(`This conversation was cut off, because the program behind it stopped, and it could not be picked up again: ${(loadError as Error).message}. Start a new conversation.`);
       }
