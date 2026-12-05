@@ -185,7 +185,8 @@ export interface SessionChoices {
   connectors?: { jobId: string; names: string[] };
   /**
    * A plain conversation (Visibility's questions to Claude): no connectors, no briefing, no workspace note, an empty
-   * folder, the harness set to ask, and every tool request refused by Catervas itself.
+   * folder, the harness set to ask, and each tool request answered by Catervas itself: a web search or page read
+   * (the kind "fetch") allowed once, anything else refused.
    */
   plain?: boolean;
 }

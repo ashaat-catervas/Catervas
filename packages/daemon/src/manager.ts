@@ -3622,7 +3622,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     const client = this.client(agentId);
     const settings = this.sessionSettings(record);
     // A plain conversation reads pages of the web without anyone watching, so its harness is told to ask, whatever
-    // the agent's own mode, and Catervas refuses each request itself (see ingest).
+    // the agent's own mode, and the runner answers each request itself: web searches yes, anything else no.
     const askMode = getAdapter(record.spec.harness.id)?.askMode;
     if (choices.plain && askMode) settings[askMode.option] = askMode.value;
     // The options are learnt from the harness, so the very first conversation may not know them yet.
@@ -4308,17 +4308,22 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   }
 
   /**
-   * In a plain conversation nobody is asked: each tool request is refused at once, before it reaches Waiting on you,
-   * and its answer is dropped too. True when the event was such a request or answer.
+   * In a plain conversation nobody is asked. The runner answers each tool request itself; should one still arrive
+   * here, it is answered the same way: a web search or page read (the kind "fetch") is allowed once, anything else
+   * refused, before it reaches Waiting on you, and its answer is dropped too. True when the event was such a request
+   * or answer.
    */
   private refusedInPlain(agentId: string, raw: StoredEvent): boolean {
     const { event } = raw;
     if (event.type === "permission.resolved") return this.plainRefused.delete(event.id);
     if (event.type !== "permission.request") return false;
-    const refuse = event.options.find((option) => option.kind === "reject_once") ?? event.options.find((option) => option.kind === "reject_always");
+    const choice =
+      event.toolKind === "fetch"
+        ? event.options.find((option) => option.kind === "allow_once")
+        : (event.options.find((option) => option.kind === "reject_once") ?? event.options.find((option) => option.kind === "reject_always"));
     this.plainRefused.add(event.id);
     void this.client(agentId)
-      .request("permission.resolve", { id: event.id, optionId: refuse?.id ?? null })
+      .request("permission.resolve", { id: event.id, optionId: choice?.id ?? null })
       .catch(() => undefined);
     return true;
   }

@@ -7,7 +7,8 @@ import { Client, boot, tempHome } from "./helpers.js";
  * A plain conversation: Catervas asks a workspace's agent a question with nothing of the workspace around it, as
  * Visibility asks buyer questions, so that the answer is the one anyone would get. The harness gets no connectors,
  * no briefing and an empty folder outside the agent's project, the first message carries no workspace note, the
- * harness is set to ask whatever the agent's own mode, and Catervas refuses every tool request itself.
+ * harness is set to ask whatever the agent's own mode, and Catervas answers every tool request itself: web searches
+ * yes, anything else no.
  */
 
 let home: string;
@@ -49,12 +50,13 @@ describe("a plain conversation", () => {
     expect(sent.map((stored) => (stored.event as { text: string }).text).join("")).not.toContain("<catervas-workspace>");
   });
 
-  it("refuses every tool request itself, with nothing on Waiting on you, even for an agent set never to ask", async () => {
+  it("allows web searches and refuses every other tool itself, with nothing on Waiting on you, even for an agent set never to ask", async () => {
     const other = await client.call<GroupView>("POST", "/api/groups", { name: "Free workspace" });
     const agent = await client.createAgent({ name: "free", groupId: other.id, approvals: "auto-all" });
     const id = await plain(agent);
     expect(await client.ask(agent.id, id, "mode")).toBe("ask");
-    expect(await client.ask(agent.id, id, "search best pastries")).toBe("I was not allowed to search, so I answer from what I know.");
+    expect(await client.ask(agent.id, id, "search best pastries")).toBe("searched: best pastries");
+    expect(await client.ask(agent.id, id, "tool")).toBe("tool rejected");
     const events = await client.events(agent.id);
     expect(events.some((stored) => stored.event.type === "permission.request" || stored.event.type === "permission.resolved")).toBe(false);
     // The agent's own conversations keep its own mode.

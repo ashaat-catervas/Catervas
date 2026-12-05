@@ -84,13 +84,17 @@ const plainSessions = new Set<string>();
 const plainRefused = new Set<string>();
 
 function emit(sessionId: string | null, event: AgentEvent): void {
-  // In a plain conversation nobody is asked and no policy applies: every tool request is refused at once, and
-  // neither it nor its answer is kept, so it never reaches a person.
+  // In a plain conversation nobody is asked and no policy applies. A web search or a page read (the kind "fetch") is
+  // allowed once, so that Claude answers with the web as OpenRouter's models do; every other tool request is
+  // refused at once. Neither the request nor its answer is kept, so it never reaches a person.
   if (sessionId !== null && plainSessions.has(sessionId)) {
     if (event.type === "permission.request") {
-      const refuse = event.options.find((option) => option.kind === "reject_once") ?? event.options.find((option) => option.kind === "reject_always");
+      const web = event.toolKind === "fetch";
+      const choice = web
+        ? event.options.find((option) => option.kind === "allow_once")
+        : (event.options.find((option) => option.kind === "reject_once") ?? event.options.find((option) => option.kind === "reject_always"));
       plainRefused.add(event.id);
-      queueMicrotask(() => connection.resolvePermission(event.id, refuse?.id ?? null));
+      queueMicrotask(() => connection.resolvePermission(event.id, choice?.id ?? null));
       return;
     }
     if (event.type === "permission.resolved" && plainRefused.delete(event.id)) return;

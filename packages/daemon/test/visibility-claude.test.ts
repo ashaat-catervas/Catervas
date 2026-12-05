@@ -64,11 +64,11 @@ describe("asking Claude through the workspace's agent", () => {
     expect((await view(group.id)).ai!.lastError).toMatch(/Claude through .*did not answer/);
   });
 
-  it("refuses the agent's web search in the plain conversation without asking anyone", async () => {
-    const { group, agent } = await workspace("Search refused", ["search harbour bakery"]);
+  it("lets the agent search the web in the plain conversation without asking anyone", async () => {
+    const { group, agent } = await workspace("Search allowed", ["search harbour bakery"]);
     await ai().askAndWait(group.id);
     const report = await client.call<AiReport>("GET", `/api/groups/${group.id}/visibility/answers`);
-    expect(report.questions[0]!.answers[0]!.text).toBe("I was not allowed to search, so I answer from what I know.");
+    expect(report.questions[0]!.answers[0]!.text).toBe("searched: harbour bakery");
     expect((await client.events(agent.id)).some((stored) => stored.event.type === "permission.request")).toBe(false);
   });
 
