@@ -252,6 +252,15 @@ function timer(days: number[], time: string, now: number): VisibilityTimer {
   return { days, time, words, nextWake: nextWake({ days, time }, new Date(now))?.getTime() ?? null };
 }
 
+/** The verdict kept for a page that Google refused to inspect, so that it waits a week; it is never listed as a problem. */
+const REFUSED = "REFUSED";
+
+/** Whether a failed call to Google ends a round of URL Inspection: a lost sign-in, Google's limit, or no answer at all. */
+function stopsTheRound(error: unknown): boolean {
+  const status = (error as { googleStatus?: number }).googleStatus;
+  return status === undefined || status === 401 || status === 429;
+}
+
 /** Whether a page's address belongs to a Search Console site: under its address, or on its domain. */
 export function pageOfSite(page: string, siteUrl: string): boolean {
   let host: string;
@@ -358,10 +367,20 @@ export class Visibility {
       },
       schedule: {
         read: timer([0, 1, 2, 3, 4, 5, 6], refreshTime, this.now()),
-        report: { ...timer([report.day], report.time, this.now()), day: report.day },
+        report: { ...this.reportTimer(groupId, report.day, report.time), day: report.day },
       },
       inspectionError: this.inspectionErrors.get(groupId) ?? null,
     };
+  }
+
+  /** The weekly report's timer. Its next wake-up skips a week whose report was written already, as when the day moved. */
+  private reportTimer(groupId: string, day: number, time: string): VisibilityTimer {
+    const shown = timer([day], time, this.now());
+    const written = this.store.visibilityReportWeek(groupId)?.week;
+    if (shown.nextWake !== null && written && localMonday(new Date(shown.nextWake)) <= written) {
+      shown.nextWake = nextWake({ days: [day], time }, new Date(shown.nextWake + 60_000))?.getTime() ?? null;
+    }
+    return shown;
   }
 
   /** Start connecting Search Console for a workspace. Answers Google's page, or the relay's, to open in the browser. */
@@ -518,7 +537,7 @@ export class Visibility {
 
   /** What URL Inspection found for a site: the pages checked, and those Google does not show, the newest checked first. */
   private indexing(groupId: string, siteUrl: string): VisibilityReport["indexing"] {
-    const all = this.store.visibilityInspections(groupId, siteUrl);
+    const all = this.store.visibilityInspections(groupId, siteUrl).filter((each) => each.verdict !== REFUSED);
     const problems = all.filter((each) => each.verdict !== "PASS").sort((a, b) => b.checkedAt - a.checkedAt || a.page.localeCompare(b.page));
     return { checked: all.length, problems: problems.slice(0, 100) };
   }
@@ -644,9 +663,16 @@ export class Visibility {
       .sort((a, b) => a.rank - b.rank || a.at - b.at || a.order - b.order)
       .slice(0, INSPECT_EACH_READING);
     for (const { page } of due) {
-      const answer = (await this.google(groupId, "POST", "", { inspectionUrl: page, siteUrl, languageCode: "en-US" }, this.inspectionUrl)) as {
-        inspectionResult?: { inspectionResultLink?: unknown; indexStatusResult?: { verdict?: unknown; coverageState?: unknown; lastCrawlTime?: unknown } };
-      };
+      let answer: { inspectionResult?: { inspectionResultLink?: unknown; indexStatusResult?: { verdict?: unknown; coverageState?: unknown; lastCrawlTime?: unknown } } };
+      try {
+        answer = (await this.google(groupId, "POST", "", { inspectionUrl: page, siteUrl, languageCode: "en-US" }, this.inspectionUrl)) as typeof answer;
+      } catch (error) {
+        // A lost sign-in, Google's limit or a network failure ends the round. Google refusing one page, for example
+        // one it says is not part of the site, is kept for that page, so that the next round goes on to other pages.
+        if (stopsTheRound(error)) throw error;
+        this.store.putVisibilityInspection(groupId, siteUrl, { page, verdict: REFUSED, coverage: (error as Error).message.slice(0, 200), lastCrawl: null, link: null, checkedAt: this.now() });
+        continue;
+      }
       const result = answer.inspectionResult;
       const status = result?.indexStatusResult;
       this.store.putVisibilityInspection(groupId, siteUrl, {
@@ -665,14 +691,20 @@ export class Visibility {
    * addresses in all. A sitemap that cannot be read is passed over, because the top pages are still checked.
    */
   private async sitemapPages(groupId: string, siteUrl: string): Promise<string[]> {
-    const listed = (await this.google(groupId, "GET", `/sites/${encodeURIComponent(siteUrl)}/sitemaps`)) as { sitemap?: { path?: unknown }[] };
+    let listed: { sitemap?: { path?: unknown }[] };
+    try {
+      listed = (await this.google(groupId, "GET", `/sites/${encodeURIComponent(siteUrl)}/sitemaps`)) as typeof listed;
+    } catch (error) {
+      if (stopsTheRound(error)) throw error;
+      return [];
+    }
     const files = (listed.sitemap ?? []).map((each) => each.path).filter((path): path is string => typeof path === "string" && pageOfSite(path, siteUrl));
     const pages: string[] = [];
     let read = 0;
     while (files.length > 0 && read < SITEMAP_FILES && pages.length < SITEMAP_PAGES) {
       const file = files.shift()!;
       read += 1;
-      const xml = await this.readSitemap(file);
+      const xml = await this.readSitemap(file, siteUrl);
       if (xml === null) continue;
       const { index, addresses } = sitemapAddresses(xml);
       if (index) files.push(...addresses.filter((each) => pageOfSite(each, siteUrl)));
@@ -681,10 +713,21 @@ export class Visibility {
     return pages;
   }
 
-  private async readSitemap(address: string): Promise<string | null> {
+  /** A sitemap file of the site. A redirect is followed only to another address of the same site, never elsewhere. */
+  private async readSitemap(address: string, siteUrl: string): Promise<string | null> {
     try {
-      const response = await this.fetcher(address, { headers: { accept: "application/xml, text/xml" }, redirect: "follow", signal: AbortSignal.timeout(TIMEOUT_MS) });
-      if (!response.ok) return null;
+      let at = address;
+      let response: Response | null = null;
+      for (let hops = 0; hops < 3; hops++) {
+        response = await this.fetcher(at, { headers: { accept: "application/xml, text/xml" }, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
+        if (response.status < 300 || response.status >= 400) break;
+        const next = response.headers.get("location");
+        if (!next) return null;
+        at = new URL(next, at).toString();
+        if (!pageOfSite(at, siteUrl)) return null;
+        response = null;
+      }
+      if (!response || !response.ok) return null;
       if (Number(response.headers.get("content-length") ?? 0) > SITEMAP_BYTES) return null;
       const text = await response.text();
       return text.length > SITEMAP_BYTES ? null : text;
@@ -718,7 +761,7 @@ export class Visibility {
       }
       if (response.status === 401 && !renew) continue;
       const answer = await response.json().catch(() => null);
-      if (!response.ok) throw new CatervasError(response.status === 401 ? 401 : 502, googleSaid(response.status, answer));
+      if (!response.ok) throw Object.assign(new CatervasError(response.status === 401 ? 401 : 502, googleSaid(response.status, answer)), { googleStatus: response.status });
       return answer;
     }
     throw new CatervasError(401, "Google no longer accepts this workspace's sign-in. Press Connect Google Search Console to sign in again.");

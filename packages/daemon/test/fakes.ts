@@ -134,12 +134,16 @@ export class FakeService {
     const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
     const entry = this.access.get(token);
     if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (!entry.scopes.split(" ").some((scope) => scope === "https://www.googleapis.com/auth/webmasters" || scope === "https://www.googleapis.com/auth/webmasters.readonly")) {
+      return json(403, { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED" } });
+    }
     if (request.method !== "POST") return json(404, { error: { code: 404, message: "Not Found" } });
     if (this.inspectionRefuse !== null) return json(this.inspectionRefuse, { error: { code: this.inspectionRefuse, message: "Quota exceeded for quota metric 'URL inspections per day per site'." } });
     const sent = JSON.parse(body) as { inspectionUrl: string; siteUrl: string };
     this.inspected.push({ inspectionUrl: sent.inspectionUrl, siteUrl: sent.siteUrl });
     const sites = this.searchSites.get(entry.account) ?? [];
     if (!sites.some((site) => site.siteUrl === sent.siteUrl)) return json(403, { error: { code: 403, message: `You do not own this site, or the inspected URL is not part of this property.` } });
+    if (this.inspectionRefusedPages.has(sent.inspectionUrl)) return json(400, { error: { code: 400, message: "The inspected URL is not part of this property." } });
     const answer = this.inspectionAnswers.get(sent.inspectionUrl) ?? { verdict: "PASS", coverageState: "Submitted and indexed" };
     return json(200, {
       inspectionResult: {
@@ -355,12 +359,16 @@ export class FakeGitHub {
     const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
     const entry = this.access.get(token);
     if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (!entry.scopes.split(" ").some((scope) => scope === "https://www.googleapis.com/auth/webmasters" || scope === "https://www.googleapis.com/auth/webmasters.readonly")) {
+      return json(403, { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED" } });
+    }
     if (request.method !== "POST") return json(404, { error: { code: 404, message: "Not Found" } });
     if (this.inspectionRefuse !== null) return json(this.inspectionRefuse, { error: { code: this.inspectionRefuse, message: "Quota exceeded for quota metric 'URL inspections per day per site'." } });
     const sent = JSON.parse(body) as { inspectionUrl: string; siteUrl: string };
     this.inspected.push({ inspectionUrl: sent.inspectionUrl, siteUrl: sent.siteUrl });
     const sites = this.searchSites.get(entry.account) ?? [];
     if (!sites.some((site) => site.siteUrl === sent.siteUrl)) return json(403, { error: { code: 403, message: `You do not own this site, or the inspected URL is not part of this property.` } });
+    if (this.inspectionRefusedPages.has(sent.inspectionUrl)) return json(400, { error: { code: 400, message: "The inspected URL is not part of this property." } });
     const answer = this.inspectionAnswers.get(sent.inspectionUrl) ?? { verdict: "PASS", coverageState: "Submitted and indexed" };
     return json(200, {
       inspectionResult: {
@@ -882,6 +890,8 @@ export class FakeGoogle {
   readonly inspectionAnswers = new Map<string, { verdict: string; coverageState: string }>();
   /** The pages URL Inspection was asked about, in order. */
   readonly inspected: Array<{ inspectionUrl: string; siteUrl: string }> = [];
+  /** Pages URL Inspection refuses on their own, as a page it says is not part of the site. */
+  readonly inspectionRefusedPages = new Set<string>();
   /** When set, URL Inspection alone is answered with this status, as when its daily limit is reached. */
   inspectionRefuse: number | null = null;
 
@@ -946,12 +956,16 @@ export class FakeGoogle {
     const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
     const entry = this.access.get(token);
     if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (!entry.scopes.split(" ").some((scope) => scope === "https://www.googleapis.com/auth/webmasters" || scope === "https://www.googleapis.com/auth/webmasters.readonly")) {
+      return json(403, { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED" } });
+    }
     if (request.method !== "POST") return json(404, { error: { code: 404, message: "Not Found" } });
     if (this.inspectionRefuse !== null) return json(this.inspectionRefuse, { error: { code: this.inspectionRefuse, message: "Quota exceeded for quota metric 'URL inspections per day per site'." } });
     const sent = JSON.parse(body) as { inspectionUrl: string; siteUrl: string };
     this.inspected.push({ inspectionUrl: sent.inspectionUrl, siteUrl: sent.siteUrl });
     const sites = this.searchSites.get(entry.account) ?? [];
     if (!sites.some((site) => site.siteUrl === sent.siteUrl)) return json(403, { error: { code: 403, message: `You do not own this site, or the inspected URL is not part of this property.` } });
+    if (this.inspectionRefusedPages.has(sent.inspectionUrl)) return json(400, { error: { code: 400, message: "The inspected URL is not part of this property." } });
     const answer = this.inspectionAnswers.get(sent.inspectionUrl) ?? { verdict: "PASS", coverageState: "Submitted and indexed" };
     return json(200, {
       inspectionResult: {
@@ -1217,12 +1231,16 @@ export class FakeMicrosoft {
     const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
     const entry = this.access.get(token);
     if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (!entry.scopes.split(" ").some((scope) => scope === "https://www.googleapis.com/auth/webmasters" || scope === "https://www.googleapis.com/auth/webmasters.readonly")) {
+      return json(403, { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED" } });
+    }
     if (request.method !== "POST") return json(404, { error: { code: 404, message: "Not Found" } });
     if (this.inspectionRefuse !== null) return json(this.inspectionRefuse, { error: { code: this.inspectionRefuse, message: "Quota exceeded for quota metric 'URL inspections per day per site'." } });
     const sent = JSON.parse(body) as { inspectionUrl: string; siteUrl: string };
     this.inspected.push({ inspectionUrl: sent.inspectionUrl, siteUrl: sent.siteUrl });
     const sites = this.searchSites.get(entry.account) ?? [];
     if (!sites.some((site) => site.siteUrl === sent.siteUrl)) return json(403, { error: { code: 403, message: `You do not own this site, or the inspected URL is not part of this property.` } });
+    if (this.inspectionRefusedPages.has(sent.inspectionUrl)) return json(400, { error: { code: 400, message: "The inspected URL is not part of this property." } });
     const answer = this.inspectionAnswers.get(sent.inspectionUrl) ?? { verdict: "PASS", coverageState: "Submitted and indexed" };
     return json(200, {
       inspectionResult: {
@@ -1877,12 +1895,16 @@ export class FakeSlackApi {
     const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
     const entry = this.access.get(token);
     if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (!entry.scopes.split(" ").some((scope) => scope === "https://www.googleapis.com/auth/webmasters" || scope === "https://www.googleapis.com/auth/webmasters.readonly")) {
+      return json(403, { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED" } });
+    }
     if (request.method !== "POST") return json(404, { error: { code: 404, message: "Not Found" } });
     if (this.inspectionRefuse !== null) return json(this.inspectionRefuse, { error: { code: this.inspectionRefuse, message: "Quota exceeded for quota metric 'URL inspections per day per site'." } });
     const sent = JSON.parse(body) as { inspectionUrl: string; siteUrl: string };
     this.inspected.push({ inspectionUrl: sent.inspectionUrl, siteUrl: sent.siteUrl });
     const sites = this.searchSites.get(entry.account) ?? [];
     if (!sites.some((site) => site.siteUrl === sent.siteUrl)) return json(403, { error: { code: 403, message: `You do not own this site, or the inspected URL is not part of this property.` } });
+    if (this.inspectionRefusedPages.has(sent.inspectionUrl)) return json(400, { error: { code: 400, message: "The inspected URL is not part of this property." } });
     const answer = this.inspectionAnswers.get(sent.inspectionUrl) ?? { verdict: "PASS", coverageState: "Submitted and indexed" };
     return json(200, {
       inspectionResult: {
@@ -2156,12 +2178,16 @@ export class FakeRelay {
     const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
     const entry = this.access.get(token);
     if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (!entry.scopes.split(" ").some((scope) => scope === "https://www.googleapis.com/auth/webmasters" || scope === "https://www.googleapis.com/auth/webmasters.readonly")) {
+      return json(403, { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED" } });
+    }
     if (request.method !== "POST") return json(404, { error: { code: 404, message: "Not Found" } });
     if (this.inspectionRefuse !== null) return json(this.inspectionRefuse, { error: { code: this.inspectionRefuse, message: "Quota exceeded for quota metric 'URL inspections per day per site'." } });
     const sent = JSON.parse(body) as { inspectionUrl: string; siteUrl: string };
     this.inspected.push({ inspectionUrl: sent.inspectionUrl, siteUrl: sent.siteUrl });
     const sites = this.searchSites.get(entry.account) ?? [];
     if (!sites.some((site) => site.siteUrl === sent.siteUrl)) return json(403, { error: { code: 403, message: `You do not own this site, or the inspected URL is not part of this property.` } });
+    if (this.inspectionRefusedPages.has(sent.inspectionUrl)) return json(400, { error: { code: 400, message: "The inspected URL is not part of this property." } });
     const answer = this.inspectionAnswers.get(sent.inspectionUrl) ?? { verdict: "PASS", coverageState: "Submitted and indexed" };
     return json(200, {
       inspectionResult: {

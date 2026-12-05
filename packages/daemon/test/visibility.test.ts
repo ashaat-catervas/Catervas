@@ -112,6 +112,8 @@ describe("reading a site's numbers", () => {
     google.searchRequests.length = 0;
     google.inspected.length = 0;
     google.inspectionAnswers.set("https://harbourbakery.com/menu", { verdict: "FAIL", coverageState: "Crawled - currently not indexed" });
+    // Google refuses the first top page on its own; the round goes on to the next.
+    google.inspectionRefusedPages.add("https://harbourbakery.com/");
     await client.call("PUT", `/api/groups/${groupId}/visibility/sites`, { sites: [SITE] });
     await imported(groupId);
   });
@@ -170,7 +172,8 @@ describe("reading a site's numbers", () => {
   it("asks URL Inspection about the site's top pages, and lists the pages Google does not show", () => {
     expect(google.inspected.map((each) => each.inspectionUrl).sort()).toEqual(["https://harbourbakery.com/", "https://harbourbakery.com/menu"]);
     expect(google.inspected.every((each) => each.siteUrl === SITE)).toBe(true);
-    expect(report.indexing.checked).toBe(2);
+    // The refused page is kept apart: not counted as checked, never listed as a problem, and not asked again within a week.
+    expect(report.indexing.checked).toBe(1);
     expect(report.indexing.problems).toMatchObject([{ page: "https://harbourbakery.com/menu", verdict: "FAIL", coverage: "Crawled - currently not indexed" }]);
     expect(report.indexing.problems[0]!.link).toMatch(/^https:\/\/search\.google\.com\//);
   });
@@ -324,7 +327,7 @@ describe("the weekly report page and the agent's tool", () => {
     store = new Store(path.join(dir, "catervas.db"));
     store.saveGroup({ id: "grp_week", ownerId: "local", name: "Week", connectors: [], skills: [], github: null } as never);
     items = new WorkspaceItems(store);
-    visibility = new Visibility(store, { isSignedIn: () => false } as never, {} as never, items, "https://example.invalid", () => now);
+    visibility = new Visibility(store, { isSignedIn: () => false, hasLapsed: () => false, route: async () => "none" } as never, {} as never, items, "https://example.invalid", () => now);
     store.saveVisibility("grp_week", { brand: { name: "Harbour Bakery", otherNames: [], competitors: [], exclude: [] } }, new Date(2026, 11, 1).getTime());
     store.setVisibilitySites("grp_week", [{ siteUrl: SITE, permission: "siteOwner" }], 0);
     store.noteVisibilityImport("grp_week", SITE, 1);
@@ -398,6 +401,15 @@ describe("the weekly report page and the agent's tool", () => {
     store.setVisibilityReportTime("grp_week", 3, "10:00");
     now = new Date(2026, 11, 30, 11, 0).getTime();
     expect(visibility.writeWeekly(store.getVisibility("grp_week")!)).toBeNull();
+    // On Tuesday, before the moved day, the Schedule names next week's Wednesday, not this week's.
+    now = new Date(2026, 11, 29, 12, 0).getTime();
+    return visibility.view("grp_week").then((seen) => {
+      expect(new Date(seen.schedule.report.nextWake!).getDate()).toBe(6);
+      now = new Date(2026, 11, 30, 11, 0).getTime();
+    });
+  });
+
+  it("writes the moved day's report the next week", () => {
     // The next week, nothing on Monday, and the report on Wednesday after 10:00.
     now = new Date(2027, 0, 4, 9, 0).getTime();
     expect(visibility.writeWeekly(store.getVisibility("grp_week")!)).toBeNull();
@@ -443,12 +455,15 @@ describe("sitemaps, countries and devices on a site read before", () => {
         "https://harbourbakery.com/sitemap_index.xml": "<sitemapindex><sitemap><loc>https://harbourbakery.com/pages.xml</loc></sitemap><sitemap><loc>https://evil.example/x.xml</loc></sitemap></sitemapindex>",
         "https://harbourbakery.com/pages.xml": "<urlset><url><loc>https://harbourbakery.com/top</loc></url><url><loc>https://harbourbakery.com/new</loc></url></urlset>",
       };
+      // A sitemap that sends the reader to another site is not followed there.
+      const moved: Record<string, string> = { "https://harbourbakery.com/moved.xml": "https://evil.example/stolen.xml" };
       const fetcher = (async (input: string, init?: RequestInit) => {
         const body = init?.body ? JSON.parse(String(init.body)) : null;
         asked.push({ url: input, body });
         const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
         if (input in files) return new Response(files[input], { status: 200 });
-        if (input.endsWith("/sitemaps")) return json({ sitemap: [{ path: "https://harbourbakery.com/sitemap_index.xml" }] });
+        if (input in moved) return new Response(null, { status: 302, headers: { location: moved[input]! } });
+        if (input.endsWith("/sitemaps")) return json({ sitemap: [{ path: "https://harbourbakery.com/moved.xml" }, { path: "https://harbourbakery.com/sitemap_index.xml" }] });
         if (input.includes("urlInspection")) return json({ inspectionResult: { indexStatusResult: { verdict: body.inspectionUrl.endsWith("/new") ? "NEUTRAL" : "PASS", coverageState: "URL is unknown to Google" } } });
         if (input.includes("searchAnalytics")) {
           const key = { country: "usa", page: "https://harbourbakery.com/top", query: "bread" }[body.dimensions[0] as string];
