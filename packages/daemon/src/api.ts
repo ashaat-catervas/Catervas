@@ -47,7 +47,7 @@ import type { GitHub } from "./github.js";
 import { SkillInput, type Library } from "./library.js";
 import { CatervasError, type AgentManager, type AgentView, type BoardView, type GroupView } from "./manager.js";
 import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, DesignError, newDesign, refusalSentence, sizeFrom, type DesignChange } from "@catervas/core";
-import type { WorkspaceItem } from "./items.js";
+import type { WorkspaceItem, WorkspaceItemSummary } from "./items.js";
 import { downloadDisposition, isPicture, MAX_FILE_BYTES, tooLarge } from "./files.js";
 import { registerConnectorProxy } from "./proxy.js";
 import { registerWorkspaceMcp } from "./workspace-mcp.js";
@@ -339,6 +339,16 @@ function eventFrame(agentId: string, stored: StoredEvent): string {
 }
 
 export async function buildApi(options: ApiOptions): Promise<Api> {
+  /** Each changed item's sidebar entry, worked out once however many dashboards are told of the change. */
+  const sidebarEntries = new WeakMap<WorkspaceItem, WorkspaceItemSummary | null>();
+  const sidebarEntry = (item: WorkspaceItem): WorkspaceItemSummary | null => {
+    let entry = sidebarEntries.get(item);
+    if (entry === undefined) {
+      entry = options.manager.items.summaryOne(item.id);
+      sidebarEntries.set(item, entry);
+    }
+    return entry;
+  };
   const { manager, library, github, token } = options;
   // Who has which page open, as each dashboard says through the live stream.
   const presence = new Presence();
@@ -1438,8 +1448,10 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     // A changed page, spreadsheet or design: only which one and its new revision. A page can hold up to 8 MB, and
     // sending it whole to every open dashboard of the workspace cost as much at 1000 dashboards as 1000 saves; only a
     // dashboard that has it open reads it again.
+    // The item's entry in the sidebar goes with it, worked out once for every dashboard, so that a save no longer
+    // sends the whole list of the workspace to each of them.
     const onItem = (item: WorkspaceItem) => {
-      if (inGroup(item.groupId)) send({ type: "itemChanged", groupId: item.groupId, id: item.id, revision: item.revision });
+      if (inGroup(item.groupId)) send({ type: "itemChanged", groupId: item.groupId, id: item.id, revision: item.revision, entry: sidebarEntry(item) });
     };
     manager.items.on("item", onItem);
     // A change to a workspace's board of cards: the dashboard reads the pages it shows again. The board itself
