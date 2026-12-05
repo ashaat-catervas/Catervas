@@ -145,8 +145,8 @@ function MissingHarness({ harness }: { harness: HarnessView }) {
         <div className="pop-in border-t border-line bg-sunken px-4 py-3">
           <p className="text-[13px] font-medium">Install {harness.name} on this computer?</p>
           <p className="mt-0.5 text-[13px] text-pretty text-ink-2">
-            Catervas runs this command for you, the same one {harness.name}&rsquo;s makers give in their instructions. It downloads {harness.name}{" "}
-            from the internet and can take a few minutes.
+            Catervas runs this command for you. It downloads {harness.name} from its makers on the internet and can take a few
+            minutes.
           </p>
           <pre className="mt-2 overflow-x-auto rounded-md border border-line bg-canvas px-3 py-2 font-mono text-[12px] text-ink">
             {harness.install.command}

@@ -1162,13 +1162,13 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
 
   /**
    * The program, place and saved sign-in of a new workspace's agent. The program is the one the person chose, or else
-   * that of their most recent agent, or else Claude Code. The place and sign-in are copied from their most recent
+   * that of their most recent agent, or else Goose, the default agent program (owner, 5 December 2026). The place and sign-in are copied from their most recent
    * agent on that same program, because a sign-in belongs to one program; with none, it runs on this computer.
    */
   private workspaceAgentPlan(harnessId: string | undefined, ownerId: string): { harness: string; runtime: AgentSpec["runtime"]["type"]; accountId: string | null } {
     // The agents are listed oldest first, so the last of the person's own is their most recent.
     const mine = this.store.listAgents().filter((record) => record.spec.ownerId === ownerId && !record.spec.jobsOnly);
-    const harness = harnessId ?? mine.at(-1)?.spec.harness.id ?? "claude-code";
+    const harness = harnessId ?? mine.at(-1)?.spec.harness.id ?? "goose";
     const like = mine.filter((record) => record.spec.harness.id === harness).at(-1)?.spec;
     const accountId = like?.harnessAccount?.accountId;
     return {

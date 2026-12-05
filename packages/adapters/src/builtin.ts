@@ -15,7 +15,61 @@ const CLAUDE_EFFORT = [
   { value: "xhigh", label: "Extra high" },
 ];
 
+/** The Goose release Catervas installs and was tried with (default-agent trial, 5 December 2026). */
+const GOOSE_RELEASE = "https://github.com/aaif-goose/goose/releases/download/v1.62.0";
+
 const MANIFESTS: HarnessManifestInput[] = [
+  // Goose is the default agent program (owner, 5 December 2026), so it comes first: the first program in this list
+  // is the one a new person is offered. Catervas installs its ACP-only build, one program of about 11 MB.
+  {
+    id: "goose",
+    displayName: "Goose",
+    binaries: ["goose-acp"],
+    install: {
+      docs: "https://goose-docs.ai/docs/getting-started/installation",
+      // Each archive holds the one program goose-acp. Release 1.62.0 publishes no full goose program.
+      download: {
+        binary: "goose-acp",
+        assets: {
+          "linux-x64": { url: `${GOOSE_RELEASE}/goose-acp-x86_64-unknown-linux-gnu.tar.gz`, sha256: "c894594b7ed90d1b24961bc1194fbfab0154d284258cd56624d8b73e04b5446f" },
+          "linux-arm64": { url: `${GOOSE_RELEASE}/goose-acp-aarch64-unknown-linux-gnu.tar.gz`, sha256: "d5d056dc69773299b4d027483c55b2df3061e2f05873bfcaaa224924ea9fa3f7" },
+          "darwin-arm64": { url: `${GOOSE_RELEASE}/goose-acp-aarch64-apple-darwin.tar.gz`, sha256: "ee00c535375358fd7539d30d239677b175f59319e940f22dd1920bee6e7e4b21" },
+          "darwin-x64": { url: `${GOOSE_RELEASE}/goose-acp-x86_64-apple-darwin.tar.gz`, sha256: "219d278ab9fa89c3f9f78ba73394db82a093d50f3fe4f9b0d8520ff4357beb02" },
+        },
+      },
+    },
+    // goose-acp speaks ACP on its input and output when started with no arguments.
+    launch: { kind: "binary", args: [] },
+    env: {
+      // Every file Goose keeps (settings, sessions, secrets) goes under the agent's own folder.
+      GOOSE_PATH_ROOT: "{{profile}}/.goose",
+      // Without this Goose keeps keys in the computer's keyring, which every program on the computer shares.
+      GOOSE_DISABLE_KEYRING: "1",
+    },
+    directories: ["{{profile}}/.goose/config"],
+    skillsDir: "{{profile}}/.agents/skills",
+    files: [
+      {
+        path: "{{profile}}/.goose/config/AGENTS.md",
+        label: "Instructions",
+        description: "What this agent is told at the start of every conversation.",
+      },
+      {
+        path: "{{profile}}/.goose/config/config.yaml",
+        label: "Settings",
+        description: "Goose's own settings file for this agent.",
+        format: "yaml",
+      },
+    ],
+    docker: {
+      install: [
+        'case "$(uname -m)" in x86_64) t=x86_64-unknown-linux-gnu ;; aarch64|arm64) t=aarch64-unknown-linux-gnu ;; *) echo "Goose has no build for this machine" >&2; exit 1 ;; esac && curl -fsSL "' +
+          GOOSE_RELEASE +
+          '/goose-acp-$t.tar.gz" | tar -xz -C /usr/local/bin goose-acp',
+      ],
+      bin: "/usr/local/bin/goose-acp",
+    },
+  },
   {
     id: "claude-code",
     displayName: "Claude Code",

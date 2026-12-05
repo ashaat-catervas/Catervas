@@ -100,7 +100,24 @@ export const HarnessManifest = z.object({
    * shell command, as the harness's makers publish it, and the page that
    * explains it. The dashboard offers it with a button and runs nothing else.
    */
-  install: z.object({ command: z.string(), docs: z.string().url() }).optional(),
+  install: z
+    .union([
+      z.object({ command: z.string(), docs: z.string().url() }),
+      /**
+       * Or one program file in an archive the makers publish for each kind of computer, fixed to one version and
+       * checked against its SHA-256. Catervas writes the command that downloads it for this computer, so the person
+       * still sees exactly what runs. Keys are `<platform>-<arch>` as Node names them, such as `linux-x64` or
+       * `darwin-arm64`. A computer with no archive gets no install button.
+       */
+      z.object({
+        download: z.object({
+          binary: z.string().regex(/^[A-Za-z0-9._-]+$/),
+          assets: z.record(z.string(), z.object({ url: z.string().url().startsWith("https://"), sha256: z.string().regex(/^[0-9a-f]{64}$/) })),
+        }),
+        docs: z.string().url(),
+      }),
+    ])
+    .optional(),
 });
 export type HarnessManifest = z.infer<typeof HarnessManifest>;
 export type HarnessManifestInput = z.input<typeof HarnessManifest>;
@@ -149,6 +166,34 @@ function fillDefaults(file: string, defaults: Record<string, unknown>): void {
   fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
 }
 
+/**
+ * The command that downloads a harness's program for one kind of computer: the makers' archive for it, checked
+ * against its SHA-256 before anything is unpacked, then its one program file put in ~/.local/bin, where Catervas
+ * looks for programs. Null when the makers publish no archive for that computer.
+ */
+export function downloadCommand(download: { binary: string; assets: Record<string, { url: string; sha256: string }> }, platformArch: string): string | null {
+  const asset = download.assets[platformArch];
+  if (!asset) return null;
+  const check = platformArch.startsWith("darwin") ? "shasum -a 256 -c -" : "sha256sum -c -";
+  return [
+    "set -e",
+    'tmp="$(mktemp -d)"',
+    `curl -fsSL -o "$tmp/download.tar.gz" ${asset.url}`,
+    `(cd "$tmp" && echo "${asset.sha256}  download.tar.gz" | ${check})`,
+    'mkdir -p "$HOME/.local/bin"',
+    `tar -xzf "$tmp/download.tar.gz" -C "$HOME/.local/bin" ${download.binary}`,
+    `chmod +x "$HOME/.local/bin/${download.binary}"`,
+    'rm -rf "$tmp"',
+  ].join("\n");
+}
+
+function installFor(install: HarnessManifest["install"], platformArch: string): { command: string; docs: string } | undefined {
+  if (install === undefined) return undefined;
+  if ("command" in install) return install;
+  const command = downloadCommand(install.download, platformArch);
+  return command === null ? undefined : { command, docs: install.docs };
+}
+
 export function manifestAdapter(input: HarnessManifestInput): HarnessAdapter {
   const manifest = HarnessManifest.parse(input);
   return {
@@ -156,7 +201,7 @@ export function manifestAdapter(input: HarnessManifestInput): HarnessAdapter {
     displayName: manifest.displayName,
     protocol: manifest.protocol,
     unsupported: manifest.unsupported,
-    install: manifest.install,
+    install: installFor(manifest.install, `${process.platform}-${process.arch}`),
     keyEnv: manifest.keyEnv,
     keyEnvFor: manifest.keyEnvFor,
     keyHelp: manifest.keyHelp,
