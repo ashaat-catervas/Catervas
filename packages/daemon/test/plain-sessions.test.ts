@@ -56,14 +56,19 @@ describe("a plain conversation", () => {
   it("allows web searches and refuses every other tool itself, with nothing on Waiting on you, even for an agent set never to ask", async () => {
     const other = await client.call<GroupView>("POST", "/api/groups", { name: "Free workspace" });
     const agent = await client.createAgent({ name: "free", groupId: other.id, approvals: "auto-all" });
+    const ordinary = await client.call<{ id: string }>("POST", `/api/agents/${agent.id}/sessions`, {});
+    expect(await client.ask(agent.id, ordinary.id, "mode")).toBe("auto");
     const id = await plain(agent);
     expect(await client.ask(agent.id, id, "mode")).toBe("ask");
     expect(await client.ask(agent.id, id, "search best pastries")).toBe("searched: best pastries");
     expect(await client.ask(agent.id, id, "tool")).toBe("tool rejected");
     const events = await client.events(agent.id);
     expect(events.some((stored) => stored.event.type === "permission.request" || stored.event.type === "permission.resolved")).toBe(false);
+    // The mode shown for the agent stays its own.
+    const view = await client.call<AgentView>("GET", `/api/agents/${agent.id}`);
+    expect(view.options.find((option) => option.id === "mode")?.value).toBe("auto");
     // The agent's own conversations keep its own mode.
-    const ordinary = await client.call<{ id: string }>("POST", `/api/agents/${agent.id}/sessions`, {});
-    expect(await client.ask(agent.id, ordinary.id, "mode")).toBe("auto");
+    const later = await client.call<{ id: string }>("POST", `/api/agents/${agent.id}/sessions`, {});
+    expect(await client.ask(agent.id, later.id, "mode")).toBe("auto");
   });
 });

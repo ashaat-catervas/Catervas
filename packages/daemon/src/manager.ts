@@ -4347,7 +4347,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     if (!this.store.insertEvent(agentId, stored)) return;
     // The harness changed an option by itself. The agent's own choice stays what
     // new conversations open with; the dashboard shows what is in effect now.
-    if (stored.event.type === "options.update" && stored.sessionId !== null) {
+    // A plain conversation's options, such as its forced ask mode, are its own and never shown as the agent's.
+    if (stored.event.type === "options.update" && stored.sessionId !== null && !this.plainSessions.has(stored.sessionId)) {
       const record = this.store.getAgent(agentId);
       if (record) {
         this.store.setOptions(agentId, stored.event.options);
