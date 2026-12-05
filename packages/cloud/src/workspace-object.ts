@@ -232,6 +232,15 @@ interface AgentClaim {
   at: number;
 }
 
+/** What an open dashboard's connection keeps with it, through the object being put away: whose it is, and the agents whose chat it follows. */
+interface StreamAttachment {
+  personId?: string;
+  following?: string[];
+}
+
+/** The most agents one dashboard follows at once. */
+const MOST_FOLLOWED = 4;
+
 /**
  * One workspace's Durable Object: a small program with its own SQLite database, which costs nothing while it is
  * put away. It keeps the workspace part of the store, and over it the daemon's own board of cards, pages,
@@ -879,8 +888,61 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     await this.settle();
   }
 
-  async webSocketMessage(): Promise<void> {
-    // A dashboard sends nothing but "ping", which Cloudflare answers itself.
+  /**
+   * A dashboard's message on its live connection. "ping" is answered by Cloudflare itself and never comes here. The
+   * one message that does is "subscribe": the dashboard follows an agent's chat, and from then on that agent's new
+   * events come over the connection, in the daemon's own words, so that it no longer asks for them every 1.5 seconds
+   * (scaling study, step 3). The dashboard reads once what came before, from the number in "subscribed".
+   */
+  async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const reply = (words: Record<string, unknown>) => {
+      try {
+        socket.send(JSON.stringify(words));
+      } catch {
+        // That dashboard went away.
+      }
+    };
+    let agentId: unknown;
+    try {
+      const parsed = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message)) as { type?: unknown; agentId?: unknown };
+      if (parsed?.type !== "subscribe") return;
+      agentId = parsed.agentId;
+    } catch {
+      return;
+    }
+    const attachment = (socket.deserializeAttachment() ?? {}) as StreamAttachment;
+    if (typeof agentId !== "string" || attachment.personId === undefined || !this.mayFollow(attachment.personId, agentId)) {
+      reply({ type: "error", error: "There is no such agent in this workspace." });
+      return;
+    }
+    // A few agents at once, the newest last: the open agent, and one a chat on the Schedule follows.
+    const following = [...(attachment.following ?? []).filter((each) => each !== agentId), agentId].slice(-MOST_FOLLOWED);
+    socket.serializeAttachment({ ...attachment, following } satisfies StreamAttachment);
+    const agents = this.env.AGENTS;
+    const from = agents ? await agents.get(agents.idFromName(agentId)).followChat().catch(() => null) : null;
+    reply({ type: "subscribed", agentId, ...(from !== null && { from }) });
+  }
+
+  /**
+   * New events of an agent, which its object sends while a dashboard follows its chat. Each goes only to the
+   * dashboards that follow that agent. Gives how many follow, so that the agent stops sending at none.
+   */
+  async agentEvents(agentId: string, events: StoredEvent[]): Promise<number> {
+    const followers = this.ctx.getWebSockets().filter((socket) => {
+      const attachment = (socket.deserializeAttachment() ?? {}) as StreamAttachment;
+      return attachment.personId !== undefined && (attachment.following ?? []).includes(agentId) && this.mayFollow(attachment.personId, agentId);
+    });
+    for (const socket of followers) {
+      for (const stored of events) {
+        try {
+          socket.send(JSON.stringify({ type: "event", agentId, ...stored }));
+        } catch {
+          // That dashboard went away; Cloudflare closes its connection.
+          break;
+        }
+      }
+    }
+    return followers.length;
   }
 
   async webSocketClose(socket: WebSocket, code: number): Promise<void> {
@@ -1061,6 +1123,16 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
 
   private mirrors(): Record<string, AgentMirror> {
     return this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {};
+  }
+
+  /**
+   * Whether a person may follow an agent's chat over the workspace's connection. Anyone the connection was opened
+   * for may talk to the workspace's agents, as the rights table says for the chat's own route, so the agent need only
+   * be one of this workspace. Private agents will narrow this to their own person.
+   */
+  private mayFollow(personId: string, agentId: string): boolean {
+    const people = this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? [];
+    return this.isAgent(agentId) && people.some((person) => person.id === personId);
   }
 
   private isAgent(agentId: string): boolean {

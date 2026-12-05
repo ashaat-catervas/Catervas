@@ -67,7 +67,7 @@ import { afterSuccess, nameOf, raised } from "./problems";
 import { Once } from "./once";
 import { firstPage, startReads } from "./hostOffers";
 import { appProviderOf, needsOwnApp, type AppProvider, type OwnAppView } from "./ownApps";
-import { anyLost, mergeGroups, NO_LONGER_A_MEMBER, PING_MS, streamsToChange, TRIES_BEFORE_CHECK } from "./workspaceStreams";
+import { anyLost, liveEventStep, mergeGroups, NO_LONGER_A_MEMBER, PING_MS, streamsToChange, TRIES_BEFORE_CHECK } from "./workspaceStreams";
 import { wantAgentTab, type AgentTab } from "./agentTabs";
 import { sleepsWhenIdle, withWakes, type Wake } from "./wake";
 import { previewAddress } from "./previewAddress";
@@ -366,6 +366,16 @@ class Store {
   private workspaceStreams = new Map<string, { socket: WebSocket | null; retry: number; failing: boolean; closing: boolean }>();
   private pinger: ReturnType<typeof setInterval> | null = null;
   private catchingUp: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Agents whose chat comes over their workspace's live connection, as the cloud host sends it, by the workspace
+   * whose connection brings it. While the open agent is here, the dashboard does not ask for its events.
+   */
+  private streamFollowed = new Map<string, string>();
+  /**
+   * Agents whose events are being read once to fill a gap, with the events that came over the connection meanwhile.
+   * Those are applied after what was read, so that no event is put before an older one and lost.
+   */
+  private filling = new Map<string, StoredEvent[]>();
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -739,7 +749,7 @@ class Store {
   /** Wait for the next look at the host: as long as `nextPoll` says, or the given time. No look is set while it says none. */
   private pollAfter(wait?: number): void {
     const open = this.state.agents.find((agent) => agent.id === this.state.selectedAgentId);
-    const delay = wait ?? nextPoll(open, document.hidden, this.streamsLive());
+    const delay = wait ?? nextPoll(open, document.hidden, this.streamsLive(), open !== undefined && this.streamFollowed.has(open.id));
     this.poller = delay === null ? null : setTimeout(() => void this.pollOnce().finally(() => this.pollAfter()), delay);
   }
 
@@ -803,12 +813,16 @@ class Store {
       this.showWhetherLost();
       // Whatever changed while this workspace was cut off was never sent, so it is read again.
       if (wasCutOff) this.catchUpSoon();
+      // The open agent's chat comes over this connection again, from where it was left.
+      const open = this.state.selectedAgentId;
+      if (open !== null) this.followOnWorkspace(open);
     };
     socket.onmessage = (message) => {
       if (message.data === "pong") return;
       this.receiveFromWorkspace(groupId, JSON.parse(message.data as string));
     };
     socket.onclose = (closed) => {
+      this.forgetFollowed(groupId);
       if (stream.closing || this.workspaceStreams.get(groupId) !== stream) return;
       stream.socket = null;
       // The person was removed from the workspace, or left it: its connection is not tried again.
@@ -854,9 +868,64 @@ class Store {
     }, 300);
   }
 
+  /** The agents whose chat came over a workspace's connection, which has closed: their events are asked for again. */
+  private forgetFollowed(groupId: string): void {
+    for (const [agentId, from] of this.streamFollowed) if (from === groupId) this.streamFollowed.delete(agentId);
+  }
+
+  /**
+   * Follow an agent's chat over its workspace's live connection, where the host sends it so. Only once its first
+   * look has been taken, so that the events before it are read as history, a conversation at a time.
+   */
+  private followOnWorkspace(agentId: string): void {
+    if (!this.state.offers.workspaceLive || !this.live.has(agentId)) return;
+    const groupId = this.state.agents.find((agent) => agent.id === agentId)?.group?.id;
+    const socket = groupId ? this.workspaceStreams.get(groupId)?.socket : undefined;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: "subscribe", agentId }));
+  }
+
+  /**
+   * Read once the agent's events after the last one held, and apply them before those that came over the connection
+   * meanwhile. Done when its chat starts to come over the connection, and when one event seems to be missing.
+   */
+  private async fillEvents(agentId: string): Promise<void> {
+    if (this.filling.has(agentId)) return;
+    this.filling.set(agentId, []);
+    let read = false;
+    try {
+      const held = Math.max(this.liveFrom.get(agentId) ?? 0, lastSeq(this.state.events[agentId] ?? []));
+      const news = await call<StoredEvent[]>("GET", `/api/agents/${agentId}/events?after=${held}`);
+      for (const stored of news) this.receive({ type: "event", agentId, ...stored });
+      read = true;
+    } catch {
+      // Nothing was read. What came meanwhile is let go too, so that the next event, or the next change to the
+      // agent, shows the gap and reads it again; applied now, it would leave the gap behind it for good.
+    } finally {
+      const meanwhile = this.filling.get(agentId) ?? [];
+      this.filling.delete(agentId);
+      if (read) for (const stored of meanwhile) this.receive({ type: "event", agentId, ...stored });
+    }
+  }
+
   /** A message on one workspace's connection, in the cloud host's words, applied as the single connection's are. */
   private receiveFromWorkspace(groupId: string, message: any): void {
-    if (message.type === "groups") {
+    if (message.type === "subscribed") {
+      const agentId = message.agentId as string;
+      this.streamFollowed.set(agentId, groupId);
+      // What came after the first look and before the connection followed is read once.
+      void this.fillEvents(agentId);
+    } else if (message.type === "event") {
+      const { type: _type, agentId, ...stored } = message as { type: string; agentId: string } & StoredEvent;
+      const held = Math.max(this.liveFrom.get(agentId) ?? 0, lastSeq(this.state.events[agentId] ?? []));
+      const step = liveEventStep(held, stored.seq, this.filling.has(agentId));
+      // An event missing between the last held and this one, such as one lost while the agent was put away, is read.
+      if (step === "fill") void this.fillEvents(agentId);
+      if (step === "apply") this.receive(message);
+      else this.filling.get(agentId)?.push(stored);
+    } else if (message.type === "error") {
+      // A follow the workspace refused, such as for an agent just deleted: its events are asked for as before.
+    } else if (message.type === "groups") {
       // Only this workspace is sent, so the others stay as they were.
       this.receive({ type: "groups", groups: mergeGroups(this.state.groups, message.groups as GroupView[]) });
     } else if (message.type === "people") {
@@ -876,6 +945,12 @@ class Store {
       // Where the workspaces' live connections are open, they bring the agents and the notices: only the open
       // agent's new chat events are read, once its history has been read.
       const selected = this.state.selectedAgentId;
+      if (selected !== null && this.streamsLive() && this.streamFollowed.has(selected)) {
+        // Its chat comes over the connection. A change to the agent, such as the end of a reply, still reads once
+        // what came after the last event held, in case one was lost on the way.
+        await this.fillEvents(selected);
+        return;
+      }
       if (selected !== null && this.streamsLive() && this.live.has(selected)) {
         const held = Math.max(this.liveFrom.get(selected) ?? 0, lastSeq(this.state.events[selected] ?? []));
         const news = await call<StoredEvent[]>("GET", `/api/agents/${selected}/events?after=${held}`);
@@ -897,6 +972,8 @@ class Store {
         this.live.add(open.id);
         const sessionId = this.state.selectedSession[open.id];
         if (sessionId) void this.loadHistory(open.id, sessionId);
+        // From here on its chat can come over its workspace's connection, where the host sends it so.
+        this.followOnWorkspace(open.id);
         return;
       }
       const held = Math.max(this.liveFrom.get(open.id) ?? 0, lastSeq(this.state.events[open.id] ?? []));
@@ -1140,6 +1217,7 @@ class Store {
    * everything since the last event held is asked for, so nothing is missed.
    */
   private follow(agentId: string): void {
+    this.followOnWorkspace(agentId);
     if (this.socket?.readyState !== WebSocket.OPEN) return;
     const from = this.liveFrom.get(agentId);
     const after = from === undefined ? undefined : Math.max(from, lastSeq(this.state.events[agentId] ?? []));

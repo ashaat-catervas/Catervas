@@ -78,6 +78,13 @@ describe("asking a host without a live connection again", () => {
     expect(nextPoll(agent({}), false, false)).toBe(SLOW_MS);
   });
 
+  it("asks nothing even while the open agent works, once its chat comes over its workspace's connection", () => {
+    expect(nextPoll(agent({ activity: "busy" }), false, true, true)).toBeNull();
+    expect(nextPoll(agent({ state: "starting" }), false, true, true)).toBeNull();
+    // A connection that is down brings nothing, so the dashboard asks as before.
+    expect(nextPoll(agent({ activity: "busy" }), false, false, true)).toBe(QUICK_MS);
+  });
+
   it("reads events only when the host has newer ones than are held", () => {
     expect(readAfter({ lastEvent: 12 }, 10)).toBe(10);
     expect(readAfter({ lastEvent: 10 }, 10)).toBeNull();

@@ -310,6 +310,48 @@ describe("a workspace's object", () => {
     expect(closed).toBe(4003);
   });
 
+  it("sends an agent's new events only to the dashboards that follow its chat, and says when none follows", async () => {
+    const { id, stub } = await setUp();
+    await stub.agentChanged("ag_followed", mirror("ag_followed", "Followed"));
+    const open = async () => {
+      const opened = await stub.fetch(`https://workspace/api/groups/${id}/stream`, {
+        headers: { upgrade: "websocket", [PERSON_HEADER]: JSON.stringify(ada) },
+      });
+      const socket = opened.webSocket!;
+      socket.accept();
+      const heard: { type: string; agentId?: string; seq?: number; error?: string }[] = [];
+      socket.addEventListener("message", (event) => {
+        if (event.data !== "pong") heard.push(JSON.parse(event.data as string));
+      });
+      return { socket, heard };
+    };
+    const follower = await open();
+    const other = await open();
+    const event = (seq: number) => ({ seq, sessionId: "ses_1", ts: seq, event: { type: "message.delta", role: "assistant", text: `part ${seq}` } }) as never;
+
+    // Nobody follows yet: the agent is told so, and stops sending.
+    expect(await stub.agentEvents("ag_followed", [event(1)])).toBe(0);
+
+    follower.socket.send(JSON.stringify({ type: "subscribe", agentId: "ag_followed" }));
+    await until(() => follower.heard.some((news) => news.type === "subscribed" && news.agentId === "ag_followed"));
+    expect(await stub.agentEvents("ag_followed", [event(2), event(3)])).toBe(1);
+    await until(() => follower.heard.filter((news) => news.type === "event").length === 2);
+    expect(follower.heard.filter((news) => news.type === "event").map((news) => news.seq)).toEqual([2, 3]);
+    // The dashboard that does not follow the agent gets none of its chat.
+    expect(other.heard.some((news) => news.type === "event")).toBe(false);
+
+    // An agent of another workspace, or none, cannot be followed.
+    other.socket.send(JSON.stringify({ type: "subscribe", agentId: "ag_elsewhere" }));
+    await until(() => other.heard.some((news) => news.type === "error"));
+    expect(other.heard.some((news) => news.type === "subscribed")).toBe(false);
+    expect(await stub.agentEvents("ag_elsewhere", [event(4)])).toBe(0);
+
+    // Once the dashboard that followed has gone, none follows.
+    follower.socket.close(1000);
+    await until(() => true);
+    await expect.poll(() => stub.agentEvents("ag_followed", [event(5)])).toBe(0);
+  });
+
   it("is put away while a dashboard is open, and wakes with its rows, its notices and the dashboard's connection", async () => {
     const { id, stub, call } = await setUp();
     await call("POST", `/api/groups/${id}/kanban/cards`, { title: "Before" });

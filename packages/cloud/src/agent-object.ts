@@ -408,7 +408,16 @@ const K = {
   /** A ChatGPT sign-in under way inside the container: the page Goose gave, and who started it. */
   chatgptSignIn: "agent.chatgpt-sign-in",
   heldForSignIn: "agent.held-for-sign-in",
+  /**
+   * Whether an open dashboard follows the agent's chat over its workspace's live connection, and a number that grows
+   * each time one starts to follow. New events go to the workspace only while one follows (scaling study, step 3).
+   */
+  watched: "agent.watched",
+  watchedTimes: "agent.watched-times",
 } as const;
+
+/** How long the agent gathers new events before it sends them to its workspace together, in milliseconds. */
+export const FORWARD_MS = 80;
 
 /** How long the list of models the workspace's key can use is kept before the provider is asked again. */
 const MODELS_KEPT_MS = 6 * 60 * 60 * 1000;
@@ -1905,6 +1914,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
   /** What follows an event kept: approvals, the notices, saving the home folder at the end of a reply. */
   private after(stored: StoredEvent): void {
     const { event } = stored;
+    this.forward(stored);
     this.kv(K.lastEvent, stored.ts);
     this.kv(K.idleSince, null);
     if (event.type === "permission.request") this.ctx.waitUntil(this.onRequest(stored, event));
@@ -2869,6 +2879,52 @@ export class AgentObject extends DurableObject<CloudEnv> {
   private workspace() {
     const groupId = this.get<string | null>(K.groupId);
     return groupId ? this.env.WORKSPACES.get(this.env.WORKSPACES.idFromName(groupId)) : null;
+  }
+
+  /**
+   * An open dashboard starts to follow the agent's chat over its workspace's live connection. From now on each new
+   * event goes to the workspace, which sends it to the dashboards that follow. Gives the number of the last event
+   * kept: everything after it will come over the connection.
+   */
+  async followChat(): Promise<number> {
+    const agentId = this.agentIdOrNull();
+    this.kv(K.watched, true);
+    this.kv(K.watchedTimes, (this.get<number>(K.watchedTimes) ?? 0) + 1);
+    return agentId ? this.store.maxSeq(agentId) : 0;
+  }
+
+  /** New events waiting to go to the workspace, and the sending of them under way. */
+  private outgoing: StoredEvent[] = [];
+  private forwarding: Promise<void> | null = null;
+
+  /**
+   * Send a new event to the workspace's object, for the dashboards that follow the agent's chat. Events are gathered
+   * for a moment and sent together, one batch after another, so that they arrive in order. Nothing is sent while no
+   * dashboard follows: the workspace answers how many follow, and at none the agent stops until one starts again.
+   */
+  private forward(stored: StoredEvent): void {
+    if (this.get<boolean>(K.watched) !== true) return;
+    this.outgoing.push(stored);
+    if (this.forwarding) return;
+    const sending = (async () => {
+      while (this.outgoing.length > 0) {
+        await new Promise((done) => setTimeout(done, FORWARD_MS));
+        const batch = this.outgoing.splice(0);
+        const stub = this.workspace();
+        if (!stub) return;
+        const times = this.get<number>(K.watchedTimes) ?? 0;
+        const followers = await stub.agentEvents(this.agentId(), batch).catch(() => null);
+        // A dashboard that started to follow while the batch was on its way is not forgotten.
+        if (followers === 0 && (this.get<number>(K.watchedTimes) ?? 0) === times) {
+          this.kv(K.watched, null);
+          this.outgoing = [];
+        }
+      }
+    })().finally(() => {
+      this.forwarding = null;
+    });
+    this.forwarding = sending;
+    this.ctx.waitUntil(sending);
   }
 
   /** Tell the workspace's object how the agent stands, for its list of agents and its notices. */
