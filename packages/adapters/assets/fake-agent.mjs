@@ -763,6 +763,9 @@ async function runPrompt(sessionId, text) {
     case "cwd":
       say(sessionId, process.cwd());
       return "end_turn";
+    case "refused":
+      // The reply fails as Claude Code's bridge fails it at a usage limit or on a refused model call.
+      return { refused: `API Error: ${rest[0] ?? "400"} ${rest.slice(1).join(" ") || "refused"}` };
     case "session-cwd":
       // The folder the conversation was opened in.
       say(sessionId, sessionCwds.get(sessionId) ?? "(none)");

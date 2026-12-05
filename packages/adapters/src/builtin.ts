@@ -207,6 +207,7 @@ const MANIFESTS: HarnessManifestInput[] = [
     // Accept edits, Plan, Auto (Claude decides what to ask) and Bypass permissions,
     // which never asks.
     askMode: { option: "mode", value: "default", neverAsks: ["bypassPermissions"] },
+    answersAsClaude: true,
     // Its helper accepts a system prompt when a conversation opens or is picked up again.
     briefing: "session",
     docker: {

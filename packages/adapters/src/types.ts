@@ -151,6 +151,12 @@ export interface HarnessAdapter {
    */
   askMode?: { option: string; value: string; neverAsks?: string[] };
   /**
+   * Whether its answers are Claude's, so that Visibility can ask Claude through an agent of this harness on the
+   * person's own subscription (owner, 5 December 2026). A key that starts with one of `keyEnvFor`'s prefixes is a
+   * subscription's sign-in; any other key pays as it goes, and the route is then not offered.
+   */
+  answersAsClaude?: boolean;
+  /**
    * The effort levels a job's run can be given, each with its plain name, in
    * order from least to most. The harness must offer the same values in its
    * own option of the kind "thought_level" when a conversation opens. Absent

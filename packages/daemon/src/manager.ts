@@ -93,7 +93,7 @@ import { WHITEBOARD_CONNECTOR, type WhiteboardCaller, type WhiteboardHost } from
 import type { LoopBook } from "./loop-book.js";
 import { JOB_QUESTION, JOB_RUN_EFFORT, JOBS_CONNECTOR, JobRunner, type JobLimits, type SessionChoices } from "./job-runs.js";
 import { refuseSecondAgent } from "./one-agent.js";
-import { Notices, turnNews, type NoticeCaller, type NoticeLimits } from "./notices.js";
+import { Notices, chatAgentOf, turnNews, type NoticeCaller, type NoticeLimits } from "./notices.js";
 import { JobBook, type JobOwner } from "./job-book.js";
 import { syncSkills, type Library } from "./library.js";
 import { CATALOG } from "./catalog.js";
@@ -481,6 +481,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       searchConsoleUrl: options.searchConsoleUrl,
       openRouterUrl: options.openRouterUrl,
       baseUrl: options.baseUrl,
+      claudeAgents: { route: (groupId) => this.claudeRoute(groupId), ask: (agentId, text, timeoutMs) => this.askPlain(agentId, text, timeoutMs) },
       host: {
         emit: (event: "groups" | "board", view: GroupView[] | BoardView) => this.emit(event as "groups", view as GroupView[]),
         record: (agentId) => this.record(agentId),
@@ -3834,6 +3835,63 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     await this.prompt(agentId, sessionId, text);
     this.store.acceptTeamMessages(agentId, messageIds, sessionId, Date.now());
     return "accepted";
+  }
+
+  /**
+   * Visibility's route to Claude (owner, 5 December 2026): the workspace's agent, when it runs Claude Code on a
+   * Claude subscription, either a long-lived sign-in pasted in Catervas or Claude Code's own sign-in. An agent with
+   * a pay-as-you-go Anthropic key is not offered, because each question would cost money outside Visibility's limit.
+   */
+  claudeRoute(groupId: string): { agentId: string; name: string } | { reason: string } {
+    const agent = chatAgentOf(this.workspaces.members(groupId));
+    if (!agent) return { reason: "This workspace has no agent to ask." };
+    const adapter = getAdapter(agent.harness.id);
+    if (!adapter?.answersAsClaude) {
+      return { reason: `${agent.name} runs ${adapter?.displayName ?? agent.harness.id}, not Claude Code.` };
+    }
+    const key = this.harnessKey(agent);
+    if (key !== undefined && !(adapter.keyEnvFor ?? []).some((kind) => key.startsWith(kind.prefix))) {
+      return { reason: `${agent.name} uses a pay-as-you-go Anthropic key, not a Claude subscription, so each question would cost money.` };
+    }
+    return { agentId: agent.id, name: agent.name };
+  }
+
+  /**
+   * Ask an agent one question in a plain conversation of its own, and give back its whole reply. A stopped agent is
+   * started first. A reply that fails, ends early or is empty is refused, never given as an answer, because a
+   * usage limit or a lost sign-in makes Claude Code's bridge fail the reply (claude-agent-acp 0.102.0). At the time
+   * limit, the reply is stopped and refused too.
+   */
+  async askPlain(agentId: string, text: string, timeoutMs: number): Promise<string> {
+    if (this.get(agentId).state !== "running") await this.start(agentId);
+    const session = await this.newSession(agentId, { plain: true, effort: "low" });
+    return new Promise<string>((resolve, reject) => {
+      let reply = "";
+      let failure: string | null = null;
+      const done = (error: Error | null, answer?: string) => {
+        clearTimeout(timer);
+        this.off("event", listen);
+        if (error) reject(error);
+        else resolve(answer!);
+      };
+      const listen = (eventAgent: string, stored: StoredEvent) => {
+        if (eventAgent !== agentId || stored.sessionId !== session.id) return;
+        const { event } = stored;
+        if (event.type === "message.delta" && event.role === "assistant") reply += event.text;
+        else if (event.type === "error") failure = event.message;
+        else if (event.type === "turn.end") {
+          if (failure !== null || event.reason !== "done") done(new CatervasError(502, `The agent did not answer: ${(failure ?? event.reason).slice(0, 300)}`));
+          else if (reply.trim() === "") done(new CatervasError(502, "The agent gave an empty answer."));
+          else done(null, reply);
+        }
+      };
+      const timer = setTimeout(() => {
+        done(new CatervasError(504, `The agent did not answer within ${Math.round(timeoutMs / 60_000)} minutes, so its reply was stopped.`));
+        void this.cancel(agentId, session.id).catch(() => undefined);
+      }, timeoutMs);
+      this.on("event", listen);
+      this.prompt(agentId, session.id, text).catch((error: Error) => done(error));
+    });
   }
 
   /** Stop a reply because the person asked. The turn is theirs to start again, so it is never carried on. */

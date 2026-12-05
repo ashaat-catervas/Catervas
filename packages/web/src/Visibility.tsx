@@ -160,7 +160,7 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
 
   // Each task works alone: the report shows once Google is connected and a site chosen, or once AI assistants have
   // questions to ask, with or without the other.
-  const ready = (view.google.connected && view.sites.length > 0) || (view.ai !== null && view.ai.connected && view.ai.questions.length > 0);
+  const ready = (view.google.connected && view.sites.length > 0) || (view.ai !== null && view.ai.canAsk && view.ai.questions.length > 0);
   const shown = step ?? (ready ? null : "list");
   const take = (next: View) => {
     setView(next);
@@ -240,7 +240,7 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
           {tab === "settings" ? (
             <SettingsTab view={view} base={base} owner={owner} onChange={take} onReload={load} onStep={setStep} onProblem={setProblem} />
           ) : tab === "ai" && view.ai ? (
-            view.ai.connected && view.ai.questions.length > 0 ? (
+            view.ai.canAsk && view.ai.questions.length > 0 ? (
               <AiAnswersTab
                 ai={view.ai}
                 base={base}
@@ -249,7 +249,7 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
                 onProblem={setProblem}
               />
             ) : (
-              <NotSetUp words={view.ai.connected ? "Add the buyer questions that Visibility asks each week." : "Connect your own OpenRouter account to ask AI assistants about your site."} button={view.ai.connected ? "Add buyer questions" : "Connect OpenRouter"} onPress={() => setStep(view.ai!.connected ? "questions" : "ai")} />
+              <NotSetUp words={view.ai.canAsk ? "Add the buyer questions that Visibility asks each week." : "Connect your own OpenRouter account to ask AI assistants about your site."} button={view.ai.canAsk ? "Add buyer questions" : "Connect OpenRouter"} onPress={() => setStep(view.ai!.canAsk ? "questions" : "ai")} />
             )
           ) : view.sites.length === 0 ? (
             <NotSetUp words="Connect Google Search Console to see how Google finds your site." button={view.google.connected ? "Choose sites" : "Connect Google Search Console"} onPress={() => setStep(view.google.connected ? "sites" : "connect")} />
@@ -303,12 +303,12 @@ function SetupList({ view, owner, groupName, onStep }: { view: View; owner: bool
     view.ai
       ? {
           title: "Ask AI assistants",
-          words: view.ai.connected ? `${view.ai.questions.length} buyer questions, ${view.ai.ask.words.toLowerCase()}` : "Needs your own OpenRouter account",
-          done: view.ai.connected && view.ai.questions.length > 0,
+          words: view.ai.canAsk ? `${view.ai.questions.length} buyer questions, ${view.ai.ask.words.toLowerCase()}` : "Needs your own OpenRouter account",
+          done: view.ai.canAsk && view.ai.questions.length > 0,
           optional: true,
-          button: owner || view.ai.connected ? (
-            <Button variant="plain" onClick={() => onStep(view.ai!.connected ? "questions" : "ai")}>
-              {view.ai.connected ? (view.ai.questions.length > 0 ? "Change" : "Add questions") : "Connect"}
+          button: owner || view.ai.canAsk ? (
+            <Button variant="plain" onClick={() => onStep(view.ai!.canAsk ? "questions" : "ai")}>
+              {view.ai.canAsk ? (view.ai.questions.length > 0 ? "Change" : "Add questions") : "Connect"}
             </Button>
           ) : (
             <span className="text-ink-3">An Owner of {groupName} connects it</span>
@@ -593,7 +593,7 @@ function BrandStep({ view, base, onDone, onCancel, onProblem }: { view: View; ba
 /** The Overview and Google tabs, which read the report of the site chosen at the top. */
 function ReportTabs({ view, base, tab, onProblem, onStep }: { view: View; base: string; tab: Tab; onProblem: (words: string) => void; onStep: (step: Step) => void }) {
   const [aiReport, setAiReport] = useState<AiReport | null>(null);
-  const aiReady = (view.ai?.connected ?? false) && (view.ai?.questions.length ?? 0) > 0;
+  const aiReady = (view.ai?.canAsk ?? false) && (view.ai?.questions.length ?? 0) > 0;
   const aiRun = view.ai?.lastRunAt;
   useEffect(() => {
     if (!aiReady) return;
@@ -647,7 +647,7 @@ function ReportTabs({ view, base, tab, onProblem, onStep }: { view: View; base: 
       ) : tab === "overview" ? (
         <Overview
           report={report}
-          ai={<NamedByAiTile ai={view.ai} report={aiReport} onConnect={() => onStep(view.ai?.connected ? "questions" : "ai")} tile={(props) => <Tile {...props} />} />}
+          ai={<NamedByAiTile ai={view.ai} report={aiReport} onConnect={() => onStep(view.ai?.canAsk ? "questions" : "ai")} tile={(props) => <Tile {...props} />} />}
         />
       ) : (
         <GoogleTab report={report} inspectionError={view.inspectionError} />
@@ -982,7 +982,7 @@ function SettingsTab({
           </div>
           <p className="pt-1 text-ink-3">
             Catervas does both by itself, without an agent or an AI model. Both also show on the workspace's Schedule
-            {view.ai?.connected ? `, with asking the AI assistants (${view.ai.ask.words.toLowerCase()}), which is set under AI assistants` : ""}.
+            {view.ai?.canAsk ? `, with asking the AI assistants (${view.ai.ask.words.toLowerCase()}), which is set under AI assistants` : ""}.
           </p>
         </>,
       )}

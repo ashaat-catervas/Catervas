@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, Link2, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { Button, ConfirmButton, FIELD } from "./ui";
-import { call, dollars, KIND_WORDS, MAKERS, modelName, when, type AiQuestion, type AiReport, type AiView } from "./visibilityApi";
+import { call, CLAUDE_AGENT, dollars, KIND_WORDS, MAKERS, modelName, when, type AiQuestion, type AiReport, type AiView } from "./visibilityApi";
 
 /*
  * Visibility's AI part: what AI assistants say about the workspace's site, through the workspace's own OpenRouter
@@ -43,6 +43,16 @@ export function ConnectAi({ ai, base, onDone, onCancel, onProblem }: { ai: AiVie
     }
   };
   const toggle = (model: string) => setModels(models.includes(model) ? models.filter((each) => each !== model) : [...models, model]);
+  // Claude through the workspace's own agent needs no OpenRouter account, so it can be the only choice.
+  const onlyClaude = async () => {
+    try {
+      await call("PUT", `${base}/ai`, { models: [CLAUDE_AGENT] });
+      finished.current = true;
+      onDone();
+    } catch (error) {
+      onProblem((error as Error).message);
+    }
+  };
   return (
     <section className="mx-auto max-w-xl space-y-4 rounded-2xl border border-line bg-panel p-6">
       <h2 className="text-[20px] font-semibold tracking-tight text-ink">Ask AI assistants about your site</h2>
@@ -58,7 +68,11 @@ export function ConnectAi({ ai, base, onDone, onCancel, onProblem }: { ai: AiVie
       <div className="space-y-1.5">
         <span className="block text-[12px] font-medium text-ink-2">Models</span>
         <div className="flex flex-wrap gap-2">
-          {[...MAKERS.map((maker) => maker.model), ...models.filter((model) => !MAKERS.some((maker) => maker.model === model))].map((model) => {
+          {[
+            ...MAKERS.map((maker) => maker.model),
+            ...(ai.claude.available ? [CLAUDE_AGENT] : []),
+            ...models.filter((model) => !MAKERS.some((maker) => maker.model === model) && model !== CLAUDE_AGENT),
+          ].map((model) => {
             const on = models.includes(model);
             const maker = MAKERS.find((each) => each.model === model);
             return (
@@ -70,7 +84,7 @@ export function ConnectAi({ ai, base, onDone, onCancel, onProblem }: { ai: AiVie
                 onClick={() => toggle(model)}
                 className={`flex items-center gap-1.5 rounded-full border px-3 py-1 ${on ? "border-[var(--color-ws-teal)] bg-hover font-medium text-ink" : "border-line text-ink-3"}`}
               >
-                {on && <Check size={13} aria-hidden />} {maker ? maker.name : modelName(model)}
+                {on && <Check size={13} aria-hidden />} {maker ? maker.name : model === CLAUDE_AGENT ? `Claude, through ${ai.claude.agent}` : modelName(model)}
               </button>
             );
           })}
@@ -84,6 +98,18 @@ export function ConnectAi({ ai, base, onDone, onCancel, onProblem }: { ai: AiVie
         </Button>
       )}
       <p className="text-[12px] text-ink-3">{PAYS} OpenRouter gives this workspace a key of your own account, which Catervas keeps for this workspace only.</p>
+      {ai.claude.available ? (
+        <div className="space-y-2 rounded-xl bg-sunken p-4">
+          <p className="text-ink-2">
+            {ai.claude.agent} runs Claude Code on your Claude subscription, so Visibility can also ask Claude through it. Each question goes to {ai.claude.agent} in a new conversation with nothing of this workspace in it. It costs nothing on OpenRouter.
+          </p>
+          <Button variant="plain" onClick={() => void onlyClaude()}>
+            Use only Claude through {ai.claude.agent}
+          </Button>
+        </div>
+      ) : (
+        ai.claude.reason && <p className="text-[12px] text-ink-3">Claude through your agent is not offered: {ai.claude.reason}</p>
+      )}
       <Button variant="quiet" onClick={onCancel}>
         Cancel
       </Button>
@@ -166,13 +192,13 @@ export function QuestionsStep({ ai, base, onDone, onCancel, onProblem }: { ai: A
 /** What the tile on Visibility's Overview says about AI answers (slide 9). */
 export function NamedByAiTile({ ai, report, onConnect, tile }: { ai: AiView | null; report: AiReport | null; onConnect: () => void; tile: (props: { label: string; value: string; note: ReactNode; good?: boolean | null }) => ReactNode }) {
   if (!ai) return tile({ label: "Named by AI", value: "Coming soon", note: "Not offered here" });
-  if (!ai.connected || ai.questions.length === 0) {
+  if (!ai.canAsk || ai.questions.length === 0) {
     return tile({
       label: "Named by AI",
       value: "Not set up",
       note: (
         <button className="font-medium text-[var(--color-focus)] underline-offset-2 hover:underline" onClick={onConnect}>
-          {ai.connected ? "Add buyer questions" : "Connect OpenRouter"}
+          {ai.canAsk ? "Add buyer questions" : "Connect OpenRouter"}
         </button>
       ),
     });
@@ -227,7 +253,7 @@ export function AiAnswersTab({ ai, base, brandNames, onChange, onProblem }: { ai
         <span className="text-ink-3">
           {ai.running && ai.progress ? `Asking… ${ai.progress.answered} of ${ai.progress.expected} answers` : `${ai.ask.words}. ${dollars(ai.spentThisMonth)} of ${dollars(ai.monthlyLimit)} spent this month.`}
         </span>
-        <Button variant="plain" className="ml-auto" disabled={ai.running || !ai.connected} onClick={() => void askNow()}>
+        <Button variant="plain" className="ml-auto" disabled={ai.running || !ai.canAsk} onClick={() => void askNow()}>
           <RefreshCw size={14} aria-hidden /> Ask now
         </Button>
       </div>
@@ -379,10 +405,22 @@ export function AiSettings({ ai, base, owner, onChange, onStep, onProblem }: { a
       setBusy(false);
     }
   };
-  if (!ai.connected) {
+  const claudeChoice = ai.claude.available && (
+    <label className="flex items-center gap-2 text-ink-2">
+      <input
+        type="checkbox"
+        checked={ai.claude.chosen}
+        disabled={busy || !owner}
+        onChange={() => void run(() => call("PUT", `${base}/ai`, { models: ai.claude.chosen ? ai.models.filter((model) => model !== CLAUDE_AGENT) : [...ai.models, CLAUDE_AGENT] }))}
+      />
+      Also ask Claude through {ai.claude.agent}, on your Claude subscription. Each question opens a new conversation of {ai.claude.agent} with nothing of this workspace in it.
+    </label>
+  );
+  if (!ai.connected && !ai.claude.chosen) {
     return (
       <div className="space-y-2">
         <p className="text-ink-2">OpenRouter is not connected. {PAYS}</p>
+        {claudeChoice}
         {owner && (
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="primary" onClick={() => onStep("ai")}>
@@ -400,8 +438,12 @@ export function AiSettings({ ai, base, owner, onChange, onStep, onProblem }: { a
   return (
     <div className="space-y-3">
       <p className="text-ink-2">
-        OpenRouter is connected{ai.keyWay === "pasted" ? " with a pasted key" : ""}. {dollars(ai.spentThisMonth)} of {dollars(ai.monthlyLimit)} spent this month. {PAYS}
+        {ai.connected
+          ? `OpenRouter is connected${ai.keyWay === "pasted" ? " with a pasted key" : ""}. ${dollars(ai.spentThisMonth)} of ${dollars(ai.monthlyLimit)} spent this month. ${PAYS}`
+          : "OpenRouter is not connected, so Visibility asks only Claude through your agent."}
       </p>
+      {claudeChoice}
+      {!ai.claude.available && ai.claude.chosen && <p className="text-fail-ink">Claude through your agent cannot be asked: {ai.claude.reason}</p>}
       {owner && (
         <>
           <div className="flex flex-wrap items-center gap-2">
@@ -445,7 +487,12 @@ export function AiSettings({ ai, base, owner, onChange, onStep, onProblem }: { a
         </Button>
         {ai.lastRunAt && <span className="text-ink-3">Last asked: {when(ai.lastRunAt)}.</span>}
       </div>
-      {owner && (
+      {owner && !ai.connected && (
+        <Button variant="plain" onClick={() => onStep("ai")}>
+          Connect OpenRouter too
+        </Button>
+      )}
+      {owner && ai.connected && (
         <ConfirmButton
           confirmLabel="Disconnect"
           question="Catervas forgets the key. The questions and answers stay. The key still exists on OpenRouter, where you can delete it."
