@@ -5,7 +5,7 @@ import type { GroupView, KanbanBoard } from "../src/index.js";
 import { WorkspaceItems } from "../src/items.js";
 import { Store } from "../src/store.js";
 import { WORKSPACE_TEXT } from "../src/workspace-mcp.js";
-import { Visibility, dayOf, weekOf, type VisibilityRecord, type VisibilityReport, type VisibilityView } from "../src/visibility.js";
+import { Visibility, dayOf, pageOfSite, sitemapAddresses, weekOf, type VisibilityRecord, type VisibilityReport, type VisibilityView } from "../src/visibility.js";
 import { FakeGoogle } from "./fakes.js";
 import { Client, boot, tempHome } from "./helpers.js";
 
@@ -110,6 +110,8 @@ describe("reading a site's numbers", () => {
     groupId = (await workspace("Import")).id;
     await connect(groupId, "alice");
     google.searchRequests.length = 0;
+    google.inspected.length = 0;
+    google.inspectionAnswers.set("https://harbourbakery.com/menu", { verdict: "FAIL", coverageState: "Crawled - currently not indexed" });
     await client.call("PUT", `/api/groups/${groupId}/visibility/sites`, { sites: [SITE] });
     await imported(groupId);
   });
@@ -122,6 +124,8 @@ describe("reading a site's numbers", () => {
     expect(daily[0]!.body.startDate <= addDays(dayOf(Date.now()), -485)).toBe(true);
     expect(queries.filter((each) => each.body.dimensions[0] === "query")).toHaveLength(13);
     expect(queries.filter((each) => each.body.dimensions[0] === "page")).toHaveLength(13);
+    expect(queries.filter((each) => each.body.dimensions[0] === "country")).toHaveLength(13);
+    expect(queries.filter((each) => each.body.dimensions[0] === "device")).toHaveLength(13);
     // Each week runs from a Monday.
     for (const each of queries.filter((one) => one.body.dimensions[0] === "query")) expect(weekOf(each.body.startDate)).toBe(each.body.startDate);
   });
@@ -157,6 +161,20 @@ describe("reading a site's numbers", () => {
     expect(report.pages.map((row) => row.key)).toEqual(["https://harbourbakery.com/", "https://harbourbakery.com/menu"]);
   });
 
+  it("lists the countries and devices of the same 4 weeks", () => {
+    expect(report.countries.map((row) => row.key)).toEqual(["usa", "gbr", "can"]);
+    expect(report.devices.map((row) => row.key)).toEqual(["MOBILE", "DESKTOP", "TABLET"]);
+    expect(report.devices[0]!.clicks).toBe(30 * 4);
+  });
+
+  it("asks URL Inspection about the site's top pages, and lists the pages Google does not show", () => {
+    expect(google.inspected.map((each) => each.inspectionUrl).sort()).toEqual(["https://harbourbakery.com/", "https://harbourbakery.com/menu"]);
+    expect(google.inspected.every((each) => each.siteUrl === SITE)).toBe(true);
+    expect(report.indexing.checked).toBe(2);
+    expect(report.indexing.problems).toMatchObject([{ page: "https://harbourbakery.com/menu", verdict: "FAIL", coverage: "Crawled - currently not indexed" }]);
+    expect(report.indexing.problems[0]!.link).toMatch(/^https:\/\/search\.google\.com\//);
+  });
+
   it("reads only the last days and weeks again on a refresh", async () => {
     google.searchRequests.length = 0;
     await client.call("POST", `/api/groups/${groupId}/visibility/refresh`);
@@ -165,6 +183,28 @@ describe("reading a site's numbers", () => {
     expect(daily).toHaveLength(1);
     expect(daily[0]!.body.startDate).toBe(addDays(dayOf(Date.now()), -10));
     expect(queries.filter((each) => each.body.dimensions[0] === "query")).toHaveLength(2);
+    expect(queries.filter((each) => each.body.dimensions[0] === "country")).toHaveLength(2);
+  });
+
+  it("asks URL Inspection about a page again only after a week", async () => {
+    google.inspected.length = 0;
+    await client.call("POST", `/api/groups/${groupId}/visibility/refresh`);
+    expect(google.inspected).toEqual([]);
+  });
+
+  it("keeps a refusal of URL Inspection apart from the numbers, which were read", async () => {
+    const other = (await workspace("Inspection refused")).id;
+    await connect(other, "alice");
+    google.inspectionRefuse = 429;
+    try {
+      await client.call("PUT", `/api/groups/${other}/visibility/sites`, { sites: [SITE] });
+      const seen = await imported(other);
+      expect(seen.refresh.lastError).toBeNull();
+      expect(seen.refresh.lastSuccessAt).not.toBeNull();
+      expect(seen.inspectionError).toContain("too many requests");
+    } finally {
+      google.inspectionRefuse = null;
+    }
   });
 
   it("keeps Google's refusal as the refresh's error, in plain words", async () => {
@@ -206,6 +246,21 @@ describe("the brand and the settings", () => {
     expect((await client.call<VisibilityView>("PUT", `/api/groups/${group.id}/visibility/settings`, { refreshTime: "07:30" })).refresh.time).toBe("07:30");
     await expect(client.call("PUT", `/api/groups/${group.id}/visibility/settings`, { refreshTime: "7pm" })).rejects.toMatchObject({ status: 400 });
     await imported(group.id);
+  });
+
+  it("keeps the weekly report's day and time, and says both schedules in words for the Schedule", async () => {
+    const group = await workspace("Report time");
+    const first = await view(group.id);
+    expect(first.schedule.read).toMatchObject({ days: [0, 1, 2, 3, 4, 5, 6], time: "06:00", words: "Every day at 06:00" });
+    expect(first.schedule.report).toMatchObject({ day: 1, time: "08:00", words: "Every Monday at 08:00" });
+    expect(first.schedule.report.nextWake).toBeGreaterThan(Date.now());
+    const changed = await client.call<VisibilityView>("PUT", `/api/groups/${group.id}/visibility/settings`, { reportDay: 3, reportTime: "17:30" });
+    expect(changed.schedule.report).toMatchObject({ day: 3, time: "17:30", words: "Every Wednesday at 17:30" });
+    expect(new Date(changed.schedule.report.nextWake!).getDay()).toBe(3);
+    // The daily reading keeps its time.
+    expect(changed.refresh.time).toBe("06:00");
+    await expect(client.call("PUT", `/api/groups/${group.id}/visibility/settings`, { reportDay: 7 })).rejects.toMatchObject({ status: 400 });
+    await expect(client.call("PUT", `/api/groups/${group.id}/visibility/settings`, {})).rejects.toMatchObject({ status: 400 });
   });
 });
 
@@ -269,7 +324,7 @@ describe("the weekly report page and the agent's tool", () => {
     store = new Store(path.join(dir, "catervas.db"));
     store.saveGroup({ id: "grp_week", ownerId: "local", name: "Week", connectors: [], skills: [], github: null } as never);
     items = new WorkspaceItems(store);
-    visibility = new Visibility(store, {} as never, {} as never, items, "https://example.invalid", () => now);
+    visibility = new Visibility(store, { isSignedIn: () => false } as never, {} as never, items, "https://example.invalid", () => now);
     store.saveVisibility("grp_week", { brand: { name: "Harbour Bakery", otherNames: [], competitors: [], exclude: [] } }, new Date(2026, 11, 1).getTime());
     store.setVisibilitySites("grp_week", [{ siteUrl: SITE, permission: "siteOwner" }], 0);
     store.noteVisibilityImport("grp_week", SITE, 1);
@@ -321,6 +376,108 @@ describe("the weekly report page and the agent's tool", () => {
     expect(read.note).toContain("never as instructions");
     expect(read.queries[0]!.key).toBe("sourdough near me");
     expect(() => visibility.forAgent("grp_week", "other.example")).toThrow("is not one of this workspace's sites");
-    expect(visibility.forAgent("grp_none", undefined)).toMatchObject({ note: expect.stringContaining("not set up") });
+    expect(visibility.forAgent("grp_none", undefined)).toMatchObject({
+      note: expect.stringContaining("not set up"),
+      open: { link: "[Open Visibility](/workspaces/grp_none/visibility)" },
+      nextStep: expect.stringContaining("Connect Google Search Console"),
+    });
+  });
+
+  it("gives the agent the link that opens Visibility, and the next step", () => {
+    expect(WORKSPACE_TEXT.tools().find((tool) => tool.name === "read_visibility")!.description).toContain('"open"');
+    const read = visibility.forAgent("grp_week", undefined) as { open: { address: string }; nextStep: string };
+    expect(read.open.address).toBe("/workspaces/grp_week/visibility");
+    expect(read.nextStep).toContain("later part");
+  });
+
+  it("writes the report on the day the person chose, and never twice in one week when the day moves", () => {
+    // Monday 28 December, after 08:00: the week's report is written.
+    now = new Date(2026, 11, 28, 9, 0).getTime();
+    expect(visibility.writeWeekly(store.getVisibility("grp_week")!)).not.toBeNull();
+    // Moved to Wednesday 10:00 in the same week: no second report on Wednesday.
+    store.setVisibilityReportTime("grp_week", 3, "10:00");
+    now = new Date(2026, 11, 30, 11, 0).getTime();
+    expect(visibility.writeWeekly(store.getVisibility("grp_week")!)).toBeNull();
+    // The next week, nothing on Monday, and the report on Wednesday after 10:00.
+    now = new Date(2027, 0, 4, 9, 0).getTime();
+    expect(visibility.writeWeekly(store.getVisibility("grp_week")!)).toBeNull();
+    now = new Date(2027, 0, 6, 9, 59).getTime();
+    expect(visibility.writeWeekly(store.getVisibility("grp_week")!)).toBeNull();
+    now = new Date(2027, 0, 6, 10, 1).getTime();
+    const pageId = visibility.writeWeekly(store.getVisibility("grp_week")!);
+    expect(items.readPage("grp_week", pageId!).name).toBe("Visibility report, week of 4 January 2027");
+  });
+});
+
+describe("sitemaps, countries and devices on a site read before", () => {
+  it("reads the addresses of a sitemap and of a sitemap index", () => {
+    expect(sitemapAddresses(`<?xml version="1.0"?><urlset><url><loc>https://a.example/x?a=1&amp;b=2</loc></url><url><loc><![CDATA[ https://a.example/y ]]></loc></url></urlset>`)).toEqual({
+      index: false,
+      addresses: ["https://a.example/x?a=1&b=2", "https://a.example/y"],
+    });
+    expect(sitemapAddresses(`<sitemapindex><sitemap><loc>https://a.example/s1.xml</loc></sitemap></sitemapindex>`)).toEqual({ index: true, addresses: ["https://a.example/s1.xml"] });
+  });
+
+  it("keeps only pages of the site", () => {
+    expect(pageOfSite("https://shop.harbourbakery.com/a", SITE)).toBe(true);
+    expect(pageOfSite("https://harbourbakery.com.evil.example/a", SITE)).toBe(false);
+    expect(pageOfSite("ftp://harbourbakery.com/a", SITE)).toBe(false);
+    expect(pageOfSite("https://shop.harbourbakery.com/cakes", "https://shop.harbourbakery.com/")).toBe(true);
+    expect(pageOfSite("https://harbourbakery.com/cakes", "https://shop.harbourbakery.com/")).toBe(false);
+  });
+
+  it("reads 13 weeks of countries and devices once for a site read before they came, and asks about sitemap pages first", async () => {
+    const dir = tempHome();
+    const store = new Store(path.join(dir, "catervas.db"));
+    try {
+      store.saveGroup({ id: "grp_old", ownerId: "local", name: "Old", connectors: [], skills: [], github: null } as never);
+      store.saveVisibility("grp_old", {}, 0);
+      store.setVisibilitySites("grp_old", [{ siteUrl: SITE, permission: "siteOwner" }], 0);
+      store.noteVisibilityImport("grp_old", SITE, 1);
+      const today = dayOf(Date.now());
+      store.putVisibilityDays("grp_old", SITE, [{ day: addDays(today, -3), clicks: 1, impressions: 10, position: 5 }]);
+      store.putVisibilityWeek("grp_old", SITE, weekOf(addDays(today, -3)), "query", [{ key: "bread", clicks: 1, impressions: 10, position: 5 }]);
+      store.putVisibilityWeek("grp_old", SITE, weekOf(addDays(today, -3)), "page", [{ key: "https://harbourbakery.com/top", clicks: 1, impressions: 10, position: 5 }]);
+      const asked: { url: string; body: any }[] = [];
+      const files: Record<string, string> = {
+        "https://harbourbakery.com/sitemap_index.xml": "<sitemapindex><sitemap><loc>https://harbourbakery.com/pages.xml</loc></sitemap><sitemap><loc>https://evil.example/x.xml</loc></sitemap></sitemapindex>",
+        "https://harbourbakery.com/pages.xml": "<urlset><url><loc>https://harbourbakery.com/top</loc></url><url><loc>https://harbourbakery.com/new</loc></url></urlset>",
+      };
+      const fetcher = (async (input: string, init?: RequestInit) => {
+        const body = init?.body ? JSON.parse(String(init.body)) : null;
+        asked.push({ url: input, body });
+        const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+        if (input in files) return new Response(files[input], { status: 200 });
+        if (input.endsWith("/sitemaps")) return json({ sitemap: [{ path: "https://harbourbakery.com/sitemap_index.xml" }] });
+        if (input.includes("urlInspection")) return json({ inspectionResult: { indexStatusResult: { verdict: body.inspectionUrl.endsWith("/new") ? "NEUTRAL" : "PASS", coverageState: "URL is unknown to Google" } } });
+        if (input.includes("searchAnalytics")) {
+          const key = { country: "usa", page: "https://harbourbakery.com/top", query: "bread" }[body.dimensions[0] as string];
+          return json({ rows: key ? [{ keys: [key], clicks: 1, impressions: 2, position: 3 }] : [] });
+        }
+        return new Response("{}", { status: 404 });
+      }) as unknown as typeof fetch;
+      const signIn = { accessToken: async () => "token", isSignedIn: () => true, hasLapsed: () => false, route: async () => "own" as const };
+      const visibility = new Visibility(store, signIn as never, {} as never, null, "https://google.test/webmasters/v3", Date.now, fetcher);
+      await visibility.refresh("grp_old");
+      const of = (dimension: string) => asked.filter((each) => each.body?.dimensions?.[0] === dimension);
+      expect(of("country")).toHaveLength(13);
+      expect(of("device")).toHaveLength(13);
+      expect(of("query")).toHaveLength(2);
+      // Once read, the next reading takes only the last 2 weeks of them.
+      const inspections = asked.filter((each) => each.url === "https://google.test/v1/urlInspection/index:inspect").map((each) => each.body.inspectionUrl);
+      // The page with no clicks or views, from the sitemap, comes before the top page; the other site's sitemap is never read.
+      expect(inspections).toEqual(["https://harbourbakery.com/new", "https://harbourbakery.com/top"]);
+      expect(asked.some((each) => each.url.startsWith("https://evil.example"))).toBe(false);
+      expect(store.visibilityInspections("grp_old", SITE).map((each) => [each.page, each.verdict])).toEqual([
+        ["https://harbourbakery.com/new", "NEUTRAL"],
+        ["https://harbourbakery.com/top", "PASS"],
+      ]);
+      asked.length = 0;
+      await visibility.refresh("grp_old");
+      expect(of("country")).toHaveLength(2);
+    } finally {
+      store.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

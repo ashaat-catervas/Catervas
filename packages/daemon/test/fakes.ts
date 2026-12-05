@@ -126,6 +126,29 @@ export class FakeService {
     return response.end(answer);
   }
 
+  /**
+   * Google's URL Inspection, as its reference describes it: a POST with the page and its Search Console site, which
+   * answers "inspectionResult" with "indexStatusResult" (verdict, coverageState, lastCrawlTime) and a link.
+   */
+  private urlInspection(request: http.IncomingMessage, body: string, json: (status: number, data: unknown) => void) {
+    const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
+    const entry = this.access.get(token);
+    if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (request.method !== "POST") return json(404, { error: { code: 404, message: "Not Found" } });
+    if (this.inspectionRefuse !== null) return json(this.inspectionRefuse, { error: { code: this.inspectionRefuse, message: "Quota exceeded for quota metric 'URL inspections per day per site'." } });
+    const sent = JSON.parse(body) as { inspectionUrl: string; siteUrl: string };
+    this.inspected.push({ inspectionUrl: sent.inspectionUrl, siteUrl: sent.siteUrl });
+    const sites = this.searchSites.get(entry.account) ?? [];
+    if (!sites.some((site) => site.siteUrl === sent.siteUrl)) return json(403, { error: { code: 403, message: `You do not own this site, or the inspected URL is not part of this property.` } });
+    const answer = this.inspectionAnswers.get(sent.inspectionUrl) ?? { verdict: "PASS", coverageState: "Submitted and indexed" };
+    return json(200, {
+      inspectionResult: {
+        inspectionResultLink: `https://search.google.com/search-console/inspect?resource_id=${encodeURIComponent(sent.siteUrl)}&id=1`,
+        indexStatusResult: { ...answer, lastCrawlTime: "2026-12-01T10:00:00Z", robotsTxtState: "ALLOWED", indexingState: "INDEXING_ALLOWED" },
+      },
+    });
+  }
+
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
     const url = new URL(request.url ?? "/", this.origin);
     const chunks: Buffer[] = [];
@@ -322,6 +345,29 @@ export class FakeGitHub {
    */
   expire(login: string): void {
     this.expired.add(login);
+  }
+
+  /**
+   * Google's URL Inspection, as its reference describes it: a POST with the page and its Search Console site, which
+   * answers "inspectionResult" with "indexStatusResult" (verdict, coverageState, lastCrawlTime) and a link.
+   */
+  private urlInspection(request: http.IncomingMessage, body: string, json: (status: number, data: unknown) => void) {
+    const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
+    const entry = this.access.get(token);
+    if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (request.method !== "POST") return json(404, { error: { code: 404, message: "Not Found" } });
+    if (this.inspectionRefuse !== null) return json(this.inspectionRefuse, { error: { code: this.inspectionRefuse, message: "Quota exceeded for quota metric 'URL inspections per day per site'." } });
+    const sent = JSON.parse(body) as { inspectionUrl: string; siteUrl: string };
+    this.inspected.push({ inspectionUrl: sent.inspectionUrl, siteUrl: sent.siteUrl });
+    const sites = this.searchSites.get(entry.account) ?? [];
+    if (!sites.some((site) => site.siteUrl === sent.siteUrl)) return json(403, { error: { code: 403, message: `You do not own this site, or the inspected URL is not part of this property.` } });
+    const answer = this.inspectionAnswers.get(sent.inspectionUrl) ?? { verdict: "PASS", coverageState: "Submitted and indexed" };
+    return json(200, {
+      inspectionResult: {
+        inspectionResultLink: `https://search.google.com/search-console/inspect?resource_id=${encodeURIComponent(sent.siteUrl)}&id=1`,
+        indexStatusResult: { ...answer, lastCrawlTime: "2026-12-01T10:00:00Z", robotsTxtState: "ALLOWED", indexingState: "INDEXING_ALLOWED" },
+      },
+    });
   }
 
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
@@ -828,6 +874,16 @@ export class FakeGoogle {
   /** When set, every Search Console request is answered with this status, and Google's message below. */
   searchRefuse: number | null = null;
   searchRefuseMessage = "User does not have sufficient permission for site 'sc-domain:harbourbakery.com'.";
+  /** Each site's sitemaps as Search Console lists them, by their addresses; the files themselves are in sitemapFiles. */
+  readonly searchSitemaps = new Map<string, string[]>();
+  /** The sitemap files the stand-in serves at their path on its own origin, such as "/sitemap.xml". */
+  readonly sitemapFiles = new Map<string, string>();
+  /** URL Inspection's answer for a page, by its address: Google's verdict and its words for the state. Others pass. */
+  readonly inspectionAnswers = new Map<string, { verdict: string; coverageState: string }>();
+  /** The pages URL Inspection was asked about, in order. */
+  readonly inspected: Array<{ inspectionUrl: string; siteUrl: string }> = [];
+  /** When set, URL Inspection alone is answered with this status, as when its daily limit is reached. */
+  inspectionRefuse: number | null = null;
 
   /**
    * Google's Search Console service, as its reference describes it: a key with a webmasters permission is needed,
@@ -847,6 +903,11 @@ export class FakeGoogle {
     const sites = this.searchSites.get(entry.account) ?? [];
     const rest = url.pathname.slice("/webmasters/v3/".length);
     if (request.method === "GET" && rest === "sites") return json(200, sites.length > 0 ? { siteEntry: sites } : {});
+    const sitemaps = /^sites\/([^/]+)\/sitemaps$/.exec(rest);
+    if (request.method === "GET" && sitemaps) {
+      const listed = this.searchSitemaps.get(decodeURIComponent(sitemaps[1]!)) ?? [];
+      return json(200, listed.length > 0 ? { sitemap: listed.map((path) => ({ path, type: "sitemap", isPending: false })) } : {});
+    }
     const match = /^sites\/([^/]+)\/searchAnalytics\/query$/.exec(rest);
     if (request.method !== "POST" || !match) return json(404, { error: { code: 404, message: "Not Found" } });
     const siteUrl = decodeURIComponent(match[1]!);
@@ -865,9 +926,39 @@ export class FakeGoogle {
       return json(200, { rows: rows.slice(0, sent.rowLimit ?? 1000), responseAggregationType: "byProperty" });
     }
     if (start > end) return json(200, { responseAggregationType: "byProperty" });
-    const keys = dimension === "query" ? ["sourdough near me", "harbour bakery", "wedding cakes"] : [`${siteUrl.replace("sc-domain:", "https://")}/`, `${siteUrl.replace("sc-domain:", "https://")}/menu`];
+    const keys =
+      dimension === "query"
+        ? ["sourdough near me", "harbour bakery", "wedding cakes"]
+        : dimension === "country"
+          ? ["usa", "gbr", "can"]
+          : dimension === "device"
+            ? ["MOBILE", "DESKTOP", "TABLET"]
+            : [`${siteUrl.replace("sc-domain:", "https://")}/`, `${siteUrl.replace("sc-domain:", "https://")}/menu`];
     const rows = keys.map((key, index) => ({ keys: [key], clicks: 30 - 10 * index, impressions: 300 - 50 * index, ctr: 0.1, position: index === 0 ? 9 : 3 + index }));
     return json(200, { rows: rows.slice(0, sent.rowLimit ?? 1000), responseAggregationType: "byProperty" });
+  }
+
+  /**
+   * Google's URL Inspection, as its reference describes it: a POST with the page and its Search Console site, which
+   * answers "inspectionResult" with "indexStatusResult" (verdict, coverageState, lastCrawlTime) and a link.
+   */
+  private urlInspection(request: http.IncomingMessage, body: string, json: (status: number, data: unknown) => void) {
+    const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
+    const entry = this.access.get(token);
+    if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (request.method !== "POST") return json(404, { error: { code: 404, message: "Not Found" } });
+    if (this.inspectionRefuse !== null) return json(this.inspectionRefuse, { error: { code: this.inspectionRefuse, message: "Quota exceeded for quota metric 'URL inspections per day per site'." } });
+    const sent = JSON.parse(body) as { inspectionUrl: string; siteUrl: string };
+    this.inspected.push({ inspectionUrl: sent.inspectionUrl, siteUrl: sent.siteUrl });
+    const sites = this.searchSites.get(entry.account) ?? [];
+    if (!sites.some((site) => site.siteUrl === sent.siteUrl)) return json(403, { error: { code: 403, message: `You do not own this site, or the inspected URL is not part of this property.` } });
+    const answer = this.inspectionAnswers.get(sent.inspectionUrl) ?? { verdict: "PASS", coverageState: "Submitted and indexed" };
+    return json(200, {
+      inspectionResult: {
+        inspectionResultLink: `https://search.google.com/search-console/inspect?resource_id=${encodeURIComponent(sent.siteUrl)}&id=1`,
+        indexStatusResult: { ...answer, lastCrawlTime: "2026-12-01T10:00:00Z", robotsTxtState: "ALLOWED", indexingState: "INDEXING_ALLOWED" },
+      },
+    });
   }
 
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
@@ -882,6 +973,11 @@ export class FakeGoogle {
 
     if (url.pathname.startsWith("/calendar/v3/")) return this.calendarService(request, url, body, json, response);
     if (url.pathname.startsWith("/webmasters/v3/")) return this.searchConsole(request, url, body, json);
+    if (url.pathname === "/v1/urlInspection/index:inspect") return this.urlInspection(request, body, json);
+    if (this.sitemapFiles.has(url.pathname)) {
+      response.writeHead(200, { "content-type": "application/xml" });
+      return response.end(this.sitemapFiles.get(url.pathname));
+    }
 
     switch (url.pathname) {
       case "/o/oauth2/v2/auth": {
@@ -1111,6 +1207,29 @@ export class FakeMicrosoft {
       answer.refresh_token = refreshToken;
     }
     return answer;
+  }
+
+  /**
+   * Google's URL Inspection, as its reference describes it: a POST with the page and its Search Console site, which
+   * answers "inspectionResult" with "indexStatusResult" (verdict, coverageState, lastCrawlTime) and a link.
+   */
+  private urlInspection(request: http.IncomingMessage, body: string, json: (status: number, data: unknown) => void) {
+    const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
+    const entry = this.access.get(token);
+    if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (request.method !== "POST") return json(404, { error: { code: 404, message: "Not Found" } });
+    if (this.inspectionRefuse !== null) return json(this.inspectionRefuse, { error: { code: this.inspectionRefuse, message: "Quota exceeded for quota metric 'URL inspections per day per site'." } });
+    const sent = JSON.parse(body) as { inspectionUrl: string; siteUrl: string };
+    this.inspected.push({ inspectionUrl: sent.inspectionUrl, siteUrl: sent.siteUrl });
+    const sites = this.searchSites.get(entry.account) ?? [];
+    if (!sites.some((site) => site.siteUrl === sent.siteUrl)) return json(403, { error: { code: 403, message: `You do not own this site, or the inspected URL is not part of this property.` } });
+    const answer = this.inspectionAnswers.get(sent.inspectionUrl) ?? { verdict: "PASS", coverageState: "Submitted and indexed" };
+    return json(200, {
+      inspectionResult: {
+        inspectionResultLink: `https://search.google.com/search-console/inspect?resource_id=${encodeURIComponent(sent.siteUrl)}&id=1`,
+        indexStatusResult: { ...answer, lastCrawlTime: "2026-12-01T10:00:00Z", robotsTxtState: "ALLOWED", indexingState: "INDEXING_ALLOWED" },
+      },
+    });
   }
 
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
@@ -1750,6 +1869,29 @@ export class FakeSlackApi {
     return { access_token: accessToken, refresh_token: refreshToken, expires_in: 43200, token_type: "user", scope: scopes };
   }
 
+  /**
+   * Google's URL Inspection, as its reference describes it: a POST with the page and its Search Console site, which
+   * answers "inspectionResult" with "indexStatusResult" (verdict, coverageState, lastCrawlTime) and a link.
+   */
+  private urlInspection(request: http.IncomingMessage, body: string, json: (status: number, data: unknown) => void) {
+    const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
+    const entry = this.access.get(token);
+    if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (request.method !== "POST") return json(404, { error: { code: 404, message: "Not Found" } });
+    if (this.inspectionRefuse !== null) return json(this.inspectionRefuse, { error: { code: this.inspectionRefuse, message: "Quota exceeded for quota metric 'URL inspections per day per site'." } });
+    const sent = JSON.parse(body) as { inspectionUrl: string; siteUrl: string };
+    this.inspected.push({ inspectionUrl: sent.inspectionUrl, siteUrl: sent.siteUrl });
+    const sites = this.searchSites.get(entry.account) ?? [];
+    if (!sites.some((site) => site.siteUrl === sent.siteUrl)) return json(403, { error: { code: 403, message: `You do not own this site, or the inspected URL is not part of this property.` } });
+    const answer = this.inspectionAnswers.get(sent.inspectionUrl) ?? { verdict: "PASS", coverageState: "Submitted and indexed" };
+    return json(200, {
+      inspectionResult: {
+        inspectionResultLink: `https://search.google.com/search-console/inspect?resource_id=${encodeURIComponent(sent.siteUrl)}&id=1`,
+        indexStatusResult: { ...answer, lastCrawlTime: "2026-12-01T10:00:00Z", robotsTxtState: "ALLOWED", indexingState: "INDEXING_ALLOWED" },
+      },
+    });
+  }
+
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
     const url = new URL(request.url ?? "/", this.origin);
     const chunks: Buffer[] = [];
@@ -2003,6 +2145,29 @@ export class FakeRelay {
     return new Promise((resolve) => {
       this.server.close(() => resolve());
       this.server.closeAllConnections();
+    });
+  }
+
+  /**
+   * Google's URL Inspection, as its reference describes it: a POST with the page and its Search Console site, which
+   * answers "inspectionResult" with "indexStatusResult" (verdict, coverageState, lastCrawlTime) and a link.
+   */
+  private urlInspection(request: http.IncomingMessage, body: string, json: (status: number, data: unknown) => void) {
+    const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
+    const entry = this.access.get(token);
+    if (!entry) return json(401, { error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" } });
+    if (request.method !== "POST") return json(404, { error: { code: 404, message: "Not Found" } });
+    if (this.inspectionRefuse !== null) return json(this.inspectionRefuse, { error: { code: this.inspectionRefuse, message: "Quota exceeded for quota metric 'URL inspections per day per site'." } });
+    const sent = JSON.parse(body) as { inspectionUrl: string; siteUrl: string };
+    this.inspected.push({ inspectionUrl: sent.inspectionUrl, siteUrl: sent.siteUrl });
+    const sites = this.searchSites.get(entry.account) ?? [];
+    if (!sites.some((site) => site.siteUrl === sent.siteUrl)) return json(403, { error: { code: 403, message: `You do not own this site, or the inspected URL is not part of this property.` } });
+    const answer = this.inspectionAnswers.get(sent.inspectionUrl) ?? { verdict: "PASS", coverageState: "Submitted and indexed" };
+    return json(200, {
+      inspectionResult: {
+        inspectionResultLink: `https://search.google.com/search-console/inspect?resource_id=${encodeURIComponent(sent.siteUrl)}&id=1`,
+        indexStatusResult: { ...answer, lastCrawlTime: "2026-12-01T10:00:00Z", robotsTxtState: "ALLOWED", indexingState: "INDEXING_ALLOWED" },
+      },
     });
   }
 

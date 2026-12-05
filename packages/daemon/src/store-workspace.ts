@@ -8,7 +8,7 @@ import {
 } from "@catervas/core";
 import type { SqlDatabase, SqlValue } from "./sql.js";
 import type { ExportRecord, ExportSettings } from "./workspace-exports.js";
-import type { SearchRow, VisibilityBrand, VisibilityRecord, VisibilitySite } from "./visibility.js";
+import type { SearchDimension, SearchRow, VisibilityBrand, VisibilityInspection, VisibilityRecord, VisibilitySite } from "./visibility.js";
 import type {
   BoardEntry,
   BoardRecord,
@@ -1753,6 +1753,8 @@ export class WorkspaceData {
       this.db.prepare(`DELETE FROM visibility_sites WHERE group_id = ?`).run(groupId);
       this.db.prepare(`DELETE FROM visibility_settings WHERE group_id = ?`).run(groupId);
       this.db.prepare(`DELETE FROM visibility_reports WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_report_times WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_inspections WHERE group_id = ?`).run(groupId);
     });
   }
 
@@ -1782,6 +1784,7 @@ export class WorkspaceData {
       const keep = new Set(sites.map((site) => site.siteUrl));
       for (const old of this.visibilitySites(groupId)) {
         if (keep.has(old.siteUrl)) continue;
+        this.db.prepare(`DELETE FROM visibility_inspections WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
         this.db.prepare(`DELETE FROM visibility_weeks WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
         this.db.prepare(`DELETE FROM visibility_days WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
         this.db.prepare(`DELETE FROM visibility_sites WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
@@ -1825,7 +1828,7 @@ export class WorkspaceData {
   }
 
   /** Keep a week's top searches or pages for a site, in place of those kept for that week before. */
-  putVisibilityWeek(groupId: string, siteUrl: string, week: string, dimension: "query" | "page", rows: (SearchRow & { key: string })[]): void {
+  putVisibilityWeek(groupId: string, siteUrl: string, week: string, dimension: SearchDimension, rows: (SearchRow & { key: string })[]): void {
     this.db.transaction(() => {
       this.db.prepare(`DELETE FROM visibility_weeks WHERE group_id = ? AND site_url = ? AND week = ? AND dimension = ?`).run(groupId, siteUrl, week, dimension);
       const put = this.db.prepare(
@@ -1833,6 +1836,44 @@ export class WorkspaceData {
       );
       for (const row of rows) put.run(groupId, siteUrl, week, dimension, row.key, row.clicks, row.impressions, row.position);
     });
+  }
+
+  /** How many weeks a site has top rows of one kind for, such as countries, so that a kind added later is read in full once. */
+  visibilityWeeksOf(groupId: string, siteUrl: string, dimension: SearchDimension): number {
+    const row = this.db
+      .prepare(`SELECT COUNT(DISTINCT week) AS weeks FROM visibility_weeks WHERE group_id = ? AND site_url = ? AND dimension = ?`)
+      .get(groupId, siteUrl, dimension) as { weeks: number };
+    return row.weeks;
+  }
+
+  /** The day and time of a workspace's weekly report; Monday at 08:00 until the person changes it. */
+  visibilityReportTime(groupId: string): { day: number; time: string } {
+    const row = this.db.prepare(`SELECT day, time FROM visibility_report_times WHERE group_id = ?`).get(groupId) as { day: number; time: string } | undefined;
+    return row ?? { day: 1, time: "08:00" };
+  }
+
+  setVisibilityReportTime(groupId: string, day: number, time: string): void {
+    this.db
+      .prepare(`INSERT INTO visibility_report_times (group_id, day, time) VALUES (?, ?, ?) ON CONFLICT(group_id) DO UPDATE SET day = excluded.day, time = excluded.time`)
+      .run(groupId, day, time);
+  }
+
+  /** What Google's URL Inspection last said about each page of a site that Visibility checked. */
+  visibilityInspections(groupId: string, siteUrl: string): VisibilityInspection[] {
+    const rows = this.db
+      .prepare(`SELECT page, verdict, coverage, last_crawl, link, checked_at FROM visibility_inspections WHERE group_id = ? AND site_url = ? ORDER BY page`)
+      .all(groupId, siteUrl) as { page: string; verdict: string; coverage: string; last_crawl: string | null; link: string | null; checked_at: number }[];
+    return rows.map((row) => ({ page: row.page, verdict: row.verdict, coverage: row.coverage, lastCrawl: row.last_crawl, link: row.link, checkedAt: row.checked_at }));
+  }
+
+  putVisibilityInspection(groupId: string, siteUrl: string, inspection: VisibilityInspection): void {
+    this.db
+      .prepare(
+        `INSERT INTO visibility_inspections (group_id, site_url, page, verdict, coverage, last_crawl, link, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(group_id, site_url, page) DO UPDATE SET verdict = excluded.verdict, coverage = excluded.coverage, last_crawl = excluded.last_crawl,
+           link = excluded.link, checked_at = excluded.checked_at`,
+      )
+      .run(groupId, siteUrl, inspection.page, inspection.verdict, inspection.coverage, inspection.lastCrawl, inspection.link, inspection.checkedAt);
   }
 
   /** The Monday of the last week whose report Visibility wrote for a workspace, and the page that holds the reports. */
@@ -1851,7 +1892,7 @@ export class WorkspaceData {
    * A site's top searches or pages over the weeks from one Monday to another, added together. The position is the
    * average of the weeks' positions, each counted as often as it was shown.
    */
-  visibilityTop(groupId: string, siteUrl: string, dimension: "query" | "page", fromWeek: string, toWeek: string, limit: number): (SearchRow & { key: string })[] {
+  visibilityTop(groupId: string, siteUrl: string, dimension: SearchDimension, fromWeek: string, toWeek: string, limit: number): (SearchRow & { key: string })[] {
     return this.db
       .prepare(
         `SELECT key, SUM(clicks) AS clicks, SUM(impressions) AS impressions,
