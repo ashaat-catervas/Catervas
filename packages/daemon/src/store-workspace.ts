@@ -337,11 +337,12 @@ const JOB_COLUMNS = `SELECT jobs.id, jobs.owner_id, jobs.group_id, jobs.agent_id
           jobs.checked_at, jobs.version, jobs.created_at, jobs.updated_at,
           job_drawings.board_id AS board_id, boards.name AS board_name, boards.agent_id AS board_agent,
           job_extras.model AS extra_model, job_extras.connectors AS extra_connectors, job_extras.skills AS extra_skills,
-          job_loops.agent_id AS loop_agent, job_loops.rounds AS loop_rounds, job_loops.minutes AS loop_minutes
+          job_loops.agent_id AS loop_agent, job_loops.rounds AS loop_rounds, job_loops.minutes AS loop_minutes, job_loop_choices.conversations AS loop_conversations
    FROM jobs LEFT JOIN job_drawings ON job_drawings.job_id = jobs.id
    LEFT JOIN boards ON boards.id = job_drawings.board_id
    LEFT JOIN job_extras ON job_extras.job_id = jobs.id
-   LEFT JOIN job_loops ON job_loops.job_id = jobs.id`;
+   LEFT JOIN job_loops ON job_loops.job_id = jobs.id
+   LEFT JOIN job_loop_choices ON job_loop_choices.job_id = jobs.id`;
 
 function toJob(row: JobSqlRow): JobRow {
   return {
@@ -369,7 +370,7 @@ function toJob(row: JobSqlRow): JobRow {
       connectors: row.extra_connectors ? (JSON.parse(row.extra_connectors) as string[]) : [],
       skills: row.extra_skills ? (JSON.parse(row.extra_skills) as string[]) : [],
     },
-    loop: row.loop_agent === null ? null : { agentId: row.loop_agent, rounds: row.loop_rounds, minutes: row.loop_minutes },
+    loop: row.loop_agent === null ? null : { agentId: row.loop_agent, rounds: row.loop_rounds, minutes: row.loop_minutes, conversations: row.loop_conversations === "each" ? "each" : "one" },
   };
 }
 
@@ -504,6 +505,12 @@ export class WorkspaceData {
          ON CONFLICT(job_id) DO UPDATE SET agent_id = excluded.agent_id, rounds = excluded.rounds, minutes = excluded.minutes`,
       )
       .run(id, loop.agentId, loop.rounds, loop.minutes);
+    this.db
+      .prepare(
+        `INSERT INTO job_loop_choices (job_id, conversations) VALUES (?, ?)
+         ON CONFLICT(job_id) DO UPDATE SET conversations = excluded.conversations`,
+      )
+      .run(id, loop.conversations);
   }
 
   /** Delete the loops of an agent that is being deleted. Those of an agent in no workspace go with the agent anyway. */

@@ -64,6 +64,8 @@ export const AGENT_EFFORT = "agent";
 export interface LoopLimits {
   rounds: number;
   workMs: number;
+  /** True to open a new conversation of the agent for each round, rather than go on in one conversation. */
+  eachRound?: boolean;
 }
 
 /** The effort levels an agent's harness offers, or null when it offers none. */
@@ -528,7 +530,17 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
         model: job.extras.model,
         connectors: job.extras.connectors,
         skills: job.extras.skills,
-        ...(loop && { loop: { rounds: loop.rounds, workMs: loop.workMs, fromRound: 1, fromWorkMs: 0, stopAfterRound: false, pause: null } }),
+        ...(loop && {
+          loop: {
+            rounds: loop.rounds,
+            workMs: loop.workMs,
+            fromRound: 1,
+            fromWorkMs: 0,
+            stopAfterRound: false,
+            pause: null,
+            ...(loop.eachRound && { eachRound: true, roundSessions: [] }),
+          },
+        }),
       },
     };
   }
@@ -1138,8 +1150,10 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
 
   private sessionTitle(run: JobRunRecord): string {
     const date = new Date(run.createdAt);
-    // Every round of a loop is in the one conversation.
-    if (run.progress.loop) return `Loop · ${run.name} · ${date.getDate()} ${MONTHS[date.getMonth()]}`;
+    const day = `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+    // Each round of a loop in a conversation of its own is named after its round; otherwise every round is in one.
+    if (run.progress.loop?.eachRound) return `${run.name}, round ${run.progress.pass} · ${day}`;
+    if (run.progress.loop) return `Loop · ${run.name} · ${day}`;
     return `${run.name} · ${date.getDate()} ${MONTHS[date.getMonth()]} · ${run.progress.pass}`;
   }
 
@@ -1175,6 +1189,7 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
           progress.sessionId = session.id;
           progress.sessionIds.push(session.id);
           this.store.addRunSession(agentId, session.id, run.id);
+          if (progress.loop?.eachRound) (progress.loop.roundSessions ??= []).push({ round: progress.pass, sessionId: session.id });
           this.host.titleSession(agentId, session.id, this.sessionTitle(run));
           opened = true;
         }
@@ -1371,16 +1386,14 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
     }
     if (exit === "changes") progress.changes[step.id] = (progress.changes[step.id] ?? 0) + 1;
     if (link.repeat && progress.loop) {
-      // The end of a round of a loop. The next round goes on in the same conversation, unless the person pressed
-      // Stop or the loop has reached its limit, when it asks the person first.
+      // The end of a round of a loop. The next round goes on, in a new conversation or the same one as the loop is
+      // set, unless the person pressed Stop or the loop has reached its limit, when it asks the person first.
       const loop = progress.loop;
       if (loop.stopAfterRound) return this.end(run, "stopped", `You stopped it after round ${progress.pass}.`);
       if (progress.pass - loop.fromRound + 1 >= loop.rounds || progress.workMs - loop.fromWorkMs >= loop.workMs) {
         return this.pauseLoop(run, "limit", link.to, false, this.lastSummary(run));
       }
-      progress.pass += 1;
-      progress.stepsInPass = 0;
-      progress.changes = {};
+      this.nextRound(run);
       return this.toStep(run, link.to, note);
     }
     if (link.repeat) {
@@ -1398,11 +1411,26 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
 
   // ---- loops --------------------------------------------------------------
 
-  /** What opens a loop's conversation. */
+  /** Begin the next round of a loop: in a new conversation when each round has its own. */
+  private nextRound(run: JobRunRecord): void {
+    const progress = run.progress;
+    progress.pass += 1;
+    progress.stepsInPass = 0;
+    progress.changes = {};
+    if (progress.loop?.eachRound) progress.sessionId = null;
+  }
+
+  /** What opens a loop's conversation: the loop's, or the round's when each round has a conversation of its own. */
   private loopPreamble(run: JobRunRecord): string {
-    const lines = [
-      `This conversation is the loop "${run.name}", which the person started from your Loops tab. A loop repeats one piece of work in rounds. Each round, Catervas sends you the work as a step, and then a yes-or-no question: whether the loop should go on. Answer "yes" while there is more of the work to do, and "no" once there is none, which ends the loop. Nobody may be reading along, so do not stop to ask a question: do each step as far as you can and report it with the finish_step tool.`,
-    ];
+    const lines = run.progress.loop?.eachRound
+      ? [
+          `This conversation is round ${run.progress.pass} of the loop "${run.name}", which the person started from your Loops tab. A loop repeats one piece of work in rounds, and each round has a new conversation, so you do not see what earlier rounds said. Catervas sends you the work as a step, and then a yes-or-no question: whether the loop should go on. Answer "yes" while there is more of the work to do, and "no" once there is none, which ends the loop. Nobody may be reading along, so do not stop to ask a question: do each step as far as you can and report it with the finish_step tool.`,
+          "",
+          "What a later round needs to know goes where it can read it: on the board, in pages or in git. Look there for what earlier rounds did before you begin.",
+        ]
+      : [
+          `This conversation is the loop "${run.name}", which the person started from your Loops tab. A loop repeats one piece of work in rounds. Each round, Catervas sends you the work as a step, and then a yes-or-no question: whether the loop should go on. Answer "yes" while there is more of the work to do, and "no" once there is none, which ends the loop. Nobody may be reading along, so do not stop to ask a question: do each step as far as you can and report it with the finish_step tool.`,
+        ];
     const skills = run.progress.skills ?? [];
     if (skills.length > 0 && run.agentId !== null && this.host.lendSkills) {
       const lent = this.host.lendSkills(run.agentId, run.id, skills);
@@ -1513,10 +1541,9 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
       );
     }
     if (pause.kind === "limit" && !pause.midStep) {
-      progress.pass += 1;
-      progress.stepsInPass = 0;
-      progress.changes = {};
+      this.nextRound(run);
     } else {
+      // The same round is tried again, or carried on, in the conversation it began in.
       progress.stepsInPass = Math.max(0, progress.stepsInPass - 1);
     }
     return this.toStep(run, step.id);
