@@ -118,8 +118,29 @@ export const PEOPLE_NOTE_START = "(The people of the workspace";
  * who they are, how their messages are marked, and what "the person" means there. It goes in the message and not
  * in the note written when the agent starts, because people join and leave while an agent runs.
  */
+/**
+ * How many Owners, and how many Members, the note on a workspace's people names. Past this, it gives a count of the
+ * rest: at 1,000 members the whole list was 21,000 characters under each first message (scaling study, step 5).
+ * Each message from a person opens with a line naming them, so the agent still knows who wrote it.
+ */
+export const PEOPLE_NOTE_NAMES = 20;
+
+/** The people of a workspace in words: the Owners first, then the Members, each kind named up to the limit. */
+export function peopleList(people: { name: string; role: Role }[], limit = PEOPLE_NOTE_NAMES): string {
+  const part = (role: Role, word: string, words: string) => {
+    const all = people.filter((person) => person.role === role);
+    const named = all.slice(0, limit).map((person) => `${person.name} (${word})`);
+    const rest = all.length - named.length;
+    if (rest > 0) named.push(`and ${rest} more ${rest === 1 ? word : words}`);
+    return named;
+  };
+  // A small workspace keeps the order the people came in, as before.
+  if (people.length <= limit) return people.map((person) => `${person.name} (${person.role === "owner" ? "Owner" : "Member"})`).join(", ");
+  return [...part("owner", "Owner", "Owners"), ...part("member", "Member", "Members")].join(", ");
+}
+
 export function peopleNote(workspace: string, people: { name: string; role: Role }[]): string {
-  const named = people.map((person) => `${person.name} (${person.role === "owner" ? "Owner" : "Member"})`).join(", ");
+  const named = peopleList(people);
   return [
     `${PEOPLE_NOTE_START} "${workspace}", as it is now: ${named}.`,
     "Every one of them sees every conversation with this workspace's agents. A message from one of them opens with a line naming them, and comes from that person; ask them, by name, what you need from them.",
