@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { GOAL_REPORT_LIMIT, catervasOpenings, type AgentSpec, type GoalState, type GroupSpec, type StoredEvent } from "@catervas/core";
+import { GOAL_REPORT_LIMIT, catervasOpenings, peopleList, type AgentSpec, type GoalState, type GroupSpec, type StoredEvent } from "@catervas/core";
 import { CatervasError } from "./errors.js";
 import { timerWakeups, type Wakeups, type WakeupsFor } from "./wakeups.js";
 import type { AgentRecord, Store, TeamMessageRecord } from "./store.js";
@@ -661,7 +661,7 @@ export class Notices extends EventEmitter<{ goal: [view: GoalView] }> {
   private peopleNote(groupId: string): string {
     const people = this.store.account.members(groupId);
     if (people.length <= 1) return "";
-    return `(The people of the workspace: ${people.map((person) => `${person.name} (${person.role === "owner" ? "Owner" : "Member"})`).join(", ")}. "The person" means its Owners.)`;
+    return `(The people of the workspace: ${peopleList(people)}. "The person" means its Owners.)`;
   }
 
   /**
