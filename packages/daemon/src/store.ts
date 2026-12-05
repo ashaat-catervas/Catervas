@@ -999,9 +999,13 @@ const MIGRATIONS: string[] = [
   `CREATE INDEX IF NOT EXISTS events_type ON events(agent_id, type, seq);
    CREATE INDEX IF NOT EXISTS events_session_type ON events(agent_id, session_id, type, seq);`,
   // A loop's choice of conversations (5 December 2026): "each" opens a new conversation of the same agent for every
-  // round, "one" keeps every round in one conversation. Loops made before this step keep one conversation, as they
-  // always had; new loops are made with "each" by the loop book.
-  `ALTER TABLE job_loops ADD COLUMN conversations TEXT NOT NULL DEFAULT 'one';`,
+  // round, "one" keeps every round in one conversation. A loop with no row here keeps one conversation, as loops made
+  // before this step always had; the loop book writes a row for every loop it saves. A table of its own rather than
+  // a column of job_loops, so that the step can run again on a database that already has it.
+  `CREATE TABLE IF NOT EXISTS job_loop_choices (
+     job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+     conversations TEXT NOT NULL
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -1817,6 +1821,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   jobs: "workspace",
   job_extras: "workspace",
   job_loops: "workspace",
+  job_loop_choices: "workspace",
   loop_templates: "workspace",
   // Catervas's own choices by name, such as the loop limits. Kept with the workspace data, as on one computer it
   // is one database; the cloud host does not offer loops, so its workspaces never read them.

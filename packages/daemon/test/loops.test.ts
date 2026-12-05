@@ -203,10 +203,9 @@ describe("loops", () => {
   it("keeps one conversation for a loop made before the choice, and keeps the choice when a save leaves it out", async () => {
     const agent = await client.createAgent({ approvals: "auto-all" });
     const loop = await make(agent, "done", "no");
-    // A loop made before the choice has the column's default, as the step of the database's layout gave it.
+    // A loop made before the choice has no row of choices.
     const db = (client.daemon.manager as unknown as { store: { db: { prepare(sql: string): { run(...args: unknown[]): void } } } }).store.db;
-    db.prepare("DELETE FROM job_loops WHERE job_id = ?").run(loop.id);
-    db.prepare("INSERT INTO job_loops (job_id, agent_id, rounds, minutes) VALUES (?, ?, NULL, NULL)").run(loop.id, agent.id);
+    db.prepare("DELETE FROM job_loop_choices WHERE job_id = ?").run(loop.id);
     expect((await loopOf(agent, loop.id)).conversations).toBe("one");
     const saved = await client.call<LoopView>("PUT", `/api/agents/${agent.id}/loops/${loop.id}`, { name: loop.name, work: loop.work, goOn: "Again?\nfake: no" });
     expect(saved.conversations).toBe("one");
