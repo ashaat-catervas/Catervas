@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import type { CardWork } from "@catervas/core";
 import { DEFAULT_KANBAN_RULES, DEFAULT_OWNER, type KanbanRules, type Role } from "@catervas/core";
 import { CatervasError } from "./errors.js";
 import { newId } from "./names.js";
@@ -182,6 +183,12 @@ export interface KanbanCardFile {
 }
 
 export interface KanbanCardDetail extends KanbanCardView {
+  /**
+   * What the agent the card is given to does with it now, its steps and the pull request it led to, where the host
+   * can tell (the installed Catervas; card kcard_4c5aa5ade1). Left out for a card given to a person or to nobody, in
+   * the cloud, and for a person who may not read that agent's conversations.
+   */
+  work?: CardWork;
   comments: KanbanComment[];
   /** The card it sits inside, for a sub-card. */
   parent: { id: string; title: string } | null;
@@ -1090,6 +1097,11 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string] }> {
   /* ---------- Inside ---------- */
 
   /** The columns of a board, in order. A board that was never opened gets its first columns now. */
+  /** Whether a column is the board's finished column, where a card's work counts as done. */
+  isFinishedColumn(groupId: string, columnId: string): boolean {
+    return finishedColumn(this.columns(groupId))?.id === columnId;
+  }
+
   private columns(groupId: string): KanbanColumnRecord[] {
     const columns = this.store.listKanbanColumns(groupId);
     if (columns.length > 0) return columns;

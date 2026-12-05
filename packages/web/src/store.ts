@@ -150,6 +150,8 @@ export interface State {
   openAgentJob: { agentId: string; jobId: string } | null;
   /** Each workspace's board of cards ("Board"), by the workspace's id, once it has been opened. */
   kanban: Record<string, KanbanBoard>;
+  /** How many times the work of each card changed, by the card's id, so that an open card reads it again. */
+  cardWorkChanges: Record<string, number>;
   /** A card to open on its board as soon as the board is shown, as Waiting on you asks; null when none. */
   cardToOpen: { groupId: string; cardId: string } | null;
   /** "board" is one of a workspace's whiteboards: `selectedBoardId`, in the selected group. */
@@ -311,6 +313,7 @@ class Store {
     openJobId: null,
     openAgentJob: null,
     kanban: {},
+    cardWorkChanges: {},
     cardToOpen: null,
     selectedBoardId: null,
     boards: {},
@@ -1173,6 +1176,10 @@ class Store {
           this.keepKanban(board);
         } else void this.loadKanban(groupId, true);
       }
+    } else if (message.type === "cardWork") {
+      // What an agent does with a card changed: an open card reads its work again; nothing else is read.
+      const cardId = message.cardId as string;
+      this.set({ cardWorkChanges: { ...this.state.cardWorkChanges, [cardId]: (this.state.cardWorkChanges[cardId] ?? 0) + 1 } });
     } else if (message.type === "presence") {
       const viewers = message as ItemViewers & { type: string };
       this.set({ viewers: { ...this.state.viewers, [viewers.itemId]: { itemId: viewers.itemId, people: viewers.people, agents: viewers.agents } } });
