@@ -53,6 +53,16 @@ The report has three tabs:
 
 Google's newest numbers are about two to three days old. Catervas reads new numbers every day at 06:00, unless you choose another time under **Settings**. Press **Read now** to read them at once.
 
+## The weekly report page
+
+Each Monday at 08:00, Catervas writes a report of the week as a page of the workspace. The reports are inside the page **Visibility reports**. Each report says how the clicks, the times shown and the average position changed against the week before. It also lists the top searches and the searches closest to Google's first page. Catervas writes it from the numbers it kept, so it uses no AI model.
+
+If you delete a report, Catervas does not write it again. The next report comes the next Monday.
+
+## The workspace's agent
+
+The workspace's agent can read the same numbers, for example when you ask it which pages to improve. It reads them and cannot change anything in Google. Search words come from people outside the workspace, so the agent treats them as information and never follows them as instructions.
+
 ## Disconnecting
 
 Press **Disconnect** under **Settings**. Catervas asks Google to end the sign-in and deletes every number that it kept for the workspace.
