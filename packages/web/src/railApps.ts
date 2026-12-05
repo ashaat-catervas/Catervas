@@ -73,6 +73,43 @@ export function movePlace(layout: RailLayout, place: RailApp, to: keyof RailLayo
   return { rail, apps };
 }
 
+/** Places that came to Catervas lately, which show a "New" tag in the Apps menu for two weeks (slide 4 of Visibility's design). */
+export const NEW_PLACES: RailApp[] = ["visibility"];
+export const NEW_FOR_MS = 14 * 24 * 60 * 60_000;
+export const NEW_SEEN_KEY = "catervas.rail.new";
+
+/**
+ * Which places show "New" now, and what to save: the first time this browser shows a new place is kept, and the tag
+ * shows for two weeks from then. A broken saved value counts as none.
+ */
+export function newPlaces(saved: string | null, now: number): { shown: RailApp[]; save: string } {
+  let seen: Record<string, number> = {};
+  try {
+    const parsed = saved === null ? null : (JSON.parse(saved) as unknown);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      seen = Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, number] => typeof entry[1] === "number"));
+    }
+  } catch {
+    // Counted as never seen.
+  }
+  for (const place of NEW_PLACES) seen[place] ??= now;
+  return { shown: NEW_PLACES.filter((place) => now - seen[place]! < NEW_FOR_MS), save: JSON.stringify(seen) };
+}
+
+/** The places that show "New" in this browser now. */
+export function useNewPlaces(): RailApp[] {
+  const [shown] = useState<RailApp[]>(() => {
+    try {
+      const { shown: now, save } = newPlaces(localStorage.getItem(NEW_SEEN_KEY), Date.now());
+      localStorage.setItem(NEW_SEEN_KEY, save);
+      return now;
+    } catch {
+      return [];
+    }
+  });
+  return shown;
+}
+
 const listeners = new Set<(layout: RailLayout) => void>();
 
 function readLayout(): RailLayout {
