@@ -1993,6 +1993,18 @@ class Store {
     else tab?.close();
   }
 
+  /** In the cloud: start a ChatGPT sign-in inside a Goose agent's container. Gives the sign-in page, once known. */
+  async cloudChatGptSignIn(agentId: string): Promise<string | null> {
+    const answer = await this.attempt(() => call<{ page: string | null }>("POST", `/api/agents/${agentId}/harness/chatgpt`));
+    return answer?.page ?? null;
+  }
+
+  /** In the cloud: pass on the address ChatGPT sent the browser to (localhost:1455) to the agent's container. */
+  async returnChatGptSignIn(agentId: string, address: string): Promise<boolean> {
+    const answer = await this.attempt(() => call("POST", `/api/agents/${agentId}/harness/chatgpt/return`, { address }));
+    return answer !== undefined;
+  }
+
   /** Leave a sign-in that the agent's harness keeps itself, such as ChatGPT for Goose. */
   async signOutOfHarness(agentId: string, methodId: string): Promise<void> {
     await this.attemptChange(agentId, () => call("DELETE", `/api/agents/${agentId}/harness/sign-in/${methodId}`));

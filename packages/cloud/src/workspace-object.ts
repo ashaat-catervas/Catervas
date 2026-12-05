@@ -71,6 +71,11 @@ export interface CloudEnv {
   /** "on" where a person may use their own Claude subscription, signed in inside an agent's container. */
   CLAUDE_SUBSCRIPTIONS?: string;
   /**
+   * The agent programs new agents of the deployment may run, as harness ids separated by commas. Left out, Goose
+   * only (owner, 5 December 2026: "the cloud version can only have Goose for now"). Agents made earlier keep theirs.
+   */
+  CLOUD_PROGRAMS?: string;
+  /**
    * "on" where the workspace's model key may be a Claude subscription token, made with `claude setup-token`, in place
    * of an API key. Staging only, for the owner's own internal testing, by the owner's decision of 2026-11-21.
    */

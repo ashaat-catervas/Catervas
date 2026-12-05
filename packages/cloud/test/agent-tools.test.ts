@@ -249,12 +249,13 @@ describe("the calendar on the cloud host", () => {
 
 // Since 2026-11-27 a new workspace in the cloud comes with its own agent and a Welcome page, as on a person's computer.
 describe("a new workspace on the cloud host", () => {
-  it("comes with its own agent, Claude Code named after it, and a Welcome page that names the agent", async () => {
+  // Since 5 December 2026 that agent runs Goose, the default agent program, when no program is asked for.
+  it("comes with its own agent, Goose named after it, and a Welcome page that names the agent", async () => {
     const made = await call("ada", "POST", "/api/groups", { name: `Acme ${++made_}`, firstAgent: true, welcomePage: true });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     const groupId = made.body.id as string;
     const agents = ((await call("ada", "GET", "/api/agents")).body as { name: string; group: { id: string } | null; harness: { id: string } }[]).filter((each) => each.group?.id === groupId);
-    expect(agents.map((each) => [each.name, each.harness.id])).toEqual([[`Acme ${made_}-agent`, "claude-code"]]);
+    expect(agents.map((each) => [each.name, each.harness.id])).toEqual([[`Acme ${made_}-agent`, "goose"]]);
     const welcome = (made.body.items as { id: string; name: string; kind: string }[]).find((item) => item.kind === "page" && item.name === "Welcome");
     expect(welcome).toBeDefined();
     const page = (await call("ada", "GET", `/api/items/${welcome!.id}`)).body;

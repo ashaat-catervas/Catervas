@@ -208,8 +208,11 @@ export interface AgentView {
    * subscription, which that person signs in to inside the agent's computer. Never the sign-in itself.
    */
   modelAccount?: {
-    uses: "workspace-key" | "subscription";
+    /** The workspace's key, a person's Claude subscription, or, for an agent on Goose, a person's OpenRouter or ChatGPT. */
+    uses: "workspace-key" | "subscription" | "openrouter" | "chatgpt";
     person: { id: string; name: string } | null;
+    /** A ChatGPT sign-in under way inside the agent's container: the page to open once Goose has given it. */
+    chatgptSignIn?: { page: string | null } | null;
     /** Whether it is signed in now; null while it sleeps or when it is not known. */
     signedIn: boolean | null;
     email: string | null;

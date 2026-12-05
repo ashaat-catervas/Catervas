@@ -79,7 +79,11 @@ describe("the Worker", () => {
     // It says what it offers: agents, jobs, and the workspace's model key and limit, and not the shelf or Discord.
     expect((await call("ada", "GET", "/api/host")).body).toMatchObject({ agents: true, workspaceKeys: true, hostedAgents: true, signOut: true, jobs: true, shelf: false, discord: false });
     // The only program an agent can run on there is Claude Code, ready to use.
-    expect((await call("ada", "GET", "/api/harnesses")).body).toMatchObject([{ id: "claude-code", installed: true, supported: true, container: true }]);
+    // Goose first, then Claude Code, which the tests' deployment also offers (CLOUD_PROGRAMS in wrangler.test.jsonc).
+    expect((await call("ada", "GET", "/api/harnesses")).body).toMatchObject([
+      { id: "goose", installed: true, supported: true, container: true },
+      { id: "claude-code", installed: true, supported: true, container: true },
+    ]);
     expect((await call("ada", "GET", "/api/me")).body).toMatchObject({ personId: "ada", email: "ada@example.com", name: "Ada", ownsThisCatervas: false, severalPeople: true });
   });
 

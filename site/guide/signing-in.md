@@ -55,6 +55,28 @@ You do not need a terminal of your own for this task. Each agent has a **Termina
 
 Then every agent that you choose can use your Claude subscription. A pay-as-you-go key from the Anthropic Console works in the same field.
 
+## In the cloud: Goose and its sign-ins
+
+Catervas in the cloud is in testing, with invited people only. In the cloud, a new agent runs Goose. An agent made earlier on Claude Code keeps Claude Code. A Goose agent thinks with the workspace's model key until an Owner signs it in to another account. Open the agent's **Settings**, then **Agent program**.
+
+To use your OpenRouter account:
+
+1. Press **Sign in with OpenRouter**.
+2. Sign in to OpenRouter on the page that opens, and approve Catervas.
+
+Catervas keeps the OpenRouter key encrypted, outside the agent's computer, and adds it to each call that the agent makes to OpenRouter.
+
+To use your ChatGPT plan:
+
+1. Press **Sign in with ChatGPT**. Catervas wakes the agent, which takes a few seconds.
+2. Press **Open the ChatGPT sign-in page**, and sign in there.
+3. Copy the address of the page that ChatGPT then shows. The page does not open, and its address starts with `http://localhost:1455`.
+4. Paste the address into Catervas, and press **Send**.
+
+ChatGPT sends your browser to your own computer, not to the agent's computer in the cloud. This is why you paste the address. Catervas then passes the address on to Goose, and the agent starts again on your ChatGPT plan. **Use the workspace's key instead** leaves either account.
+
+The workspace's spending limit does not apply to an agent on your own OpenRouter account or ChatGPT plan. You pay OpenRouter or OpenAI directly.
+
 ## In the cloud: your own Claude subscription
 
 Catervas in the cloud is in testing, with invited people only. These sections tell how it works for them.

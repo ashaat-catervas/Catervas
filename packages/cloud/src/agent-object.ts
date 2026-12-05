@@ -22,7 +22,7 @@ import { AgentSaves, type SaveKind } from "./agent-files.js";
 import { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
 import { RunnerLink, RunnerRefused } from "./runner-link.js";
 import type { CloudLimits } from "./sockets.js";
-import { modelHeaders, PROXIED, STAND_INS, TOOLS_HOST, type ProxyProps } from "./proxy.js";
+import { modelHeaders, PROXIED, STAND_INS, standInFor, TOOLS_HOST, type ProxyProps } from "./proxy.js";
 import { objectSql } from "./sql-object.js";
 import { isModelOption, MODELS_LIST, modelIdsFrom, onlyUsableModels, PROVIDER_VERSION } from "./model-choices.js";
 import { ObjectVault, vaultKeyBytes, type VaultEntry } from "./vault.js";
@@ -46,6 +46,13 @@ export interface CloudHarness {
    * that is meant to ask has its conversations opened with it, unless its own settings choose the option.
    */
   askMode?: { option: string; value: string };
+  /** The harness's instructions file, which a person changes in the agent's Details, from the home folder (~). Left out, Claude Code's. */
+  instructionsFile?: string;
+  /**
+   * Where Catervas writes its note to the agent at each start, for a harness that takes no note when a conversation
+   * opens (Goose). Left out, the note goes with each conversation, as Claude Code's helper takes it.
+   */
+  briefingFile?: string;
 }
 
 /** Claude Code, as the shared image holds it, through its ACP helper. */
@@ -58,7 +65,45 @@ export const CLAUDE_CODE_IN_BOX: CloudHarness = {
   env: { CLAUDE_CONFIG_DIR: `${IN_BOX.home}/.claude`, CLAUDE_CODE_EXECUTABLE: "/usr/local/bin/claude", MCP_TIMEOUT: "120000" },
   // As the daemon's adapter says: in its "default" mode Claude Code asks before it writes or runs anything.
   askMode: { option: "mode", value: "default" },
+  instructionsFile: "~/.claude/CLAUDE.md",
 };
+
+/**
+ * Goose, the default agent program (owner, 5 December 2026), as the shared image holds it: its ACP build, which speaks
+ * ACP on its input and output. Every file Goose keeps goes under its own folder in the agent's home, its keys out of
+ * the computer's keyring. Goose reads every file named in CONTEXT_FILE_NAMES from that folder at the start of a
+ * conversation, so Catervas's note goes in a file of its own, CATERVAS.md, beside the person's AGENTS.md.
+ */
+export const GOOSE_IN_BOX: CloudHarness = {
+  id: "goose",
+  command: "/usr/local/bin/goose-acp",
+  args: [],
+  env: {
+    GOOSE_PATH_ROOT: `${IN_BOX.home}/.goose`,
+    GOOSE_DISABLE_KEYRING: "1",
+    CONTEXT_FILE_NAMES: JSON.stringify([".goosehints", "AGENTS.md", "CATERVAS.md"]),
+    // Goose opens a sign-in page through this program, which the box writes; the page reaches the dashboard.
+    BROWSER: "/catervas/run/browser-open",
+  },
+  // Goose acts without asking in its default mode, "auto"; "approve" asks before every tool call.
+  askMode: { option: "mode", value: "approve" },
+  instructionsFile: "~/.goose/config/AGENTS.md",
+  briefingFile: "~/.goose/config/CATERVAS.md",
+};
+
+/** The model names Goose needs for the deployment's short ones, which Claude Code understands by themselves. */
+const GOOSE_MODELS: Record<string, string> = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5" };
+
+/** Where an agent's OpenRouter key is kept in its vault, and the address the proxy puts it in for. */
+const OPENROUTER_SECRET = "openrouter-key";
+const OPENROUTER_HOST = "openrouter.ai";
+/** How long an OpenRouter sign-in may take, from its start to the browser coming back. */
+const OPENROUTER_SIGN_IN_MS = 10 * 60_000;
+/** Goose's own request for its ChatGPT sign-in (goose-acp 1.62.0), and the only address its page may have. */
+const CHATGPT_REQUEST = { method: "_goose/unstable/providers/config/authenticate", params: { providerId: "chatgpt_codex" } };
+const CHATGPT_PAGE_ORIGIN = "https://auth.openai.com";
+/** Goose waits five minutes for the browser to come back; Catervas waits a little longer for Goose's answer. */
+const CHATGPT_SIGN_IN_MS = 330_000;
 
 /** The times an agent's object works to. Each has a default from the hosting plan. */
 export interface AgentTimings {
@@ -91,11 +136,21 @@ export const AGENT_TIMINGS: AgentTimings = { lookMs: 30_000, idleMs: 180_000, pr
  * passes on that sign-in, as Anthropic's terms require: the agent's calls to Anthropic then go straight out of
  * the container, not through the proxy, and the sign-in is left out of every save, so it ends when the agent sleeps.
  */
-export type ModelAccount = { uses: "workspace-key" } | { uses: "subscription"; personId: string; name: string; since: number };
+export type ModelAccount =
+  | { uses: "workspace-key" }
+  | { uses: "subscription"; personId: string; name: string; since: number }
+  // A person's own OpenRouter account, for an agent on Goose: its key is kept in the agent's vault, and the proxy puts
+  // it in place of a stand-in on each call to OpenRouter (owner, 5 December 2026).
+  | { uses: "openrouter"; personId: string; name: string; since: number }
+  // A person's own ChatGPT plan, for an agent on Goose: Goose signs in itself inside the container and keeps its
+  // sign-in in the agent's home folder; its calls to OpenAI go straight out of the container.
+  | { uses: "chatgpt"; personId: string; name: string; since: number };
 
 /** What the dashboard is told of an agent's model account. Never the sign-in itself. */
 export interface ModelAccountView {
-  uses: "workspace-key" | "subscription";
+  uses: "workspace-key" | "subscription" | "openrouter" | "chatgpt";
+  /** A ChatGPT sign-in under way: the page to open once Goose has given it. */
+  chatgptSignIn?: { page: string | null } | null;
   /** The person whose subscription it uses. */
   person: { id: string; name: string } | null;
   /** Whether Claude Code inside the container is signed in now: null while the agent sleeps or it is not known. */
@@ -348,6 +403,10 @@ const K = {
   instructions: "agent.instructions",
   modelAccount: "agent.model-account",
   claudeSignIn: "agent.claude-sign-in",
+  /** An OpenRouter sign-in under way: its state, the secret behind its challenge, and when it ends. */
+  openRouterSignIn: "agent.openrouter-sign-in",
+  /** A ChatGPT sign-in under way inside the container: the page Goose gave, and who started it. */
+  chatgptSignIn: "agent.chatgpt-sign-in",
   heldForSignIn: "agent.held-for-sign-in",
 } as const;
 
@@ -405,7 +464,7 @@ export function internetFrom(body: unknown): AgentInternet {
 }
 
 /** The secrets an agent's vault may keep, by name: its GitHub token, and the keys of its connectors. */
-const SECRET_NAME = /^(github-token|connector\/[a-z0-9-]{1,64}\/[a-z0-9_-]{1,64})$/;
+const SECRET_NAME = /^(github-token|openrouter-key|connector\/[a-z0-9-]{1,64}\/[a-z0-9_-]{1,64})$/;
 
 /**
  * What a container is started with where the proxy adds the keys outside it: a stand-in in place of each key, and
@@ -983,7 +1042,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
         if (typeof content !== "string") throw new CatervasError(400, "Give the file's text.");
         if (content.length > INSTRUCTIONS_MAX) throw new CatervasError(400, `The instructions are too long. Keep them under ${INSTRUCTIONS_MAX.toLocaleString("en")} characters.`);
         if (this.box?.running === true) {
-          await this.driver!.writeInstructions(content);
+          await this.driver!.writeInstructions(content, this.harness().instructionsFile);
           this.kv(K.instructions, { content, pending: false });
         } else this.kv(K.instructions, { content, pending: true });
         return [await this.instructionsView()];
@@ -997,7 +1056,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // A person's save that is still waiting for the next start is newer than what the container holds.
     if (this.box?.running === true && kept?.pending !== true) {
       try {
-        content = await this.driver!.readInstructions();
+        content = await this.driver!.readInstructions(this.harness().instructionsFile);
         this.kv(K.instructions, { content, pending: false });
       } catch {
         // The container is busy starting or stopping: the kept text is shown.
@@ -1017,7 +1076,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
   private async keepInstructions(): Promise<void> {
     if (this.get<KeptInstructions>(K.instructions)?.pending === true) return;
     try {
-      this.kv(K.instructions, { content: await this.driver!.readInstructions(), pending: false });
+      this.kv(K.instructions, { content: await this.driver!.readInstructions(this.harness().instructionsFile), pending: false });
     } catch {
       // Not read: the text kept earlier stays.
     }
@@ -1973,6 +2032,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
       // not see, add or pass on that sign-in.
       if (!this.subscription()) for (const host of PROXIED.model) await container.interceptOutboundHttps(host, to("model"));
       for (const host of PROXIED.github) await container.interceptOutboundHttps(host, to("github"));
+      // A person's OpenRouter account: its key goes in on the way out, as a connector program's does.
+      if (this.openRouter()) {
+        await container.interceptOutboundHttps(OPENROUTER_HOST, exports.AgentProxy({ props: { agentId, groupId, to: "keyed", secret: OPENROUTER_SECRET } satisfies ProxyProps }));
+      }
       await container.interceptOutboundHttp(TOOLS_HOST, to("tools"));
       // A connector program's service: its stand-in key is swapped for the real one on the way out.
       for (const { host, secret } of this.connections.keyed()) {
@@ -1988,6 +2051,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
     return (this.ctx as unknown as { exports?: Record<string, ((options: { props: unknown }) => Fetcher) | undefined> }).exports;
   }
 
+  /**
+   * How this agent's harness runs in the container: Goose for an agent on Goose, otherwise the deployment's own
+   * harness (Claude Code), so that agents made before Goose keep running as they did.
+   */
+  private harness(): CloudHarness & { instructionsFile: string } {
+    const harness = this.record().spec.harness.id === GOOSE_IN_BOX.id ? GOOSE_IN_BOX : this.made.harness;
+    return { ...harness, instructionsFile: harness.instructionsFile ?? "~/.claude/CLAUDE.md" };
+  }
+
   /** Whether this deployment has the proxy, which adds keys outside the containers. */
   private proxy(): boolean {
     return this.made?.keysOutside ?? (this.exports()?.AgentProxy !== undefined && this.ctx.container !== undefined);
@@ -1999,9 +2071,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const agentId = record.spec.id;
     const token = randomToken();
     this.store.setSeqOffset(agentId, 0);
-    const harness = this.made.harness;
+    const harness = this.harness();
     const servers = await this.toolServers();
     const waiting = this.get<KeptInstructions>(K.instructions);
+    const files = [
+      // Instructions a person saved while the agent slept, written over the file its saved home folder brought back.
+      ...(waiting?.pending === true ? [{ path: harness.instructionsFile, content: waiting.content }] : []),
+      // A harness that takes no note when a conversation opens reads it from its own file, written fresh each start.
+      ...(harness.briefingFile ? [{ path: harness.briefingFile, content: this.briefing(record.spec) }] : []),
+    ];
     await this.driver!.start(
       record.spec,
       { command: harness.command, args: harness.args, env: harness.env, cwd: IN_BOX.project },
@@ -2010,12 +2088,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
         protocol: "acp",
         startSeq: this.store.maxSeq(agentId),
         mcpServers: servers,
-        systemPrompt: this.briefing(record.spec),
+        ...(!harness.briefingFile && { systemPrompt: this.briefing(record.spec) }),
         skills: record.spec.skills ?? [],
         token,
         env: await this.startEnv(record.spec),
-        // Instructions a person saved while the agent slept, written over the file its saved home folder brought back.
-        ...(waiting?.pending === true && { files: [{ path: "~/.claude/CLAUDE.md", content: waiting.content }] }),
+        ...(files.length > 0 && { files }),
       },
     );
     if (waiting?.pending === true) this.kv(K.instructions, { content: waiting.content, pending: false });
@@ -2208,7 +2285,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const onlyWaiting = busy.length > 0 && busy.every((sessionId) => waiting.has(sessionId)) && this.get<boolean>(K.canResume) === true;
     // Messages kept until a person signs the agent in again do not keep it awake.
     const waitingMessages = this.inbox().length > 0 && !this.get<boolean>(K.heldForSignIn);
-    const idle = this.terminals === 0 && !waitingMessages && (stats?.commands.length ?? 0) === 0 && (busy.length === 0 || onlyWaiting);
+    // A ChatGPT sign-in under way waits for the person's browser inside the container, so the agent stays awake.
+    const signingIn = this.get(K.chatgptSignIn) != null;
+    const idle = !signingIn && this.terminals === 0 && !waitingMessages && (stats?.commands.length ?? 0) === 0 && (busy.length === 0 || onlyWaiting);
 
     if (this.get<boolean>(K.raise) && busy.length === 0 && this.inbox().length === 0) {
       await this.raiseSize();
@@ -2249,9 +2328,27 @@ export class AgentObject extends DurableObject<CloudEnv> {
     return account?.uses === "subscription" ? account : null;
   }
 
+  /** The person whose ChatGPT plan the agent uses, or null. */
+  private chatgpt(): { personId: string; name: string } | null {
+    const account = this.get<ModelAccount>(K.modelAccount);
+    return account?.uses === "chatgpt" ? account : null;
+  }
+
+  /** The person whose OpenRouter account the agent uses, or null. */
+  private openRouter(): { personId: string; name: string } | null {
+    const account = this.get<ModelAccount>(K.modelAccount);
+    return account?.uses === "openrouter" ? account : null;
+  }
+
   private modelAccountView(awake: boolean): ModelAccountView {
     const mine = this.subscription();
     const subscriptionsOffered = this.subscriptionsOffered();
+    const router = this.openRouter();
+    if (router) return { uses: "openrouter", person: { id: router.personId, name: router.name }, signedIn: true, email: null, waitingForSignIn: false, subscriptionsOffered };
+    const underWay = this.get<{ page: string | null }>(K.chatgptSignIn) ?? null;
+    const chat = this.chatgpt();
+    if (chat) return { uses: "chatgpt", person: { id: chat.personId, name: chat.name }, signedIn: true, email: null, waitingForSignIn: false, subscriptionsOffered, chatgptSignIn: underWay };
+    if (underWay) return { uses: "workspace-key", person: null, signedIn: null, email: null, waitingForSignIn: false, subscriptionsOffered, chatgptSignIn: underWay };
     if (!mine) return { uses: "workspace-key", person: null, signedIn: null, email: null, waitingForSignIn: false, subscriptionsOffered };
     const known = awake ? this.get<{ loggedIn: boolean; email: string | null }>(K.claudeSignIn) : undefined;
     return {
@@ -2290,6 +2387,21 @@ export class AgentObject extends DurableObject<CloudEnv> {
       if (chosen.AGENT_MODEL && env.ANTHROPIC_MODEL === undefined) env.ANTHROPIC_MODEL = chosen.AGENT_MODEL;
       if (chosen.AGENT_EFFORT && env.CLAUDE_CODE_EFFORT_LEVEL === undefined) env.CLAUDE_CODE_EFFORT_LEVEL = chosen.AGENT_EFFORT;
     }
+    if (spec.harness.id === GOOSE_IN_BOX.id && this.chatgpt()) {
+      // Goose on a person's ChatGPT plan, signed in inside the container: no model key at all.
+      delete env.ANTHROPIC_API_KEY;
+      env.GOOSE_PROVIDER = "chatgpt_codex";
+    } else if (spec.harness.id === GOOSE_IN_BOX.id && this.openRouter()) {
+      // Goose on a person's OpenRouter account: a stand-in key, which the proxy swaps for the one in the vault.
+      delete env.ANTHROPIC_API_KEY;
+      env.GOOSE_PROVIDER = "openrouter";
+      env.OPENROUTER_API_KEY = standInFor(OPENROUTER_SECRET);
+    } else if (spec.harness.id === GOOSE_IN_BOX.id && "ANTHROPIC_API_KEY" in env) {
+      // Goose on the workspace's model key: Anthropic, whose calls the proxy takes and puts the key in, with the
+      // deployment's model. Goose needs a model's full name, not the short one Claude Code understands.
+      env.GOOSE_PROVIDER = "anthropic";
+      if (chosen.AGENT_MODEL) env.GOOSE_MODEL = GOOSE_MODELS[chosen.AGENT_MODEL] ?? chosen.AGENT_MODEL;
+    }
     return env;
   }
 
@@ -2315,8 +2427,14 @@ export class AgentObject extends DurableObject<CloudEnv> {
         if ((await this.internet()).locked) throw new CatervasError(409, SUBSCRIPTION_WORDS.locked);
       }
       const before = this.subscription();
-      const same = uses === "workspace-key" ? before === null : before?.personId === person.id;
+      const router = this.openRouter();
+      const chat = this.chatgpt();
+      const same = uses === "workspace-key" ? before === null && router === null && chat === null : before?.personId === person.id;
       if (same) return this.view();
+      // Leaving a ChatGPT plan forgets Goose's sign-in in the container, where it is awake.
+      if (chat && this.box?.running) await this.boxCall("/run", { command: "rm", args: ["-f", `${IN_BOX.home}/.goose/config/chatgpt_codex/tokens.json`] }).catch(() => undefined);
+      // Leaving an OpenRouter account forgets its key.
+      if (router) this.vault.remove(OPENROUTER_SECRET);
       if (this.box?.running) {
         if (before) await this.boxCall("/claude-sign-out").catch(() => undefined);
         await this.sleep("its model account was changed");
@@ -2329,6 +2447,134 @@ export class AgentObject extends DurableObject<CloudEnv> {
       if (uses === "workspace-key" && this.inbox().length > 0) this.ctx.waitUntil(this.serial(() => this.deliver()).catch(() => undefined));
       return this.view();
     });
+  }
+
+  /**
+   * Start a person's OpenRouter sign-in for an agent on Goose (OpenRouter's PKCE sign-in for apps, which needs no app
+   * registered with OpenRouter). Gives the OpenRouter page to open; OpenRouter sends the browser back to `origin`,
+   * to this agent, with a one-time code. The state is random, good once and for ten minutes.
+   */
+  async beginOpenRouterSignIn(origin: string): Promise<Answer<{ url: string }>> {
+    return guarded(async () => {
+      if (this.record().spec.harness.id !== GOOSE_IN_BOX.id) throw new CatervasError(400, "Only an agent on Goose signs in with OpenRouter.");
+      const state = base64url(crypto.getRandomValues(new Uint8Array(24)));
+      const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+      const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+      this.kv(K.openRouterSignIn, { state, verifier, until: Date.now() + OPENROUTER_SIGN_IN_MS });
+      const back = new URL(`${origin}/api/openrouter/callback/${encodeURIComponent(this.agentId())}`);
+      back.searchParams.set("state", state);
+      const page = new URL("/auth", this.openRouterSite());
+      page.searchParams.set("callback_url", back.toString());
+      page.searchParams.set("code_challenge", challenge);
+      page.searchParams.set("code_challenge_method", "S256");
+      return { url: page.toString() };
+    });
+  }
+
+  /**
+   * OpenRouter sent the browser back with a code: trade it for a key, keep the key in the vault, and make the agent
+   * use the person's OpenRouter account. An awake agent is put to sleep, because its container is started differently.
+   */
+  async completeOpenRouterSignIn(state: string, code: string, person: { id: string; name?: string | null; email?: string | null }): Promise<Answer<{ agent: string }>> {
+    return guarded(() =>
+      this.serial(async () => {
+        const pending = this.get<{ state: string; verifier: string; until: number }>(K.openRouterSignIn);
+        this.kv(K.openRouterSignIn, null);
+        if (!pending || pending.state !== state || pending.until < Date.now()) {
+          throw new CatervasError(400, "This sign-in has expired or was already used. Start it again from Catervas.");
+        }
+        const send = this.made.send ?? ((input, init) => fetch(input, init));
+        const answer = await send(new URL("/api/v1/auth/keys", this.openRouterSite()).toString(), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code, code_verifier: pending.verifier, code_challenge_method: "S256" }),
+        });
+        const body = (await answer.json().catch(() => null)) as { key?: unknown } | null;
+        if (!answer.ok || typeof body?.key !== "string" || body.key === "") throw new CatervasError(502, `OpenRouter did not give a key (it answered ${answer.status}).`);
+        await this.vault.set(OPENROUTER_SECRET, body.key, person.id);
+        if (this.box?.running) await this.sleep("its model account was changed");
+        this.kv<ModelAccount>(K.modelAccount, { uses: "openrouter", personId: person.id, name: person.name ?? person.email ?? "Someone", since: Date.now() });
+        await this.tellWorkspace();
+        return { agent: this.record().spec.name };
+      }),
+    );
+  }
+
+  /**
+   * Start a person's ChatGPT sign-in for an agent on Goose. The agent is woken, Goose is sent its own sign-in request,
+   * and the sign-in page it opens through its BROWSER program is given to the dashboard. ChatGPT then sends the
+   * person's browser to localhost:1455, which in the cloud is the person's own computer, so the person pastes that
+   * address into Catervas (`returnChatGptSignIn`), which passes it on to Goose. Only a page on auth.openai.com is shown.
+   */
+  async beginChatGptSignIn(person: { id: string; name?: string | null; email?: string | null }): Promise<Answer<{ page: string | null }>> {
+    return guarded(async () => {
+      if (this.record().spec.harness.id !== GOOSE_IN_BOX.id) throw new CatervasError(400, "Only an agent on Goose signs in with ChatGPT.");
+      if ((await this.internet()).locked) throw new CatervasError(409, "A locked agent reaches only the addresses an Owner lets it reach, and a ChatGPT plan needs OpenAI's own addresses. Open the agent's internet first.");
+      if (this.get(K.chatgptSignIn) != null) throw new CatervasError(409, "A ChatGPT sign-in is already under way for this agent.");
+      await this.serial(async () => {
+        if (!this.box?.running || !this.link) await this.wake("a ChatGPT sign-in");
+        await this.boxCall("/browser-pages-clear");
+        this.kv(K.chatgptSignIn, { page: null });
+      });
+      // Goose answers only when the sign-in has ended, so its answer is waited for apart from this call.
+      this.ctx.waitUntil(this.runChatGptSignIn(person));
+      for (let waited = 0; waited < 20_000; waited += 500) {
+        const pages = ((await this.boxCall("/browser-pages")) as { pages?: string[] }).pages ?? [];
+        const page = pages.find((each) => URL.canParse(each) && new URL(each).origin === CHATGPT_PAGE_ORIGIN);
+        if (page) {
+          this.kv(K.chatgptSignIn, { page });
+          await this.tellWorkspace();
+          return { page };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      return { page: null };
+    });
+  }
+
+  /** The person pasted the address ChatGPT sent their browser to: it is passed on to Goose in the container. */
+  async returnChatGptSignIn(address: unknown): Promise<Answer<{ ok: true }>> {
+    return guarded(async () => {
+      if (this.get(K.chatgptSignIn) == null || !this.box?.running) throw new CatervasError(409, "No ChatGPT sign-in is under way for this agent. Start it again.");
+      let url: URL;
+      try {
+        url = new URL(String(address ?? "").trim());
+      } catch {
+        throw new CatervasError(400, "Paste the whole address from your browser's address bar, starting with http://localhost:1455.");
+      }
+      const local = (url.hostname === "localhost" || url.hostname === "127.0.0.1") && url.port === "1455" && url.pathname === "/auth/callback";
+      if (!local || !url.searchParams.get("code") || !url.searchParams.get("state")) {
+        throw new CatervasError(400, "This is not the address ChatGPT sent you to. It starts with http://localhost:1455/auth/callback.");
+      }
+      const answer = (await this.boxCall("/sign-in-return", { path: url.pathname + url.search })) as { status?: number; error?: string };
+      if (answer.error) throw new CatervasError(502, answer.error);
+      return { ok: true as const };
+    });
+  }
+
+  /** Wait for Goose's answer to its ChatGPT sign-in, then start the agent again on the person's plan. */
+  private async runChatGptSignIn(person: { id: string; name?: string | null; email?: string | null }): Promise<void> {
+    try {
+      await this.link!.request("harness.signIn", { methodId: "chatgpt", request: CHATGPT_REQUEST }, CHATGPT_SIGN_IN_MS);
+      await this.serial(async () => {
+        this.kv<ModelAccount>(K.modelAccount, { uses: "chatgpt", personId: person.id, name: person.name ?? person.email ?? "Someone", since: Date.now() });
+        this.kv(K.chatgptSignIn, null);
+        // The container is started with its service, so it sleeps and wakes again. Its home folder, which holds
+        // Goose's new sign-in, is saved at the sleep and brought back at the wake.
+        await this.sleep("signed in to a ChatGPT plan");
+        await this.wake("signed in to a ChatGPT plan");
+        await this.tellWorkspace();
+      });
+    } catch (error) {
+      this.kv(K.chatgptSignIn, null);
+      this.note("error", { message: `The ChatGPT sign-in did not finish: ${(error as Error).message}` });
+      await this.tellWorkspace().catch(() => undefined);
+    }
+  }
+
+  /** OpenRouter's own site, or the tests' stand-in. */
+  private openRouterSite(): string {
+    return (this.env as { OPENROUTER_SITE?: string }).OPENROUTER_SITE ?? "https://openrouter.ai";
   }
 
   /** Whether Claude Code inside the container is signed in, as `claude auth status` says. Only a yes is remembered. */
@@ -2655,4 +2901,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
       }, view, answered)
       .catch(() => undefined);
   }
+}
+
+/** Bytes as base64url, without padding, as PKCE wants them. */
+function base64url(bytes: Uint8Array): string {
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }

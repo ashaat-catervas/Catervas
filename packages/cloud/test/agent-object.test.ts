@@ -126,7 +126,10 @@ describe("an agent's object", () => {
     expect((await call("ada", "GET", `/api/agents/${id}/previews`)).body).toEqual([]);
     const harnesses = await call("ada", "GET", "/api/harnesses");
     expect(harnesses.status).toBe(200);
-    expect(harnesses.body).toEqual([expect.objectContaining({ id: "claude-code", installed: true, supported: true, container: true, install: null })]);
+    expect(harnesses.body).toEqual([
+      expect.objectContaining({ id: "goose", installed: true, supported: true, container: true, install: null }),
+      expect.objectContaining({ id: "claude-code", installed: true, supported: true, container: true, install: null }),
+    ]);
   });
 
   it("gives the number of its newest event in its view, so that a dashboard with no live connection knows when to read more", async () => {

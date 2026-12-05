@@ -84,10 +84,24 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
 }
 
 /**
- * The agent programs an agent in the cloud can run, in the form of the daemon's `HarnessView`: Claude Code only, for
- * now, which the shared image holds, so it is always installed and never installed by a person.
+ * The agent programs an agent in the cloud can run, in the form of the daemon's `HarnessView`. The shared image holds
+ * both, so each is always installed and never installed by a person. Which ones new agents may run is the
+ * deployment's choice (`CLOUD_PROGRAMS`): Goose only, unless it says otherwise (owner, 5 December 2026).
  */
-export const CLOUD_HARNESSES: HarnessView[] = [
+const ALL_CLOUD_HARNESSES: HarnessView[] = [
+  {
+    id: "goose",
+    name: "Goose",
+    installed: true,
+    version: null,
+    supported: true,
+    reason: null,
+    container: true,
+    context: [],
+    install: null,
+    effort: null,
+    extraFiles: false,
+  },
   {
     id: "claude-code",
     name: "Claude Code",
@@ -101,6 +115,17 @@ export const CLOUD_HARNESSES: HarnessView[] = [
     effort: null,
   },
 ];
+
+/** The programs new agents of this deployment may run, Goose first. */
+export function cloudHarnesses(env: { CLOUD_PROGRAMS?: string }): HarnessView[] {
+  const allowed = (env.CLOUD_PROGRAMS ?? "goose").split(",").map((each) => each.trim());
+  return ALL_CLOUD_HARNESSES.filter((harness) => allowed.includes(harness.id));
+}
+
+/** The refusal of a program the deployment does not offer, naming those it does. */
+function notOffered(env: { CLOUD_PROGRAMS?: string }): CatervasError {
+  return new CatervasError(400, `Agents in the cloud run ${cloudHarnesses(env).map((harness) => harness.name).join(" or ")} for now.`);
+}
 
 const SIGNED_OUT = { error: "Not signed in.", signedOut: true };
 const NOT_HERE = "This is not offered by Catervas in the cloud yet.";
@@ -310,7 +335,7 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
   const makeAgent = env.AGENTS
     ? async (groupId: string, input: Pick<CreateAgentInput, "name" | "harness" | "settings" | "approvals" | "jobsOnly">): Promise<CloudAgentView> => {
         const agents = env.AGENTS!;
-        if (input.harness.id !== "claude-code") throw new CatervasError(400, "Agents in the cloud run Claude Code for now.");
+        if (!cloudHarnesses(env).some((harness) => harness.id === input.harness.id)) throw notOffered(env);
         const taken = new Set((await accounts.agentsOf(groupId)).map((agent) => agent.name.toLowerCase()));
         let name = input.name ?? "Agent";
         for (let count = 2; input.name === undefined && taken.has(name.toLowerCase()); count++) name = `Agent ${count}`;
@@ -366,8 +391,8 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
   table.post("/api/groups", async (call: RouteRequest, reply) => {
     const input = CreateGroupInput.parse(call.body);
     // Refused before anything is made, so that no workspace is left without the agent that was asked for.
-    if (input.firstAgent && input.agentHarness !== undefined && input.agentHarness !== "claude-code") {
-      throw new CatervasError(400, "Agents in the cloud run Claude Code for now.");
+    if (input.firstAgent && input.agentHarness !== undefined && !cloudHarnesses(env).some((harness) => harness.id === input.agentHarness)) {
+      throw notOffered(env);
     }
     const spec = GroupSpec.parse({
       id: newId("grp"),
@@ -383,12 +408,14 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     });
     await accounts.createWorkspace(spec, person.id);
     let view = await stubOf(spec.id).setUp(spec, await peopleOf(spec.id));
-    // As on a person's computer: the workspace's first agent, named after it, and its Welcome page. The cloud runs
-    // Claude Code only. An agent that cannot be made is only logged, and the workspace is made all the same.
+    // As on a person's computer: the workspace's first agent, named after it, and its Welcome page, on the program
+    // asked for, or else the first the deployment offers (Goose). An agent that cannot be made is only logged, and the
+    // workspace is made all the same.
     let agentName: string | null = null;
     if (input.firstAgent && makeAgent) {
       try {
-        agentName = (await makeAgent(spec.id, { name: workspaceAgentName(spec.name), harness: { id: "claude-code" } })).name;
+        const program = input.agentHarness ?? cloudHarnesses(env)[0]?.id ?? "goose";
+        agentName = (await makeAgent(spec.id, { name: workspaceAgentName(spec.name), harness: { id: program } })).name;
       } catch (error) {
         console.error(JSON.stringify({ workspace: "first-agent-not-made", message: String(error) }));
       }
@@ -410,7 +437,7 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
   if (env.AGENTS) {
     const agents = env.AGENTS;
     const agentStub = (agentId: string) => agents.get(agents.idFromName(agentId));
-    table.get("/api/harnesses", async () => CLOUD_HARNESSES);
+    table.get("/api/harnesses", async () => cloudHarnesses(env));
     // The ready-made lists, read by the Ecosystems section for each part's name and description, and the bundles,
     // with the parts an agent in the cloud cannot be given yet and why.
     table.get("/api/catalog", async () => CATALOG);
@@ -584,6 +611,29 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       const done = await stub.completeConnectorSignIn(query.state, query.code, query.iss);
       if ("refused" in done) return page(done.refused.message.replace(/[<>&]/g, ""), done.refused.status);
       return page(`${done.value.connector.replace(/[<>&]/g, "")} is connected. You can close this page; the agent uses it from its next waking.`);
+    });
+    // A person's own OpenRouter account for an agent on Goose (owner, 5 December 2026): the page to open, and the
+    // address OpenRouter sends the browser back to, with a one-time code that the agent's object trades for a key.
+    table.post<{ Params: { id: string } }>("/api/agents/:id/harness/openrouter", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).beginOpenRouterSignIn(new URL(request.url).origin)),
+    );
+    // A person's own ChatGPT plan for an agent on Goose: the sign-in starts inside the agent's container, and the
+    // address ChatGPT then sends the person's browser to (localhost:1455) is pasted back here and passed on.
+    table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).beginChatGptSignIn({ id: person.id, name: person.name, email: person.email })),
+    );
+    table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/return", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).returnChatGptSignIn((call.body as { address?: unknown } | undefined)?.address)),
+    );
+    table.get<{ Params: { agent: string } }>("/api/openrouter/callback/:agent", async (call, reply) => {
+      const query = (call.query ?? {}) as Record<string, string>;
+      const page = (words: string, status = 200) =>
+        reply.code(status).header("content-type", "text/html; charset=utf-8").send(`<!doctype html><meta charset="utf-8"><title>Catervas</title><p style="font:16px system-ui;margin:3em">${words}</p>`);
+      if (!query.state || !query.code) return page("OpenRouter did not send Catervas a sign-in. Close this page and try again.", 400);
+      const stub = await agentIn(call.params.agent, "manage-connections");
+      const done = await stub.completeOpenRouterSignIn(query.state, query.code, { id: person.id, name: person.name, email: person.email });
+      if ("refused" in done) return page(done.refused.message.replace(/[<>&]/g, ""), done.refused.status);
+      return page(`${done.value.agent.replace(/[<>&]/g, "")} now uses your OpenRouter account. You can close this page.`);
     });
     table.delete<{ Params: { id: string } }>("/api/agents/:id", async (call, reply) => {
       const groupId = await accounts.workspaceOfAgent(call.params.id);

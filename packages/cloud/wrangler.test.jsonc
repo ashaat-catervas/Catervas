@@ -23,5 +23,5 @@
     { "tag": "v3", "new_sqlite_classes": ["CappedWorkspaceObject"] }
   ],
   // The vault key of the tests: a made-up value that locks nothing real.
-  "vars": { "CONTAINER_CEILING": "50", "GITHUB_CLIENT_ID": "stand-in-client", "GITHUB_CLIENT_SECRET": "stand-in-secret", "GITHUB_WEB_URL": "https://github.test", "GITHUB_API_URL": "https://api.github.test", "VAULT_KEY": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", "CLAUDE_SUBSCRIPTION_TOKENS": "on", "AGENT_MODEL": "haiku", "AGENT_EFFORT": "low" }
+  "vars": { "CONTAINER_CEILING": "50", "GITHUB_CLIENT_ID": "stand-in-client", "GITHUB_CLIENT_SECRET": "stand-in-secret", "GITHUB_WEB_URL": "https://github.test", "GITHUB_API_URL": "https://api.github.test", "VAULT_KEY": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", "CLAUDE_SUBSCRIPTION_TOKENS": "on", "AGENT_MODEL": "haiku", "AGENT_EFFORT": "low", "CLOUD_PROGRAMS": "goose,claude-code", "OPENROUTER_SITE": "https://openrouter.test" }
 }
