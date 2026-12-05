@@ -2629,6 +2629,12 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const stub = this.workspace();
     if (!stub) return;
     const view = await this.view();
+    // The requests people answered lately go with the view, so that the Inbox reads them from the workspace.
+    const answered = answeredFrom(
+      { id: view.id, name: view.name },
+      this.store.recentEventsOfType(view.id, "permission.request", 500),
+      this.store.recentEventsOfType(view.id, "permission.answered", 50),
+    );
     await stub
       .agentChanged(view.id, {
         id: view.id,
@@ -2645,7 +2651,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
         questions: this.requests().filter((each) => each.own).map((each) => each.id),
         sessions: this.store.listSessions(view.id).map((session) => session.id).slice(-200),
         jobsOnly: view.jobsOnly,
-      }, view)
+      }, view, answered)
       .catch(() => undefined);
   }
 }
