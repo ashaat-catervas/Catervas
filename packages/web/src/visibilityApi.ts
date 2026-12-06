@@ -70,6 +70,8 @@ export const CLAUDE_AGENT = "agent:claude-code";
 /** A model's name in plain words, such as "OpenAI, gpt-chat-latest". */
 export function modelName(model: string): string {
   if (model === CLAUDE_AGENT) return "Claude, through your agent";
+  // Claude's answers carry the model the agent used, such as "agent:claude-code:haiku".
+  if (model.startsWith(`${CLAUDE_AGENT}:`)) return `Claude (${model.slice(CLAUDE_AGENT.length + 1)}), through your agent`;
   const [maker, name] = model.split("/", 2);
   const known = MAKERS.find((each) => each.id === maker);
   return `${known?.name ?? maker}, ${name ?? model}`;
