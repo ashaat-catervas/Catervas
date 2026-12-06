@@ -19,11 +19,23 @@ export function sameChoice(a: EmailChoice, b: EmailChoice): boolean {
   return a.kind === b.kind && ("id" in a ? a.id : null) === ("id" in b ? b.id : null);
 }
 
-/** The choice to show first: the first alias, else the place to add a domain. */
-export function firstChoice(view: DomainMailView | null): EmailChoice {
+/**
+ * The choice to show first: the first alias; else the Outlook mailbox when one is connected, so that a workspace
+ * that reads Outlook here opens on it as before; else the place to add a domain.
+ */
+export function firstChoice(view: DomainMailView | null, outlookSignedIn = false): EmailChoice {
   const alias = view?.domains.flatMap((domain) => domain.aliases)[0];
-  return alias ? { kind: "alias", id: alias.id } : { kind: "add" };
+  if (alias) return { kind: "alias", id: alias.id };
+  return outlookSignedIn ? { kind: "outlook" } : { kind: "add" };
 }
+
+/**
+ * The choice of each workspace while the dashboard is open, so that leaving the Email place and coming back shows
+ * the same alias or the same Outlook folder at once (owner, 27 November 2026).
+ */
+const keptChoices = new Map<string, EmailChoice>();
+export const keptChoice = (groupId: string): EmailChoice | null => keptChoices.get(groupId) ?? null;
+export const keepChoice = (groupId: string, choice: EmailChoice): void => void keptChoices.set(groupId, choice);
 
 /** Whether a choice still names something there. */
 export function choiceExists(view: DomainMailView | null, choice: EmailChoice): boolean {
@@ -65,7 +77,7 @@ export function DomainsSidebar({
     </button>
   );
   return (
-    <nav aria-label="Domains" className="flex w-[240px] shrink-0 flex-col overflow-y-auto rounded-xl border border-line bg-sidebar p-2.5">
+    <nav aria-label="Domains" className="flex h-[calc(100vh-10rem)] min-h-[520px] w-[240px] shrink-0 flex-col overflow-y-auto rounded-xl border border-line bg-sidebar p-2.5">
       <p className="mx-2 mt-1 mb-2 text-[11px] tracking-wide text-ink-3 uppercase">Domains</p>
       {view === null ? (
         <p className="mx-2 text-[12.5px] text-ink-3">Reading…</p>
@@ -116,7 +128,7 @@ export function DomainsSidebar({
         {item({ kind: "add" }, <><Plus size={15} aria-hidden className="text-ink-3" /> Add domain</>, "Add domain")}
       </div>
       {outlook && (
-        <div className="mt-auto border-t border-line pt-2">
+        <div className="mt-3 border-t border-line pt-2">
           {item({ kind: "outlook" }, <><Inbox size={15} aria-hidden className="text-ink-3" /> Outlook mailbox</>, "Outlook mailbox")}
         </div>
       )}
@@ -366,7 +378,7 @@ export function DomainSettings({
                 void store.removeDomain(group.id, domain.id).then((next) => {
                   if (!next) return;
                   onView(next);
-                  onChoose(firstChoice(next));
+                  onChoose({ kind: "add" });
                 })
               }
             >

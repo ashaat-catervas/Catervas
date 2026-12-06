@@ -12,15 +12,13 @@ import { CatervasError } from "./errors.js";
 
 /** The permissions Catervas asks a person's Cloudflare account for, as Cloudflare names them. */
 export const CLOUDFLARE_SCOPES = [
-  // GET /accounts, to name the account.
-  "account-settings.read",
-  // GET /zones, the account's domains.
+  // GET /zones, the account's domains, each with the account it is in.
   "zone.read",
   // GET /zones/:zone/dns_records, to see whether a domain already receives mail elsewhere.
   "dns.read",
   // Email Routing's settings of a domain, to switch it on.
   "zone-settings.write",
-  // A rule for each alias.
+  // A rule for each alias, and reading the rules already there.
   "email-routing-rule.write",
   // The receiving program.
   "workers-scripts.write",
@@ -145,6 +143,25 @@ export class CloudflareApi {
     })) as { id?: string } | null;
     if (typeof result?.id !== "string") throw new CatervasError(502, "Cloudflare did not say which rule it made.");
     return result.id;
+  }
+
+  /** The addresses that the domain's rules already match, each with its rule's id. */
+  async ruleAddresses(zoneId: string): Promise<Array<{ id: string; address: string }>> {
+    const found: Array<{ id: string; address: string }> = [];
+    for (let page = 1; page <= 20; page++) {
+      const result = (await this.send("GET", `/zones/${enc(zoneId)}/email/routing/rules?per_page=50&page=${page}`)) as Array<{
+        id?: string;
+        matchers?: Array<{ type?: string; value?: string }>;
+      }> | null;
+      const list = Array.isArray(result) ? result : [];
+      for (const rule of list) {
+        for (const matcher of rule.matchers ?? []) {
+          if (matcher.type === "literal" && typeof matcher.value === "string" && typeof rule.id === "string") found.push({ id: rule.id, address: matcher.value.toLowerCase() });
+        }
+      }
+      if (list.length < 50) break;
+    }
+    return found;
   }
 
   /** Remove one rule Catervas made. A rule that is already gone is not a fault. */

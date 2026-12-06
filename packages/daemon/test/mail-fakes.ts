@@ -156,6 +156,11 @@ export class FakeCloudflare {
       this.mx.set(name, ["route1.mx.cloudflare.net", "route2.mx.cloudflare.net"]);
       return [];
     }
+    if (parts[0] === "zones" && parts[4] === "rules" && parts.length === 5 && method === "GET") {
+      return [...this.rules.entries()]
+        .filter(([, rule]) => rule.zone === parts[1])
+        .map(([id, rule]) => ({ id, matchers: [{ type: "literal", field: "to", value: rule.address }], actions: [{ type: rule.script ? "worker" : "forward" }] }));
+    }
     if (parts[0] === "zones" && parts[4] === "rules" && method === "POST") {
       const rule = body as { matchers: Array<{ value: string }>; actions: Array<{ value: string[] }> };
       const id = `rule-${this.nextRule++}`;

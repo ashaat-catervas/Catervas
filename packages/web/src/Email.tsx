@@ -25,7 +25,7 @@ import { mayManagePeople } from "./people";
 import { store, useCatervas } from "./store";
 import { Button, ConfirmButton, Switch } from "./ui";
 import type { DomainMailView } from "@catervas/daemon";
-import { AddDomain, AliasInbox, DomainSettings, DomainsSidebar, choiceExists, firstChoice, type EmailChoice } from "./EmailDomains";
+import { AddDomain, AliasInbox, DomainSettings, DomainsSidebar, choiceExists, firstChoice, keepChoice, keptChoice, type EmailChoice } from "./EmailDomains";
 import { checkedWords, fullWhen, isFolder, joinFirstPage, listKey, mailBoxes, rowPerson, safeEmailPage, splitAddresses, tagWords, whenWords, type MailBoxEntry } from "./emailView";
 
 /*
@@ -90,7 +90,11 @@ export function EmailView({ group, agents }: { group: GroupView; agents: AgentVi
 
   // Email with the workspace's own domains, read again whenever the stream says the mail changed.
   const [domains, setDomains] = useState<DomainMailView | null>(null);
-  const [choice, setChoice] = useState<EmailChoice | null>(null);
+  const [choice, setChosen] = useState<EmailChoice | null>(() => keptChoice(group.id));
+  const setChoice = (next: EmailChoice) => {
+    keepChoice(group.id, next);
+    setChosen(next);
+  };
   useEffect(() => {
     if (!owner) return;
     let current = true;
@@ -101,8 +105,8 @@ export function EmailView({ group, agents }: { group: GroupView; agents: AgentVi
       current = false;
     };
   }, [group.id, changes, owner]);
-  useEffect(() => setChoice(null), [group.id]);
-  const shown: EmailChoice = choice !== null && choiceExists(domains, choice) ? choice : firstChoice(domains);
+  useEffect(() => setChosen(keptChoice(group.id)), [group.id]);
+  const shown: EmailChoice = choice !== null && choiceExists(domains, choice) ? choice : firstChoice(domains, view?.signedIn === true);
 
   if (!owner) {
     return (

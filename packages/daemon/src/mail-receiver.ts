@@ -72,6 +72,10 @@ export class Mailbox {
     this.sql = state.storage.sql;
     this.sql.exec("CREATE TABLE IF NOT EXISTS mail (id TEXT PRIMARY KEY, at INTEGER NOT NULL, rcpt TEXT NOT NULL, sender TEXT NOT NULL, size INTEGER NOT NULL, pieces INTEGER NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS piece (id TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (id, n))");
+    // Catervas's ping is answered without waking the mailbox, so that a quiet mailbox costs nothing.
+    if (typeof state.setWebSocketAutoResponse === "function" && typeof WebSocketRequestResponsePair === "function") {
+      state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    }
   }
 
   async fetch(request) {

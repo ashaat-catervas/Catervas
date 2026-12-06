@@ -56,6 +56,8 @@ To remove an alias, open its domain and press the bin beside the alias. Mail to 
 
 To remove a domain, open it and press **Remove domain**. Its aliases go, with their mail. When no domain of the workspace uses a Cloudflare account any more, Catervas removes its receiving program from that account too. Cloudflare's email service stays on for the domain, because switching it off can change records that you rely on. Switch it off in Cloudflare if you want.
 
+Caution: Remove the domains before you delete a workspace. Deleting the workspace does not reach Cloudflare, so its aliases keep receiving mail that nobody collects. If you deleted the workspace first, delete the Worker named catervas-mail-… and its Email Routing rules in Cloudflare.
+
 ## The Outlook mailbox
 
 A workspace can also have one **mailbox**: an Outlook account that an Owner of the workspace connects. It shows as **Outlook mailbox** at the bottom of the sidebar, where this copy of Catervas can connect one. The mailbox belongs to the workspace, not to one person. You read and write its email in the Email place. The workspace's agents can read it, write replies as drafts and, with your yes, send them.

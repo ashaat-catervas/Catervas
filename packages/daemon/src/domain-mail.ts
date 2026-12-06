@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import WebSocket from "ws";
 import { CLOUDFLARE_MAIL_HOST, CLOUDFLARE_SCOPES, CloudflareApi, cloudflareSender, type CloudflareSend, type CloudflareZone } from "./cloudflare-api.js";
 import { CatervasError } from "./errors.js";
-import { parseMail } from "./mail-parse.js";
+import { parseMail, type ParsedMail } from "./mail-parse.js";
 import { RECEIVER_VERSION, receiverScriptName, receiverUpload } from "./mail-receiver.js";
 import type { ConnectorSignIn } from "./oauth.js";
 import type { Store } from "./store.js";
@@ -329,7 +329,12 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string] }> {
     }
     const receiver = this.options.store.mailReceivers(groupId).find((each) => each.accountId === domain.accountId);
     if (!receiver) throw new CatervasError(409, "The receiving program of this domain is missing. Remove the domain and add it again.");
-    const ruleId = await this.api(groupId).addRule(domain.zoneId, address, receiver.script);
+    const api = this.api(groupId);
+    // An address the person already routes in Cloudflare, such as to their own mailbox, is never taken over.
+    if ((await api.ruleAddresses(domain.zoneId)).some((rule) => rule.address === address)) {
+      throw new CatervasError(409, `${address} already has a rule in Cloudflare that Catervas did not make. Catervas leaves it as it is. Remove that rule in Cloudflare first, or choose another name.`);
+    }
+    const ruleId = await api.addRule(domain.zoneId, address, receiver.script);
     const row: MailAliasRow = {
       id: `mali_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
       groupId,
@@ -613,7 +618,7 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string] }> {
       const raw = new Uint8Array(await answer.arrayBuffer());
       const address = (answer.headers.get("x-to") ?? (typeof entry.to === "string" ? entry.to : "")).toLowerCase();
       const at = Number(answer.headers.get("x-at") ?? entry.at);
-      const parsed = parseMail(raw);
+      const parsed = readSafely(raw);
       this.options.store.addDomainEmail({
         id: `dmail_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
         groupId,
@@ -667,6 +672,21 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string] }> {
     const alias = this.options.store.mailAliases(groupId).find((each) => each.id === aliasId);
     if (!alias) throw new CatervasError(404, "This alias is not in this workspace.");
     return alias;
+  }
+}
+
+/** The most of an email that is read for its text; the raw email is kept whole. */
+const MOST_READ = 8 * 1024 * 1024;
+
+/**
+ * Read an email without ever stopping the mailbox: an email Catervas cannot read is kept with a note, so that it is
+ * deleted from the mailbox and the emails behind it arrive. A stranger can send anything.
+ */
+function readSafely(raw: Uint8Array): ParsedMail {
+  try {
+    return parseMail(raw.byteLength > MOST_READ ? raw.subarray(0, MOST_READ) : raw);
+  } catch {
+    return { messageId: null, from: null, to: [], cc: [], replyTo: null, subject: "(Catervas could not read this email)", date: null, text: "Catervas could not read this email. Its raw form is kept.", attachments: [] };
   }
 }
 
