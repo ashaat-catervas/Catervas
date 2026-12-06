@@ -68,6 +68,16 @@ describe("finding what the workspace's pages say", () => {
     expect((await mcp.call("search_pages", { words: " ;; " })).error).toContain("Say which words to look for");
   });
 
+  it("gives the command bar the same search, one line for each page (card kcard_c288074ce2)", async () => {
+    const answer = await client.call<{ words: string[]; pages: any[] }>("GET", `/api/groups/${group.id}/pages/search?words=refund%20days`);
+    expect(answer.words).toEqual(["refund", "days"]);
+    expect(answer.pages).toEqual([
+      { id: expect.any(String), name: "Billing", path: "Billing", line: { section: "Refunds", text: "A refund is paid within 14 days of the request." } },
+    ]);
+    expect((await client.call<{ pages: any[] }>("GET", `/api/groups/${group.id}/pages/search?words=penguins`)).pages).toEqual([]);
+    expect((await client.call<{ pages: any[] }>("GET", `/api/groups/${group.id}/pages/search`)).pages).toEqual([]);
+  });
+
   it("leaves pages in the Deleted list out of a search", async () => {
     await mcp.call("create_page", { name: "Old plan", markdown: "The zeppelin launch." });
     expect((await mcp.call("search_pages", { words: "zeppelin" })).pages).toHaveLength(1);

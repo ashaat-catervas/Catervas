@@ -22,6 +22,7 @@ import type {
   JobStatus,
   KanbanBoard,
   KanbanCardView,
+  PageTextHit,
   KanbanCardDetail,
   PageChange,
   PageConnections,
@@ -2580,6 +2581,19 @@ class Store {
     try {
       const board = await call<KanbanBoard>("GET", `/api/groups/${groupId}/kanban?${new URLSearchParams({ search: words.slice(0, 200) })}`);
       return board.cards.filter((card) => card.parentId === null);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * The pages of a workspace whose name or text holds the words, best first, each with the line that holds them, for
+   * the command bar (card kcard_c288074ce2).
+   */
+  async searchPageText(groupId: string, words: string): Promise<PageTextHit[]> {
+    try {
+      const answer = await call<{ pages: PageTextHit[] }>("GET", `/api/groups/${groupId}/pages/search?${new URLSearchParams({ words: words.slice(0, 200) })}`);
+      return answer.pages;
     } catch {
       return [];
     }

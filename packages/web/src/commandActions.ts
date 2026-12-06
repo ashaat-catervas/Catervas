@@ -20,3 +20,15 @@ export function newThingTitle(typed: string): string | null {
   const words = typed.replace(/\s+/g, " ").trim().replace(/^(new|make|add)\s+(card|page)\s*:?\s*/i, "");
   return words.length >= 2 ? words.slice(0, 200) : null;
 }
+
+/**
+ * The pages to list in the command bar as found by the words inside them (card kcard_c288074ce2): those Catervas
+ * found by a line of their text, leaving out the pages the bar already lists because their name matches. Each comes
+ * with the line to show beside its name.
+ */
+export function pagesFoundInside(
+  hits: { id: string; name: string; line: { text: string } | null }[],
+  listedByName: (pageId: string) => boolean,
+): { id: string; name: string; line: string }[] {
+  return hits.filter((hit) => hit.line !== null && !listedByName(hit.id)).map((hit) => ({ id: hit.id, name: hit.name, line: hit.line!.text }));
+}

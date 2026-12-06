@@ -1,5 +1,5 @@
 import { FileText, MessagesSquare, Moon, Play, Plus, Search, Settings as SettingsIcon, Settings2, Sheet, Square, Sun, Layers, Mic, RotateCw, UserCheck } from "lucide-react";
-import type { KanbanCardView } from "@catervas/daemon";
+import type { KanbanCardView, PageTextHit } from "@catervas/daemon";
 import { chatAgentsIn } from "./goal";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createElement } from "react";
@@ -13,7 +13,7 @@ import { Seal, StatusDot, statusOf } from "./ui";
 import { foldersOf, itemsOf } from "./workspaceItems";
 import { openDirectory } from "./Directory";
 import { BoardSymbol, HomeSymbol, LibrarySymbol, WaitingSymbol } from "./placeSymbols";
-import { commandWorkspace, newThingTitle } from "./commandActions";
+import { commandWorkspace, newThingTitle, pagesFoundInside } from "./commandActions";
 
 interface Entry {
   id: string;
@@ -43,16 +43,23 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
   // The cards of that workspace's board whose title or description holds what was typed, read from Catervas a moment
   // after the typing stops, so that the board on screen is left as it is.
   const [cardHits, setCardHits] = useState<{ words: string; cards: KanbanCardView[] }>({ words: "", cards: [] });
+  // The same workspace's pages whose text holds the words, so that one search finds words inside pages and cards
+  // together (card kcard_c288074ce2).
+  const [pageHits, setPageHits] = useState<{ words: string; pages: PageTextHit[] }>({ words: "", pages: [] });
   useEffect(() => {
     const words = query.trim();
     if (!open || here === null || words.length < 2) {
       setCardHits({ words: "", cards: [] });
+      setPageHits({ words: "", pages: [] });
       return;
     }
     let current = true;
     const timer = setTimeout(() => {
       void store.searchCards(here, words).then((cards) => {
         if (current) setCardHits({ words, cards: cards.slice(0, 8) });
+      });
+      void store.searchPageText(here, words).then((pages) => {
+        if (current) setPageHits({ words, pages });
       });
     }, 150);
     return () => {
@@ -203,8 +210,27 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         });
       }
     }
-    // Cards of the workspace on screen, found by Catervas: what was typed already matched them there.
+    // Pages of the workspace on screen whose text holds the words, found by Catervas, each with the line that holds
+    // them. A page the list already offers because its name matches is not offered twice.
     const hereGroup = state.groups.find((group) => group.id === here);
+    const listedByName = (pageId: string) => {
+      const entry = list.find((each) => each.id === `item-${pageId}`);
+      return entry !== undefined && matchesQuery(entry, pageHits.words);
+    };
+    for (const page of pagesFoundInside(pageHits.pages, listedByName)) {
+      const item = (hereGroup ? itemsOf(hereGroup) ?? [] : []).find((each) => each.id === page.id);
+      list.push({
+        id: `pagetext-${page.id}`,
+        label: page.name,
+        also: pageHits.words,
+        where: `“${page.line}”`,
+        icon: item?.kind === "page" ? <PageMark page={item} /> : <FileText size={15} />,
+        section: "Pages",
+        onlyWhenSearching: true,
+        run: () => store.showItem(here!, page.id),
+      });
+    }
+    // Cards of the workspace on screen, found by Catervas: what was typed already matched them there.
     const columnName = (card: KanbanCardView) => state.kanban[here ?? ""]?.columns.find((column) => column.id === card.columnId)?.name;
     for (const card of cardHits.cards) {
       list.push({
@@ -270,7 +296,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
       run: () => setThemeChoice(dark ? "light" : "dark"),
     });
     return list;
-  }, [state.agents, state.groups, state.kanban, state.openCard, theme, here, cardHits, query]);
+  }, [state.agents, state.groups, state.kanban, state.openCard, theme, here, cardHits, pageHits, query]);
 
   const searching = query.trim() !== "";
   const shown = entries.filter((entry) => (searching ? matchesQuery(entry, query) : !entry.onlyWhenSearching));
@@ -316,7 +342,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
             aria-expanded
             aria-controls="command-results"
             aria-activedescendant={ordered[pick] ? `command-${ordered[pick].id}` : undefined}
-            placeholder="Go to an agent, workspace, page or card, or make one…"
+            placeholder="Search pages and cards, go to an agent or workspace, or make one…"
             spellCheck={false}
             autoComplete="off"
             className="bare h-12 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-ink-3"

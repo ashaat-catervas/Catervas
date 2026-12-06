@@ -226,6 +226,20 @@ describe("the Worker", () => {
     expect((await call("ada", "GET", "/api/items/item_none")).status).toBe(404);
   });
 
+  it("searches the words inside a workspace's pages for its people only (card kcard_c288074ce2)", async () => {
+    const id = await workspace();
+    await call("bo", "GET", "/api/me");
+    const page = await call("ada", "POST", `/api/groups/${id}/items`, { kind: "page", name: "Billing" });
+    const saved = await call("ada", "PUT", `/api/items/${page.body.id}/content`, {
+      content: { markdown: "## Refunds\n\nA refund is paid within 14 days.", blocks: null },
+      revision: page.body.revision,
+    });
+    expect(saved.status).toBe(200);
+    const found = await call("bo", "GET", `/api/groups/${id}/pages/search?words=refund`);
+    expect(found.body.pages).toEqual([{ id: page.body.id, name: "Billing", path: "Billing", line: { section: "Refunds", text: "A refund is paid within 14 days." } }]);
+    expect((await call("cy", "GET", `/api/groups/${id}/pages/search?words=refund`)).status).toBe(403);
+  });
+
   it("leaves what needs an Owner to an Owner", async () => {
     const id = await workspace();
     await call("bo", "GET", "/api/me");
