@@ -1126,6 +1126,24 @@ const MIGRATIONS: string[] = [
      what TEXT NOT NULL
    );
    CREATE INDEX IF NOT EXISTS visibility_spend_group ON visibility_spend(group_id, at);`,
+  // What each workspace's agents did, and as which account (card kcard_0ccf1ad774,
+  // 5 December 2026): pages and cards they changed, the services they used and their pushes to GitHub. Written when
+  // each action happens; the newest few thousand of each workspace are kept.
+  `CREATE TABLE IF NOT EXISTS workspace_activity (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     agent_id TEXT NOT NULL,
+     agent_name TEXT NOT NULL,
+     at INTEGER NOT NULL,
+     kind TEXT NOT NULL,
+     what TEXT NOT NULL,
+     service TEXT,
+     account TEXT,
+     item_id TEXT,
+     link TEXT,
+     session_id TEXT
+   );
+   CREATE INDEX IF NOT EXISTS workspace_activity_group ON workspace_activity(group_id, id);`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -1982,6 +2000,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   kanban_comments: "workspace",
   kanban_moves: "workspace",
   workspace_exports: "workspace",
+  workspace_activity: "workspace",
   kanban_sub_cards: "workspace",
   page_blocks: "workspace",
   page_deleted: "workspace",

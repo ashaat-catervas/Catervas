@@ -42,7 +42,7 @@ export interface Whereabouts {
 }
 
 /** Every tab a workspace's page can have, as `WorkspaceTab` in `store.ts` lists them. */
-const WORKSPACE_TABS = ["overview", "list", "goal", "board", "email", "jobs", "pages", "files", "whiteboards", "visibility", "items", "access", "members", "keys", "settings"];
+const WORKSPACE_TABS = ["overview", "list", "goal", "board", "email", "jobs", "activity", "pages", "files", "whiteboards", "visibility", "items", "access", "members", "keys", "settings"];
 
 const PAGES_ALONE = new Set(["home", "waiting", "library", "discord", "voice"]);
 
@@ -121,6 +121,7 @@ export function placeToOpen(
       const offeredTab =
         WORKSPACE_TABS.includes(tab) &&
         (tab !== "email" || known.offers.email) &&
+        (tab !== "activity" || known.offers.activity) &&
         (tab !== "goal" || known.offers.agents);
       return { page: "groups", selectedGroupId: place.groupId, workspaceTab: offeredTab ? tab : "overview" };
     }

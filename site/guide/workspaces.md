@@ -421,6 +421,20 @@ A workspace can also hold pages and spreadsheets that you and its agent share. P
 - A new connector or a finished sign-in restarts the agents that run, without your help. A task in progress continues after the restart.
 - When you remove a connector, or add or remove a skill, the change takes effect the next time each agent starts. The page offers **Restart now** for the agents that run.
 
+## What the workspace's agents did
+
+Each workspace keeps a record of what its agents did, and as which account. To see it, press **+** at the end of the workspace's tabs and choose **Activity**. The newest entries come first.
+
+The record notes these actions:
+
+- a page, spreadsheet, slides or creative that an agent made or changed, with **Open** to see it;
+- a card that an agent made, moved, changed or wrote a comment on;
+- a job that an agent made or changed, a question that it asked you, and a file that it gave you;
+- each use of an outside service's tool, such as Notion;
+- each push to GitHub and each pull request that an agent opened, with the GitHub account that it used.
+
+When an agent only reads, the record notes nothing. You can show the record to a client, as proof that the workspace's agent worked only with this workspace's own pages, cards and accounts. Each workspace keeps its newest 5,000 entries. Catervas Cloud does not keep this record yet.
+
 ## Handing a workspace over to the client
 
 When the work for a client ends, you can give the client everything in the workspace and then close the workspace. The steps are on the workspace's **Shared access** tab, behind **+**, under **Hand over to the client**, below **Export**.
