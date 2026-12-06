@@ -282,3 +282,10 @@ export function boardPeople(
   if (members && members.members.length > 0) return members.members.map((member) => ({ id: member.personId, name: member.name, role: member.role }));
   return board?.people ?? [];
 }
+
+/**
+ * What a Member can reach through an agent. A Member cannot add connections, but can ask an agent to use the ones an
+ * Owner added, and answer the agent's questions, so a Member reaches what the agent reaches (gap 9 of the cloud audit).
+ */
+export const MEMBER_REACH =
+  "Caution: Add as Members only people whom you trust with the workspace's connections and GitHub account. A Member can ask an agent to do anything that the agent can do, and approve it.";
