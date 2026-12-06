@@ -325,6 +325,22 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/groups/:id/email/drafts/delete": at("group", "manage-connections", MAILBOX_REFUSED),
   "POST /api/groups/:id/email/archive": at("group", "manage-connections", MAILBOX_REFUSED),
   "POST /api/groups/:id/email/mark": at("group", "manage-connections", MAILBOX_REFUSED),
+  // Email with the workspace's own domains, as the Outlook mailbox: anyone in the workspace may see which domains it
+  // has; signing in to Cloudflare, changing domains and aliases, and reading the mail are an Owner's.
+  "GET /api/groups/:id/email/domains": at("group", "write"),
+  "POST /api/groups/:id/email/domains/sign-in": at("group", "manage-connections", MAILBOX_REFUSED),
+  "DELETE /api/groups/:id/email/domains/sign-in": at("group", "manage-connections", MAILBOX_REFUSED),
+  "GET /api/groups/:id/email/domains/zones": at("group", "manage-connections", MAILBOX_REFUSED),
+  "POST /api/groups/:id/email/domains": at("group", "manage-connections", MAILBOX_REFUSED),
+  "POST /api/groups/:id/email/domains/check": at("group", "manage-connections", MAILBOX_REFUSED),
+  "DELETE /api/groups/:id/email/domains/:domain": at("group", "manage-connections", MAILBOX_REFUSED),
+  "POST /api/groups/:id/email/domains/:domain/aliases": at("group", "manage-connections", MAILBOX_REFUSED),
+  "PUT /api/groups/:id/email/aliases/:alias": at("group", "manage-connections", MAILBOX_REFUSED),
+  "DELETE /api/groups/:id/email/aliases/:alias": at("group", "manage-connections", MAILBOX_REFUSED),
+  "GET /api/groups/:id/email/aliases/:alias/messages": at("group", "manage-connections", MAILBOX_REFUSED),
+  "GET /api/groups/:id/email/domain-messages/:message": at("group", "manage-connections", MAILBOX_REFUSED),
+  "PATCH /api/groups/:id/email/domain-messages/:message": at("group", "manage-connections", MAILBOX_REFUSED),
+  "DELETE /api/groups/:id/email/domain-messages/:message": at("group", "manage-connections", MAILBOX_REFUSED),
 };
 
 /**

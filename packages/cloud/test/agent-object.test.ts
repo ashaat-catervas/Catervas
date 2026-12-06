@@ -103,6 +103,44 @@ describe("an agent's object", () => {
     expect(events.filter((each) => each.event.type === "error")).toEqual([]);
   });
 
+  it("sends a message into the reply that is going, which the agent reads at its next pause, without a second turn", async () => {
+    const { id, sessionId } = await agent();
+    agentSettings.idleMs = 60_000;
+    await send(id, sessionId, "slow 1500");
+    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.activity === "busy");
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.canSteer).toBe(true);
+    const steered = await call("ada", "POST", `/api/agents/${id}/sessions/${sessionId}/steer`, { text: "keep it short" });
+    expect(steered).toMatchObject({ status: 202, body: { ok: true, outcome: "steered" } });
+    await until(async () => (await said(id, sessionId)).includes("done slowly"));
+    expect(await said(id, sessionId)).toEqual(["steered: keep it short. ", "done slowly"]);
+    const events = (await call("ada", "GET", `/api/agents/${id}/events?session=${sessionId}&limit=2000`)).body as { event: { type: string; role?: string; text?: string; steer?: boolean } }[];
+    expect(events.filter((each) => each.event.type === "message.delta" && each.event.role === "user").map((each) => [each.event.text, each.event.steer ?? false])).toEqual([
+      ["slow 1500", false],
+      ["keep it short", true],
+    ]);
+    expect(events.filter((each) => each.event.type === "turn.start")).toHaveLength(1);
+  });
+
+  it("sends a message as an ordinary one when no reply is going, and refuses it while a program that cannot steer works", async () => {
+    // The harness says at its start whether it can steer, and the first conversation starts it, so the box is told first.
+    const group = await call("ada", "POST", "/api/groups", { name: `Agents ${++made}` });
+    const id = (await call("ada", "POST", "/api/agents", { name: "Ann", harness: { id: "claude-code" }, groupId: group.body.id })).body.id as string;
+    StandInBox.for(env.AGENTS.idFromName(id).toString(), env.FILES).canSteer = false;
+    const sessionId = (await call("ada", "POST", `/api/agents/${id}/sessions`)).body.id as string;
+    agentSettings.idleMs = 60_000;
+    const idle = await call("ada", "POST", `/api/agents/${id}/sessions/${sessionId}/steer`, { text: "hello" });
+    expect(idle).toMatchObject({ status: 202, body: { outcome: "sent" } });
+    await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+    const fresh = sessionId;
+    await send(id, fresh, "slow 800");
+    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.activity === "busy");
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.canSteer).toBe(false);
+    const refused = await call("ada", "POST", `/api/agents/${id}/sessions/${fresh}/steer`, { text: "stop that" });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toContain("cannot read a message in the middle of its work");
+    expect((await call("ada", "POST", `/api/agents/${id}/sessions/${fresh}/steer`, { text: " " })).status).toBe(400);
+  });
+
   it("answers with every field the dashboard reads of an agent and its conversations, and lists the agent programs offered", async () => {
     const { id, groupId, sessionId } = await agent();
     const view = (await call("ada", "GET", `/api/agents/${id}`)).body;
