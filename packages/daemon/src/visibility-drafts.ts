@@ -299,7 +299,7 @@ export class VisibilityDrafts {
       factsForThePerson: checks.facts.length,
       note:
         checks.problems.length > 0
-          ? "The draft is saved, and the person sees it under Blog drafts with these problems. Fix them and call save_visibility_draft again with the same draft id, or say in your reply why they stay."
+          ? "The draft is saved, and the person sees it under Blog drafts with these problems. Fix one only when you can with facts that the site or the workspace's pages prove, and then call save_visibility_draft again with the same draft id. Never add words, facts or repetition to reach a number: a short true post is better than a long one. Otherwise leave the draft as it is and say in your reply why the problems stay."
           : "The draft is saved. The person reads it under Blog drafts in Visibility, with every sentence that holds a number, a quotation or a claim listed for them to check. Do not publish anything: only the person chooses.",
     };
   }
