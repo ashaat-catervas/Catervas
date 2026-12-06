@@ -200,7 +200,7 @@ function FirstSteps() {
     <Section
       title="First steps"
       icon={<ListChecks size={15} aria-hidden />}
-      hint="The checklist that takes you to your first finished piece of work, picked by what you said you want Catervas for."
+      hint="The checklist that takes you to your first finished piece of work, picked by the kind of your first project."
     >
       <p className="text-[13px]">
         {chosen ? (
@@ -209,7 +209,7 @@ function FirstSteps() {
             {firstUse.hidden ? ", and the checklist is hidden." : ". The checklist is at the top of Home."}
           </>
         ) : (
-          "You have not chosen what to use Catervas for, so there is no checklist."
+          "You have not chosen the kind of your first project, so there is no checklist."
         )}
       </p>
       {firstUse.words !== null && editing === null && (
@@ -259,7 +259,7 @@ function FirstSteps() {
         {chosen && firstUse.hidden && (
           <Button onClick={() => void store.changeFirstUse({ hidden: false })}>Show the checklist again</Button>
         )}
-        <Button onClick={() => store.askFirstUse(true)}>{chosen ? "Change your answer" : "Answer the question"}</Button>
+        <Button onClick={() => store.askFirstUse(true)}>{chosen ? "Change the kind" : "Choose the kind"}</Button>
       </div>
     </Section>
   );

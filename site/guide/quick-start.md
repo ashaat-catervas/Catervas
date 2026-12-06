@@ -4,7 +4,7 @@ description: Five steps from nothing to the first task done by your own agent. E
 
 # Quick start
 
-This page takes you from nothing to the first task done by your agent, in five steps. The first time takes about 30 minutes. Each step links to a page with more detail.
+This page takes you from nothing to the first task done by your agent, in four steps. The first time takes about 30 minutes. Each step links to a page with more detail.
 
 ## Before you start
 
@@ -59,7 +59,7 @@ The agent program needs your own AI account or key.
 
 Read more in [Signing an agent in](/guide/signing-in).
 
-## 5. Give the agent its first task
+## 4. Give the agent its first task
 
 1. Open the agent, or use the message box on the workspace's Home.
 2. Type a task, such as "Write a page that lists the tasks of this project". Then press Enter.

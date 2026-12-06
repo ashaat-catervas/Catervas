@@ -545,7 +545,7 @@ export function FirstUseInvite() {
     <p className="text-[13px] text-ink-2">
       Want a checklist to get started?{" "}
       <button type="button" className="font-medium text-ink underline underline-offset-2" onClick={() => store.askFirstUse(true)}>
-        Answer one question
+        Set up your first project
       </button>
     </p>
   );

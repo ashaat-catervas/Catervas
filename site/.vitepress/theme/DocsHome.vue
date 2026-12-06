@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The first page of docs.catervas.com, in the shape of Linear's docs home: a short title, the five steps of the quick
+// The first page of docs.catervas.com, in the shape of Linear's docs home: a short title, the four steps of the quick
 // start, one card for each group of the sidebar, and a box for AI agents. The cards are neutral. Each carries one
 // symbol (DocsSymbol.vue) in the colours of the dashboard's place symbols, on a pale square of its own colour, so the
 // colours come from one set. Until 3 December 2026 each card had a workspace colour as a top line and a letter tile,
@@ -9,10 +9,9 @@ import DocsSymbol from "./DocsSymbol.vue";
 
 const steps = [
   { title: "Install and start Catervas", text: "Three lines in a terminal open the dashboard.", link: "/guide/quick-start#_1-install-and-start-catervas" },
-  { title: "Answer the first question", text: "Catervas gives you a checklist for your aim.", link: "/guide/quick-start#_2-answer-the-first-question" },
-  { title: "Make a workspace and its agent", text: "One workspace for each project.", link: "/guide/quick-start#_3-make-a-workspace-and-its-agent" },
-  { title: "Sign the agent in", text: "With your own AI account or key.", link: "/guide/quick-start#_4-sign-the-agent-in" },
-  { title: "Give it its first task", text: "Type it, then answer on Waiting on you.", link: "/guide/quick-start#_5-give-the-agent-its-first-task" },
+  { title: "Set up your first project", text: "Name it and choose its kind. It gets its own workspace.", link: "/guide/quick-start#_2-set-up-your-first-project" },
+  { title: "Sign the agent in", text: "With your own AI account or key.", link: "/guide/quick-start#_3-sign-the-agent-in" },
+  { title: "Give it its first task", text: "Type it, then answer on Waiting on you.", link: "/guide/quick-start#_4-give-the-agent-its-first-task" },
 ];
 
 const sections = [
@@ -103,13 +102,13 @@ const sections = [
         people with no technical training, and for the AI agents that help them.
       </p>
       <div class="dh-actions">
-        <a class="dh-btn dh-btn-primary" :href="withBase('/guide/quick-start')">Start in five steps</a>
+        <a class="dh-btn dh-btn-primary" :href="withBase('/guide/quick-start')">Start in four steps</a>
         <a class="dh-btn" :href="withBase('/guide/concepts')">Read the concepts</a>
       </div>
     </header>
 
     <section class="dh-steps" aria-labelledby="dh-steps-title">
-      <h2 id="dh-steps-title" class="dh-section-title">Get started in five steps</h2>
+      <h2 id="dh-steps-title" class="dh-section-title">Get started in four steps</h2>
       <ol class="dh-step-list">
         <li v-for="(step, index) in steps" :key="step.link">
           <a class="dh-step" :href="withBase(step.link)">
@@ -244,7 +243,7 @@ const sections = [
 }
 .dh-step-list {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin: 0;
   padding: 0;

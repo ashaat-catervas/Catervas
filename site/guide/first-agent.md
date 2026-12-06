@@ -15,7 +15,7 @@ The kind you chose gives you a short checklist at the top of your workspace's Ho
 
 The last steps depend on the kind of project. For **Client work**, the agent writes a brief for the client into a page. For **Software product**, you connect GitHub and ask for one small change. For **Marketing and content**, you ask for a content plan every week. Each of these steps says where on the dark bar that work is. Each step has a button that takes you to the place where you do it. The step ticks itself when the work is really done. A **First steps** row at the foot of the list beside the dark bar shows your progress from any page.
 
-**Hide the checklist** removes the checklist. The place to show it again, or to change your answer, is **Settings**, under **Appearance**. **Settings** is at the foot of the dark bar on the left.
+**Hide the checklist** removes the checklist. The place to show it again, or to change the kind of project, is **Settings**, under **Appearance**. **Settings** is at the foot of the dark bar on the left.
 
 ## Making an agent by hand
 
