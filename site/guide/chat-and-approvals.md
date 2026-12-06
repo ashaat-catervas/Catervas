@@ -41,6 +41,8 @@ To send a message into the agent's work:
 
 A message that already waits above the box has a **Send now** arrow beside it, too. The chat shows the message at the place where the agent received it, with the words "Sent during the work" under it. A message with attached files always waits for the end of the reply. If the agent finishes before your message reaches it, Catervas sends the message as an ordinary message.
 
+A message that you write in Discord or Slack while the agent works goes into the work in the same way, when the agent program can read it. Otherwise, the message waits for the end of the reply.
+
 An agent in Catervas Cloud reads a message during its work in the same way.
 
 ### Giving an agent a file
@@ -104,7 +106,7 @@ The agent's conversations are in a menu above the chat, so the chat has the whol
 
 At the top, under **Working now**, are the conversations where the agent is still busy. In these conversations, the agent works on an answer, or waits for you to allow something. Below them are all the others, under **Today**, **Yesterday**, **This week** and **Earlier**. The conversation that you or the agent wrote in most recently comes first. A conversation goes under the day of its last message, not the day that it began. For example, a conversation that you started yesterday and continued today is at the top of **Today**.
 
-A conversation shows in one place only, so a conversation under **Working now** does not show again below. To find a conversation by its title, type in the search box at the top of the menu. To choose a conversation with the keyboard, use the up and down arrows and Enter. Escape closes the menu.
+A conversation shows in one place only, so a conversation under **Working now** does not show again below. Below **Working now**, the menu lists only the 20 most recent conversations. To see older conversations, press **Show older** at the bottom of the menu. To find a conversation by its title, type in the search box at the top of the menu. The search looks through all the conversations, the older ones too. To choose a conversation with the keyboard, use the up and down arrows and Enter. Escape closes the menu.
 
 While the agent is busy somewhere, the button also says in how many conversations it is busy, such as "2 working". As a result, you do not need to open the menu to know. **New conversation**, at the right of the same line, starts a new conversation.
 

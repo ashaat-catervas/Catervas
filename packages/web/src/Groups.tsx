@@ -48,6 +48,7 @@ import { WorkspaceGitHubButton } from "./WorkspaceGitHub";
 import { store, useCatervas, type State, type WorkspaceTab } from "./store";
 import { KanbanView } from "./Kanban";
 import { JobsComingUp, JobsView, useListedJobs } from "./JobsView";
+import { MonthSpending } from "./MonthSpending";
 import { EmailView } from "./Email";
 import { ActivityView } from "./Activity";
 import { WorkspaceDeleteQuestion } from "./WorkspaceDelete";
@@ -415,7 +416,15 @@ function Workspace({
           <WorkspaceMark name={group.name} logo={group.logo} colour={group.colour} size={32} />
           <div className="min-w-[11rem] flex-1">
             <h1 className="truncate text-[20px] leading-7 font-semibold tracking-tight">{group.name}</h1>
-            <p className="text-[12px] text-ink-3">{facts}</p>
+            <p className="text-[12px] text-ink-3">
+              {facts}
+              {offers.monthSpending && offers.agents && members.length > 0 && (
+                <>
+                  {facts ? " · " : ""}
+                  <MonthSpending groupId={group.id} />
+                </>
+              )}
+            </p>
           </div>
           {/* On a phone the actions move under the name, so the facts are not squeezed. */}
           <span className="ml-auto flex items-center gap-1">

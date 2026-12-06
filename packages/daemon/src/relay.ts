@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { catervasOpening, questionsInWords, readAttachmentNote, withoutWorkspaceNote, type PermissionOption, type StoredEvent } from "@catervas/core";
 import { givenFile, givenInstead, takeIncoming, type GivenEvent, type IncomingFile, type OutgoingFile } from "./bridge-files.js";
+import { deliver, deliveryNote, WaitingMessages, type Delivery } from "./bridge-steer.js";
 import { CatervasError } from "./errors.js";
 import type { AgentManager, AgentView } from "./manager.js";
 
@@ -112,6 +113,8 @@ export class Relay {
   private readonly typedHere: string[] = [];
   /** Messages from the chat are handled one at a time, in the order they came. */
   private inbox: Promise<unknown> = Promise.resolve();
+  /** Messages typed while the agent worked, which its program could not take then: they go when the reply ends. */
+  private readonly waiting = new WaitingMessages();
   private closed = false;
 
   constructor(
@@ -150,6 +153,9 @@ export class Relay {
     if (this.closed) return;
     const { event, sessionId } = stored;
     const style = this.style;
+
+    // The messages that waited for the end of this reply go now, after the events of the reply itself.
+    if (event.type === "turn.end" && this.waiting.waitsFor(sessionId)) setTimeout(() => this.sendWaiting(), 0);
 
     // A question is shown whichever conversation it comes from, because the agent cannot go on without an answer.
     if (event.type === "permission.request") {
@@ -395,33 +401,65 @@ export class Relay {
     const { ids, refused } = await takeIncoming(this.manager, this.agentId, files, this.style.service);
     const refusals = refused.length === 0 ? null : refused.join("\n");
     if (text.trim() === "" && ids.length === 0) return refusals;
-    const send = async (sessionId: string) => {
+    const send = async (sessionId: string): Promise<Delivery> => {
       if (this.sessionId !== sessionId) this.finishDraft();
       this.sessionId = sessionId;
-      this.typedHere.push(text.trim());
-      try {
-        await this.manager.prompt(this.agentId, sessionId, text, undefined, ids);
-      } catch (error) {
-        this.typedHere.splice(this.typedHere.indexOf(text.trim()), 1);
-        throw error;
-      }
+      return this.deliverHere(sessionId, text, ids);
     };
+    let delivery: Delivery = "sent";
     try {
       const sessionId = await this.sessionFor();
       try {
-        await send(sessionId);
+        delivery = await send(sessionId);
       } catch (error) {
         // A conversation from before a restart that could not be picked up again: the message begins a new one.
         if (!(error instanceof CatervasError) || error.status !== 409) throw error;
         const open = this.manager.sessions(this.agentId).find((each) => each.id === sessionId);
         if (open?.live) throw error;
         this.post({ content: this.style.note("The earlier conversation could not be picked up again, so this message begins a new one.") });
-        await send((await this.manager.newSession(this.agentId)).id);
+        delivery = await send((await this.manager.newSession(this.agentId)).id);
       }
-      return refusals;
+      const note = deliveryNote(delivery, agent.name);
+      return [note === null ? null : this.style.note(note), refusals].filter((line) => line !== null).join("\n") || null;
     } catch (error) {
       return (error as Error).message;
     }
+  }
+
+  /**
+   * Hand a message from the chat to the agent: into its work while it is busy, where its program can take one, or
+   * else kept until the reply ends. What was typed here is noted, so that it is not shown here a second time.
+   */
+  private async deliverHere(sessionId: string, text: string, ids: readonly string[]): Promise<Delivery> {
+    this.typedHere.push(text.trim());
+    let delivery: Delivery;
+    try {
+      delivery = await deliver(this.manager, this.agentId, sessionId, text, ids);
+    } catch (error) {
+      this.typedHere.splice(this.typedHere.indexOf(text.trim()), 1);
+      throw error;
+    }
+    if (delivery !== "waits") return delivery;
+    this.typedHere.splice(this.typedHere.indexOf(text.trim()), 1);
+    this.waiting.add(sessionId, text, ids);
+    // The reply may have ended while the message was on its way.
+    if (!this.manager.busyIn(this.agentId, sessionId)) setTimeout(() => this.sendWaiting(), 0);
+    return "waits";
+  }
+
+  /** Send the messages that waited for the end of the agent's reply, as one, in the order they came. */
+  private sendWaiting(): void {
+    const handled = this.inbox.then(async () => {
+      if (this.closed) return;
+      const taken = this.waiting.take();
+      if (!taken) return;
+      try {
+        await this.deliverHere(taken.sessionId, taken.text, taken.uploads);
+      } catch (error) {
+        this.post({ content: `The waiting message did not reach ${this.name}: ${(error as Error).message}` });
+      }
+    });
+    this.inbox = handled.catch(() => undefined);
   }
 
   /** A button pressed in the chat. Returns a reply to show, if there is one. */

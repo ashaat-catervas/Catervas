@@ -70,10 +70,11 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 export const REPORTS_PAGE = "Visibility reports";
 /**
  * How much of the workspace's pages goes to the model that describes the brand: at most this many pages, this many
- * characters of each and this many in all. 30,000 characters stay under the 12,000 tokens a call is counted as.
+ * characters of each and this many in all, so that about ten pages fit. 30,000 characters stay under the 12,000
+ * tokens a call is counted as.
  */
 const BRAND_PAGES = 12;
-const BRAND_PAGE_CHARACTERS = 6000;
+const BRAND_PAGE_CHARACTERS = 3000;
 const BRAND_CHARACTERS = 30_000;
 /** Words in a page's name or text that make it more likely to describe the brand, its offer and its competitors. */
 const BRAND_WORDS = ["brand", "about", "company", "business", "product", "service", "offer", "position", "message", "competitor", "rival", "alternative", "market", "customer", "audience", "pricing", "website", "mission"];
@@ -418,9 +419,11 @@ export class Visibility {
     const words = [...BRAND_WORDS, ...hosts.map((host) => host.split(".")[0]!), ...(brand ? [brand.name, ...brand.competitors] : [])]
       .map((word) => word.toLowerCase())
       .filter((word) => word.length >= 3);
+    // Each word counts once, wherever it is, so that a long page that names everything does not pass a short page
+    // whose name says what it is about.
     const count = (text: string) => {
       const lower = text.toLowerCase();
-      return words.reduce((sum, word) => sum + Math.min(lower.split(word).length - 1, 10), 0);
+      return words.filter((word) => lower.includes(word)).length;
     };
     const all = this.items.pageTexts(groupId);
     // The weekly reports sit inside one page, found by the id Visibility kept, or by its name when none was kept.
