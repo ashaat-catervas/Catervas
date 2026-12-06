@@ -179,13 +179,18 @@ export class CappedWorkspaceObject extends CloudWorkspaceObject {
 
 /** The Worker, with the stand-in people of the tests in place of a sign-in. */
 /** The first Owners of the test deployment, by person id. Null, as in most tests, lets everyone make and invite. */
-export const invitedPhase: { firstOwners: Set<string> | null } = { firstOwners: null };
+export const invitedPhase: { firstOwners: Set<string> | null; startsAlone: boolean } = { firstOwners: null, startsAlone: false };
 
 export default cloudWorker({
   firstOwner: (person) => invitedPhase.firstOwners === null || invitedPhase.firstOwners.has(person.id),
+  get startsAlone() {
+    return invitedPhase.startsAlone;
+  },
   identity: new StandInPeople({
     ada: { email: "ada@example.com", name: "Ada" },
     bo: { email: "bo@example.com", name: "Bo" },
     cy: { email: "cy@example.com", name: "Cy" },
+    // A new person, who signs in only in the test of an invitation to Catervas Cloud.
+    dee: { email: "dee@example.com", name: "Dee" },
   }),
 });
