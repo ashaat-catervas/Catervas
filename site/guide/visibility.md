@@ -44,6 +44,10 @@ Visibility suggests a brand name from your site's address. Correct it, then add 
 - **Competitors**, the brands that buyers compare with yours.
 - **Exclude answers that mean**, words that look like your brand but mean something else. For example, a bakery called Harbour can exclude "harbour" in the sense of a port.
 
+If your workspace's pages already describe the business, press **Fill from your pages**. Visibility chooses up to 12 pages that most likely describe the brand, such as an "About" or a "Competitors" page. It sends their text to the cheapest of your chosen models, in one call on your OpenRouter account, and fills all four fields from the answer. The call counts against your monthly limit. Visibility saves nothing yet, and it lists the pages that it read. Check each field and change what is not correct.
+
+The button needs OpenRouter. If the workspace is not connected to OpenRouter, an Owner can press **Connect OpenRouter** in the same place. Claude through your agent does not fill the brand.
+
 Press **Save the brand**. Visibility looks for these names in the answers of AI assistants. A brand name that holds a word you excluded counts only where it is written with its capital letters, so "a harbour bakery" does not count as "Harbour Bakery".
 
 ## The report

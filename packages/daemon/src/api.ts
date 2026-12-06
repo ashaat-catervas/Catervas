@@ -1224,6 +1224,10 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.group(request.params.id);
     return ai().suggestQuestions(request.params.id);
   });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/brand/suggest", async (request) => {
+    manager.group(request.params.id);
+    return ai().suggestBrand(request.params.id);
+  });
   routes.post<{ Params: Params }>("/api/groups/:id/visibility/ask", async (request) => {
     manager.group(request.params.id);
     return ai().askNow(request.params.id);
