@@ -1355,6 +1355,19 @@ export class WorkspaceData {
   }
 
   /**
+   * The cards of a board given to an agent, outside the finished column, with the agent's id: the cards whose tile can
+   * show what the agent does with them (card kcard_669f08a4a7).
+   */
+  listKanbanAgentCards(groupId: string, finishedColumnId: string | null): { cardId: string; agentId: string }[] {
+    return this.db
+      .prepare(
+        `SELECT id AS cardId, assignee AS agentId FROM kanban_cards
+         WHERE group_id = ? AND column_id <> ? AND assignee IS NOT NULL AND assignee <> 'owner' AND assignee NOT LIKE 'person:%'`,
+      )
+      .all(groupId, finishedColumnId ?? "") as { cardId: string; agentId: string }[];
+  }
+
+  /**
    * The cards of a workspace, sub-cards included, that are given to the Owners or to a person, outside
    * `finishedColumnId`, and not yet answered or marked done: the cards Waiting on you can show.
    */

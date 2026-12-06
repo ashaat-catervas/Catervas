@@ -627,6 +627,22 @@ export class AgentData {
     return row?.session_id ?? null;
   }
 
+  /** The conversations an agent keeps for cards, by the card's id (card kcard_669f08a4a7). */
+  cardConversations(agentId: string): Map<string, string> {
+    const rows = this.db
+      .prepare(`SELECT peer_id, session_id FROM team_conversations WHERE agent_id = ? AND peer_id LIKE 'card:%'`)
+      .all(agentId) as { peer_id: string; session_id: string }[];
+    return new Map(rows.map((row) => [row.peer_id.slice("card:".length), row.session_id]));
+  }
+
+  /** How the newest reply in a conversation ended, or null when none ended yet. */
+  lastTurnEnd(agentId: string, sessionId: string): StoredEvent | null {
+    const row = this.db
+      .prepare(`SELECT seq, session_id, ts, payload FROM events INDEXED BY events_session WHERE agent_id = ? AND session_id = ? AND type = 'turn.end' ORDER BY seq DESC LIMIT 1`)
+      .get(agentId, sessionId) as EventRow | undefined;
+    return row ? toEvent(row) : null;
+  }
+
   /** Whom a conversation of an agent is with, such as "card:<id>" for a card's conversation, or null for none. */
   teamPeerOf(agentId: string, sessionId: string): string | null {
     const row = this.db.prepare(`SELECT peer_id FROM team_conversations WHERE agent_id = ? AND session_id = ? LIMIT 1`).get(agentId, sessionId) as { peer_id: string } | undefined;

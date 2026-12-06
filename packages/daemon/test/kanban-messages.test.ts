@@ -229,3 +229,48 @@ describe("the agent's work, shown on its card", () => {
     expect((await read(space, nobody.id)).work).toBeUndefined();
   });
 });
+
+// Card kcard_669f08a4a7: the board's tiles show the same state as the opened card, read for the whole board at once.
+describe("the agent's work, as a mark on the board's tiles", () => {
+  const card = (space: Workspace, body: Record<string, unknown>) =>
+    client.call<KanbanCardDetail>("POST", `/api/groups/${space.group.id}/kanban/cards`, body);
+  const marks = async (space: Workspace) => (await client.call<{ cards: Record<string, string> }>("GET", `/api/groups/${space.group.id}/kanban/work`)).cards;
+  const until = async (check: () => Promise<boolean>) => {
+    const end = Date.now() + 10_000;
+    while (!(await check())) {
+      if (Date.now() > end) throw new Error("timed out");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+
+  it("lists each card with a conversation of its agent, with the state the opened card shows, until the card is finished", async () => {
+    const space = await makeWorkspace();
+    const made = await card(space, { title: "Write the launch note", assignee: space.ada.id });
+    await card(space, { title: "Nobody's card" });
+    const sessionId = await whereNotice(space.ada.id, "Write the launch note");
+    await until(async () => (await marks(space))[made.id] === "idle");
+    expect(Object.keys(await marks(space))).toEqual([made.id]);
+
+    await client.prompt(space.ada.id, sessionId, "stream 30 20");
+    await until(async () => (await marks(space))[made.id] === "working");
+    await until(async () => (await marks(space))[made.id] === "idle");
+
+    // A reply that ends in an error leaves the card stuck, on the tile as on the opened card.
+    await client.ask(space.ada.id, sessionId, "refused 500 Overloaded");
+    await until(async () => (await marks(space))[made.id] === "stuck");
+    const detail = await client.call<KanbanCardDetail>("GET", `/api/groups/${space.group.id}/kanban/cards/${made.id}`);
+    expect(detail.work?.state).toBe("stuck");
+
+    // A finished card needs no mark.
+    const board = await client.call<{ columns: { id: string; name: string }[] }>("GET", `/api/groups/${space.group.id}/kanban`);
+    const done = board.columns.find((column) => /done/i.test(column.name))!;
+    await client.call("POST", `/api/groups/${space.group.id}/kanban/cards/${made.id}/move`, { columnId: done.id, index: 0 });
+    expect(await marks(space)).toEqual({});
+  });
+
+  it("leaves out a card whose agent has no conversation for it", async () => {
+    const space = await makeWorkspace({ tellAssignee: false });
+    await card(space, { title: "Not told to Ada", assignee: space.ada.id });
+    expect(await marks(space)).toEqual({});
+  });
+});
