@@ -576,8 +576,14 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       await role(input.groupId, "manage-agents");
       // A cap on agents in one workspace, so that one Owner cannot make agents without end (gap 11 of the cloud audit).
       const most = agentsPerWorkspace(env);
-      if ((await accounts.agentsOf(input.groupId)).length >= most) {
-        throw new CatervasError(409, `This workspace has ${most} agents, the most that one workspace can have in the cloud. Delete an agent to make another.`);
+      const has = (await accounts.agentsOf(input.groupId)).length;
+      if (has >= most) {
+        // A workspace made before the cap can hold more than the most, so the words name both numbers.
+        const delete_ = has - most + 1;
+        throw new CatervasError(
+          409,
+          `This workspace has ${has} agents, and one workspace in the cloud can have at most ${most}. Delete ${delete_ === 1 ? "an agent" : `${delete_} agents`} to make another.`,
+        );
       }
       return reply.code(201).send(await makeAgent!(input.groupId, input));
     });
