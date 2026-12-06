@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import path from "node:path";
+import { agentPaths } from "@catervas/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startDaemon, type AgentView, type SlackStatus } from "../src/index.js";
 import { slackSurface } from "../src/slack.js";
@@ -219,5 +221,49 @@ describe("an agent's own Slack app", () => {
     expect((await connect(agent, app)).state).toBe("pairing");
     await client.call("DELETE", `/api/agents/${agent.id}`);
     await until(() => !slack.connected(app), "the connection to close after deleting");
+  });
+});
+
+describe("a message from Slack while the agent works", () => {
+  /** Begin a reply of several slow steps from Slack, and wait until its first step has finished. */
+  async function startSteps(agent: AgentView, app: FakeApp, steps: number): Promise<void> {
+    const before = (await client.events(agent.id)).length;
+    slack.dm(app, "owner", `steerable ${steps} 300`);
+    await client.waitForEvents(agent.id, (all) => all.slice(before).some((stored) => stored.event.type === "tool.update" && stored.event.status === "ok"));
+  }
+
+  it("goes into the agent's work when its program can read it there, without a stop", async () => {
+    const agent = await client.createAgent({ name: "steered" });
+    const app = slack.addApp("steered");
+    await paired(agent, app);
+    await startSteps(agent, app, 5);
+    slack.dm(app, "owner", "skip the rest");
+    await shows(app, "owner", "Sent into steered's work.");
+    await shows(app, "owner", "steered: skip the rest");
+    await shows(app, "owner", "done after");
+    // The message reached the reply that was going, and is not shown back in Slack as if typed elsewhere.
+    const events = await client.events(agent.id);
+    expect(events.some((stored) => stored.event.type === "message.delta" && stored.event.role === "user" && stored.event.steer === true)).toBe(true);
+    expect(slack.said(app, "owner").filter((each) => each.includes("skip the rest") && !each.includes("steered: skip the rest"))).toEqual([]);
+  });
+
+  it("waits for the end of the reply when the agent's program cannot read it during its work, and then goes", async () => {
+    const made = await client.createAgent({ name: "waiter" });
+    const fake = path.join(agentPaths(made.id, home).home, ".fake");
+    fs.mkdirSync(fake, { recursive: true });
+    fs.writeFileSync(path.join(fake, "no-steer"), "");
+    await client.call("POST", `/api/agents/${made.id}/restart`);
+    const agent = await client.waitForAgent(made.id, (each) => each.state === "running" && each.canSteer === false);
+    const app = slack.addApp("waiter");
+    await paired(agent, app);
+    await startSteps(agent, app, 3);
+    slack.dm(app, "owner", "first after");
+    slack.dm(app, "owner", "second after");
+    await shows(app, "owner", "waiter is still working, so this message waits");
+    // Both waiting messages reach the agent as one message once the reply has ended, in the order they came.
+    await shows(app, "owner", "echo: first after\n\nsecond after");
+    const said = slack.said(app, "owner");
+    expect(said.findIndex((each) => each.includes("done after 3 steps"))).toBeLessThan(said.findIndex((each) => each.includes("echo: first after")));
+    expect(said.some((each) => each.includes("did not reach"))).toBe(false);
   });
 });
