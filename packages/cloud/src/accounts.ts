@@ -23,6 +23,14 @@ export const STILL_OPEN = `COALESCE(expires_at, created_at + ${INVITATION_LASTS}
 /** The kinds of thing a call can name by its id alone, whose workspace the account database keeps. */
 export type PlaceKind = "item" | "folder" | "board" | "job" | "run";
 
+/** An invitation to Catervas Cloud itself, with no workspace. */
+export interface CloudInvitationView {
+  email: string;
+  invitedBy: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 /** A workspace as the account database lists it. */
 export interface WorkspaceEntry {
   spec: GroupSpec;
@@ -89,6 +97,11 @@ export class Accounts {
           )
           .bind(person.id, at, email, at),
         this.db.prepare(`DELETE FROM invitations WHERE email = ?`).bind(email),
+        // An invitation to Catervas Cloud itself, still open, lets the person in from now on, with no workspace.
+        this.db
+          .prepare(`UPDATE people SET admitted_at = COALESCE(admitted_at, ?) WHERE id = ? AND EXISTS (SELECT 1 FROM cloud_invitations WHERE email = ? AND expires_at > ?)`)
+          .bind(at, person.id, email, at),
+        this.db.prepare(`DELETE FROM cloud_invitations WHERE email = ?`).bind(email),
       );
     }
     if (steps.length === 0) return personOf(known!);
@@ -98,7 +111,60 @@ export class Accounts {
   }
 
   private async hasInvitations(email: string): Promise<boolean> {
-    return (await this.db.prepare(`SELECT 1 AS found FROM invitations WHERE email = ? LIMIT 1`).bind(email).first()) !== null;
+    const found = await this.db
+      .prepare(`SELECT 1 AS found FROM invitations WHERE email = ?1 UNION ALL SELECT 1 FROM cloud_invitations WHERE email = ?1 LIMIT 1`)
+      .bind(email)
+      .first();
+    return found !== null;
+  }
+
+  // Invitations to Catervas Cloud itself, with no workspace (owner, 6 December 2026: each invited person starts alone).
+
+  /** The people asked to Catervas Cloud who have not signed in yet, oldest first, the ended ones too. */
+  async cloudInvitations(): Promise<CloudInvitationView[]> {
+    const { results } = await this.db
+      .prepare(`SELECT * FROM cloud_invitations ORDER BY created_at, email`)
+      .all<{ email: string; invited_by: string; created_at: number; expires_at: number }>();
+    return results.map((row) => ({ email: row.email, invitedBy: row.invited_by, createdAt: row.created_at, expiresAt: row.expires_at }));
+  }
+
+  /**
+   * Ask a new person to Catervas Cloud, for seven days. They sign in, see the onboarding and make their own first
+   * workspace. A person who already has an account is not asked again: they are invited to a workspace instead.
+   */
+  async inviteToCloud(email: string, invitedBy: string, at = Date.now()): Promise<void> {
+    const address = sameEmail(email);
+    if (!/^[^\s@]+@[^\s@]+$/.test(address)) throw new CatervasError(400, "That is not an email address.");
+    const known = await this.db.prepare(`SELECT id FROM people WHERE email = ?`).bind(address).first<{ id: string }>();
+    if (known) throw new CatervasError(409, `${address} already has an account here. Invite them to a workspace on its Members tab.`);
+    await this.db
+      .prepare(
+        `INSERT INTO cloud_invitations (email, invited_by, created_at, expires_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(email) DO UPDATE SET invited_by = excluded.invited_by, created_at = excluded.created_at, expires_at = excluded.expires_at`,
+      )
+      .bind(address, invitedBy, at, at + INVITATION_LASTS)
+      .run();
+  }
+
+  /** Take back an invitation to Catervas Cloud. False when there was none for that address. */
+  async cancelCloudInvitation(email: string): Promise<boolean> {
+    const { meta } = await this.db.prepare(`DELETE FROM cloud_invitations WHERE email = ?`).bind(sameEmail(email)).run();
+    return meta.changes > 0;
+  }
+
+  /** Whether a person with this address has signed in here before. */
+  async knownAddress(email: string): Promise<boolean> {
+    return (await this.db.prepare(`SELECT 1 AS found FROM people WHERE email = ?`).bind(sameEmail(email)).first()) !== null;
+  }
+
+  /** A person's answers to the onboarding, as JSON, or null before they answered anything. */
+  async firstUseOf(personId: string): Promise<string | null> {
+    const row = await this.db.prepare(`SELECT first_use FROM people WHERE id = ?`).bind(personId).first<{ first_use: string | null }>();
+    return row?.first_use ?? null;
+  }
+
+  async saveFirstUse(personId: string, json: string): Promise<void> {
+    await this.db.prepare(`UPDATE people SET first_use = ? WHERE id = ?`).bind(json, personId).run();
   }
 
   /** A person's role in a workspace, or undefined when they are not in it. */
@@ -213,7 +279,8 @@ export class Accounts {
     const row = await this.db
       .prepare(
         `SELECT (SELECT COUNT(*) FROM invitations WHERE invited_by = ?1 AND created_at > ?2)
-              + (SELECT COUNT(*) FROM memberships WHERE invited_by = ?1 AND created_at > ?2) AS sent`,
+              + (SELECT COUNT(*) FROM memberships WHERE invited_by = ?1 AND created_at > ?2)
+              + (SELECT COUNT(*) FROM cloud_invitations WHERE invited_by = ?1 AND created_at > ?2) AS sent`,
       )
       .bind(personId, since)
       .first<{ sent: number }>();

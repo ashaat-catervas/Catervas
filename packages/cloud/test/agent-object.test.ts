@@ -864,7 +864,7 @@ describe("the number of agents in one workspace", () => {
     }
     const refused = await make("One too many");
     expect(refused.status).toBe(409);
-    expect(refused.body.error).toContain(`${AGENTS_PER_WORKSPACE} agents, the most that one workspace can have`);
+    expect(refused.body.error).toBe(`This workspace has ${AGENTS_PER_WORKSPACE} agents, and one workspace in the cloud can have at most ${AGENTS_PER_WORKSPACE}. Delete an agent to make another.`);
     expect((await call("ada", "DELETE", `/api/agents/${ids[0]}`)).status).toBeLessThan(300);
     expect((await make("After a delete")).status).toBe(201);
   });

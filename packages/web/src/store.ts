@@ -90,7 +90,9 @@ export interface Toolchain {
 }
 
 export interface State {
-  phase: "loading" | "ready" | "signed-out" | "offline";
+  phase: "loading" | "ready" | "signed-out" | "offline" | "not-invited";
+  /** Where a person the cloud's gate refused can ask for a place, when the gate names it. */
+  waitlist?: string | null;
   /**
    * Whether the live connection to Catervas is open. "lost" once a try to open
    * it has failed, until one works. While it is lost the page says so, because
@@ -244,12 +246,25 @@ export interface State {
 /** The sections of an agent's settings panel. */
 export type SettingsSection = "details" | "general" | "instructions" | "access" | "harness" | "safety" | "manage";
 
+/** An invitation to Catervas Cloud itself, as `GET /api/cloud-invitations` gives it. */
+export interface CloudInvitation {
+  email: string;
+  invitedBy: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
     /** Catervas said that this browser is not signed in to it, rather than that something else is. */
     readonly signedOut = false,
+    /**
+     * The cloud's gate refused the person, who signed in but was not invited. The gate may name where to ask for a
+     * place, such as a waitlist; the product itself keeps no address of a deployment.
+     */
+    readonly notInvited: { waitlist: string | null } | null = null,
   ) {
     super(message);
   }
@@ -262,6 +277,18 @@ export class HttpError extends Error {
  */
 function isSignedOut(error: unknown): boolean {
   return error instanceof HttpError && error.signedOut;
+}
+
+/** The gate's refusal of a person who was not invited, with where to ask for a place, or null for any other failure. */
+export function notInvitedBy(error: unknown): { waitlist: string | null } | null {
+  return error instanceof HttpError ? error.notInvited : null;
+}
+
+/** The waitlist address a gate named, when it is a web address; anything else is not shown as a link. */
+export function waitlistFrom(data: { notInvited?: unknown; waitlist?: unknown } | undefined): { waitlist: string | null } | null {
+  if (data?.notInvited !== true) return null;
+  const given = typeof data.waitlist === "string" ? data.waitlist : "";
+  return { waitlist: /^https:\/\/[^\s"<>]+$/.test(given) ? given : null };
 }
 
 /** Where an agent's or a group's own routes begin. A group's id starts with "grp_". */
@@ -287,7 +314,7 @@ async function call<T>(method: string, route: string, body?: unknown): Promise<T
   const text = await response.text();
   const data = text === "" ? undefined : JSON.parse(text);
   if (!response.ok) {
-    throw new HttpError(response.status, data?.error ?? "Something went wrong.", data?.signedOut === true);
+    throw new HttpError(response.status, data?.error ?? "Something went wrong.", data?.signedOut === true, waitlistFrom(data));
   }
   return data as T;
 }
@@ -644,6 +671,12 @@ class Store {
     };
     // What this Catervas offers comes first; what it does not offer is not asked for, and starts empty.
     const host = await read<HostOffers>("/api/host");
+    // A person who signed in but was not invited is refused by the cloud's gate on every call, so nothing else is read.
+    const refused = host.ok ? null : notInvitedBy(host.error);
+    if (refused) {
+      this.set({ phase: "not-invited", waitlist: refused.waitlist });
+      return;
+    }
     const offers: HostOffers = host.ok ? { ...EVERYTHING_OFFERED, ...host.value } : EVERYTHING_OFFERED;
     const offered = startReads(offers);
     const ask = <T>(route: string, nothing: T): ReturnType<typeof read<T>> =>
@@ -3073,6 +3106,20 @@ class Store {
   /** Ask someone to join a workspace. They join when they first sign in with this email address. */
   invite(groupId: string, email: string, role: "owner" | "member"): Promise<boolean> {
     return this.peopleChange(groupId, () => call<Members>("POST", `/api/groups/${groupId}/invitations`, { email: email.trim(), role }));
+  }
+
+  /** The open and ended invitations to Catervas Cloud itself, which only its first Owners read. */
+  cloudInvitations(): Promise<CloudInvitation[] | undefined> {
+    return this.attempt(() => call<CloudInvitation[]>("GET", "/api/cloud-invitations"), "cloud-invitations");
+  }
+
+  /** Invite a new person to Catervas Cloud, with no workspace: they sign in and start alone. */
+  inviteToCloud(email: string): Promise<CloudInvitation[] | undefined> {
+    return this.attempt(() => call<CloudInvitation[]>("POST", "/api/cloud-invitations", { email: email.trim() }), "cloud-invitations");
+  }
+
+  cancelCloudInvitation(email: string): Promise<CloudInvitation[] | undefined> {
+    return this.attempt(() => call<CloudInvitation[]>("DELETE", `/api/cloud-invitations/${encodeURIComponent(email)}`), "cloud-invitations");
   }
 
   cancelInvitation(groupId: string, invitationId: string): Promise<boolean> {

@@ -658,7 +658,9 @@ function Workspace({
         {tab === "whiteboards" && <WhiteboardsDashboard group={group} />}
         {tab === "visibility" && offers.visibility && <VisibilityApp group={group} people={groupPeople} />}
         {tab === "items" && items !== null && <ItemList group={group} items={items} />}
-        {tab === "members" && <MembersView group={group} people={groupPeople} invites={mayInvite(me)} />}
+        {tab === "members" && (
+          <MembersView group={group} people={groupPeople} invites={mayInvite(me)} cloudInvites={me?.mayInviteToCloud === true} startsAlone={me?.mayInviteToCloud !== undefined} />
+        )}
         {tab === "keys" && <WorkspaceKeysView group={group} people={groupPeople} />}
         {tab === "settings" && <WorkspaceSettings group={group} />}
         {tab === "access" && (

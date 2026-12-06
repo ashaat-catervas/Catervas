@@ -1,5 +1,6 @@
 import type { CardPack, CardsReceived } from "../../daemon/src/kanban-moves.js";
 import { z } from "zod";
+import { FIRST_USES, FirstUse } from "../../daemon/src/first-use.js";
 import {
   AgentSpec,
   CreateAgentInput,
@@ -46,6 +47,12 @@ export interface WorkerPieces {
    * make a workspace and invite anyone, who can invite more (gap 2 of the cloud audit, production plan step 1).
    */
   firstOwner?: (person: Person, env: CloudEnv) => boolean;
+  /**
+   * Each invited person starts alone (owner, 6 December 2026): a first Owner invites a new person to Catervas Cloud
+   * itself, the person signs in, sees the onboarding and makes their own first workspace, and an invitation to a
+   * workspace goes only to a person who already signed in. Left out, an invitation to a workspace may name anyone.
+   */
+  startsAlone?: boolean;
 }
 
 /** How many invitations one person may send in a day when the deployment sets no number of its own. */
@@ -57,8 +64,37 @@ export function invitationsPerDay(env: Pick<CloudEnv, "INVITATIONS_PER_DAY">): n
   return Number.isInteger(set) && set > 0 ? set : INVITATIONS_PER_DAY;
 }
 
-export const ONLY_FIRST_OWNERS_MAKE = "Only the first Owners of this Catervas make workspaces for now, while it is open to invited people only.";
-export const ONLY_FIRST_OWNERS_INVITE = "Only the first Owners of this Catervas invite people for now, while it is open to invited people only.";
+export const ONLY_FIRST_OWNERS_INVITE = "Only the first Owners of this Catervas invite new people for now, while it is open to invited people only.";
+
+/** The refusal of an invitation to a workspace for an address that never signed in, where each person starts alone. */
+export function signInFirst(email: string): string {
+  return `${email.trim().toLowerCase()} has not signed in to this Catervas yet. A new person first gets an invitation to Catervas Cloud from a first Owner, signs in and makes their own workspace. Then you can add them here.`;
+}
+
+/** An answer to the onboarding's question, a hidden checklist, or steps the dashboard has seen done, as on a computer. */
+const FirstUseBody = z.object({
+  use: z.enum(FIRST_USES).nullable().optional(),
+  words: z.string().max(300).nullable().optional(),
+  asked: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+  ticked: z.array(z.string().max(40)).max(20).optional(),
+});
+
+/** The onboarding of one person, kept as JSON in the account database, read and changed by the daemon's own rules. */
+function firstUseFrom(json: string | null): { firstUse: FirstUse; saved: () => string | null } {
+  let kept = json ?? undefined;
+  const vault = {
+    get: () => kept,
+    has: () => kept !== undefined,
+    set: (_name: string, value: string) => {
+      kept = value;
+    },
+    removePrefix: () => {
+      kept = undefined;
+    },
+  };
+  return { firstUse: new FirstUse(vault as never), saved: () => kept ?? null };
+}
 
 /**
  * What the cloud host offers the dashboard, as it stands: the workspaces, with their pages, spreadsheets, designs,
@@ -92,7 +128,8 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     // Levels of access to connectors are checked by the installed Catervas only; the cloud's check is not built yet.
     connectorAccess: false,
     visibility: false,
-    firstUse: false,
+    // The onboarding: each person's answer and checklist, kept for that person (owner, 6 December 2026).
+    firstUse: true,
     settings: false,
     live: false,
     // Each workspace's object keeps the live connections of its own open dashboards (`workspace-object.ts`).
@@ -358,6 +395,50 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
   const table = new RouteTable();
   // In the invited phase only the first Owners bring people in, so that "invited only" stays true.
   const firstOwner = pieces.firstOwner ? pieces.firstOwner(person, env) : true;
+  /** Refuse an invitation past the day's limit of one person, in workspaces and to the cloud together. */
+  const underDailyLimit = async () => {
+    const most = invitationsPerDay(env);
+    if ((await accounts.invitationsSentSince(person.id, Date.now() - 24 * 60 * 60 * 1000)) >= most) {
+      throw new CatervasError(429, `You invited ${most} people in the last day, the most for one day. Invite more tomorrow.`);
+    }
+  };
+  /** Only a first Owner invites a new person to this Catervas, where the deployment names its first Owners. */
+  const cloudInviter = () => {
+    if (!pieces.firstOwner || !firstOwner) throw new CatervasError(403, ONLY_FIRST_OWNERS_INVITE);
+  };
+
+  // Invitations to Catervas Cloud itself, with no workspace: the person signs in and starts alone.
+  table.get("/api/cloud-invitations", async () => {
+    cloudInviter();
+    return accounts.cloudInvitations();
+  });
+  table.post("/api/cloud-invitations", async (call: RouteRequest, reply) => {
+    cloudInviter();
+    const body = z.object({ email: z.string().min(3).max(320) }).parse(call.body);
+    await underDailyLimit();
+    await accounts.inviteToCloud(body.email, person.id);
+    return reply.code(201).send(await accounts.cloudInvitations());
+  });
+  table.delete<{ Params: { email: string } }>("/api/cloud-invitations/:email", async (call) => {
+    cloudInviter();
+    if (!(await accounts.cancelCloudInvitation(decodeURIComponent(call.params.email)))) throw new CatervasError(404, "There is no such invitation.");
+    return accounts.cloudInvitations();
+  });
+
+  // The onboarding of the person calling: their answer, their checklist, and when their agents last finished a reply.
+  const firstUseView = async () => {
+    const { firstUse } = firstUseFrom(await accounts.firstUseOf(person.id));
+    const view = firstUse.view();
+    const lists = await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).lastReplies().catch(() => ({}))));
+    return { ...view, replies: Object.assign({}, ...lists) as Record<string, number> };
+  };
+  table.get("/api/first-use", async () => firstUseView());
+  table.put("/api/first-use", async (call: RouteRequest) => {
+    const { firstUse, saved } = firstUseFrom(await accounts.firstUseOf(person.id));
+    firstUse.change(FirstUseBody.parse(call.body));
+    await accounts.saveFirstUse(person.id, saved()!);
+    return firstUseView();
+  });
   const stubOf = (groupId: string) => env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
   const role = async (groupId: string, right: Right) => {
     if (!(await accounts.workspace(groupId))) throw new CatervasError(404, "There is no such workspace.");
@@ -389,8 +470,11 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     // More than one person can always sign in to the cloud host.
     severalPeople: true,
     // Whether this person may make workspaces and invite people (only the first Owners, in the invited phase).
-    mayMakeWorkspaces: firstOwner,
-    mayInvite: firstOwner,
+    // Every person makes their own workspaces, as the onboarding asks, and an Owner adds people to a workspace.
+    mayMakeWorkspaces: true,
+    mayInvite: true,
+    // Only the first Owners invite a new person to this Catervas, where the deployment names its first Owners.
+    ...(pieces.firstOwner && { mayInviteToCloud: firstOwner }),
     workspaces: await accounts.workspacesOf(person.id),
   }));
   table.get("/api/groups", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).view())));
@@ -455,7 +539,6 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     return { moved: received.present.length, toGroupId: body.toGroupId };
   });
   table.post("/api/groups", async (call: RouteRequest, reply) => {
-    if (!firstOwner) throw new CatervasError(403, ONLY_FIRST_OWNERS_MAKE);
     const input = CreateGroupInput.parse(call.body);
     // Refused before anything is made, so that no workspace is left without the agent that was asked for.
     if (input.firstAgent && input.agentHarness !== undefined && !cloudHarnesses(env).some((harness) => harness.id === input.agentHarness)) {
@@ -576,8 +659,14 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       await role(input.groupId, "manage-agents");
       // A cap on agents in one workspace, so that one Owner cannot make agents without end (gap 11 of the cloud audit).
       const most = agentsPerWorkspace(env);
-      if ((await accounts.agentsOf(input.groupId)).length >= most) {
-        throw new CatervasError(409, `This workspace has ${most} agents, the most that one workspace can have in the cloud. Delete an agent to make another.`);
+      const has = (await accounts.agentsOf(input.groupId)).length;
+      if (has >= most) {
+        // A workspace made before the cap can hold more than the most, so the words name both numbers.
+        const delete_ = has - most + 1;
+        throw new CatervasError(
+          409,
+          `This workspace has ${has} agents, and one workspace in the cloud can have at most ${most}. Delete ${delete_ === 1 ? "an agent" : `${delete_} agents`} to make another.`,
+        );
       }
       return reply.code(201).send(await makeAgent!(input.groupId, input));
     });
@@ -761,12 +850,10 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
   table.post<{ Params: { id: string } }>("/api/groups/:id/invitations", async (call, reply) => {
     const groupId = call.params.id;
     await role(groupId, "manage-people");
-    if (!firstOwner) throw new CatervasError(403, ONLY_FIRST_OWNERS_INVITE);
     const body = InviteBody.parse(call.body);
-    const most = invitationsPerDay(env);
-    if ((await accounts.invitationsSentSince(person.id, Date.now() - 24 * 60 * 60 * 1000)) >= most) {
-      throw new CatervasError(429, `You invited ${most} people in the last day, the most for one day. Invite more tomorrow.`);
-    }
+    // Each invited person starts alone: a workspace takes only people who already signed in and made their own.
+    if (pieces.startsAlone && !(await accounts.knownAddress(body.email))) throw new CatervasError(400, signInFirst(body.email));
+    await underDailyLimit();
     await accounts.invite(groupId, body.email, body.role, person.id);
     await stubOf(groupId).setPeople(await peopleOf(groupId));
     return reply.code(201).send(await membersFor(groupId));
