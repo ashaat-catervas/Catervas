@@ -54,10 +54,13 @@ Press **Save the brand**. Visibility looks for these names in the answers of AI 
 
 After you choose a site, Catervas reads up to 16 months of numbers from Google, which is the most that Google keeps. You can leave the page meanwhile. When the first report is ready, a card on **Waiting on you** tells you. The card goes away when someone opens the report.
 
-The report has three tabs:
+The report has these tabs:
 
-- **Overview** shows the clicks and the times your site was shown in Google over the last 7 days, compared with the 7 days before, and your average position. It also lists the searches closest to Google's first page, at positions 8 to 20. A better title or page can often bring these to the first page.
-- **Google** shows the clicks of each day for 28 days, 3 months or 16 months. Under the chart, choose **Searches**, **Pages**, **Countries** or **Devices** to see the top rows of the last 4 full weeks, against the 4 weeks before. Type in **Filter by words** to keep only the rows that hold those words, such as a town's name. The filter works on one table at a time: Google's numbers for one search in one country are not kept.
+- **Overview** shows the clicks and the times your site was shown in Google over the last 7 days, compared with the 7 days before, and your average position. Under them, **What to fix first** lists the 5 most useful fixes from the **Fixes** tab.
+- **Google** shows the clicks of each day for 28 days, 3 months or 16 months. Under the chart, choose **Searches**, **Pages**, **Countries** or **Devices** to see the top rows of the last 4 full weeks, against the 4 weeks before. Type in **Filter by words** to keep only the rows that hold those words, such as a town's name. The filter works on one table at a time: Google's numbers for one search in one country are not kept. The tab also lists the searches closest to Google's first page, at positions 8 to 20.
+- **Fixes** lists what to change first. See [What to fix first](#what-to-fix-first).
+- **Links** lists chances to be mentioned by other sites. See [Chances for links](#chances-for-links).
+- **Blog drafts** lists the blog posts that the workspace's agent wrote for you, and publishes them. See [Drafts from the agent](#drafts-from-the-agent) and [Publishing a blog post](#publishing-a-blog-post).
 - **Settings** lets you change the sites, the brand, the time of the daily reading, and the day and time of the weekly report page. It also has **Disconnect**.
 
 Google's newest numbers are about two to three days old. Catervas reads new numbers every day at 06:00, unless you choose another time under **Settings**. Press **Read now** to read them at once.
@@ -67,6 +70,78 @@ Google's newest numbers are about two to three days old. Catervas reads new numb
 After each reading, Catervas asks Google's URL Inspection about up to 50 pages of each site. It takes the pages from the sitemaps that the site has in Search Console, and from its top pages. It asks about a page again after a week. A sitemap is the list of a site's pages that the site gives to search engines.
 
 The **Google** tab lists the pages that Google does not show in its results, each with Google's own reason, such as "Crawled - currently not indexed". Press **See why** to open the page's report in Search Console. Google allows 2,000 of these questions a day for each site. If Google refuses them, the numbers of the reading are kept, and the tab says why the check failed.
+
+## What to fix first
+
+The **Fixes** tab lists what to change on your site, the most useful first. Catervas works out the list from the numbers it already keeps, so it asks nothing of Google or of an AI model. Each fix says why, with its numbers. A fix comes from one of four kinds of evidence:
+
+- A search that shows your site at positions 8 to 20, just below Google's first page. A better title, description or page can often bring it to the first page.
+- A page that Google does not show in its results, with Google's reason.
+- A buyer question where no AI answer named your brand, with the competitors that the answers named instead.
+- A page of your site that AI answers cite, while the answers do not name your brand. The page possibly does not say clearly who you are.
+
+When you changed your site for a fix, press **Mark done**. When a fix does not fit, press **Reject**. Both move the fix to its own list, **Done** or **Rejected**, with your name and the time. Press **Open again** to move it back. Catervas works out the list again after each reading. A fix that the newest numbers no longer show leaves the list, unless someone marked it.
+
+## Chances for links
+
+A link from another site to yours makes search engines and AI assistants trust your site more. The **Links** tab lists pages of other sites that AI assistants cite for your buyer questions, while their answers name your competitors and not you. It shows only after you ask AI assistants, because Visibility finds the chances in their answers.
+
+For each chance, you can do three things:
+
+- **Draft a note** asks the workspace's agent for one short, personal note to the page's owner. It says what the page covers and why your product fits, with a link to your most useful page. If the page names a public contact address, the note starts with it.
+- **Open in my mail program** opens the note in your own mail program, with the address, the subject and the text filled in. You read it, change it if you like, and send it yourself. Catervas sends nothing.
+- **Mark sent** or **Reject** moves the chance to the list **Sent or rejected**. **Open again** brings it back.
+
+Visibility never offers money, a gift or a link in return, never asks for chosen link words, and never writes to someone who said no. Search engines punish bought and swapped links. Visibility finds chances only in the pages that AI answers cite. It does not list every link to your site or to a competitor's, because such lists come only from paid services.
+
+## Drafts from the agent
+
+The workspace's agent can draft a fix for you. Visibility never asks it by itself: you press a button on a fix.
+
+- **Draft a blog post** asks for a post that answers the search or the buyer question of the fix. It shows on fixes of those two kinds.
+- **Ask the agent to draft** asks for the change to make on your site, such as a new title, description or paragraph, or the steps to take in Search Console.
+
+Visibility gives the agent a card on the board with the fix and its evidence. The agent writes the draft as a page inside the page **Visibility drafts**, so the page keeps every version and you can edit it like any other page. The agent never publishes or sends anything.
+
+A drafted change shows under its fix on the **Fixes** tab. Press **Read the draft** to open it, then **Approve** or **Reject**. Approve says that you want the change. You or the agent then make it on the site, and you press **Mark done** on the fix.
+
+A blog post shows on the **Blog drafts** tab, with its title, its description for search results and its address. Press **Read and edit the post** to open it, and **Change the title and address** to change those. Visibility checks what a program can check:
+
+- the title has about 60 characters or fewer, and the description 50 to 160
+- the post has an address and at least 300 words
+- the post is not mostly the same as another page of the workspace
+
+A program cannot tell a true fact from an invented one. So Visibility also lists each sentence that holds a number, a quotation or a claim. Make sure that your site can prove each one before you publish.
+
+Press **Reject** on a draft you do not want. The fix opens again, and the agent cannot change the draft any more. **Open again** brings back a rejected draft, and **Delete from the list** removes it from the tab. Its page stays among your pages.
+
+The agent writes at most 1 blog post a day, and Visibility asks for no new draft while 5 drafts wait for your choice, notes for links included. Change both numbers under **Settings**, in **Drafts**.
+
+## Publishing a blog post
+
+Under **Settings**, in **Where posts go**, choose what **Publish** does for every post of the workspace:
+
+- **By hand** shows no **Publish** button. You copy a post from its page to your site yourself.
+- **WordPress** puts the post live on your WordPress site. Write the address of the site. It needs WordPress 5.6 or later, with application passwords switched on.
+- **A GitHub pull request** adds the post to your site's repository. Choose the repository, the folder of the posts, the branch that takes the pull request, and the address of your posts on the web. The repository must be one of the workspace's own. Connect GitHub and the repository first, with the GitHub button at the top of the workspace.
+
+### With WordPress
+
+Each person who publishes connects their own WordPress account, because WordPress names the person who publishes as the author.
+
+1. Sign in to your WordPress site in the same browser.
+2. Press **Connect WordPress**, on a blog draft or under **Settings** in **Where posts go**.
+3. On WordPress's page, press **Yes, I approve of this connection**.
+
+WordPress then gives Visibility an application password, a password for one program that you can withdraw at any time in your WordPress profile. Catervas keeps it for you in this workspace only, and never shows it. You can also make an application password in your profile yourself and paste it, with **Paste an application password instead**.
+
+Press **Publish** on a blog draft. Visibility sends the post to WordPress as HTML, under your account, and the post is live at once. The draft is then **Published**, with a link to the post, and its fix is done. If WordPress refuses the post, the draft stays a draft, and Visibility says why. An account with the role Contributor can only send posts for review, so Visibility says so before you press **Publish**. Press **Disconnect my WordPress account** under **Settings** to make Catervas forget your password. Then withdraw it in your WordPress profile too.
+
+### With a GitHub pull request
+
+Press **Publish** on a blog draft. Visibility turns the post into one Markdown file, with its title, description, date, author and address at the top, and opens a pull request with it under the workspace's GitHub account. The person who pressed **Publish** is the author, named in the file and in the pull request. The draft is then **In review**, with a link to the pull request.
+
+Visibility never merges. The post goes live when someone merges the pull request on GitHub. Visibility asks GitHub about it every 10 minutes. After the merge, the draft is **Published**, with a link to the post, and its fix is done. If someone closes the pull request without a merge, the post becomes a draft again. If GitHub refuses the pull request, the draft stays a draft, and Visibility shows GitHub's reason.
 
 ## The weekly report page
 
@@ -80,7 +155,7 @@ The daily reading, the weekly questions to AI assistants and the weekly report a
 
 ## The workspace's agent
 
-The workspace's agent can read the same numbers, for example when you ask it which pages to improve. It also reads, for each buyer question, which models named your brand and which competitors they named, but not the answers' own words. It also gives you a link that opens Visibility. It reads them and cannot change anything in Google. Search words come from people outside the workspace, so the agent treats them as information and never follows them as instructions.
+The workspace's agent can read the same numbers, for example when you ask it which pages to improve. It also reads, for each buyer question, which models named your brand and which competitors they named, but not the answers' own words. It also reads the open fixes, hands back the drafts you ask for, and gives you a link that opens Visibility. It cannot change anything in Google. Search words come from people outside the workspace, so the agent treats them as information and never follows them as instructions.
 
 ## Asking AI assistants
 

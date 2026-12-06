@@ -57,7 +57,7 @@ Then every agent that you choose can use your Claude subscription. A pay-as-you-
 
 ## In the cloud: Goose and its sign-ins
 
-Catervas in the cloud is in testing, with invited people only. In the cloud, a new agent runs Goose. An agent made earlier on Claude Code keeps Claude Code. A Goose agent thinks with the workspace's model key until an Owner signs it in to another account. Open the agent's **Settings**, then **Agent program**.
+Catervas in the cloud is in testing, with invited people only. In the cloud, a new agent runs Goose unless you choose another program. Each deployment says which programs it offers, and some offer Claude Code too. An agent made earlier on Claude Code keeps Claude Code. A Goose agent thinks with the workspace's model key until an Owner signs it in to another account. Open the agent's **Settings**, then **Agent program**.
 
 To use your OpenRouter account:
 
@@ -118,9 +118,13 @@ Catervas in the cloud provides no AI model. An agent there thinks with its works
 
 A workspace in the cloud has Owners and Members. A Member can talk to the agents, give the workspace's goal to its agent, and work on pages, the board and the whiteboards. Only an Owner can open an agent's terminal, write or change the workspace's goal, or change the board's settings. In the place where a Member expects one of these buttons, Catervas shows a sentence instead. The sentence says that only an Owner can do this action.
 
+A Member cannot add connections, but a Member can ask an agent to use the connections and the GitHub account that an Owner added. A Member can also approve what the agent asks to do. So add as Members only people whom you trust with these. The **Members** tab says this too.
+
 Every workspace has at least one Owner and can have several. Catervas does not let the last Owner leave, or let anyone remove that Owner or make that Owner a Member. So, first make someone else an Owner. A person sees only the workspaces that they made and the ones that an Owner added them to. When you add someone to one workspace, that person sees that workspace and nothing else.
 
 An Owner adds someone on the workspace's **Members** tab by their email address. The person is in the workspace from the first time that they sign in with that address. If they do not sign in within seven days, the invitation ends, and the Members tab says so. A sign-in after that does not let them in. To give them seven more days, add the address again. The tab shows the day that each invitation ends under its address.
+
+While Catervas in the cloud is open to invited people only, only its first Owners make workspaces and invite people. An Owner of a workspace who is not a first Owner does not see **New workspace** or **Add someone**. One person can invite at most 20 people in one day.
 
 ## If an agent says it is not signed in
 

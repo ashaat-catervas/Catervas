@@ -4,7 +4,7 @@ import type { GroupView } from "@catervas/daemon";
 import type { Role } from "@catervas/core";
 import { Panel } from "./Dashboard";
 import { PersonMark } from "./PersonMark";
-import { invitationEnded, isLastOwner, lastHereWords, looksLikeEmail, mayManagePeople, roleWord, type Members } from "./people";
+import { invitationEnded, isLastOwner, lastHereWords, looksLikeEmail, mayManagePeople, MEMBER_REACH, roleWord, type Members } from "./people";
 import { store } from "./store";
 import { Button, ConfirmButton, FIELD } from "./ui";
 
@@ -24,7 +24,18 @@ function dayOf(at: number): string {
  * Where the host ends invitations (the cloud, after seven days), each one says
  * when it ends, and an ended one says so and lets nobody in.
  */
-export function MembersView({ group, people, now = Date.now() }: { group: GroupView; people: Members | undefined; now?: number }) {
+export function MembersView({
+  group,
+  people,
+  now = Date.now(),
+  invites = true,
+}: {
+  group: GroupView;
+  people: Members | undefined;
+  now?: number;
+  /** Whether the caller may invite people, which the cloud lets only its first Owners do while it is invited only. */
+  invites?: boolean;
+}) {
   if (!people) {
     return (
       <Panel title="Members" icon={<Users size={14} aria-hidden />}>
@@ -35,7 +46,7 @@ export function MembersView({ group, people, now = Date.now() }: { group: GroupV
   const manages = mayManagePeople(people);
   return (
     <div className="max-w-4xl space-y-4">
-      {manages && <Invite group={group} />}
+      {manages && invites && <Invite group={group} />}
       <Panel title="Members" icon={<Users size={14} aria-hidden />} count={people.members.length + people.invitations.length}>
         <ul>
           {people.members.map((member) => {
@@ -147,6 +158,9 @@ export function MembersView({ group, people, now = Date.now() }: { group: GroupV
             <li>Change pages, spreadsheets, whiteboards and cards</li>
             <li>Start and stop agents, and answer their questions</li>
           </ul>
+          <p className="border-t border-line px-4 py-2.5 text-[12px] text-pretty text-ink-2">
+            {MEMBER_REACH}
+          </p>
         </Panel>
         <Panel title="Only Owners can">
           <ul className="list-disc space-y-1.5 py-3 pr-4 pl-8 text-[13px] text-ink-2">

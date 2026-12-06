@@ -1237,6 +1237,90 @@ const MIGRATIONS: string[] = [
    );
    CREATE UNIQUE INDEX IF NOT EXISTS domain_emails_remote ON domain_emails(group_id, remote_id);
    CREATE INDEX IF NOT EXISTS domain_emails_address ON domain_emails(group_id, address, received_at);`,
+  // Visibility's fixes (Phase 3, 6 December 2026): the list is worked out again at each read from the numbers
+  // kept, so only a person's choice about a fix is kept here, with the fix as it was then.
+  `CREATE TABLE IF NOT EXISTS visibility_fixes (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     id TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     site_url TEXT,
+     subject TEXT NOT NULL,
+     title TEXT NOT NULL,
+     why TEXT NOT NULL,
+     evidence TEXT NOT NULL,
+     state TEXT NOT NULL,
+     changed_at INTEGER NOT NULL,
+     changed_by TEXT,
+     PRIMARY KEY (group_id, id)
+   );`,
+  // Visibility's drafts (Phase 3, part 2): a person asks the workspace's agent to draft a fix or a blog post, and the
+  // agent writes it as a page. Each row is one such request and, once written, its draft. The limits of drafts per
+  // day and drafts in waiting are the workspace's own.
+  `CREATE TABLE IF NOT EXISTS visibility_drafts (
+     id TEXT PRIMARY KEY,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     fix_id TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     state TEXT NOT NULL,
+     fix TEXT NOT NULL,
+     card_id TEXT,
+     page_id TEXT,
+     title TEXT NOT NULL DEFAULT '',
+     description TEXT NOT NULL DEFAULT '',
+     slug TEXT NOT NULL DEFAULT '',
+     asked_by TEXT,
+     asked_at INTEGER NOT NULL,
+     written_by TEXT,
+     written_at INTEGER,
+     changed_by TEXT,
+     changed_at INTEGER
+   );
+   CREATE INDEX IF NOT EXISTS visibility_drafts_group ON visibility_drafts(group_id, asked_at);
+   CREATE TABLE IF NOT EXISTS visibility_publishing (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     drafts_per_day INTEGER NOT NULL,
+     drafts_waiting INTEGER NOT NULL
+   );`,
+  // Visibility's Publish (Phase 3, part 3): where a workspace's blog posts go, and each draft's pull request and live
+  // address. "way" is "github" or NULL; WordPress comes in part 4. Tables of their own rather than new columns, so
+  // that the step can run twice, as the tests of older databases run late steps again.
+  `CREATE TABLE IF NOT EXISTS visibility_publish_ways (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     way TEXT,
+     repo TEXT,
+     folder TEXT,
+     base TEXT,
+     posts_url TEXT
+   );
+   CREATE TABLE IF NOT EXISTS visibility_draft_posts (
+     draft_id TEXT PRIMARY KEY REFERENCES visibility_drafts(id) ON DELETE CASCADE,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     pr_repo TEXT,
+     pr_number INTEGER,
+     pr_url TEXT,
+     live_url TEXT,
+     published_by TEXT,
+     published_at INTEGER,
+     checked_at INTEGER,
+     note TEXT
+   );`,
+  // Visibility's Publish to WordPress (Phase 3, part 4): the workspace's WordPress site, and each person's own account
+  // on it. The application password itself is in the vault, under the person's name in that workspace.
+  `CREATE TABLE IF NOT EXISTS visibility_wordpress_sites (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     site_url TEXT NOT NULL,
+     authorization_url TEXT NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS visibility_wordpress_people (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     person_id TEXT NOT NULL,
+     name TEXT NOT NULL,
+     user_login TEXT NOT NULL,
+     roles TEXT NOT NULL,
+     can_publish INTEGER NOT NULL,
+     connected_at INTEGER NOT NULL,
+     PRIMARY KEY (group_id, person_id)
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -1600,13 +1684,38 @@ export type JobRunState = "waiting" | "running" | "asking" | "done" | "failed" |
  * What started a run: its schedule, a wake-up caught up on after Catervas was off, or a person pressing Run now.
  * "email" is only in the history of runs started before email left Catervas for its launch (29 November 2026).
  */
-export type JobRunTrigger = "schedule" | "catch-up" | "manual" | "email" | "card";
+export type JobRunTrigger = "schedule" | "catch-up" | "manual" | "email" | "card" | "pull-request-comment";
 
 /** The card that started a run of a job that wakes each time a card lands in a column (card kcard_716c18fa97). */
 export interface JobRunCard {
   id: string;
   title: string;
   column: string;
+}
+
+/**
+ * The pull request comments that started a run of a job that wakes for such comments (card kcard_716c18fa97): the new
+ * comments on one pull request that one look at GitHub found, such as the comments of one review.
+ */
+export interface JobRunPullRequestComment {
+  /** The repository, as "owner/name". */
+  repository: string;
+  /** The pull request's number. */
+  number: number;
+  comments: {
+    /** The comment's address on github.com. */
+    url: string;
+    /** Who wrote it, by their GitHub login. */
+    author: string;
+    /** "conversation" for a comment in the pull request's conversation, "review" for a comment on a line of its changes. */
+    kind: "conversation" | "review";
+    /** For a comment on a line, the file it is on. */
+    path: string | null;
+    /** What the comment says, cut to a few thousand characters. */
+    body: string;
+  }[];
+  /** How many more new comments there were than `comments` holds. */
+  more: number;
 }
 
 /** The email that started a run of a job that woke for each email, kept in the history of such runs. */
@@ -1647,6 +1756,8 @@ export interface JobRunProgress {
   email?: JobRunEmail | null;
   /** For a run started by a card that landed in a column, that card. */
   card?: JobRunCard | null;
+  /** For a run started by a pull request comment, that comment. */
+  pullRequestComment?: JobRunPullRequestComment | null;
   /** Which pass the run is on, from 1. A Repeat arrow starts the next one. */
   pass: number;
   /** The step being worked on or asked, or null before the first and after the last. */
@@ -2074,6 +2185,13 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   job_loops: "workspace",
   job_loop_choices: "workspace",
   visibility_days: "workspace",
+  visibility_fixes: "workspace",
+  visibility_drafts: "workspace",
+  visibility_publishing: "workspace",
+  visibility_publish_ways: "workspace",
+  visibility_draft_posts: "workspace",
+  visibility_wordpress_sites: "workspace",
+  visibility_wordpress_people: "workspace",
   visibility_ai: "workspace",
   visibility_answers: "workspace",
   visibility_inspections: "workspace",

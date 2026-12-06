@@ -442,7 +442,8 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   const needsSignIn = (path: string) =>
     path.startsWith("/api/") &&
     !["/api/health", "/api/auth", "/api/oauth/callback", "/api/openrouter/callback"].includes(path) &&
-    !/^\/api\/visibility\/openrouter\/back\/[\w-]+$/.test(path);
+    !/^\/api\/visibility\/openrouter\/back\/[\w-]+$/.test(path) &&
+    !/^\/api\/visibility\/wordpress\/back\/[\w-]+$/.test(path);
   // Who made a call. A person seen for the first time is kept, and their invitations become memberships.
   const caller = async (headers: Record<string, string | string[] | undefined>): Promise<Person | null> => {
     const person = await identity.who(callOf(headers));
@@ -679,6 +680,35 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
 
   // Where OpenRouter sends the browser back after the person approves Visibility's key (visibility-ai.ts). Like the
   // routes above, it carries no cookie; the one-time value in the path, made for one workspace, protects it.
+  // Where WordPress sends the browser back after the person approves Visibility (visibility-wordpress.ts), with the
+  // account's name and its new application password in the address. Like the route below, it carries no cookie; the
+  // state, good once and for ten minutes, protects it. The route keeps the result and sends the browser on to the same
+  // address without the password at once, so that the password stays in neither the address bar nor the history.
+  const wordpressResults = new Map<string, { title: string; detail: string }>();
+  routes.get<{ Params: { state: string }; Querystring: { user_login?: string; password?: string; site_url?: string; rejected?: string } }>(
+    "/api/visibility/wordpress/back/:state",
+    async (request, reply) => {
+      reply.header("cache-control", "no-store").header("referrer-policy", "no-referrer");
+      const { state } = request.params;
+      if (request.query.user_login === undefined && request.query.password === undefined && request.query.rejected === undefined) {
+        const result = wordpressResults.get(state) ?? { title: "Not connected", detail: "WordPress did not finish the sign-in. You can close this tab and press Connect WordPress again." };
+        wordpressResults.delete(state);
+        return signInResultPage(reply, result.title, result.detail);
+      }
+      const wordpressNow = manager.visibility.drafts?.wordpressOf();
+      try {
+        if (!wordpressNow) throw new CatervasError(404, "This Catervas does not publish to WordPress.");
+        const person = await wordpressNow.completeSignIn(state, request.query);
+        wordpressResults.set(state, { title: "Connected", detail: `WordPress is connected as ${person.name}. Posts you publish from Visibility name you as the author. You can close this tab.` });
+      } catch (failure) {
+        wordpressResults.set(state, { title: "Not connected", detail: (failure as Error).message });
+      }
+      // Kept for a minute at most, for the page the browser asks for next.
+      setTimeout(() => wordpressResults.delete(state), 60_000).unref?.();
+      return reply.code(303).header("location", `/api/visibility/wordpress/back/${encodeURIComponent(state)}`).send("");
+    },
+  );
+
   routes.get<{ Params: { state: string }; Querystring: { code?: string } }>("/api/visibility/openrouter/back/:state", async (request, reply) => {
     if (!manager.visibility.ai || !request.query.code) {
       return signInResultPage(reply, "Not connected", "OpenRouter did not finish the sign-in. You can close this tab and press Connect OpenRouter again.");
@@ -1204,6 +1234,77 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   routes.get<{ Params: Params; Querystring: { site?: string; range?: string } }>("/api/groups/:id/visibility/report", async (request) => {
     manager.group(request.params.id);
     return manager.visibility.report(request.params.id, request.query.site ?? "", request.query.range);
+  });
+  routes.get<{ Params: Params }>("/api/groups/:id/visibility/fixes", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.fixes(request.params.id);
+  });
+  routes.put<{ Params: Params & { fix: string } }>("/api/groups/:id/visibility/fixes/:fix", async (request) => {
+    manager.group(request.params.id);
+    const person = manager.people.person(personOf(request).id);
+    return manager.visibility.chooseFix(request.params.id, request.params.fix, request.body ?? {}, person ? personName(person) : "Owner");
+  });
+  const drafts = () => {
+    if (!manager.visibility.drafts) throw new CatervasError(404, "This Catervas keeps no drafts for Visibility.");
+    return manager.visibility.drafts;
+  };
+  const whoAsks = (request: RouteRequest) => {
+    const person = manager.people.person(personOf(request).id);
+    return { id: personOf(request).id, name: person ? personName(person) : "Owner" };
+  };
+  routes.post<{ Params: Params & { fix: string } }>("/api/groups/:id/visibility/fixes/:fix/draft", async (request) => {
+    manager.group(request.params.id);
+    return drafts().ask(request.params.id, request.params.fix, request.body ?? {}, whoAsks(request));
+  });
+  routes.get<{ Params: Params }>("/api/groups/:id/visibility/drafts", async (request) => {
+    manager.group(request.params.id);
+    return drafts().view(request.params.id);
+  });
+  const wordpress = () => {
+    if (!manager.visibility.drafts?.wordpressOf()) throw new CatervasError(404, "This Catervas does not publish to WordPress.");
+    return manager.visibility.drafts.wordpressOf()!;
+  };
+  routes.get<{ Params: Params }>("/api/groups/:id/visibility/wordpress", async (request) => {
+    manager.group(request.params.id);
+    return wordpress().view(request.params.id, personOf(request).id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/wordpress/connect", async (request) => {
+    manager.group(request.params.id);
+    return { url: wordpress().connect(request.params.id, personOf(request).id) };
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/wordpress/account", async (request) => {
+    manager.group(request.params.id);
+    await wordpress().paste(request.params.id, personOf(request).id, request.body ?? {});
+    return wordpress().view(request.params.id, personOf(request).id);
+  });
+  routes.delete<{ Params: Params }>("/api/groups/:id/visibility/wordpress/account", async (request) => {
+    manager.group(request.params.id);
+    wordpress().disconnect(request.params.id, personOf(request).id);
+    return wordpress().view(request.params.id, personOf(request).id);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/publishing", async (request) => {
+    manager.group(request.params.id);
+    return drafts().savePublishing(request.params.id, request.body ?? {});
+  });
+  routes.post<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft/publish", async (request) => {
+    manager.group(request.params.id);
+    return drafts().publish(request.params.id, request.params.draft, whoAsks(request));
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/drafts/limits", async (request) => {
+    manager.group(request.params.id);
+    return drafts().saveLimits(request.params.id, request.body ?? {});
+  });
+  routes.put<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft/state", async (request) => {
+    manager.group(request.params.id);
+    return drafts().choose(request.params.id, request.params.draft, request.body ?? {}, whoAsks(request).name);
+  });
+  routes.put<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft", async (request) => {
+    manager.group(request.params.id);
+    return drafts().details(request.params.id, request.params.draft, request.body ?? {}, whoAsks(request).name);
+  });
+  routes.delete<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft", async (request) => {
+    manager.group(request.params.id);
+    return drafts().remove(request.params.id, request.params.draft);
   });
   routes.put<{ Params: Params }>("/api/groups/:id/visibility/brand", async (request) => {
     manager.group(request.params.id);

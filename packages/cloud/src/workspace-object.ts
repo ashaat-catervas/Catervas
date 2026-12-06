@@ -51,6 +51,8 @@ export interface CloudEnv {
   /** The one count of awake containers for the whole deployment, and the most that may be awake at once. */
   CONTAINER_COUNT?: DurableObjectNamespace<ContainerCountObject>;
   CONTAINER_CEILING?: string;
+  /** The most agents one workspace may have. Left out, 10 (production plan, gap 11 of the cloud audit). */
+  AGENTS_PER_WORKSPACE?: string;
   /**
    * The most containers that may be awake at once in one workspace, and in one organisation across its workspaces,
    * so that one busy workspace or company cannot make every other one wait. Left out, there is no such cap. The
@@ -75,6 +77,8 @@ export interface CloudEnv {
    * only (owner, 5 December 2026: "the cloud version can only have Goose for now"). Agents made earlier keep theirs.
    */
   CLOUD_PROGRAMS?: string;
+  /** The most invitations one person may send in a day, in every workspace. Left out, 20 (production plan, gap 2). */
+  INVITATIONS_PER_DAY?: string;
   /**
    * "on" where the workspace's model key may be a Claude subscription token, made with `claude setup-token`, in place
    * of an API key. Staging only, for the owner's own internal testing, by the owner's decision of 2026-11-21.
@@ -149,6 +153,10 @@ export interface SpendingView {
 
 /** The two kinds of model key: an API key from the Claude Console, or a Claude subscription token from `claude setup-token`. */
 export type ModelKeyKind = "api-key" | "subscription-token";
+
+/** Why an agent's model call is refused when the kept key is a subscription token that the deployment no longer takes. */
+export const TOKEN_NOT_TAKEN =
+  "This workspace's model key is a Claude subscription token, and this Catervas no longer takes those. An Owner must enter an Anthropic API key on the workspace's Model and spending tab.";
 
 /** Which kind a model key is, from how Anthropic begins each kind. */
 export function modelKeyKind(key: string): ModelKeyKind {
@@ -786,11 +794,23 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     return (await this.modelCredentialFor(agentId))?.key ?? null;
   }
 
-  /** The model key with its kind, which says how the proxy sends it. */
+  /**
+   * The model key with its kind, which says how the proxy sends it. A subscription token kept while the deployment
+   * took them is not given once the deployment stops taking them, so that switching the setting off ends its use and
+   * not only new pastes (gap 7 of the cloud audit).
+   */
   async modelCredentialFor(agentId: string): Promise<{ key: string; kind: ModelKeyKind } | null> {
     if (!this.isAgent(agentId)) return null;
     const key = await this.vault.get(MODEL_KEY);
-    return key ? { key, kind: modelKeyKind(key) } : null;
+    if (!key) return null;
+    const kind = modelKeyKind(key);
+    if (kind === "subscription-token" && !this.takesTokens()) return null;
+    return { key, kind };
+  }
+
+  /** Whether this deployment takes a Claude subscription token as a workspace's model key: staging only. */
+  private takesTokens(): boolean {
+    return this.env.CLAUDE_SUBSCRIPTION_TOKENS === "on";
   }
 
   /** The kind of the kept key, for an agent about to start, so that Claude Code starts on the matching way in. */
@@ -824,8 +844,11 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   /** Asked by the proxy before each model call: may this agent's call be made? */
   async mayCallModel(agentId: string): Promise<Verdict> {
     if (!this.isAgent(agentId)) return { allowed: false, reason: "This agent is no longer in the workspace." };
-    // A subscription is limited by Anthropic, not by Catervas, which does not count what it uses.
-    if (this.vault.entry(MODEL_KEY) && (await this.keptKind()) === "subscription-token") return { allowed: true };
+    // A subscription is limited by Anthropic, not by Catervas, which does not count what it uses. A token kept from
+    // before the deployment stopped taking them is refused, and never let through without the spending limit.
+    if (this.vault.entry(MODEL_KEY) && (await this.keptKind()) === "subscription-token") {
+      return this.takesTokens() ? { allowed: true } : { allowed: false, reason: TOKEN_NOT_TAKEN };
+    }
     return mayCall(this.month());
   }
 

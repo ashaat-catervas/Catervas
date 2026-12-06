@@ -69,6 +69,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/oauth/callback": open,
   "GET /api/openrouter/callback": open,
   "GET /api/visibility/openrouter/back/:state": open,
+  "GET /api/visibility/wordpress/back/:state": open,
 
   // What any signed-in person may read: what Catervas offers, and the lists cut to what they may see.
   "GET /api/harnesses": signedIn,
@@ -277,6 +278,20 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   // its sites is a connection, like the workspace's other sign-ins.
   "GET /api/groups/:id/visibility": at("group", "write"),
   "GET /api/groups/:id/visibility/report": at("group", "write"),
+  "GET /api/groups/:id/visibility/fixes": at("group", "write"),
+  "PUT /api/groups/:id/visibility/fixes/:fix": at("group", "write"),
+  "POST /api/groups/:id/visibility/fixes/:fix/draft": at("group", "write"),
+  "GET /api/groups/:id/visibility/drafts": at("group", "write"),
+  "PUT /api/groups/:id/visibility/drafts/limits": at("group", "manage-connections"),
+  "PUT /api/groups/:id/visibility/publishing": at("group", "manage-connections"),
+  "GET /api/groups/:id/visibility/wordpress": at("group", "write"),
+  "POST /api/groups/:id/visibility/wordpress/connect": at("group", "write"),
+  "PUT /api/groups/:id/visibility/wordpress/account": at("group", "write"),
+  "DELETE /api/groups/:id/visibility/wordpress/account": at("group", "write"),
+  "POST /api/groups/:id/visibility/drafts/:draft/publish": at("group", "write"),
+  "PUT /api/groups/:id/visibility/drafts/:draft/state": at("group", "write"),
+  "PUT /api/groups/:id/visibility/drafts/:draft": at("group", "write"),
+  "DELETE /api/groups/:id/visibility/drafts/:draft": at("group", "write"),
   "PUT /api/groups/:id/visibility/brand": at("group", "write"),
   "PUT /api/groups/:id/visibility/settings": at("group", "write"),
   "POST /api/groups/:id/visibility/refresh": at("group", "write"),

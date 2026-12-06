@@ -3,6 +3,9 @@ import { Check, Circle, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { VisibilitySymbol } from "./placeSymbols";
 import { countryName, deviceName } from "./countries";
 import { AiAnswersTab, AiSettings, ConnectAi, NamedByAiTile, QuestionsStep } from "./VisibilityAi";
+import { FixesTab, TopFixes } from "./VisibilityFixes";
+import { BlogDraftsTab, DraftLimits, PublishSettings } from "./VisibilityDrafts";
+import { LinksTab } from "./VisibilityLinks";
 import { call, CLAUDE_AGENT, when, type AiReport, type AiView } from "./visibilityApi";
 import type { GroupView } from "@catervas/daemon";
 import { mayManagePeople, type Members } from "./people";
@@ -96,7 +99,7 @@ interface Report {
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-type Tab = "overview" | "google" | "ai" | "settings";
+type Tab = "overview" | "google" | "ai" | "fixes" | "links" | "drafts" | "settings";
 type Step = "list" | "connect" | "sites" | "brand" | "ai" | "questions";
 type Range = "28d" | "3m" | "16m";
 
@@ -219,12 +222,15 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
       )}
       {shown === null && (
         <>
-          <nav role="tablist" aria-label="Visibility" className="flex gap-1 border-b border-line pb-2">
+          <nav role="tablist" aria-label="Visibility" className="flex gap-1 overflow-x-auto border-b border-line pb-2">
             {(
               [
                 ["overview", "Overview"],
                 ["google", "Google"],
                 ...(view.ai ? ([["ai", "AI answers"]] as const) : []),
+                ["fixes", "Fixes"],
+                ...(view.ai ? ([["links", "Links"]] as const) : []),
+                ["drafts", "Blog drafts"],
                 ["settings", "Settings"],
               ] as const
             ).map(([id, label]) => (
@@ -232,14 +238,20 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
                 key={id}
                 role="tab"
                 aria-selected={tab === id}
-                className={`rounded-md px-3 py-1.5 ${tab === id ? "bg-hover font-medium text-ink" : "text-ink-2 hover:text-ink"}`}
+                className={`shrink-0 rounded-md px-3 py-1.5 whitespace-nowrap ${tab === id ? "bg-hover font-medium text-ink" : "text-ink-2 hover:text-ink"}`}
                 onClick={() => setTab(id)}
               >
                 {label}
               </button>
             ))}
           </nav>
-          {tab === "settings" ? (
+          {tab === "fixes" ? (
+            <FixesTab base={base} groupId={group.id} stamp={`${view.refresh.lastSuccessAt}-${view.ai?.lastRunAt}`} onProblem={setProblem} />
+          ) : tab === "links" ? (
+            <LinksTab base={base} groupId={group.id} stamp={`${view.refresh.lastSuccessAt}-${view.ai?.lastRunAt}`} onProblem={setProblem} />
+          ) : tab === "drafts" ? (
+            <BlogDraftsTab base={base} groupId={group.id} stamp={view.refresh.lastSuccessAt} onProblem={setProblem} />
+          ) : tab === "settings" ? (
             <SettingsTab view={view} base={base} owner={owner} onChange={take} onReload={load} onStep={setStep} onProblem={setProblem} />
           ) : tab === "ai" && view.ai ? (
             view.ai.canAsk && view.ai.questions.length > 0 ? (
@@ -256,7 +268,7 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
           ) : view.sites.length === 0 ? (
             <NotSetUp words="Connect Google Search Console to see how Google finds your site." button={view.google.connected ? "Choose sites" : "Connect Google Search Console"} onPress={() => setStep(view.google.connected ? "sites" : "connect")} />
           ) : (
-            <ReportTabs view={view} base={base} tab={tab} onProblem={setProblem} onStep={setStep} />
+            <ReportTabs view={view} base={base} tab={tab} onProblem={setProblem} onStep={setStep} onTab={setTab} />
           )}
         </>
       )}
@@ -668,7 +680,21 @@ function BrandStep({
 }
 
 /** The Overview and Google tabs, which read the report of the site chosen at the top. */
-function ReportTabs({ view, base, tab, onProblem, onStep }: { view: View; base: string; tab: Tab; onProblem: (words: string) => void; onStep: (step: Step) => void }) {
+function ReportTabs({
+  view,
+  base,
+  tab,
+  onProblem,
+  onStep,
+  onTab,
+}: {
+  view: View;
+  base: string;
+  tab: Tab;
+  onProblem: (words: string) => void;
+  onStep: (step: Step) => void;
+  onTab: (tab: Tab) => void;
+}) {
   const [aiReport, setAiReport] = useState<AiReport | null>(null);
   const aiReady = (view.ai?.canAsk ?? false) && (view.ai?.questions.length ?? 0) > 0;
   const aiRun = view.ai?.lastRunAt;
@@ -725,6 +751,7 @@ function ReportTabs({ view, base, tab, onProblem, onStep }: { view: View; base: 
         <Overview
           report={report}
           ai={<NamedByAiTile ai={view.ai} report={aiReport} onConnect={() => onStep(view.ai?.canAsk ? "questions" : "ai")} tile={(props) => <Tile {...props} />} />}
+          fixes={<TopFixes base={base} stamp={`${lastSuccess}-${aiRun}`} onAll={() => onTab("fixes")} onProblem={onProblem} />}
         />
       ) : (
         <GoogleTab report={report} inspectionError={view.inspectionError} />
@@ -751,7 +778,7 @@ function positionWords(now: number, before: number | null): string {
   return `${moved > 0 ? "Better" : "Worse"} by ${Math.abs(moved).toFixed(1)} than the week before`;
 }
 
-function Overview({ report, ai }: { report: Report; ai: ReactNode }) {
+function Overview({ report, ai, fixes }: { report: Report; ai: ReactNode; fixes: ReactNode }) {
   const week = report.week;
   const before = report.weekBefore;
   if (!week) return <p className="text-ink-3">Google has no numbers for this site yet.</p>;
@@ -766,23 +793,7 @@ function Overview({ report, ai }: { report: Report; ai: ReactNode }) {
         <Tile label="Average position" value={week.position.toFixed(1)} note={positionWords(week.position, before?.position ?? null)} good={position.good} />
         {ai}
       </div>
-      <section className="space-y-2">
-        <h3 className="text-[15px] font-semibold text-ink">Closest to Google's first page</h3>
-        <p className="text-ink-3">These searches show your site at positions 8 to 20. A better title or page can bring them to the first page.</p>
-        {report.nearFirstPage.length === 0 ? (
-          <p className="text-ink-3">No search is at positions 8 to 20 in the last 4 full weeks.</p>
-        ) : (
-          <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
-            {report.nearFirstPage.slice(0, 5).map((row) => (
-              <li key={row.key} className="flex items-center gap-3 px-4 py-2.5">
-                <span className="min-w-0 flex-1 truncate font-medium text-ink">"{row.key}"</span>
-                <span className="text-ink-3">position {row.position.toFixed(1)}</span>
-                <span className="w-32 text-right text-ink-3">shown {number(row.impressions)} times</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {fixes}
     </div>
   );
 }
@@ -897,6 +908,12 @@ function GoogleTab({ report, inspectionError }: { report: Report; inspectionErro
         keyLabel={chosen.key}
         name={chosen.name}
         empty={wanted ? `No row holds "${words.trim()}".` : "None in the last 4 full weeks."}
+      />
+      <RowsTable
+        title="Closest to Google's first page"
+        rows={report.nearFirstPage}
+        keyLabel="Search"
+        empty="No search is at positions 8 to 20 in the last 4 full weeks."
       />
       <IndexingProblems indexing={report.indexing} error={inspectionError} />
     </div>
@@ -1021,6 +1038,8 @@ function SettingsTab({
           "AI assistants",
           <AiSettings ai={view.ai} base={base} owner={owner} onChange={() => void onReload()} onStep={onStep} onProblem={onProblem} />,
         )}
+      {section("Drafts", <DraftLimits base={base} owner={owner} onProblem={onProblem} />)}
+      {section("Where posts go", <PublishSettings base={base} groupId={decodeURIComponent(base.split("/")[3] ?? "")} owner={owner} onProblem={onProblem} />)}
       {section(
         "Schedule",
         <>

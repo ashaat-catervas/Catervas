@@ -3,7 +3,7 @@ import { exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
 import { internetFrom, standInEnv } from "../src/agent-object.js";
-import { STAND_INS, standInFor, usageFrom, type ProxyProps } from "../src/proxy.js";
+import { countable, NOT_COUNTED, STAND_INS, standInFor, usageFrom, type ProxyProps } from "../src/proxy.js";
 import { internet } from "./worker.js";
 
 type Answer = { status: number; body: any };
@@ -72,6 +72,24 @@ describe("the proxy", () => {
     expect(given.ANTHROPIC_API_KEY).toBe(STAND_INS.model);
     expect(given.GH_TOKEN).toBe(STAND_INS.github);
     expect(JSON.stringify(given)).not.toContain(KEY);
+  });
+
+  // Gap 6 of the cloud audit: a batch of messages went to the provider with the workspace's key and was never counted.
+  it("passes on only the model calls it can count, and refuses a batch before it reaches the provider", async () => {
+    expect(countable("POST", "/v1/messages")).toBe(true);
+    expect(countable("POST", "/v1/messages/count_tokens")).toBe(true);
+    expect(countable("GET", "/v1/models")).toBe(true);
+    expect(countable("GET", "/v1/messages/batches/batch_1/results")).toBe(true);
+    expect(countable("POST", "/v1/messages/batches")).toBe(false);
+    expect(countable("post", "/v1/complete")).toBe(false);
+    expect(countable("POST", "/v1/messages/")).toBe(false);
+    const { groupId, agents } = await workspace("Ann");
+    expect((await call("ada", "PUT", `/api/groups/${groupId}/model-key`, { key: KEY })).status).toBe(200);
+    const proxy = proxyFor({ agentId: agents.Ann!, groupId, to: "model" });
+    const batch = await proxy.fetch("https://api.anthropic.com/v1/messages/batches", { method: "POST", headers: { "x-api-key": STAND_INS.model, "content-type": "application/json" }, body: JSON.stringify({ requests: [] }) });
+    expect(batch.status).toBe(400);
+    expect(((await batch.json()) as { error: { message: string } }).error.message).toBe(NOT_COUNTED);
+    expect(internet.sent).toHaveLength(0);
   });
 
   it("puts the workspace's model key in outside the container, and counts what each call used", async () => {
@@ -188,14 +206,16 @@ describe("the proxy", () => {
     expect(await stub.secretFor("anything-else")).toBeUndefined();
   });
 
-  it("swaps a connector program's stand-in key for the one kept in the agent's vault", async () => {
+  // Gap 10 of the cloud audit: the key was swapped into the address too, which a service can repeat back.
+  it("swaps a connector program's stand-in key for the one kept in the agent's vault, in the headers and never in the address", async () => {
     const { groupId, agents } = await workspace("Ann");
     await env.AGENTS.get(env.AGENTS.idFromName(agents.Ann!)).saveSecret("connector/weather/api-key", "real-weather-key", "ada");
     const stand = standInFor("connector/weather/api-key");
     const proxy = proxyFor({ agentId: agents.Ann!, groupId, to: "keyed", secret: "connector/weather/api-key" });
-    await proxy.fetch(`https://api.weather.example/v1/today?key=${stand}`, { headers: { "x-key": stand } });
-    expect(internet.sent[0]!.url).toBe("https://api.weather.example/v1/today?key=real-weather-key");
+    await proxy.fetch(`https://api.weather.example/v1/today?key=${stand}`, { headers: { "x-key": stand, authorization: `Bearer ${stand}` } });
+    expect(internet.sent[0]!.url).toBe(`https://api.weather.example/v1/today?key=${stand}`);
     expect(internet.sent[0]!.headers["x-key"]).toBe("real-weather-key");
+    expect(internet.sent[0]!.headers.authorization).toBe("Bearer real-weather-key");
   });
 
   it("refuses to lock an agent with an address that is not a host name, and keeps the list it was given", async () => {

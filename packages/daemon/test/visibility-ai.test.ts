@@ -5,6 +5,8 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { GroupView, KanbanBoard } from "../src/index.js";
 import { namesIn, onSite, type AiReport, type AiView } from "../src/visibility-ai.js";
+import type { VisibilityFix } from "../src/visibility-fixes.js";
+import type { DraftsView } from "../src/visibility-drafts.js";
 import type { VisibilityView } from "../src/visibility.js";
 import { Client, boot, tempHome } from "./helpers.js";
 
@@ -480,6 +482,77 @@ describe("asking the AI assistants", () => {
     expect(forAgent.ai.namedRate).toBe(0);
     expect(forAgent.ai.questions[0]!.answers[0]).toEqual({ model: mark.model, namesBrand: false, linksToSite: false, competitors: ["Dockside Bread"], recommends: ["Harbour Bakery"] });
     expect(JSON.stringify(forAgent)).not.toContain("popular harbour bakery");
+  });
+
+  it("makes fixes from questions no answer names the brand for, and from the site's pages cited without the brand", async () => {
+    const groupId = await ready("Fixes", ["Where can I buy fresh sourdough in Portland?", "Which bakery near me makes wedding cakes?", "Is Harbour Bakery open on Sundays?"]);
+    router.answers.set("Where can I buy fresh sourdough in Portland?", {
+      content: "Many bakeries sell sourdough; see the menu linked.",
+      citations: [{ url: "https://harbourbakery.com/menu#bread", title: "Menu" }],
+    });
+    router.answers.set("Is Harbour Bakery open on Sundays?", { content: "Harbour Bakery opens at 8 on Sundays." });
+    await askWait(groupId);
+    const fixes = await client.call<VisibilityFix[]>("GET", `/api/groups/${groupId}/visibility/fixes`);
+    // The question that names the brand by itself, and the answers that name it, make no fix.
+    expect(fixes.map((fix) => [fix.kind, fix.subject]).sort()).toEqual([
+      ["cited-unnamed", "https://harbourbakery.com/menu"],
+      ["not-named", "Where can I buy fresh sourdough in Portland?"],
+      ["not-named", "Which bakery near me makes wedding cakes?"],
+    ]);
+    expect(fixes[2]!.kind).toBe("cited-unnamed");
+    const cakes = fixes.find((fix) => fix.subject.startsWith("Which bakery"))!;
+    expect(cakes.why).toBe("None of the 4 AI answers named your product. They named Dockside Bread instead.");
+    expect(cakes.evidence.competitors).toEqual(["Dockside Bread"]);
+    expect(fixes[2]!.title).toBe("Make /menu name your product clearly");
+    // A choice stays with the fix; the agent sees only the open ones, and never an answer's own words.
+    await client.call("PUT", `/api/groups/${groupId}/visibility/fixes/${cakes.id}`, { state: "shipped" });
+    const forAgent = client.daemon.manager.visibility.forAgent(groupId, undefined) as { fixes: { id: string }[] };
+    expect(forAgent.fixes.map((fix) => fix.id)).not.toContain(cakes.id);
+    expect(forAgent.fixes).toHaveLength(2);
+    expect(JSON.stringify(forAgent)).not.toContain("Many bakeries");
+    const after = await client.call<VisibilityFix[]>("GET", `/api/groups/${groupId}/visibility/fixes`);
+    expect(after[after.length - 1]).toMatchObject({ id: cakes.id, state: "shipped", old: false });
+  });
+
+  it("finds chances for links on other sites that answers cite, and lets the agent draft a short note the person sends", async () => {
+    const groupId = await ready("Links", ["Which bakery near me makes wedding cakes?"]);
+    router.answers.set("Which bakery near me makes wedding cakes?", {
+      content: "Dockside Bread and The Corner Loaf both make wedding cakes.",
+      citations: [
+        { url: "https://portlandfood.example/best-bakeries#cakes", title: "The best bakeries" },
+        { url: "https://harbourbakery.com/cakes", title: "Cakes" },
+      ],
+    });
+    await askWait(groupId);
+    const fixes = await client.call<VisibilityFix[]>("GET", `/api/groups/${groupId}/visibility/fixes`);
+    const chance = fixes.find((fix) => fix.kind === "link-chance")!;
+    expect(chance).toMatchObject({ subject: "https://portlandfood.example/best-bakeries", title: "Ask portlandfood.example to mention your product" });
+    expect(chance.why).toBe('AI assistants cite this page for "Which bakery near me makes wedding cakes?", and their answers name Dockside Bread and The Corner Loaf, but not your product.');
+    // A page of the site itself is not a chance for a link, and chances stay out of the agent's fixes.
+    expect(fixes.filter((fix) => fix.kind === "link-chance")).toHaveLength(1);
+    const forAgent = client.daemon.manager.visibility.forAgent(groupId, undefined) as { fixes?: { kind: string }[] };
+    expect((forAgent.fixes ?? []).some((fix) => fix.kind === "link-chance")).toBe(false);
+
+    await client.createAgent({ name: "Notes", groupId, start: false });
+    await expect(client.call("POST", `/api/groups/${groupId}/visibility/fixes/${chance.id}/draft`, { kind: "blog" })).rejects.toMatchObject({ status: 400 });
+    const asked = await client.call<DraftsView>("POST", `/api/groups/${groupId}/visibility/fixes/${chance.id}/draft`, { kind: "note" });
+    const note = asked.drafts.find((draft) => draft.fixId === chance.id)!;
+    expect(note.kind).toBe("note");
+    const card = (await client.call<KanbanBoard>("GET", `/api/groups/${groupId}/kanban`)).cards.find((each) => each.id === note.cardId)!;
+    expect(card.description).toContain("Never offer money, a product, a gift or a link in return");
+    const caller = { groupId, agentName: "Notes" };
+    expect(() => client.daemon.manager.visibility.saveDraft(caller, { draft: note.id, title: "Hello", markdown: "word ".repeat(220) })).toThrow(/at most 200 words/);
+    client.daemon.manager.visibility.saveDraft(caller, {
+      draft: note.id,
+      title: "Harbour Bakery for your list of Portland bakeries",
+      markdown: "To: editor@portlandfood.example\n\nHello, I read your list of the best bakeries in Portland. Harbour Bakery on Front Street bakes wedding cakes to order, and its cakes page is harbourbakery.com/cakes. It could fit your list.",
+    });
+    const view = await client.call<DraftsView>("GET", `/api/groups/${groupId}/visibility/drafts`);
+    expect(view.drafts.find((draft) => draft.id === note.id)!.noteText).toMatch(/^To: <?editor@portlandfood\.example>?\n/);
+    // A note is sent by the person, never approved or published; the chance is marked sent.
+    await expect(client.call("PUT", `/api/groups/${groupId}/visibility/drafts/${note.id}/state`, { state: "approved" })).rejects.toMatchObject({ status: 400 });
+    const sent = await client.call<VisibilityFix[]>("PUT", `/api/groups/${groupId}/visibility/fixes/${chance.id}`, { state: "shipped" });
+    expect(sent.find((fix) => fix.id === chance.id)!.state).toBe("shipped");
   });
 
   it("needs the brand and questions before it asks", async () => {

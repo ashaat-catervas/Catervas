@@ -40,7 +40,25 @@ import { modelKeyFrom, PEOPLE_HEADER, PERSON_HEADER, type CloudEnv } from "./wor
 export interface WorkerPieces {
   /** Who is making each call. The cloud package has no sign-in of its own; a deployment gives one. */
   identity: Identity;
+  /**
+   * Whether a person is one of the deployment's first Owners, who alone make workspaces and send invitations while
+   * the deployment is in its invited phase. Left out, every signed-in person may. Without it, an invited person can
+   * make a workspace and invite anyone, who can invite more (gap 2 of the cloud audit, production plan step 1).
+   */
+  firstOwner?: (person: Person, env: CloudEnv) => boolean;
 }
+
+/** How many invitations one person may send in a day when the deployment sets no number of its own. */
+export const INVITATIONS_PER_DAY = 20;
+
+/** The number of invitations a day from the deployment's `INVITATIONS_PER_DAY`, or the default. */
+export function invitationsPerDay(env: Pick<CloudEnv, "INVITATIONS_PER_DAY">): number {
+  const set = Number(env.INVITATIONS_PER_DAY);
+  return Number.isInteger(set) && set > 0 ? set : INVITATIONS_PER_DAY;
+}
+
+export const ONLY_FIRST_OWNERS_MAKE = "Only the first Owners of this Catervas make workspaces for now, while it is open to invited people only.";
+export const ONLY_FIRST_OWNERS_INVITE = "Only the first Owners of this Catervas invite people for now, while it is open to invited people only.";
 
 /**
  * What the cloud host offers the dashboard, as it stands: the workspaces, with their pages, spreadsheets, designs,
@@ -94,7 +112,8 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
 /**
  * The agent programs an agent in the cloud can run, in the form of the daemon's `HarnessView`. The shared image holds
  * both, so each is always installed and never installed by a person. Which ones new agents may run is the
- * deployment's choice (`CLOUD_PROGRAMS`): Goose only, unless it says otherwise (owner, 5 December 2026).
+ * deployment's choice (`CLOUD_PROGRAMS`): Goose only, unless it says otherwise (owner, 5 December 2026). Staging also
+ * offers Claude Code since the owner's word of 6 December 2026; production offers it only after Anthropic's Commercial Terms.
  */
 const ALL_CLOUD_HARNESSES: HarnessView[] = [
   {
@@ -128,6 +147,15 @@ const ALL_CLOUD_HARNESSES: HarnessView[] = [
 export function cloudHarnesses(env: { CLOUD_PROGRAMS?: string }): HarnessView[] {
   const allowed = (env.CLOUD_PROGRAMS ?? "goose").split(",").map((each) => each.trim());
   return ALL_CLOUD_HARNESSES.filter((harness) => allowed.includes(harness.id));
+}
+
+/** How many agents one workspace may have when the deployment sets no number of its own. */
+export const AGENTS_PER_WORKSPACE = 10;
+
+/** The most agents in one workspace, from the deployment's `AGENTS_PER_WORKSPACE`, or the default. */
+export function agentsPerWorkspace(env: Pick<CloudEnv, "AGENTS_PER_WORKSPACE">): number {
+  const set = Number(env.AGENTS_PER_WORKSPACE);
+  return Number.isInteger(set) && set > 0 ? set : AGENTS_PER_WORKSPACE;
 }
 
 /** The refusal of a program the deployment does not offer, naming those it does. */
@@ -190,6 +218,29 @@ function cookiesOf(header: string | null): Record<string, string> {
  * A call to a route the daemon serves that the cloud host does not offer yet is answered "not offered yet"; one
  * to no route at all, "nothing at this address".
  */
+export const ANOTHER_SITE = "Catervas refused this request because it came from a page on another site.";
+
+/**
+ * Whether a request that changes something, or opens a live connection, came from a page on another site. A browser
+ * sends its cookies, the sign-in among them, with such a request too, so without this check a hostile page could open
+ * an agent's terminal or start an agent for a person who is signed in. A browser always says where such a request
+ * comes from, in `Origin`; a request with neither `Origin` nor `Sec-Fetch-Site` comes from a program, such as our
+ * own checks, which a page cannot be. Reading with GET passes, as do the sign-in pages that another site sends back.
+ */
+export function fromAnotherSite(request: Request): boolean {
+  const method = request.method.toUpperCase();
+  const live = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+  if (!live && (method === "GET" || method === "HEAD" || method === "OPTIONS")) return false;
+  const origin = request.headers.get("origin");
+  if (origin === null) return request.headers.get("sec-fetch-site") === "cross-site";
+  try {
+    return new URL(origin).host !== new URL(request.url).host;
+  } catch {
+    // "null", from a sandboxed page or a file, is another site too.
+    return true;
+  }
+}
+
 export function cloudWorker(pieces: WorkerPieces): ExportedHandler<CloudEnv> {
   return {
     async fetch(request, env) {
@@ -202,6 +253,8 @@ async function answer(pieces: WorkerPieces, request: Request, env: CloudEnv): Pr
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/api/")) return Response.json({ error: "There is nothing at this address." }, { status: 404 });
   if (url.pathname === "/api/health") return Response.json({ ok: true });
+  // A page on another site that a signed-in person visits must not act for them (gap 8 of the cloud audit).
+  if (fromAnotherSite(request)) return Response.json({ error: ANOTHER_SITE }, { status: 403 });
   const accounts = new Accounts(env.ACCOUNTS);
   // Headers of Catervas's own, which only the Worker writes, are never taken from the caller.
   const clean = new Headers(request.headers);
@@ -211,7 +264,7 @@ async function answer(pieces: WorkerPieces, request: Request, env: CloudEnv): Pr
     const found = await pieces.identity.who(call);
     if (!found) return Response.json(SIGNED_OUT, { status: 401 });
     const person = await accounts.arrive(found);
-    const own = await ownAnswer(person, request, env, accounts);
+    const own = await ownAnswer(person, request, env, accounts, pieces);
     if (own) return own;
 
     // A command line in an agent's container, over a WebSocket: only an Owner of the agent's workspace opens one.
@@ -301,8 +354,10 @@ async function workspaceOf(access: Access, params: Record<string, string>, accou
  * The calls the Worker answers itself from the account database: who the caller is, the list of their
  * workspaces and their goals, making and deleting a workspace, and the people of a workspace. Undefined for any other.
  */
-async function ownAnswer(person: Person, request: Request, env: CloudEnv, accounts: Accounts): Promise<Response | undefined> {
+async function ownAnswer(person: Person, request: Request, env: CloudEnv, accounts: Accounts, pieces: WorkerPieces): Promise<Response | undefined> {
   const table = new RouteTable();
+  // In the invited phase only the first Owners bring people in, so that "invited only" stays true.
+  const firstOwner = pieces.firstOwner ? pieces.firstOwner(person, env) : true;
   const stubOf = (groupId: string) => env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
   const role = async (groupId: string, right: Right) => {
     if (!(await accounts.workspace(groupId))) throw new CatervasError(404, "There is no such workspace.");
@@ -333,6 +388,9 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     ownsThisCatervas: false,
     // More than one person can always sign in to the cloud host.
     severalPeople: true,
+    // Whether this person may make workspaces and invite people (only the first Owners, in the invited phase).
+    mayMakeWorkspaces: firstOwner,
+    mayInvite: firstOwner,
     workspaces: await accounts.workspacesOf(person.id),
   }));
   table.get("/api/groups", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).view())));
@@ -397,6 +455,7 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     return { moved: received.present.length, toGroupId: body.toGroupId };
   });
   table.post("/api/groups", async (call: RouteRequest, reply) => {
+    if (!firstOwner) throw new CatervasError(403, ONLY_FIRST_OWNERS_MAKE);
     const input = CreateGroupInput.parse(call.body);
     // Refused before anything is made, so that no workspace is left without the agent that was asked for.
     if (input.firstAgent && input.agentHarness !== undefined && !cloudHarnesses(env).some((harness) => harness.id === input.agentHarness)) {
@@ -515,6 +574,11 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       const input = CreateAgentInput.parse(call.body);
       if (!input.groupId) throw new CatervasError(400, "In the cloud every agent is made in a workspace. Say which one.");
       await role(input.groupId, "manage-agents");
+      // A cap on agents in one workspace, so that one Owner cannot make agents without end (gap 11 of the cloud audit).
+      const most = agentsPerWorkspace(env);
+      if ((await accounts.agentsOf(input.groupId)).length >= most) {
+        throw new CatervasError(409, `This workspace has ${most} agents, the most that one workspace can have in the cloud. Delete an agent to make another.`);
+      }
       return reply.code(201).send(await makeAgent!(input.groupId, input));
     });
     /** The workspace of an agent, checking that the caller holds the right there. */
@@ -697,7 +761,12 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
   table.post<{ Params: { id: string } }>("/api/groups/:id/invitations", async (call, reply) => {
     const groupId = call.params.id;
     await role(groupId, "manage-people");
+    if (!firstOwner) throw new CatervasError(403, ONLY_FIRST_OWNERS_INVITE);
     const body = InviteBody.parse(call.body);
+    const most = invitationsPerDay(env);
+    if ((await accounts.invitationsSentSince(person.id, Date.now() - 24 * 60 * 60 * 1000)) >= most) {
+      throw new CatervasError(429, `You invited ${most} people in the last day, the most for one day. Invite more tomorrow.`);
+    }
     await accounts.invite(groupId, body.email, body.role, person.id);
     await stubOf(groupId).setPeople(await peopleOf(groupId));
     return reply.code(201).send(await membersFor(groupId));

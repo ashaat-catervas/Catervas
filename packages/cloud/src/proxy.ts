@@ -175,6 +175,7 @@ export class AgentProxy extends WorkerEntrypoint<CloudEnv, ProxyProps> {
   private async model(request: Request, { agentId, groupId }: ProxyProps): Promise<Response> {
     const workspace = this.workspace(groupId);
     if (!workspace) return providerError(400, "This agent is in no workspace, so it has no model key.");
+    if (!countable(request.method, new URL(request.url).pathname)) return providerError(400, NOT_COUNTED);
     const verdict = await workspace.mayCallModel(agentId);
     if (!verdict.allowed) return providerError(400, verdict.reason);
     const kept = await workspace.modelCredentialFor(agentId);
@@ -274,15 +275,19 @@ export class AgentProxy extends WorkerEntrypoint<CloudEnv, ProxyProps> {
     return workspace.agentTool(agentId, tool, request.method, headers, body);
   }
 
-  /** A service a connector program calls: its stand-in key is swapped for the one kept in the agent's vault. */
+  /**
+   * A service a connector program calls: its stand-in key is swapped for the one kept in the agent's vault, in the
+   * headers only. The address keeps the stand-in, because a service that repeats the address back, as many do in an
+   * error message, would hand the real key to the container (gap 10 of the cloud audit). A program that sends its
+   * key in the address is refused by its service, with the stand-in, and nothing leaks.
+   */
   private async keyed(request: Request, { agentId, secret }: ProxyProps): Promise<Response> {
     const real = secret ? await this.agent(agentId)?.secretFor(secret) : undefined;
     if (!real || !secret) return this.send(request);
     const stand = standInFor(secret);
     const headers = new Headers();
     for (const [name, value] of request.headers) headers.set(name, value.split(stand).join(real));
-    const url = request.url.split(stand).join(real);
-    return this.send(new Request(url, { method: request.method, headers, body: request.body, redirect: "manual" }));
+    return this.send(new Request(request.url, { method: request.method, headers, body: request.body, redirect: "manual" }));
   }
 }
 
@@ -297,6 +302,21 @@ export function repositoryOf(url: URL): string | null {
   if (parts[0] === "repos") return pair(parts[1], parts[2]);
   if (url.hostname === "api.github.com" && (parts[0] === "user" || parts.length === 0)) return "";
   return null;
+}
+
+/** Why a call to the model provider that Catervas cannot count is refused. */
+export const NOT_COUNTED =
+  "Catervas in the cloud passes on only the model calls that it can count against the workspace's spending limit, and this is not one of them.";
+
+/**
+ * Whether Catervas can count what a call to the model provider costs, or knows that it costs nothing. A POST to the
+ * provider's API is passed on only for a message and for counting a message's tokens, which cost nothing. Any other,
+ * such as a batch of messages, is refused, because it costs money that the spending limit would never see (gap 6 of
+ * the cloud audit). Reading, such as the list of models, and the provider's own calls outside its API are passed on.
+ */
+export function countable(method: string, pathname: string): boolean {
+  if (method.toUpperCase() !== "POST" || !pathname.startsWith("/v1/")) return true;
+  return pathname === "/v1/messages" || pathname === "/v1/messages/count_tokens";
 }
 
 /** The stand-in a connector program is given for the key kept under this name in the agent's vault. */
