@@ -17,6 +17,7 @@ import {
   setExit,
   stepsToSave,
   targetOf,
+  wakeToSave,
   type DraftSource,
 } from "../src/jobEdit";
 
@@ -150,5 +151,15 @@ describe("the line under a job's name", () => {
     expect(jobLine({ agent: null, lastRun: { words: "Not run yet", at: null }, nextWake: null, on: false }, "Daily at 07:00", now)).toBe(
       "Daily at 07:00 · not run yet · switched off, so it does not wake up",
     );
+  });
+});
+
+describe("a job that wakes when someone comments on a pull request (card kcard_716c18fa97)", () => {
+  it("is read, checked and saved with its repository, or for every connected one", () => {
+    const draft = draftOf({ ...source, schedule: null, pullRequestComment: { repository: "acme/site", perHour: 20 } });
+    expect(wakeToSave(draft)).toEqual({ pullRequestComment: { repository: "acme/site", perHour: 20 } });
+    expect(wakeToSave({ ...draft, pullRequestComment: { repository: null, perHour: 5 } })).toEqual({ pullRequestComment: { perHour: 5 } });
+    expect(problemsOf({ ...draft, pullRequestComment: { repository: "no slash", perHour: 20 } }, null).count).toBeGreaterThan(0);
+    expect(problemsOf(draft, null).count).toBe(0);
   });
 });

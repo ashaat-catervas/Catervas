@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { BoardDoc, BoardSide } from "./board.js";
 import {
   CardWake,
+  PullRequestCommentWake,
   exitsOf,
   STEP_NAMES,
   Workflow,
@@ -119,16 +120,25 @@ export const JobInput = z.object({
   }).optional(),
   /** Instead of a schedule: wake up each time a card lands in this column of the workspace's board. */
   card: CardWake.optional(),
+  /** Instead of a schedule: wake up each time someone comments on a pull request of the workspace's repositories. */
+  pullRequestComment: PullRequestCommentWake.optional(),
   steps: z.array(JobStepInput).min(1, "A job needs at least one step after it wakes up.").max(WORKFLOW_LIMITS.steps - 2),
 });
 export type JobInput = z.infer<typeof JobInput>;
 
+/** The ways a job can wake up, each named by its field: one of them, never two. */
+export const WAKE_CHOICES = 'Give one of "schedule" (days and a time), "card" (the column a card lands in) or "pullRequestComment" (a pull request comment).';
+
 /** When a job's words say it wakes up. */
-export function wakeOf(input: JobInput): { schedule: { days: number[]; time: string } } | { card: CardWake } {
-  if (input.card && input.schedule) throw new Error('A job wakes up on a schedule or when a card lands in a column, not both. Give "schedule" or "card".');
+export function wakeOf(
+  input: JobInput,
+): { schedule: { days: number[]; time: string } } | { card: CardWake } | { pullRequestComment: PullRequestCommentWake } {
+  const given = [input.schedule, input.card, input.pullRequestComment].filter((each) => each !== undefined).length;
+  if (given > 1) throw new Error(`A job wakes up in one way only. ${WAKE_CHOICES}`);
   if (input.card) return { card: input.card };
+  if (input.pullRequestComment) return { pullRequestComment: input.pullRequestComment };
   if (input.schedule) return { schedule: { days: input.schedule.days as number[], time: input.schedule.time } };
-  throw new Error('Say when the job wakes up: "schedule" with days and a time, or "card" with the column a card lands in.');
+  throw new Error(`Say when the job wakes up. ${WAKE_CHOICES}`);
 }
 
 /** The key that stands for an End Catervas adds by itself, when no step has that key. */
@@ -360,7 +370,11 @@ export function describeWorkflow(workflow: Workflow): JobInput {
   const ordered = [...others.filter((step) => step.id === first), ...others.filter((step) => step.id !== first)];
   return {
     name: workflow.name,
-    ...(wake?.card ? { card: wake.card } : { schedule: { days: wake?.schedule?.days ?? [], time: wake?.schedule?.time ?? "07:00" } }),
+    ...(wake?.card
+      ? { card: wake.card }
+      : wake?.pullRequestComment
+        ? { pullRequestComment: wake.pullRequestComment }
+        : { schedule: { days: wake?.schedule?.days ?? [], time: wake?.schedule?.time ?? "07:00" } }),
     steps: ordered.map((step) => {
       const out: JobStepInput = { key: step.id, kind: step.kind as JobStepInput["kind"] };
       if (step.title) out.title = step.title;

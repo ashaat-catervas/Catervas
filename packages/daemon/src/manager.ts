@@ -3703,6 +3703,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.jobs.close();
     this.exports.close();
     this.visibility.close();
+    this.workspaces.pullRequestComments.close();
     this.notices.close();
     this.detaching = true;
     for (const live of this.live.values()) live.client?.close();

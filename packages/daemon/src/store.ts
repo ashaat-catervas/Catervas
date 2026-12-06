@@ -1534,13 +1534,31 @@ export type JobRunState = "waiting" | "running" | "asking" | "done" | "failed" |
  * What started a run: its schedule, a wake-up caught up on after Catervas was off, or a person pressing Run now.
  * "email" is only in the history of runs started before email left Catervas for its launch (29 November 2026).
  */
-export type JobRunTrigger = "schedule" | "catch-up" | "manual" | "email" | "card";
+export type JobRunTrigger = "schedule" | "catch-up" | "manual" | "email" | "card" | "pull-request-comment";
 
 /** The card that started a run of a job that wakes each time a card lands in a column (card kcard_716c18fa97). */
 export interface JobRunCard {
   id: string;
   title: string;
   column: string;
+}
+
+/** The pull request comment that started a run of a job that wakes for such comments (card kcard_716c18fa97). */
+export interface JobRunPullRequestComment {
+  /** The repository, as "owner/name". */
+  repository: string;
+  /** The pull request's number. */
+  number: number;
+  /** The comment's address on github.com. */
+  url: string;
+  /** Who wrote it, by their GitHub login. */
+  author: string;
+  /** "conversation" for a comment in the pull request's conversation, "review" for a comment on a line of its changes. */
+  kind: "conversation" | "review";
+  /** For a comment on a line, the file it is on. */
+  path: string | null;
+  /** What the comment says, cut to a few thousand characters. */
+  body: string;
 }
 
 /** The email that started a run of a job that woke for each email, kept in the history of such runs. */
@@ -1581,6 +1599,8 @@ export interface JobRunProgress {
   email?: JobRunEmail | null;
   /** For a run started by a card that landed in a column, that card. */
   card?: JobRunCard | null;
+  /** For a run started by a pull request comment, that comment. */
+  pullRequestComment?: JobRunPullRequestComment | null;
   /** Which pass the run is on, from 1. A Repeat arrow starts the next one. */
   pass: number;
   /** The step being worked on or asked, or null before the first and after the last. */

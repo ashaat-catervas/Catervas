@@ -177,6 +177,8 @@ export interface DaemonOptions {
   jobs?: { limits?: Partial<JobLimits>; now?: () => number };
   /** How often Catervas looks for a workspace export whose time has come; once a minute unless a test says otherwise. */
   exportCheckMs?: number;
+  /** How often Catervas asks GitHub for new pull request comments that wake a job; once a minute unless a test asks for less. */
+  pullRequestCheckMs?: number;
   /** The limits on handing Catervas's notices to agents. Tests change them. */
   notices?: { limits?: Partial<NoticeLimits>; now?: () => number };
   /**
@@ -432,6 +434,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   manager.exports.start(options.exportCheckMs);
   // Visibility reads each workspace's Search Console numbers again once a day, at the workspace's refresh time.
   manager.visibility.start(options.exportCheckMs);
+  // Jobs that wake for pull request comments: Catervas asks GitHub once a minute for new comments (card kcard_716c18fa97).
+  manager.workspaces.pullRequestComments.start(options.pullRequestCheckMs);
   // Notices that were waiting when Catervas went down are handed over now.
   manager.notices.boot();
 
