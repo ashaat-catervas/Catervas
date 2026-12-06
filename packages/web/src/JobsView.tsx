@@ -773,14 +773,14 @@ function WakesUp({
           <input
             aria-label="Which repository"
             className={`${FIELD} w-full max-sm:h-11 pointer-coarse:h-11`}
-            placeholder="Every connected repository, or one, such as acme/website"
+            placeholder="Every chosen repository, or one, such as acme/website"
             value={draft.pullRequestComment?.repository ?? ""}
             onChange={(event) =>
               onChange({ ...draft, pullRequestComment: { perHour: draft.pullRequestComment?.perHour ?? 20, repository: event.target.value === "" ? null : event.target.value } })
             }
           />
           <p className="text-[12px] text-ink-3">
-            Only comments from people who can change the repository wake the job, and never a comment from this workspace&apos;s own GitHub account. Catervas looks for new comments once a minute.
+            Only comments from the repository&apos;s owner, its organisation&apos;s members and people invited to work on it wake the job, and never a comment from this workspace&apos;s own GitHub account. Catervas looks for new comments once a minute.
           </p>
         </div>
       ) : onCard ? (

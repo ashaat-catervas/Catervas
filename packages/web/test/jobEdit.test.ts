@@ -163,3 +163,14 @@ describe("a job that wakes when someone comments on a pull request (card kcard_7
     expect(problemsOf(draft, null).count).toBe(0);
   });
 });
+
+describe("sameDraft and how a job wakes", () => {
+  it("sees a change to the column or to the pull request repository", () => {
+    const draft = draftOf(source);
+    expect(sameDraft(draft, { ...draft, cardColumn: "To do" })).toBe(false);
+    const onComments = { ...draft, pullRequestComment: { repository: null, perHour: 20 } };
+    expect(sameDraft(draft, onComments)).toBe(false);
+    expect(sameDraft(onComments, { ...onComments, pullRequestComment: { repository: "acme/site", perHour: 20 } })).toBe(false);
+    expect(sameDraft(onComments, { ...onComments })).toBe(true);
+  });
+});

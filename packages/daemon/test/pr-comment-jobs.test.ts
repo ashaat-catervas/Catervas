@@ -8,8 +8,8 @@ import { Client, sleep, tempHome } from "./helpers.js";
 
 /*
  * Card kcard_716c18fa97: a job of a workspace can wake each time someone comments on a pull request of the workspace's
- * repositories. Catervas asks GitHub for new comments, and counts only those from people who can write to the
- * repository, never one from the workspace's own GitHub account.
+ * repositories. Catervas asks GitHub for new comments, and counts only those from people GitHub ties to the
+ * repository (owner, organisation member, invited person), never one from the workspace's own GitHub account.
  */
 
 describe("the watch for pull request comments", () => {
@@ -28,13 +28,13 @@ describe("the watch for pull request comments", () => {
     };
   }
 
-  function watchWith(comments: GitHubComment[]) {
+  function watchWith(comments: GitHubComment[], watched: (string | null)[] = [null]) {
     let now = 1_000_000;
     const delivered: { groupId: string; comment: JobRunPullRequestComment }[] = [];
     const asked: string[] = [];
     const watch = new PullRequestCommentWatch(
       {
-        watches: () => [{ groupId: "g1", repositories: [null] }],
+        watches: () => [{ groupId: "g1", repositories: watched }],
         account: () => ({ accountId: "a1", login: "acme-agent", repositories: ["acme/site"] }),
         commentsSince: async (_account, repository, since) => {
           asked.push(repository);
@@ -47,7 +47,7 @@ describe("the watch for pull request comments", () => {
     return { watch, delivered, asked, later: (ms: number) => (now += ms), now: () => now };
   }
 
-  it("starts from the first look, and hands over only comments from people who can write, never the workspace's own account", async () => {
+  it("starts from the first look, and hands over only comments from people tied to the repository, never the workspace's own account", async () => {
     const comments: GitHubComment[] = [];
     const { watch, delivered, asked, later, now } = watchWith(comments);
     comments.push(comment({ id: "conversation:old", createdAt: now() - 60_000 }));
@@ -62,16 +62,30 @@ describe("the watch for pull request comments", () => {
       comment({ id: "conversation:2", createdAt: now() - 20_000, author: "stranger", association: "NONE" }),
       comment({ id: "conversation:3", createdAt: now() - 10_000, author: "ACME-agent", association: "OWNER" }),
       comment({ id: "review:4", kind: "review", createdAt: now() - 5_000, author: "lee", association: "COLLABORATOR", path: "src/footer.tsx" }),
+      comment({ id: "conversation:5", createdAt: now() - 4_000, number: 8, url: "https://github.com/acme/site/pull/8#issuecomment-5" }),
     );
     await watch.tick();
     expect(asked).toEqual(["acme/site"]);
-    expect(delivered.map((each) => each.comment.author)).toEqual(["maria", "lee"]);
-    expect(delivered[1]!.comment).toMatchObject({ kind: "review", path: "src/footer.tsx", repository: "acme/site", number: 7 });
+    // The new comments on one pull request start one run together; another pull request's start another.
+    expect(delivered).toHaveLength(2);
+    expect(delivered[0]!.comment).toMatchObject({ repository: "acme/site", number: 7, more: 0 });
+    expect(delivered[0]!.comment.comments.map((each) => each.author)).toEqual(["maria", "lee"]);
+    expect(delivered[0]!.comment.comments[1]).toMatchObject({ kind: "review", path: "src/footer.tsx" });
+    expect(delivered[1]!.comment.number).toBe(8);
 
     // A comment already handed over is not handed over again, though the next look starts a little earlier.
     later(60_000);
     await watch.tick();
     expect(delivered).toHaveLength(2);
+  });
+
+  it("watches only the repositories the person chose for the workspace", async () => {
+    const comments: GitHubComment[] = [];
+    const { watch, asked, later } = watchWith(comments, ["someone-else/tools", "ACME/site"]);
+    await watch.tick();
+    later(60_000);
+    await watch.tick();
+    expect(asked).toEqual(["acme/site"]);
   });
 
   it("cuts a long comment", async () => {
@@ -81,8 +95,8 @@ describe("the watch for pull request comments", () => {
     later(60_000);
     comments.push(comment({ createdAt: now() - 1_000, body: "x".repeat(10_000) }));
     await watch.tick();
-    expect(delivered[0]!.comment.body.length).toBeLessThan(4_100);
-    expect(delivered[0]!.comment.body).toContain("The rest of the comment is on GitHub.");
+    expect(delivered[0]!.comment.comments[0]!.body.length).toBeLessThan(4_100);
+    expect(delivered[0]!.comment.comments[0]!.body).toContain("The rest of the comment is on GitHub.");
   });
 });
 
@@ -131,7 +145,7 @@ describe("a job that wakes when someone comments on a pull request", () => {
     }
   }
 
-  it("runs for a comment from a person who can write, names the comment, and not for the workspace's own account or a stranger", async () => {
+  it("runs for a comment from a person tied to the repository, names the comment, and not for the workspace's own account or a stranger", async () => {
     const account = await signInAs("acme-agent");
     const group = await client.call<GroupView>("POST", "/api/groups", { name: "Reviews" });
     await client.call("PATCH", `/api/groups/${group.id}`, { githubAccountId: account.id });
@@ -165,9 +179,18 @@ describe("a job that wakes when someone comments on a pull request", () => {
     expect(text).toContain("maria");
   });
 
-  it("is refused with two ways of waking, and with a repository written wrongly", async () => {
+  it("is refused with two ways of waking, with a repository written wrongly, and for repositories not chosen", async () => {
     const group = await client.call<GroupView>("POST", "/api/groups", { name: "Rules for comments" });
     const steps = [{ key: "a", kind: "task", instructions: "Do it." }];
+    // A workspace with no GitHub account, or with no repositories chosen, has nothing to watch.
+    await expect(client.call("POST", `/api/groups/${group.id}/jobs`, { name: "Nothing", steps, pullRequestComment: {} })).rejects.toThrow(/choose its repositories/);
+    const account = await signInAs("rules-agent");
+    await client.call("PATCH", `/api/groups/${group.id}`, { githubAccountId: account.id });
+    await expect(client.call("POST", `/api/groups/${group.id}/jobs`, { name: "Not chosen", steps, pullRequestComment: {} })).rejects.toThrow(/choose its repositories/);
+    await client.call("PUT", `/api/groups/${group.id}/repositories`, { repositories: ["rules-agent/docs"] });
+    await expect(
+      client.call("POST", `/api/groups/${group.id}/jobs`, { name: "Other", steps, pullRequestComment: { repository: "someone-else/tools" } }),
+    ).rejects.toThrow(/not one of the workspace's repositories/);
     await expect(
       client.call("POST", `/api/groups/${group.id}/jobs`, { name: "Both", steps, pullRequestComment: {}, card: { column: "To do" } }),
     ).rejects.toThrow(/one way only/);

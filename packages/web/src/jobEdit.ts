@@ -511,6 +511,8 @@ export function sameDraft(a: Draft, b: Draft): boolean {
     name: draft.name.trim(),
     days: [...new Set(draft.days)].sort(),
     time: draft.time,
+    // A change between a schedule, a column and pull request comments, or of the column or repository, is a change too.
+    wake: wakeToSave(draft),
     runner: draft.runner,
     effort: draft.effort,
     model: draft.model,

@@ -299,7 +299,10 @@ export class WorkspaceManager {
         ...(agents.jobShelf && { shelf: () => agents.jobShelf!() }),
         ...(agents.jobMissingKeys && { missingKeys: (jobId: string, name: string) => agents.jobMissingKeys!(jobId, name) }),
         ...(agents.forgetJobKeys && { forgetKeys: (jobId: string) => agents.forgetJobKeys!(jobId) }),
-        watchesPullRequests: true,
+        pullRequestRepositories: (groupId: string) => {
+          const spec = this.store.listGroups().find((group) => group.spec.id === groupId)?.spec;
+          return spec?.github ? (spec.repositories ?? null) : null;
+        },
       },
       options.jobs?.now,
     );

@@ -58,10 +58,11 @@ export interface JobBookHost {
   /** Forget the keys a deleted job held. */
   forgetKeys?(jobId: string): void;
   /**
-   * Whether this host watches GitHub for pull request comments, so that a job can wake for them (card
-   * kcard_716c18fa97). A host that does not, such as the cloud for now, leaves this out, and such jobs are refused.
+   * For a host that watches GitHub for pull request comments, so that a job can wake for them (card kcard_716c18fa97):
+   * the repositories the person chose for a workspace, or null when it has no GitHub account or no choice yet. A host
+   * that does not watch, such as the cloud for now, leaves this out, and such jobs are refused.
    */
-  watchesPullRequests?: boolean;
+  pullRequestRepositories?(groupId: string): string[] | null;
 }
 
 /** The models an agent's program offers, or null while they are not known. */
@@ -633,10 +634,19 @@ export class JobBook {
   /** Build the job's steps, and refuse it with what to fix, by the save's own step keys, when it is not ready to run. */
   private ready(owner: JobOwner, input: JobInput, frame: Parameters<typeof buildWorkflow>[1], doc: BoardDoc | null): Workflow {
     if (input.pullRequestComment) {
-      if (!this.host.watchesPullRequests) {
+      if (!this.host.pullRequestRepositories) {
         throw new CatervasError(400, "A job that wakes when someone comments on a pull request works only in Catervas on your own computer for now.");
       }
       if (!("groupId" in owner)) throw new CatervasError(400, "Only a workspace's job can wake when someone comments on a pull request.");
+      // Only the repositories the person chose for the workspace are watched.
+      const chosen = this.host.pullRequestRepositories(owner.groupId);
+      if (!chosen || chosen.length === 0) {
+        throw new CatervasError(400, "Connect a GitHub account to the workspace and choose its repositories first: only those are watched for pull request comments.");
+      }
+      const named = input.pullRequestComment.repository;
+      if (named && !chosen.some((each) => each.toLowerCase() === named.toLowerCase())) {
+        throw new CatervasError(400, `${named} is not one of the workspace's repositories. Name one of these, or none for all of them: ${chosen.join(", ")}.`);
+      }
     }
     let workflow: Workflow;
     try {

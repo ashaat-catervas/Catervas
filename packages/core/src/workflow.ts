@@ -44,8 +44,9 @@ export type CardWake = z.infer<typeof CardWake>;
 
 /**
  * When a job wakes up each time someone comments on a pull request, instead of on a schedule (card kcard_716c18fa97):
- * the repository, as "owner/name", or none for every repository connected to the workspace. Only a comment from a
- * person with write access to the repository counts, and never one from the workspace's own GitHub account. A job
+ * the repository, as "owner/name", or none for every repository the person chose for the workspace. Only a comment
+ * from the repository's owner, a member of its organisation or an invited person counts, and never one from the
+ * workspace's own GitHub account. A job
  * starts at most `perHour` runs in an hour.
  */
 export const PullRequestCommentWake = z.object({

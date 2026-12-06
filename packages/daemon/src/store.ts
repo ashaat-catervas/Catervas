@@ -1543,22 +1543,29 @@ export interface JobRunCard {
   column: string;
 }
 
-/** The pull request comment that started a run of a job that wakes for such comments (card kcard_716c18fa97). */
+/**
+ * The pull request comments that started a run of a job that wakes for such comments (card kcard_716c18fa97): the new
+ * comments on one pull request that one look at GitHub found, such as the comments of one review.
+ */
 export interface JobRunPullRequestComment {
   /** The repository, as "owner/name". */
   repository: string;
   /** The pull request's number. */
   number: number;
-  /** The comment's address on github.com. */
-  url: string;
-  /** Who wrote it, by their GitHub login. */
-  author: string;
-  /** "conversation" for a comment in the pull request's conversation, "review" for a comment on a line of its changes. */
-  kind: "conversation" | "review";
-  /** For a comment on a line, the file it is on. */
-  path: string | null;
-  /** What the comment says, cut to a few thousand characters. */
-  body: string;
+  comments: {
+    /** The comment's address on github.com. */
+    url: string;
+    /** Who wrote it, by their GitHub login. */
+    author: string;
+    /** "conversation" for a comment in the pull request's conversation, "review" for a comment on a line of its changes. */
+    kind: "conversation" | "review";
+    /** For a comment on a line, the file it is on. */
+    path: string | null;
+    /** What the comment says, cut to a few thousand characters. */
+    body: string;
+  }[];
+  /** How many more new comments there were than `comments` holds. */
+  more: number;
 }
 
 /** The email that started a run of a job that woke for each email, kept in the history of such runs. */
