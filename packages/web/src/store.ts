@@ -33,6 +33,10 @@ import type {
   MailboxView,
   MailListView,
   MailMessageView,
+  CloudflareZone,
+  DomainEmailList,
+  DomainEmailView,
+  DomainMailView,
 } from "@catervas/daemon";
 import { moveCardLocally, placeToSend, type ShownPlace } from "./kanbanBoard";
 import { membersFromStream, type ItemViewers, type Me, type Members } from "./people";
@@ -2649,6 +2653,90 @@ class Store {
     if (!started) tab?.close();
     else if (tab) tab.location.href = started.url;
     else window.location.href = started.url;
+  }
+
+  /* ---------- Email with the workspace's own domains (EmailDomains.tsx) ---------- */
+
+  loadDomains(groupId: string): Promise<DomainMailView | undefined> {
+    return this.attempt(() => call<DomainMailView>("GET", `/api/groups/${groupId}/email/domains`), "loadDomains");
+  }
+
+  /** Sign the workspace in to its own Cloudflare account, through catervas.com, in a new tab. */
+  async signInCloudflare(groupId: string): Promise<void> {
+    const tab = window.open("about:blank", "_blank");
+    const started = await this.attempt(async () => ({ url: checkedSignInPage((await call<{ url: string }>("POST", `/api/groups/${groupId}/email/domains/sign-in`)).url) }), "signInCloudflare");
+    if (!started) tab?.close();
+    else if (tab) tab.location.href = started.url;
+    else window.location.href = started.url;
+  }
+
+  signOutCloudflare(groupId: string): Promise<DomainMailView | undefined> {
+    return this.attempt(() => call<DomainMailView>("DELETE", `/api/groups/${groupId}/email/domains/sign-in`), "signOutCloudflare");
+  }
+
+  loadZones(groupId: string): Promise<{ zones: CloudflareZone[] } | undefined> {
+    return this.attempt(() => call<{ zones: CloudflareZone[] }>("GET", `/api/groups/${groupId}/email/domains/zones`), "loadZones");
+  }
+
+  /** Add a domain. Its refusal, such as a domain that already receives mail elsewhere, is answered, not raised. */
+  async addDomain(groupId: string, name: string): Promise<{ view?: DomainMailView; refused?: string }> {
+    try {
+      return { view: await call<DomainMailView>("POST", `/api/groups/${groupId}/email/domains`, { name }) };
+    } catch (error) {
+      if (isSignedOut(error)) {
+        this.set({ phase: "signed-out" });
+        return {};
+      }
+      return { refused: (error as Error).message };
+    }
+  }
+
+  checkDomains(groupId: string): Promise<DomainMailView | undefined> {
+    return this.attempt(() => call<DomainMailView>("POST", `/api/groups/${groupId}/email/domains/check`), "checkDomains");
+  }
+
+  removeDomain(groupId: string, domainId: string): Promise<DomainMailView | undefined> {
+    return this.attempt(() => call<DomainMailView>("DELETE", `/api/groups/${groupId}/email/domains/${domainId}`), "removeDomain");
+  }
+
+  async addAlias(groupId: string, domainId: string, name: string, readers: string[] | null): Promise<{ view?: DomainMailView; refused?: string }> {
+    try {
+      return { view: await call<DomainMailView>("POST", `/api/groups/${groupId}/email/domains/${domainId}/aliases`, { name, readers }) };
+    } catch (error) {
+      if (isSignedOut(error)) {
+        this.set({ phase: "signed-out" });
+        return {};
+      }
+      return { refused: (error as Error).message };
+    }
+  }
+
+  setAliasReaders(groupId: string, aliasId: string, readers: string[] | null): Promise<DomainMailView | undefined> {
+    return this.attempt(() => call<DomainMailView>("PUT", `/api/groups/${groupId}/email/aliases/${aliasId}`, { readers }), "setAliasReaders");
+  }
+
+  removeAlias(groupId: string, aliasId: string): Promise<DomainMailView | undefined> {
+    return this.attempt(() => call<DomainMailView>("DELETE", `/api/groups/${groupId}/email/aliases/${aliasId}`), "removeAlias");
+  }
+
+  loadAliasMail(groupId: string, aliasId: string, options: { before?: number; search?: string } = {}): Promise<DomainEmailList | undefined> {
+    const query = new URLSearchParams({
+      ...(options.before !== undefined && { before: String(options.before) }),
+      ...(options.search && { search: options.search }),
+    }).toString();
+    return this.attempt(() => call<DomainEmailList>("GET", `/api/groups/${groupId}/email/aliases/${aliasId}/messages${query ? `?${query}` : ""}`), "loadAliasMail");
+  }
+
+  openDomainEmail(groupId: string, id: string): Promise<DomainEmailView | undefined> {
+    return this.attempt(() => call<DomainEmailView>("GET", `/api/groups/${groupId}/email/domain-messages/${id}`), "openDomainEmail");
+  }
+
+  markDomainEmail(groupId: string, id: string, unread: boolean): Promise<unknown> {
+    return this.attempt(() => call("PATCH", `/api/groups/${groupId}/email/domain-messages/${id}`, { unread }), "markDomainEmail");
+  }
+
+  deleteDomainEmail(groupId: string, id: string): Promise<unknown> {
+    return this.attempt(() => call("DELETE", `/api/groups/${groupId}/email/domain-messages/${id}`), "deleteDomainEmail");
   }
 
   async signOutMailbox(groupId: string): Promise<MailboxView | undefined> {
