@@ -414,6 +414,38 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     return clean;
   }
 
+  /**
+   * The repositories the workspace's GitHub account can reach, for the dropdown on its GitHub panel (owner, 6 December
+   * 2026), most recently changed first, as a person's own computer lists them: GitHub's /user/repos, up to ten pages.
+   * A sign-in through Catervas's GitHub app reaches only the repositories the app was given, so the place on GitHub
+   * where the person gives it more is named too.
+   */
+  async gitHubRepositoryChoices(): Promise<Answer<{ repositories: { fullName: string; private: boolean }[]; moreOnGitHub: string | null }>> {
+    return guarded(async () => {
+      const config = await gitHubConfigOf(this.env);
+      const token = await this.gitHubSignIn().gitHubToken(config);
+      if (!token) throw new CatervasError(409, "Sign the workspace in to GitHub first.");
+      const send = this.pieces().send ?? ((input, init) => fetch(input, init));
+      const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "Catervas" };
+      const repositories: { fullName: string; private: boolean }[] = [];
+      for (let page = 1; page <= 10; page++) {
+        const answer = await send(`${config.apiUrl}/user/repos?per_page=100&sort=pushed&page=${page}`, { headers });
+        const list = (await answer.json().catch(() => null)) as { full_name?: string; private?: boolean }[] | { message?: string } | null;
+        if (!Array.isArray(list)) throw new CatervasError(502, `GitHub did not list the repositories.${list && "message" in list && list.message ? ` GitHub said: ${list.message}` : ""}`);
+        repositories.push(...list.filter((repo) => typeof repo.full_name === "string").map((repo) => ({ fullName: repo.full_name!.toLowerCase(), private: repo.private === true })));
+        if (list.length < 100) break;
+      }
+      let moreOnGitHub: string | null = null;
+      if (token.startsWith("ghu_")) {
+        const answer = await send(`${config.apiUrl}/user/installations`, { headers }).catch(() => null);
+        const body = (await answer?.json().catch(() => null)) as { installations?: { app_slug?: string }[] } | null;
+        const slug = body?.installations?.find((each) => typeof each.app_slug === "string")?.app_slug;
+        if (slug) moreOnGitHub = `${config.webUrl}/apps/${encodeURIComponent(slug)}/installations/new`;
+      }
+      return { repositories, moreOnGitHub };
+    });
+  }
+
   /** For an agent of this workspace only: the workspace's GitHub sign-in, renewed when GitHub is about to end it. */
   async gitHubTokenFor(agentId: string): Promise<string | undefined> {
     if (!this.isAgent(agentId)) return undefined;

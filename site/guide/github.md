@@ -77,7 +77,7 @@ In Catervas Cloud, the workspace signs in to GitHub by itself, because the cloud
 2. Press **Sign in to GitHub**. Catervas shows a short code.
 3. Press **Open GitHub**, type the code there, and approve Catervas.
 
-The panel then names the account. Every agent of the workspace without a GitHub sign-in of its own acts as that account. To keep the agents to a few repositories, type each one as owner/name, such as `acme/website`, and press **Limit to this repository**.
+The panel then names the account. Every agent of the workspace without a GitHub sign-in of its own acts as that account. To keep the agents to a few repositories, choose each one in the list of the account's repositories, and press **Limit to this repository**. The list shows every repository that the account reaches through Catervas's GitHub app. **Give Catervas's GitHub app more repositories on GitHub** opens the page where you add more. Two workspaces can use the same GitHub account, each with its own repositories.
 
 ## Choosing the repositories the agents work on
 
