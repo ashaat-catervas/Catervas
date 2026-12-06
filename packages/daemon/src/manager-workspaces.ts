@@ -212,6 +212,7 @@ export class WorkspaceManager {
         undefined,
         undefined,
         options.claudeAgents ?? null,
+        (groupId) => visibility.brandDocuments(groupId),
       );
     }
     this.cardMoves = new CardMoves(
@@ -267,6 +268,8 @@ export class WorkspaceManager {
       },
       options.jobs,
     );
+    // A card that lands in a column starts the jobs that wake for it (card kcard_716c18fa97).
+    this.kanban.on("landed", (landing) => this.jobs.onCardLanded(landing));
     this.jobBook = new JobBook(
       this.store,
       this.jobs,

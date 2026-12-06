@@ -105,6 +105,9 @@ const PromptBody = z
     uploads: z.array(z.string().max(64)).max(MAX_ATTACHMENTS).optional(),
   })
   .refine((body) => body.text.trim() !== "" || (body.uploads?.length ?? 0) > 0, { message: "Write a message first." });
+
+/** A message for a turn that is going. It carries no files: a message with files waits for the turn to end. */
+const SteerBody = z.object({ text: z.string().refine((text) => text.trim() !== "", { message: "Write a message first." }) });
 /** The name of a file being uploaded, given in the address because the body is the file itself. */
 const UploadQuery = z.object({ name: z.string().min(1).max(300) });
 const OptionBody = z.object({ value: z.string().min(1) });
@@ -987,6 +990,19 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.deleteGroup(request.params.id);
     return reply.code(204).send();
   });
+  // The whole workspace as one zip file for its client, and closing it once it is handed over (card kcard_81607cadb1).
+  routes.get<{ Params: Params }>("/api/groups/:id/export/download", async (request, reply) => {
+    manager.group(request.params.id);
+    const { name, bytes } = await manager.exports.forClient(request.params.id);
+    return reply
+      .header("content-type", "application/zip")
+      .header("content-disposition", `attachment; filename="${name.replace(/[^\w.-]/g, "-")}"`)
+      .send(Buffer.from(bytes));
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/close", async (request, reply) => {
+    await manager.closeGroup(request.params.id);
+    return reply.code(204).send();
+  });
   routes.post<{ Params: Params }>("/api/groups/:id/connectors", async (request, reply) => {
     const body = AttachConnectorBody.parse(request.body);
     return reply
@@ -1132,6 +1148,12 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   // here is done by the owner, so `by` is null. The dashboard reads one page of each column at a time,
   // newest first, and the stream below tells every open dashboard that the board changed, so that it
   // reads the pages it shows again.
+  // What the workspace's agents did, and as which account, newest first; "before" pages back through older entries.
+  routes.get<{ Params: Params; Querystring: { before?: string } }>("/api/groups/:id/activity", async (request) => {
+    manager.group(request.params.id);
+    const before = Number(request.query?.before);
+    return manager.activity(request.params.id, Number.isInteger(before) && before > 0 ? before : null);
+  });
   routes.get<{ Params: Params }>("/api/groups/:id/kanban", async (request) => {
     manager.group(request.params.id);
     return manager.kanban.boardPage(request.params.id, kanbanPageQuery(request.query));
@@ -1159,7 +1181,10 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   routes.get<{ Params: Params }>("/api/groups/:id/kanban/cards/:card", async (request) => {
     const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
     manager.group(id);
-    return manager.kanban.card(id, card);
+    const detail = manager.kanban.card(id, card);
+    // What the agent does with the card, for a person who may read that agent's conversations (card kcard_4c5aa5ade1).
+    const work = detail.assignee?.kind === "agent" && seesAgent(request, detail.assignee.id) ? manager.cardWork(id, detail, detail.comments) : null;
+    return work ? { ...detail, work } : detail;
   });
   routes.patch<{ Params: Params }>("/api/groups/:id/kanban/cards/:card", async (request) => {
     const { revision, ...change } = KanbanCardChangeBody.parse(request.body);
@@ -1228,6 +1253,10 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   routes.post<{ Params: Params }>("/api/groups/:id/visibility/questions/suggest", async (request) => {
     manager.group(request.params.id);
     return ai().suggestQuestions(request.params.id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/brand/suggest", async (request) => {
+    manager.group(request.params.id);
+    return ai().suggestBrand(request.params.id);
   });
   routes.post<{ Params: Params }>("/api/groups/:id/visibility/ask", async (request) => {
     manager.group(request.params.id);
@@ -1584,6 +1613,18 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     },
   );
 
+  // A message for the agent's turn that is going, which it reads at its next pause and works on without stopping.
+  // The answer says "steered", or "sent" when no turn was going and the message started the next reply.
+  routes.post<{ Params: Params }>(
+    "/api/agents/:id/sessions/:session/steer",
+    async (request, reply) => {
+      const body = SteerBody.parse(request.body);
+      manager.refuseChatOfJobsOnly(request.params.id, request.params.session!);
+      const outcome = await manager.steer(request.params.id, request.params.session!, body.text, { personId: personOf(request).id });
+      return reply.code(202).send({ ok: true, outcome });
+    },
+  );
+
   // A file for a message the person is writing, sent on its own as raw bytes. The answer is the id the message
   // names it by. The file is checked now, so that a refusal is shown while the message is still being written.
   routes.post<{ Params: Params }>(
@@ -1731,6 +1772,16 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       send({ type: "groups", groups: groups.filter((group) => inGroup(group.id)) });
     };
     manager.on("groups", onGroups);
+    // An agent did something the workspace's record notes: the dashboard reads the record again if it shows it.
+    const onActivity = (groupId: string) => {
+      if (inGroup(groupId)) send({ type: "activity", groupId });
+    };
+    manager.on("activity", onActivity);
+    // What an agent does with a card changed: only the card's id is sent, and an open card reads its work again.
+    const onCardWork = (groupId: string, cardId: string, agentId: string) => {
+      if (inGroup(groupId) && seesAgentId(agentId)) send({ type: "cardWork", groupId, cardId });
+    };
+    manager.on("cardWork", onCardWork);
     const onBoard = (board: BoardView) => {
       if (board.groupId !== null ? inGroup(board.groupId) : board.scope.kind === "agent" && seesAgentId(board.scope.id)) send({ type: "board", board });
     };
@@ -1796,6 +1847,8 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       manager.notices.off("goal", onGoal);
       options.firstUse.off("changed", onFirstUse);
       manager.off("groups", onGroups);
+      manager.off("activity", onActivity);
+      manager.off("cardWork", onCardWork);
       manager.off("event", onEvent);
       manager.off("agent", onAgent);
       manager.off("removed", onRemoved);

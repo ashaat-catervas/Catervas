@@ -1126,6 +1126,24 @@ const MIGRATIONS: string[] = [
      what TEXT NOT NULL
    );
    CREATE INDEX IF NOT EXISTS visibility_spend_group ON visibility_spend(group_id, at);`,
+  // What each workspace's agents did, and as which account (card kcard_0ccf1ad774,
+  // 5 December 2026): pages and cards they changed, the services they used and their pushes to GitHub. Written when
+  // each action happens; the newest few thousand of each workspace are kept.
+  `CREATE TABLE IF NOT EXISTS workspace_activity (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     agent_id TEXT NOT NULL,
+     agent_name TEXT NOT NULL,
+     at INTEGER NOT NULL,
+     kind TEXT NOT NULL,
+     what TEXT NOT NULL,
+     service TEXT,
+     account TEXT,
+     item_id TEXT,
+     link TEXT,
+     session_id TEXT
+   );
+   CREATE INDEX IF NOT EXISTS workspace_activity_group ON workspace_activity(group_id, id);`,
   // Email with a workspace's own domains, in the person's own Cloudflare account (owner, 5 December 2026). A
   // receiver is the receiving program Catervas placed in one Cloudflare account for one workspace; a domain is one
   // name that receives mail through it; an alias is one address on a domain, with the Cloudflare rule Catervas made
@@ -1545,7 +1563,14 @@ export type JobRunState = "waiting" | "running" | "asking" | "done" | "failed" |
  * What started a run: its schedule, a wake-up caught up on after Catervas was off, or a person pressing Run now.
  * "email" is only in the history of runs started before email left Catervas for its launch (29 November 2026).
  */
-export type JobRunTrigger = "schedule" | "catch-up" | "manual" | "email";
+export type JobRunTrigger = "schedule" | "catch-up" | "manual" | "email" | "card";
+
+/** The card that started a run of a job that wakes each time a card lands in a column (card kcard_716c18fa97). */
+export interface JobRunCard {
+  id: string;
+  title: string;
+  column: string;
+}
 
 /** The email that started a run of a job that woke for each email, kept in the history of such runs. */
 export interface JobRunEmail {
@@ -1583,6 +1608,8 @@ export interface JobStepReport {
 export interface JobRunProgress {
   /** For a run started by an email, that email. */
   email?: JobRunEmail | null;
+  /** For a run started by a card that landed in a column, that card. */
+  card?: JobRunCard | null;
   /** Which pass the run is on, from 1. A Repeat arrow starts the next one. */
   pass: number;
   /** The step being worked on or asked, or null before the first and after the last. */
@@ -2033,6 +2060,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   kanban_comments: "workspace",
   kanban_moves: "workspace",
   workspace_exports: "workspace",
+  workspace_activity: "workspace",
   kanban_sub_cards: "workspace",
   page_blocks: "workspace",
   page_deleted: "workspace",

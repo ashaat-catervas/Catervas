@@ -286,6 +286,14 @@ async function handleRequest(frame: Extract<DaemonFrame, { t: "req" }>): Promise
       void connection.prompt(sessionId, text).finally(() => busy.delete(sessionId));
       return {};
     }
+    case "session.steer": {
+      await requireReady();
+      const { sessionId, text } = frame.params;
+      // Only a turn that is going can be steered. Its message to the harness stays the one open request, so the
+      // conversation stays busy until the steered work is over too.
+      if (!busy.has(sessionId)) return { outcome: "idle" };
+      return { outcome: await connection.steer(sessionId, text) };
+    }
     case "session.setOption": {
       await requireReady();
       const { sessionId, configId, value } = frame.params;
@@ -311,6 +319,7 @@ async function handleRequest(frame: Extract<DaemonFrame, { t: "req" }>): Promise
         pendingPermissions: connection.pendingPermissions(),
         signInMethods: connection.signInMethods(),
         canResume: connection.canResume(),
+        canSteer: connection.canSteer(),
       };
       return status;
     }

@@ -49,6 +49,7 @@ import { store, useCatervas, type State, type WorkspaceTab } from "./store";
 import { KanbanView } from "./Kanban";
 import { JobsComingUp, JobsView, useListedJobs } from "./JobsView";
 import { EmailView } from "./Email";
+import { ActivityView } from "./Activity";
 import { WorkspaceDeleteQuestion } from "./WorkspaceDelete";
 import { Checklist } from "./FirstUse";
 import { CustomiseCards, homeCardsFor, PinnedCard, useHiddenCards, WaitingCard } from "./HomeCards";
@@ -57,6 +58,7 @@ import { WorkspaceKeysView } from "./WorkspaceKeys";
 import { WorkspaceExport } from "./WorkspaceExport";
 import { VisibilityApp, VisibilityInvite } from "./Visibility";
 import { WorkspaceNameSection, WorkspaceSettings } from "./WorkspaceSettings";
+import { WorkspaceHandover } from "./WorkspaceHandover";
 import { showsMembers } from "./people";
 import { Button, FIELD, PageHeader, ROW, rowTone, Seal, StatusDot, statusOf } from "./ui";
 
@@ -368,6 +370,7 @@ function Workspace({
     ...(offers.email ? [{ id: "email" as const, label: "Email" }] : []),
     ...(offers.jobs ? [{ id: "jobs" as const, label: "Schedule", count: jobCount }] : []),
     ...(offers.agents ? [{ id: "goal" as const, label: "Goal" }] : []),
+    ...(offers.activity && offers.agents ? [{ id: "activity" as const, label: "Activity" }] : []),
     ...(items !== null ? [{ id: "pages" as const, label: "Pages", count: items.filter((item) => item.kind === "page").length }] : []),
     ...(items !== null ? [{ id: "files" as const, label: "Sheets and slides", count: items.filter((item) => item.kind !== "page").length }] : []),
     { id: "whiteboards" as const, label: "Whiteboards", count: group.boards.length },
@@ -490,6 +493,7 @@ function Workspace({
         {tab === "list" && <KanbanView group={group} agents={agents} layout="list" />}
         {tab === "email" && offers.email && <EmailView group={group} agents={agents} />}
         {tab === "jobs" && <JobsView group={group} agents={agents} />}
+        {tab === "activity" && offers.activity && <ActivityView group={group} />}
         {tab === "overview" && (
           <div className="@container">
             {/* The greeting and the message box come first, in the middle (the owner's design of 25 November 2026). */}
@@ -688,6 +692,16 @@ function Workspace({
             {offers.exports && (
               <Section title="Export" icon={<Archive size={15} aria-hidden />} hint="A full copy of the workspace, on a schedule, into storage your company owns.">
                 <WorkspaceExport group={group} people={groupPeople} />
+              </Section>
+            )}
+            {offers.exports && (
+              <Section
+                title="Hand over to the client"
+                icon={<Archive size={15} aria-hidden />}
+                tone="danger"
+                hint="When the work ends: give the client the whole workspace as files, then close it with its agents and sign-ins."
+              >
+                <WorkspaceHandover group={group} />
               </Section>
             )}
           </div>

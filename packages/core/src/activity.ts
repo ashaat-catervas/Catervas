@@ -1,0 +1,77 @@
+/**
+ * One thing an agent of a workspace did, for the workspace's record of its agents' actions (card kcard_0ccf1ad774,
+ * suggestion 2 on "What Linear, ClickUp and Notion teach us"). The record lets a person see, and show a client, that
+ * the workspace's agent worked only with the workspace's own pages, cards, services and accounts.
+ */
+export type ActivityKind = "item" | "card" | "job" | "question" | "file" | "knowledge" | "email" | "whiteboard" | "service" | "github";
+
+export interface WorkspaceActivity {
+  id: number;
+  /** When it happened, in milliseconds since 1970. */
+  at: number;
+  agent: { id: string; name: string };
+  kind: ActivityKind;
+  /** What it did, as a sentence for the person, such as "Moved the card "Fix the checkout page" to Doing". */
+  what: string;
+  /** The outside service it used, such as "GitHub" or "notion", or null for Catervas's own. */
+  service: string | null;
+  /** The account it acted as on that service, such as a GitHub login, where Catervas knows it. */
+  account: string | null;
+  /** The page, spreadsheet or design it changed, for a link. */
+  itemId: string | null;
+  /** An address outside Catervas, such as a pull request. */
+  link: string | null;
+  /** The agent's conversation it happened in. */
+  sessionId: string | null;
+}
+
+/** A page of the record, newest first, and whether older entries are left. */
+export interface ActivityPage {
+  entries: WorkspaceActivity[];
+  more: boolean;
+}
+
+/** What an agent's Catervas tool did, as a sentence, from the tool's name and what it was given; null for a tool that only reads. */
+export function catervasToolSentence(tool: string, input: Record<string, unknown>): { kind: ActivityKind; what: string } | null {
+  const say = (key: string) => {
+    const value = input[key];
+    return typeof value === "string" && value.trim() !== "" ? `"${value.trim().slice(0, 120)}"` : null;
+  };
+  switch (tool) {
+    case "create_board_card":
+      return { kind: "card", what: `Made the card ${say("title") ?? "on the board"}` };
+    case "move_board_card":
+      return { kind: "card", what: `Moved the card ${say("card") ?? ""}${say("column") ? ` to ${String(input.column).trim()}` : ""}`.replace("card  ", "card ") };
+    case "change_board_card":
+      return { kind: "card", what: `Changed the card ${say("card") ?? ""}`.trim() };
+    case "comment_on_board_card":
+      return { kind: "card", what: `Wrote a comment on the card ${say("card") ?? ""}`.trim() };
+    case "create_job":
+      return { kind: "job", what: `Made the job ${say("name") ?? ""}`.trim() };
+    case "update_job":
+      return { kind: "job", what: `Changed the job ${say("job") ?? ""}`.trim() };
+    case "delete_job":
+      return { kind: "job", what: `Asked to delete the job ${say("job") ?? ""}`.trim() };
+    case "delete_item":
+      return { kind: "item", what: `Deleted ${say("item") ?? "an item"}` };
+    case "ask_the_person":
+      return { kind: "question", what: `Asked you on Waiting on you: ${say("question") ?? "a question"}` };
+    case "ask_in_chat":
+      return { kind: "question", what: "Asked you a question in the chat" };
+    case "give_file":
+      return { kind: "file", what: `Gave you the file ${say("path") ?? say("name") ?? ""}`.trim() };
+    case "add_knowledge":
+      return { kind: "knowledge", what: "Wrote down something it learned in the Knowledge base" };
+    case "write_email":
+    case "reply_to_email":
+    case "change_email_draft":
+      return { kind: "email", what: "Wrote an email draft" };
+    case "send_email":
+      return { kind: "email", what: "Asked to send an email" };
+    case "draw_diagram":
+    case "redraw_diagram":
+      return { kind: "whiteboard", what: `Drew on the whiteboard ${say("whiteboard") ?? ""}`.trim() };
+    default:
+      return null;
+  }
+}

@@ -211,7 +211,7 @@ function JobList({ owner, agents }: { owner: JobsOwner; agents: AgentView[] }) {
                           <span className="text-ink-3">No agent chosen</span>
                         )}
                       </td>
-                      <td className="px-3 py-2">{wakesWords(job.schedule)}</td>
+                      <td className="px-3 py-2">{wakesWords(job.schedule, job.card)}</td>
                       <td className="tabular px-3 py-2 text-ink-2">{job.nextWake ? wakeWords(new Date(job.nextWake)) : "—"}</td>
                       <td className="px-3 py-2">
                         <span className="flex items-center gap-2">
@@ -234,7 +234,7 @@ function JobList({ owner, agents }: { owner: JobsOwner; agents: AgentView[] }) {
                 <button className="min-h-11 min-w-0 flex-1 text-left text-[13px]" onClick={() => showJob(owner, job.id)}>
                   <span className="block font-medium">{job.name}</span>
                   <span className="block text-ink-2">
-                    {wakesWords(job.schedule)} · {job.agent?.name ?? "No agent chosen"}
+                    {wakesWords(job.schedule, job.card)} · {job.agent?.name ?? "No agent chosen"}
                   </span>
                   {job.nextWake && <span className="tabular block text-[12px] text-ink-3">Next: {wakeWords(new Date(job.nextWake)).replace(/^./, (first) => first.toLowerCase())}</span>}
                   <span className="mt-1 flex items-center gap-2">
@@ -405,7 +405,7 @@ function JobEditor({ owner, agents, jobId }: { owner: JobsOwner; agents: AgentVi
         </select>
       </label>
       )}
-      <WakesUp draft={draft} onChange={update} problems={problems.wake} inWorkspace={owner.kind === "group"} />
+      <WakesUp draft={draft} onChange={update} problems={problems.wake} inWorkspace={owner.kind === "group"} groupId={owner.kind === "group" ? owner.id : null} />
       <div className="space-y-1">
         {efforts && efforts.length > 0 ? (
           <>
@@ -561,7 +561,7 @@ function JobHeader({
           </span>
         )}
       </div>
-      {detail && jobId !== null && <p className="px-1 text-[13px] text-ink-2">{jobLine(detail, wakesWords({ days: draft.days, time: draft.time }))}</p>}
+      {detail && jobId !== null && <p className="px-1 text-[13px] text-ink-2">{jobLine(detail, wakesWords({ days: draft.days, time: draft.time }, draft.cardColumn ? { column: draft.cardColumn } : null))}</p>}
       {detail && !detail.ready && detail.problems.length > 0 && jobId !== null && (
         <p className="text-[12px] text-fail-ink">It cannot run until this is fixed: {detail.problems[0]}</p>
       )}
@@ -713,18 +713,41 @@ function DrawDialog({
   );
 }
 
-function WakesUp({ draft, onChange, problems, inWorkspace }: { draft: Draft; onChange: (draft: Draft) => void; problems: string[]; inWorkspace: boolean }) {
+function WakesUp({
+  draft,
+  onChange,
+  problems,
+  inWorkspace,
+  groupId,
+}: {
+  draft: Draft;
+  onChange: (draft: Draft) => void;
+  problems: string[];
+  inWorkspace: boolean;
+  groupId: string | null;
+}) {
   const choice = dayChoice(draft.days);
   const [own, setOwn] = useState(choice === "chosen");
+  const board = useCatervas().kanban[groupId ?? ""];
+  // The board's columns, for a job that wakes when a card lands in one of them (card kcard_716c18fa97).
+  useEffect(() => {
+    if (groupId && !board) void store.loadKanban(groupId);
+  }, [groupId, board]);
+  const columns = board?.columns.map((column) => column.name) ?? [];
+  const onCard = draft.cardColumn != null;
   return (
     <fieldset className="space-y-1">
       <legend className="font-medium">Wakes up</legend>
-      {/* Jobs that wake for each email that arrives come back with the Email place, after the launch (29 November 2026). */}
+      {/* Jobs that wake for each email that arrives come back later (29 November 2026); a card that lands in a column wakes a job since 6 December 2026. */}
       {inWorkspace && (
         <div role="radiogroup" aria-label="What wakes it up" className="flex flex-wrap gap-3 pb-1 text-[13px]">
           <label className="flex items-center gap-1.5">
-            <input type="radio" name="wakes" checked readOnly />
+            <input type="radio" name="wakes" checked={!onCard} onChange={() => onChange({ ...draft, cardColumn: null })} />
             On a schedule
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input type="radio" name="wakes" checked={onCard} onChange={() => onChange({ ...draft, cardColumn: columns[0] ?? "To do" })} />
+            When a card lands in a column
           </label>
           <label className="flex items-center gap-1.5 text-ink-3" title="Coming soon">
             <input type="radio" name="wakes" disabled aria-disabled />
@@ -733,6 +756,21 @@ function WakesUp({ draft, onChange, problems, inWorkspace }: { draft: Draft; onC
           </label>
         </div>
       )}
+      {onCard ? (
+        <select
+          aria-label="Which column"
+          className={`${FIELD} w-full max-sm:h-11 pointer-coarse:h-11`}
+          value={draft.cardColumn ?? ""}
+          onChange={(event) => onChange({ ...draft, cardColumn: event.target.value })}
+        >
+          {[...new Set([...(draft.cardColumn ? [draft.cardColumn] : []), ...columns])].map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <>
       <div className="flex gap-2">
         <select
           aria-label="On which days"
@@ -779,6 +817,8 @@ function WakesUp({ draft, onChange, problems, inWorkspace }: { draft: Draft; onC
             );
           })}
         </div>
+      )}
+        </>
       )}
       {problems.map((problem) => (
         <p key={problem} className="text-[12px] text-fail-ink">
@@ -827,7 +867,7 @@ function StepList({
       <div className="flex items-center gap-2.5 rounded-lg border border-line bg-sunken px-3.5 py-2.5 text-[13px]">
         <CalendarClock size={15} aria-hidden className="text-ink-3" />
         <span className="font-medium">Wakes up</span>
-        <span className="text-ink-2">{wakesWords({ days: draft.days, time: draft.time })}</span>
+        <span className="text-ink-2">{wakesWords({ days: draft.days, time: draft.time }, draft.cardColumn ? { column: draft.cardColumn } : null)}</span>
       </div>
       {draft.steps.map((step, index) => (
         <div key={step.key}>
@@ -1279,7 +1319,7 @@ export function JobsComingUp({ jobs, limit = 5, showOwner = true }: { jobs: List
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium">{job.name}</span>
                 <span className="block truncate text-[12px] text-ink-3">
-                  {[showOwner ? job.ownerName : null, wakesWords(job.schedule), job.groupId && job.agent ? job.agent.name : null].filter(Boolean).join(" · ")}
+                  {[showOwner ? job.ownerName : null, wakesWords(job.schedule, job.card), job.groupId && job.agent ? job.agent.name : null].filter(Boolean).join(" · ")}
                 </span>
               </span>
               {job.ready ? (
