@@ -720,6 +720,12 @@ export class AcpConnection implements HarnessConnection {
           },
         ];
       }
+      // What the conversation has cost so far, where the program says so in dollars (card kcard_b5862c31bc).
+      case "usage_update": {
+        const amount = update.cost?.amount;
+        const currency = typeof update.cost?.currency === "string" ? update.cost.currency.toUpperCase() : "USD";
+        return typeof amount === "number" && Number.isFinite(amount) && amount >= 0 && currency === "USD" ? [{ type: "cost.total", usd: amount }] : [];
+      }
       default:
         return [];
     }

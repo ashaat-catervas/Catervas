@@ -24,6 +24,11 @@ export interface HostOffers {
   /** Loops on an agent's Loops tab, which repeat a piece of work round after round, and their limits in Settings. */
   loops: boolean;
   /**
+   * What each workspace's agents spent on model use this month, as their programs report it, on the workspace's
+   * overview (card kcard_b5862c31bc). The cloud has its own spending limit and amounts on "Model and spending".
+   */
+  monthSpending: boolean;
+  /**
    * Each workspace's own mailbox, an Outlook account an Owner signs in to on the Email place: the person reads and
    * writes email there, and the workspace's agents read it, write drafts and ask to send. The workspace owns the
    * mailbox; a person cannot connect a private mailbox of their own (owner, 5 December 2026).
@@ -79,6 +84,7 @@ export const EVERYTHING_OFFERED: HostOffers = {
   voice: true,
   jobs: true,
   loops: true,
+  monthSpending: true,
   email: true,
   exports: true,
   connectorAccess: true,

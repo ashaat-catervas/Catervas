@@ -112,6 +112,12 @@ export const AgentEvent = z.discriminatedUnion("type", [
     /** The chosen option id, or null when the request was cancelled. */
     choice: z.string().nullable(),
   }),
+  /**
+   * What the conversation's model use has cost so far, in US dollars, as the agent program reports it at the end of
+   * a reply, as Claude Code's bridge does from Claude Code's own result. A running total for the
+   * conversation, which starts again when the program does; Catervas works out each reply's part (card kcard_b5862c31bc).
+   */
+  z.object({ type: z.literal("cost.total"), usd: z.number() }),
   z.object({
     type: z.literal("usage"),
     inputTokens: z.number(),

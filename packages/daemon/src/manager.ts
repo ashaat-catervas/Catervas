@@ -258,6 +258,8 @@ interface ManagerEvents {
   removed: [agentId: string];
   /** Sent whenever a whiteboard is saved, so every open dashboard shows the latest. */
   board: [view: BoardView];
+  /** What a workspace's agents spent on model use changed (card kcard_b5862c31bc). */
+  spending: [groupId: string];
 }
 
 /** What adding an ecosystem gave an agent, and what became of its instructions. */
@@ -758,6 +760,37 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     // ready, merged or closed is asked about straight away.
     if (after?.pullRequest && (after !== before || command.changes)) void this.refreshPullRequest(agentId, sessionId);
     return after !== before;
+  }
+
+  /**
+   * Add a reply's model cost to its workspace's month: the part of the conversation's running total that is new since
+   * the program last reported it (card kcard_b5862c31bc). An agent in no workspace has no month to add it to.
+   */
+  private noteSpending(agentId: string, sessionId: string, total: number): void {
+    try {
+      const added = this.store.takeSessionCost(agentId, sessionId, total);
+      const record = this.store.getAgent(agentId);
+      const groupId = record?.spec.group?.groupId;
+      if (!record || !groupId || added <= 0) return;
+      this.store.addSpending(groupId, { id: agentId, name: record.spec.name }, monthOf(Date.now()), added);
+      this.emit("spending", groupId);
+    } catch (error) {
+      // The record of spending must never stop an agent's work.
+      console.error(`The workspace's spending could not be written: ${(error as Error).message}`);
+    }
+  }
+
+  /** What a workspace's agents spent on model use, this month first and then the months before, as their programs reported it. */
+  spending(groupId: string): WorkspaceSpending {
+    const rows = this.store.spending(groupId, SPENDING_MONTHS);
+    const months = [...new Set([monthOf(Date.now()), ...rows.map((row) => row.month)])].sort().reverse().slice(0, SPENDING_MONTHS);
+    return {
+      month: monthOf(Date.now()),
+      months: months.map((month) => {
+        const agents = rows.filter((row) => row.month === month).map((row) => ({ id: row.agentId, name: row.agentName, usd: row.usd }));
+        return { month, usd: agents.reduce((sum, agent) => sum + agent.usd, 0), agents };
+      }),
+    };
   }
 
   events(agentId: string, after: number, limit: number, sessionId?: string): StoredEvent[] {
@@ -4384,6 +4417,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         this.noteHarnessChoices(record, live, stored.event.options);
       }
     }
+    if (stored.event.type === "cost.total" && stored.sessionId !== null) this.noteSpending(agentId, stored.sessionId, stored.event.usd);
     const marked = this.trackRemote(agentId, live, stored) || this.takeTitle(agentId, stored);
     const questionsChanged = this.touchesChatQuestions(agentId, stored);
     if (questionsChanged) this.openChatQuestions.delete(agentId);
@@ -4614,4 +4648,21 @@ function portIsFree(port: number): Promise<boolean> {
     server.once("error", () => resolve(false));
     server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
   });
+}
+
+/** How many months of a workspace's spending its page shows. */
+const SPENDING_MONTHS = 6;
+
+/** The computer's local month of a moment, as "YYYY-MM". */
+function monthOf(ms: number): string {
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+/** What a workspace's agents spent on model use, by month, as the agent programs reported it (card kcard_b5862c31bc). */
+export interface WorkspaceSpending {
+  /** This month, as "YYYY-MM". */
+  month: string;
+  /** This month and the ones before it that hold spending, newest first, each with its agents, the most spent first. */
+  months: { month: string; usd: number; agents: { id: string; name: string; usd: number }[] }[];
 }

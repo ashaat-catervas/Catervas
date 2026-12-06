@@ -28,6 +28,7 @@
 //   listen                start a small web server on PORT and reply with the port
 //   listen-with-helper    the same, plus a helper port outside the agent's block, as
 //                         dev tools open for a debugger; replies "<PORT> <helper port>"
+//   spend <dollars>       report what the conversation has cost so far, a running total, as Claude Code's bridge does
 //   remember <words>      keep the words as part of this conversation
 //   recall                reply with everything this conversation was told to remember
 //   spawn                 start a long-lived child process and reply with its pid
@@ -1177,6 +1178,11 @@ async function runPrompt(sessionId, text) {
     case "spawn": {
       const child = spawn("sleep", ["600"], { stdio: "ignore" });
       say(sessionId, String(child.pid));
+      return "end_turn";
+    }
+    case "spend": {
+      say(sessionId, "spent");
+      update(sessionId, { sessionUpdate: "usage_update", used: 10, size: 100, cost: { amount: Number(rest[0]), currency: "USD" } });
       return "end_turn";
     }
     case "remember":

@@ -29,6 +29,7 @@ import type {
   VersionInfo,
   WorkspaceFileSummary,
   WorkspaceItem,
+  WorkspaceSpending,
   MailboxSettings,
   MailboxView,
   MailListView,
@@ -155,6 +156,8 @@ export interface State {
   openAgentJob: { agentId: string; jobId: string } | null;
   /** Each workspace's board of cards ("Board"), by the workspace's id, once it has been opened. */
   kanban: Record<string, KanbanBoard>;
+  /** How many times each workspace's spending changed, so that the amount beside its name reads it again. */
+  spendingChanges: Record<string, number>;
   /** How many times each workspace's mailbox changed, so that the Email place reads it again. */
   emailChanges: Record<string, number>;
   /**
@@ -326,6 +329,7 @@ class Store {
     openJobId: null,
     openAgentJob: null,
     kanban: {},
+    spendingChanges: {},
     emailChanges: {},
     mailChecks: {},
     cardToOpen: null,
@@ -1195,6 +1199,9 @@ class Store {
       }
     } else if (message.type === "email") {
       this.emailChanged(message.groupId as string);
+    } else if (message.type === "spending") {
+      const groupId = message.groupId as string;
+      this.set({ spendingChanges: { ...this.state.spendingChanges, [groupId]: (this.state.spendingChanges[groupId] ?? 0) + 1 } });
     } else if (message.type === "presence") {
       const viewers = message as ItemViewers & { type: string };
       this.set({ viewers: { ...this.state.viewers, [viewers.itemId]: { itemId: viewers.itemId, people: viewers.people, agents: viewers.agents } } });
@@ -3040,6 +3047,12 @@ class Store {
     } catch {
       return undefined;
     }
+  }
+
+  /** What a workspace's agents spent on model use this month and the months before, where this Catervas counts it. */
+  loadMonthSpending(groupId: string): Promise<WorkspaceSpending | undefined> {
+    if (!this.state.offers.monthSpending) return Promise.resolve(undefined);
+    return this.attempt(() => call<WorkspaceSpending>("GET", `/api/groups/${groupId}/spending-by-month`));
   }
 
   loadKanbanCard(groupId: string, cardId: string): Promise<KanbanCardDetail | undefined> {
