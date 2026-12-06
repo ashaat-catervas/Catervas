@@ -252,6 +252,15 @@ export interface State {
 /** The sections of an agent's settings panel. */
 export type SettingsSection = "details" | "general" | "instructions" | "access" | "harness" | "safety" | "manage";
 
+/** A workspace's own GitHub sign-in in the cloud, as `GET /api/groups/:id/github` gives it. Never the token. */
+export interface CloudWorkspaceGitHub {
+  signedIn: boolean;
+  login: string | null;
+  at: number | null;
+  /** The repositories its agents may work on, as "owner/name"; none means every one the account can reach. */
+  repositories: string[];
+}
+
 /** An invitation to Catervas Cloud itself, as `GET /api/cloud-invitations` gives it. */
 export interface CloudInvitation {
   email: string;
@@ -2948,6 +2957,27 @@ class Store {
   /** How a GitHub sign-in under way stands. */
   gitHubAttempt(agentId: string, attemptId: string): Promise<GitHubAttempt | undefined> {
     return this.attempt(() => call<GitHubAttempt>("GET", `/api/agents/${agentId}/github/sign-in/${attemptId}`), "gitHubAttempt");
+  }
+
+  /** In the cloud: the workspace's own GitHub sign-in, which its agents use when they have none of their own. */
+  workspaceGitHub(groupId: string): Promise<CloudWorkspaceGitHub | undefined> {
+    return this.attempt(() => call<CloudWorkspaceGitHub>("GET", `/api/groups/${groupId}/github`), "workspaceGitHub");
+  }
+
+  beginWorkspaceGitHub(groupId: string): Promise<GitHubAttempt | undefined> {
+    return this.attempt(() => call<GitHubAttempt>("POST", `/api/groups/${groupId}/github/sign-in`), "beginWorkspaceGitHub");
+  }
+
+  workspaceGitHubAttempt(groupId: string, attemptId: string): Promise<GitHubAttempt | undefined> {
+    return this.attempt(() => call<GitHubAttempt>("GET", `/api/groups/${groupId}/github/sign-in/${attemptId}`), "workspaceGitHubAttempt");
+  }
+
+  setWorkspaceRepositories(groupId: string, repositories: string[]): Promise<CloudWorkspaceGitHub | undefined> {
+    return this.attempt(() => call<CloudWorkspaceGitHub>("PUT", `/api/groups/${groupId}/github/repositories`, { repositories }), "workspaceGitHub");
+  }
+
+  forgetWorkspaceGitHub(groupId: string): Promise<CloudWorkspaceGitHub | undefined> {
+    return this.attempt(() => call<CloudWorkspaceGitHub>("DELETE", `/api/groups/${groupId}/github`), "workspaceGitHub");
   }
 
   /** Sign a cloud agent out of GitHub. */

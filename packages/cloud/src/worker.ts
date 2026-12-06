@@ -845,6 +845,31 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     if (!(await stubOf(call.params.id).dismissNotice(person.id, call.params.notice))) throw new CatervasError(404, "There is no such notice.");
     return reply.code(204).send();
   });
+  // The workspace's own GitHub sign-in, which its agents use when they have none of their own (owner, 6 December
+  // 2026). Everyone in the workspace sees the account; an Owner signs it in, chooses the repositories or signs it out.
+  table.get<{ Params: { id: string } }>("/api/groups/:id/github", async (call) => {
+    await role(call.params.id, "converse");
+    return stubOf(call.params.id).gitHubStatus();
+  });
+  table.post<{ Params: { id: string } }>("/api/groups/:id/github/sign-in", async (call, reply) => {
+    await role(call.params.id, "manage-connections");
+    return reply.code(201).send(unwrap((await stubOf(call.params.id).beginGitHub()) as Answer<unknown>));
+  });
+  table.get<{ Params: { id: string; attempt: string } }>("/api/groups/:id/github/sign-in/:attempt", async (call) => {
+    await role(call.params.id, "manage-connections");
+    return unwrap((await stubOf(call.params.id).gitHubAttempt(call.params.attempt)) as Answer<unknown>);
+  });
+  table.put<{ Params: { id: string } }>("/api/groups/:id/github/repositories", async (call) => {
+    await role(call.params.id, "manage-connections");
+    const body = z.object({ repositories: z.array(z.string().max(200)).max(200) }).parse(call.body);
+    await stubOf(call.params.id).setGitHubRepositories(body.repositories);
+    return stubOf(call.params.id).gitHubStatus();
+  });
+  table.delete<{ Params: { id: string } }>("/api/groups/:id/github", async (call) => {
+    await role(call.params.id, "manage-connections");
+    await stubOf(call.params.id).forgetGitHub();
+    return stubOf(call.params.id).gitHubStatus();
+  });
   table.get<{ Params: { id: string } }>("/api/groups/:id/members", async (call) => {
     await role(call.params.id, "converse");
     return membersFor(call.params.id);
