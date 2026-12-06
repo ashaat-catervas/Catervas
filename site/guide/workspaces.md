@@ -4,7 +4,7 @@ A **workspace** keeps the work for one project in a place of its own. It holds t
 
 ## One agent you talk to in each workspace
 
-A workspace holds at most one agent that you talk to. Beside that agent, the workspace can hold any number of agents that only run jobs. The section "An agent that only runs jobs" below describes them. Those agents have no chat of their own, so a workspace never has more than one agent to talk to.
+A workspace holds at most one agent that you talk to. Beside that agent, the workspace can hold any number of agents that only run jobs. The section "An agent that only runs jobs" below describes them. Those agents have no chat of their own, so a workspace never has more than one agent to talk to. In Catervas in the cloud, a workspace can hold at most 10 agents of both kinds together.
 
 If you try to add a second agent that you talk to, Catervas refuses and says which agent the workspace already has. You can make the new agent one that only runs jobs instead, or make it in another workspace.
 

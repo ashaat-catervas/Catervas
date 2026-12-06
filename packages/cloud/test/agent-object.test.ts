@@ -3,6 +3,7 @@ import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
 import { AgentSaves } from "../src/agent-files.js";
+import { AGENTS_PER_WORKSPACE } from "../src/worker.js";
 import { StandInBox } from "./stand-in-box.js";
 import { agentSettings, services, workspaceCaps } from "./worker.js";
 
@@ -846,5 +847,25 @@ describe("an agent that a cap keeps asleep", () => {
     await workspace.containerSlept(filler);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);
+  });
+});
+
+// Gap 11 of the cloud audit: an Owner could make agents in one workspace without end.
+describe("the number of agents in one workspace", () => {
+  it("stops at the deployment's most, says so in plain words, and lets one more in after a delete", async () => {
+    const group = await call("ada", "POST", "/api/groups", { name: `Many agents ${++made}` });
+    // One agent to talk to, and the rest agents that only run jobs, of which a workspace may otherwise have any number.
+    const make = (name: string) => call("ada", "POST", "/api/agents", { name, harness: { id: "claude-code" }, groupId: group.body.id, jobsOnly: name !== "Agent 0" });
+    const ids: string[] = [];
+    for (let n = 0; n < AGENTS_PER_WORKSPACE; n += 1) {
+      const made_ = await make(`Agent ${n}`);
+      expect(made_.status).toBe(201);
+      ids.push(made_.body.id as string);
+    }
+    const refused = await make("One too many");
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toContain(`${AGENTS_PER_WORKSPACE} agents, the most that one workspace can have`);
+    expect((await call("ada", "DELETE", `/api/agents/${ids[0]}`)).status).toBeLessThan(300);
+    expect((await make("After a delete")).status).toBe(201);
   });
 });

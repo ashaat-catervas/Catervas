@@ -190,6 +190,15 @@ function cookiesOf(header: string | null): Record<string, string> {
  * A call to a route the daemon serves that the cloud host does not offer yet is answered "not offered yet"; one
  * to no route at all, "nothing at this address".
  */
+/** How many agents one workspace may have when the deployment sets no number of its own. */
+export const AGENTS_PER_WORKSPACE = 10;
+
+/** The most agents in one workspace, from the deployment's `AGENTS_PER_WORKSPACE`, or the default. */
+export function agentsPerWorkspace(env: Pick<CloudEnv, "AGENTS_PER_WORKSPACE">): number {
+  const set = Number(env.AGENTS_PER_WORKSPACE);
+  return Number.isInteger(set) && set > 0 ? set : AGENTS_PER_WORKSPACE;
+}
+
 export function cloudWorker(pieces: WorkerPieces): ExportedHandler<CloudEnv> {
   return {
     async fetch(request, env) {
@@ -515,6 +524,11 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       const input = CreateAgentInput.parse(call.body);
       if (!input.groupId) throw new CatervasError(400, "In the cloud every agent is made in a workspace. Say which one.");
       await role(input.groupId, "manage-agents");
+      // A cap on agents in one workspace, so that one Owner cannot make agents without end (gap 11 of the cloud audit).
+      const most = agentsPerWorkspace(env);
+      if ((await accounts.agentsOf(input.groupId)).length >= most) {
+        throw new CatervasError(409, `This workspace has ${most} agents, the most that one workspace can have in the cloud. Delete an agent to make another.`);
+      }
       return reply.code(201).send(await makeAgent!(input.groupId, input));
     });
     /** The workspace of an agent, checking that the caller holds the right there. */
