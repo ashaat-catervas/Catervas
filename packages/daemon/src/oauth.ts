@@ -100,6 +100,12 @@ interface Tokens {
    * service that does not say, and for a sign-in kept before 26 November 2026, when Catervas began keeping it.
    */
   scope?: string;
+  /**
+   * Who signed in, as the service's own answer to the sign-in named them, such as an email address, for the
+   * workspace's record of its agents' actions (card kcard_401b4c21ac). Left out when the service did not say, and for
+   * a sign-in kept before 6 December 2026. Never looked up later or guessed.
+   */
+  account?: string;
 }
 
 interface Pending {
@@ -312,6 +318,21 @@ export class ConnectorSignIn {
     try {
       const scope = (JSON.parse(saved) as Tokens).scope;
       return typeof scope === "string" ? scope.split(/[\s,]+/).filter((each) => each !== "") : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Who signed in to a connector, as the service named them when the sign-in was made, or null when it did not say
+   * or nobody is signed in.
+   */
+  accountOf(agentId: string, connector: string): string | null {
+    const saved = this.vault.get(this.tokenKey(agentId, connector));
+    if (!saved) return null;
+    try {
+      const account = (JSON.parse(saved) as Tokens).account;
+      return typeof account === "string" ? account : null;
     } catch {
       return null;
     }
@@ -623,6 +644,8 @@ export class ConnectorSignIn {
       // Some services keep the same renewal token and do not send it again, and some do not repeat the permissions.
       renewed.refreshToken ??= tokens.refreshToken;
       if (renewed.scope === undefined && tokens.scope !== undefined) renewed.scope = tokens.scope;
+      // A renewal names nobody, so the account the first sign-in named is kept.
+      if (renewed.account === undefined && tokens.account !== undefined) renewed.account = tokens.account;
       this.vault.set(this.tokenKey(agentId, connector), JSON.stringify(renewed));
       return renewed.accessToken;
     } catch (error) {
@@ -716,6 +739,8 @@ export class ConnectorSignIn {
    */
   private async read(response: Response | null, provider: Provider | undefined, tokenEndpoint: string, client: Client, resource: string): Promise<Tokens> {
     let data: any = null;
+    // The whole answer, before Slack's part is taken out of it: it is what names who signed in.
+    let answered: any = null;
     let refusal: string | undefined;
     let refused = false;
     if (response) {
@@ -731,12 +756,14 @@ export class ConnectorSignIn {
         data = null;
       }
     }
+    answered = data;
     // Slack gives the person's own sign-in inside "authed_user" when it is exchanged for a code, and at the top when
     // it is renewed. Nothing else of the answer, such as a bot's key, is kept.
     if (provider === "slack" && data) {
       data = typeof data.authed_user?.access_token === "string" ? data.authed_user : data;
       if (data.token_type === "bot") data = null;
     }
+    const account = accountOfAnswer(answered);
     if (!data?.access_token) {
       throw Object.assign(new CatervasError(502, "The service did not complete the sign-in."), { refusal, refused });
     }
@@ -751,6 +778,38 @@ export class ConnectorSignIn {
       client,
       resource,
       ...(typeof data.scope === "string" && { scope: data.scope }),
+      ...(account !== null && { account }),
     };
   }
+}
+
+/**
+ * Who signed in, from a service's answer to a sign-in, where it says so: the email address in an OpenID sign-in's
+ * identity token, the person and workspace Notion names, or the person and team Slack names. Null when it does not
+ * say. The identity token comes straight from the service over its own secure address, so it is read as it is.
+ */
+export function accountOfAnswer(data: any): string | null {
+  if (!data || typeof data !== "object") return null;
+  const clean = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim().slice(0, 120) : null);
+  if (typeof data.id_token === "string") {
+    try {
+      const claims = JSON.parse(Buffer.from(data.id_token.split(".")[1] ?? "", "base64url").toString("utf8"));
+      const named = clean(claims?.email) ?? clean(claims?.preferred_username);
+      if (named) return named;
+    } catch {
+      // Not a token Catervas can read: the answer names nobody.
+    }
+  }
+  const notionPerson = data.owner?.user;
+  if (notionPerson) {
+    const person = clean(notionPerson.person?.email) ?? clean(notionPerson.name);
+    const workspace = clean(data.workspace_name);
+    if (person) return workspace ? `${person} in ${workspace}` : person;
+  }
+  const slackUser = clean(data.authed_user?.id);
+  if (slackUser) {
+    const team = clean(data.team?.name);
+    return team ? `${slackUser} in ${team}` : slackUser;
+  }
+  return null;
 }

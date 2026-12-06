@@ -935,6 +935,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         kind: "item",
         what: `${event.made ? "Made" : "Changed"} the ${event.kind === "page" ? "page" : event.kind === "spreadsheet" ? "spreadsheet" : event.kind} "${event.name}"`,
         itemId: event.itemId,
+        versionBefore: event.versionBefore ?? null,
       });
       return;
     }
@@ -960,7 +961,25 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       if (said) this.addActivity(agentId, sessionId, said);
       return;
     }
-    this.addActivity(agentId, sessionId, { kind: "service", what: `Used ${tool.connector}: ${tool.tool.replaceAll(/[_-]+/g, " ")}`, service: tool.connector });
+    this.addActivity(agentId, sessionId, {
+      kind: "service",
+      what: `Used ${tool.connector}: ${tool.tool.replaceAll(/[_-]+/g, " ")}`,
+      service: tool.connector,
+      account: this.connectorAccountOf(agentId, tool.connector),
+    });
+  }
+
+  /**
+   * The account an agent's connector acts as, as the service named it when the person signed in (card
+   * kcard_401b4c21ac), read at the moment of the action. Null for a connector with a key or no sign-in, and for a
+   * sign-in whose service did not say who signed in.
+   */
+  private connectorAccountOf(agentId: string, connector: string): string | null {
+    const record = this.store.getAgent(agentId);
+    if (!record) return null;
+    const used = this.uses(record.spec).connectors.find((each) => each.config.name === connector);
+    if (!used || used.config.kind !== "http" || !used.config.signIn) return null;
+    return this.signIn.accountOf(used.holderId, connector);
   }
 
   private addActivity(agentId: string, sessionId: string | null, entry: Partial<Omit<WorkspaceActivity, "id" | "agent" | "at">> & Pick<WorkspaceActivity, "kind" | "what">): void {
@@ -969,7 +988,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     if (!record || !groupId) return;
     try {
       this.store.addActivity(
-        { at: Date.now(), agent: { id: agentId, name: record.spec.name }, service: null, account: null, itemId: null, link: null, sessionId, ...entry },
+        { at: Date.now(), agent: { id: agentId, name: record.spec.name }, service: null, account: null, itemId: null, versionBefore: null, link: null, sessionId, ...entry },
         groupId,
       );
       this.emit("activity", groupId);

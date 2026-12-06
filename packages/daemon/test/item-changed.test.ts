@@ -70,13 +70,14 @@ describe("a page, spreadsheet or design an agent makes or changes", () => {
     await call("add_records", { item: "Prices", records: [{ Plan: "Team" }] });
     const deck = await call("create_design", { as: "slides", name: "Launch deck" });
     await call("rename_item", { item: page.id, name: "Launch plan" });
+    // A change to a page that was there names the page's version just before it (card kcard_401b4c21ac).
     expect(await changes(ada.id)).toEqual([
       { sessionId: session, event: { type: "item.changed", groupId: group.id, itemId: page.id, name: "Launch notes", kind: "page", made: true } },
-      { sessionId: session, event: { type: "item.changed", groupId: group.id, itemId: page.id, name: "Launch notes", kind: "page", made: false } },
+      { sessionId: session, event: { type: "item.changed", groupId: group.id, itemId: page.id, name: "Launch notes", kind: "page", made: false, versionBefore: 1 } },
       { sessionId: session, event: { type: "item.changed", groupId: group.id, itemId: sheet.id, name: "Prices", kind: "spreadsheet", made: true } },
       { sessionId: session, event: { type: "item.changed", groupId: group.id, itemId: sheet.id, name: "Prices", kind: "spreadsheet", made: false } },
       { sessionId: session, event: { type: "item.changed", groupId: group.id, itemId: deck.id, name: "Launch deck", kind: "slides", made: true } },
-      { sessionId: session, event: { type: "item.changed", groupId: group.id, itemId: page.id, name: "Launch plan", kind: "page", made: false } },
+      { sessionId: session, event: { type: "item.changed", groupId: group.id, itemId: page.id, name: "Launch plan", kind: "page", made: false, versionBefore: 2 } },
     ]);
   });
 
