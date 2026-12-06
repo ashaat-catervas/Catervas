@@ -2,6 +2,8 @@ import { HistoryTrim } from "./history-trim.js";
 import type { CardMoves } from "./kanban-moves.js";
 import { WorkspaceMail } from "./email-sources.js";
 import { DomainMail, type DomainMailOptions } from "./domain-mail.js";
+import { EmailJobs } from "./email-jobs.js";
+import type { EmailWake } from "@catervas/core";
 import type { WorkspaceExports } from "./workspace-exports.js";
 import { VISIBILITY_SIGN_IN, type Visibility } from "./visibility.js";
 import { EventEmitter } from "node:events";
@@ -559,6 +561,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         lendJobSkills: (agentId, runId, names) => this.lendJobSkills(agentId, runId, names),
         takeBackJobSkills: (agentId, runId) => this.takeBackJobSkills(agentId, runId),
         forgetJobKeys: (jobId) => this.vault.removePrefix(`agent/${jobId}/`),
+        emailWakeProblem: (groupId, wake, runnerId) => this.emailWakeProblem(groupId, wake, runnerId),
       },
     });
     this.jobs = this.workspaces.jobs;
@@ -583,6 +586,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       microsoft: options.microsoft,
       callLimits: this.callLimits,
       tell: (groupId, agentId, words, shown, about) => this.notices.tellAboutCard(groupId, agentId, words, shown, about),
+      // A run started by an email never sends one without a person's yes (card kcard_716c18fa97).
+      startedByEmail: (agentId, conversation) => this.jobs.startedByEmail(agentId, conversation),
     });
     this.domainMail = new DomainMail({
       signIn: this.signIn,
@@ -592,6 +597,59 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       ...options.domainMail,
     });
     this.domainMail.start();
+    // Jobs that wake for each email: at once for the workspace's own domains, once a minute for Outlook.
+    this.emailJobs = new EmailJobs(
+      this.store,
+      {
+        outlookConnected: (groupId) => this.mail.connected(groupId),
+        outlookNewest: async (groupId, folder) =>
+          (await this.mail.newest(groupId, folder)).map((each) => ({
+            id: each.id,
+            from: each.from?.email ?? null,
+            subject: each.subject,
+            at: each.at ? Date.parse(each.at) : NaN,
+            draft: each.draft,
+          })),
+        domainNewest: (groupId, address) => {
+          if (!this.store.mailAliases(groupId).some((alias) => alias.address === address)) return null;
+          return this.store
+            .domainEmails(groupId, [address], { limit: 50 })
+            .map((each) => ({ id: each.id, from: each.fromEmail, subject: each.subject, at: each.receivedAt }));
+        },
+        problem: (groupId, wake, runnerId) => this.emailWakeProblem(groupId, wake, runnerId),
+      },
+      this.jobs,
+      this.kanban,
+    );
+    this.domainMail.on("arrived", (groupId) => void this.emailJobs.arrived(groupId));
+  }
+
+  /** Catervas's own look at the mailboxes, for jobs that wake for each email (card kcard_716c18fa97). */
+  readonly emailJobs: EmailJobs;
+
+  /**
+   * Why a workspace's job cannot wake for this mailbox with this agent, or null when it can. An address must be one
+   * of the workspace's own domains, and the agent must be one of those an Owner lets read it. Without an address,
+   * the Outlook mailbox must be connected, or the job would never wake.
+   */
+  emailWakeProblem(groupId: string, wake: EmailWake, runnerId: string | null): string | null {
+    if (!wake.address) {
+      return this.mail.connected(groupId)
+        ? null
+        : "Connect the workspace's Outlook mailbox on the Email place first, or choose an address of the workspace's own domains.";
+    }
+    const aliases = this.store.mailAliases(groupId);
+    const alias = aliases.find((each) => each.address === wake.address);
+    if (!alias) {
+      return aliases.length === 0
+        ? `${wake.address} is not an address of the workspace's own domains. An Owner adds domains and addresses on the Email place.`
+        : `${wake.address} is not an address of the workspace's own domains. Name one of these: ${aliases.map((each) => each.address).join(", ")}.`;
+    }
+    if (runnerId !== null && alias.readers !== null && !alias.readers.includes(runnerId)) {
+      const name = this.store.getAgent(runnerId)?.spec.name ?? "The agent that runs the job";
+      return `${name} may not read ${wake.address}. An Owner chooses which agents read each address, on the Email place.`;
+    }
+    return null;
   }
 
   /**
@@ -3745,6 +3803,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.exports.close();
     this.visibility.close();
     this.workspaces.pullRequestComments.close();
+    this.emailJobs.close();
     this.historyTrim.close();
     this.notices.close();
     this.domainMail.stop();

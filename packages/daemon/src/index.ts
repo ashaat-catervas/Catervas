@@ -183,6 +183,8 @@ export interface DaemonOptions {
   exportCheckMs?: number;
   /** How often Catervas asks GitHub for new pull request comments that wake a job; once a minute unless a test asks for less. */
   pullRequestCheckMs?: number;
+  /** How often Catervas looks at the mailboxes for jobs that wake for each email; once a minute unless a test asks for less. */
+  emailCheckMs?: number;
   /** False to leave old tool output whole, for tests that read it; Catervas shortens it after 30 days otherwise. */
   historyTrim?: boolean;
   /** The limits on handing Catervas's notices to agents. Tests change them. */
@@ -444,6 +446,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   manager.visibility.start(options.exportCheckMs);
   // Jobs that wake for pull request comments: Catervas asks GitHub once a minute for new comments (card kcard_716c18fa97).
   manager.workspaces.pullRequestComments.start(options.pullRequestCheckMs);
+  // Jobs that wake for each email: at once for the workspace's own domains, and once a minute for Outlook.
+  manager.emailJobs.start(options.emailCheckMs);
   // Conversations unused for 30 days keep only the start and the end of each long tool output, looked at once a day.
   if (options.historyTrim !== false) manager.historyTrim.start();
   // Notices that were waiting when Catervas went down are handed over now.

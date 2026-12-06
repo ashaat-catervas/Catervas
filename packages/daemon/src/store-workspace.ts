@@ -845,7 +845,7 @@ export class WorkspaceData {
     return { converted: waiting.length, copy };
   }
 
-  /** When a job that wakes for each email began to watch its folder, and when its person was last told of its hourly limit. */
+  /** When a job that wakes for each email began to watch its mailbox, and when its person was last told of its hourly limit. */
   emailJobMark(jobId: string): { since: number; toldAt: number | null } | undefined {
     const row = this.db.prepare(`SELECT since, told_at FROM email_job_marks WHERE job_id = ?`).get(jobId) as { since: number; told_at: number | null } | undefined;
     return row ? { since: row.since, toldAt: row.told_at } : undefined;
@@ -853,6 +853,16 @@ export class WorkspaceData {
 
   setEmailJobMark(jobId: string, since: number): void {
     this.db.prepare(`INSERT INTO email_job_marks (job_id, since) VALUES (?, ?) ON CONFLICT(job_id) DO UPDATE SET since = excluded.since`).run(jobId, since);
+  }
+
+  /** Forget when a job began to watch, as when it is switched off, so that it starts afresh when switched on again. */
+  clearEmailJobMark(jobId: string): void {
+    this.db.prepare(`DELETE FROM email_job_marks WHERE job_id = ?`).run(jobId);
+  }
+
+  /** A waiting email starts no run after all, as when the job's agent may no longer read its mailbox. */
+  skipEmailJobMail(jobId: string, messageId: string, at: number): void {
+    this.db.prepare(`UPDATE email_job_mail SET state = 'skipped', seen_at = ? WHERE job_id = ? AND message_id = ? AND state = 'waiting'`).run(at, jobId, messageId);
   }
 
   noteEmailJobTold(jobId: string, at: number): void {
