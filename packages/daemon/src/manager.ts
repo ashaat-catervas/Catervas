@@ -71,6 +71,10 @@ import {
   conversationOverview,
   type ConversationOverview,
   writesNotion,
+  catervasToolSentence,
+  connectorTool,
+  type ActivityPage,
+  type WorkspaceActivity,
   cardWorkState,
   pullRequestsIn,
   type CardWork,
@@ -262,6 +266,10 @@ interface ManagerEvents {
   removed: [agentId: string];
   /** Sent whenever a whiteboard is saved, so every open dashboard shows the latest. */
   board: [view: BoardView];
+  /** What a workspace's agents spent on model use changed (card kcard_b5862c31bc). */
+  spending: [groupId: string];
+  /** An agent of a workspace did something that the workspace's record notes (card kcard_0ccf1ad774). */
+  activity: [groupId: string];
   /** What the agent does with a card changed, so that an open card reads its work again (card kcard_4c5aa5ade1). */
   cardWork: [groupId: string, cardId: string, agentId: string];
 }
@@ -765,10 +773,126 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     const before = this.store.getSession(agentId, sessionId)?.remote ?? null;
     const after = afterCommand(before, command, event.status === "ok", event.output);
     if (after !== null && after !== before) this.store.setSessionRemote(agentId, sessionId, after);
+    // The record of the workspace's agents' actions names the push and the pull request, and the GitHub account.
+    if (event.status === "ok" && command.pushes) {
+      const opened = command.opens && after?.pullRequest && after.pullRequest.url !== before?.pullRequest?.url ? after.pullRequest.url : null;
+      this.addActivity(agentId, sessionId, {
+        kind: "github",
+        what: opened ? `Opened a pull request on GitHub` : "Pushed commits to GitHub",
+        service: "GitHub",
+        account: this.gitHubLoginOf(agentId),
+        link: opened,
+      });
+    }
     // The state GitHub holds is the true one: a pull request just opened, marked
     // ready, merged or closed is asked about straight away.
     if (after?.pullRequest && (after !== before || command.changes)) void this.refreshPullRequest(agentId, sessionId);
     return after !== before;
+  }
+
+  /**
+   * Add a reply's model cost to its workspace's month: the part of the conversation's running total that is new since
+   * the program last reported it (card kcard_b5862c31bc). An agent in no workspace has no month to add it to.
+   */
+  private noteSpending(agentId: string, sessionId: string, total: number): void {
+    try {
+      const added = this.store.takeSessionCost(agentId, sessionId, total);
+      const record = this.store.getAgent(agentId);
+      const groupId = record?.spec.group?.groupId;
+      if (!record || !groupId || added <= 0) return;
+      this.store.addSpending(groupId, { id: agentId, name: record.spec.name }, monthOf(Date.now()), added);
+      this.emit("spending", groupId);
+    } catch (error) {
+      // The record of spending must never stop an agent's work.
+      console.error(`The workspace's spending could not be written: ${(error as Error).message}`);
+    }
+  }
+
+  /** What a workspace's agents spent on model use, this month first and then the months before, as their programs reported it. */
+  spending(groupId: string): WorkspaceSpending {
+    const rows = this.store.spending(groupId, SPENDING_MONTHS);
+    const months = [...new Set([monthOf(Date.now()), ...rows.map((row) => row.month)])].sort().reverse().slice(0, SPENDING_MONTHS);
+    return {
+      month: monthOf(Date.now()),
+      months: months.map((month) => {
+        const agents = rows.filter((row) => row.month === month).map((row) => ({ id: row.agentId, name: row.agentName, usd: row.usd }));
+        return { month, usd: agents.reduce((sum, agent) => sum + agent.usd, 0), agents };
+      }),
+    };
+  }
+
+  // ---- the record of what a workspace's agents did (card kcard_0ccf1ad774) ----
+
+  /** Tool calls under way, by agent and the harness's id for the call: the name and input the record needs at the end. */
+  private readonly callsUnderWay = new Map<string, Map<string, { name: string; input: unknown }>>();
+
+  /**
+   * Note in the workspace's record what an agent did: a page, spreadsheet or design it made or changed (from Catervas's
+   * own note of the change), what one of Catervas's tools that changes something did once it succeeded, and each use of
+   * an outside service's tool. Tools that only read Catervas are left out, so the record stays about actions.
+   */
+  private noteActivity(agentId: string, stored: StoredEvent): void {
+    const { event, sessionId } = stored;
+    if (event.type === "item.changed") {
+      this.addActivity(agentId, sessionId, {
+        kind: "item",
+        what: `${event.made ? "Made" : "Changed"} the ${event.kind === "page" ? "page" : event.kind === "spreadsheet" ? "spreadsheet" : event.kind} "${event.name}"`,
+        itemId: event.itemId,
+      });
+      return;
+    }
+    if (event.type !== "tool.call" && event.type !== "tool.update") return;
+    let calls = this.callsUnderWay.get(agentId);
+    if (!calls) this.callsUnderWay.set(agentId, (calls = new Map()));
+    const known = calls.get(event.id);
+    const name = event.name ?? known?.name ?? "";
+    const input = event.input ?? known?.input;
+    if (event.type === "tool.call" || event.status === "running") {
+      calls.set(event.id, { name, input });
+      // A harness that never ends a call leaves it here; the oldest go first.
+      if (calls.size > 200) calls.delete(calls.keys().next().value!);
+      return;
+    }
+    calls.delete(event.id);
+    if (event.status !== "ok") return;
+    const tool = toolOfName(name);
+    if (!tool) return;
+    const args = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+    if (tool.connector.startsWith("catervas-")) {
+      const said = catervasToolSentence(tool.tool, args);
+      if (said) this.addActivity(agentId, sessionId, said);
+      return;
+    }
+    this.addActivity(agentId, sessionId, { kind: "service", what: `Used ${tool.connector}: ${tool.tool.replaceAll(/[_-]+/g, " ")}`, service: tool.connector });
+  }
+
+  private addActivity(agentId: string, sessionId: string | null, entry: Partial<Omit<WorkspaceActivity, "id" | "agent" | "at">> & Pick<WorkspaceActivity, "kind" | "what">): void {
+    const record = this.store.getAgent(agentId);
+    const groupId = record?.spec.group?.groupId;
+    if (!record || !groupId) return;
+    try {
+      this.store.addActivity(
+        { at: Date.now(), agent: { id: agentId, name: record.spec.name }, service: null, account: null, itemId: null, link: null, sessionId, ...entry },
+        groupId,
+      );
+      this.emit("activity", groupId);
+    } catch (error) {
+      // The record must never stop an agent's work.
+      console.error(`The workspace's record could not be written: ${(error as Error).message}`);
+    }
+  }
+
+  /** The GitHub account an agent acts as, by its login, or null when it has none. */
+  private gitHubLoginOf(agentId: string): string | null {
+    const record = this.store.getAgent(agentId);
+    if (!record) return null;
+    const { github } = this.uses(record.spec);
+    return github ? (this.github.accounts().find((account) => account.id === github.accountId)?.login ?? null) : null;
+  }
+
+  /** A workspace's record of its agents' actions, newest first. */
+  activity(groupId: string, before: number | null): ActivityPage {
+    return this.store.activity(groupId, before, ACTIVITY_PAGE);
   }
 
   events(agentId: string, after: number, limit: number, sessionId?: string): StoredEvent[] {
@@ -4545,6 +4669,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         this.noteHarnessChoices(record, live, stored.event.options);
       }
     }
+    if (stored.event.type === "cost.total" && stored.sessionId !== null) this.noteSpending(agentId, stored.sessionId, stored.event.usd);
+    this.noteActivity(agentId, stored);
     const marked = this.trackRemote(agentId, live, stored) || this.takeTitle(agentId, stored);
     const questionsChanged = this.touchesChatQuestions(agentId, stored);
     if (questionsChanged) this.openChatQuestions.delete(agentId);
@@ -4776,4 +4902,35 @@ function portIsFree(port: number): Promise<boolean> {
     server.once("error", () => resolve(false));
     server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
   });
+}
+
+/** How many months of a workspace's spending its page shows. */
+const SPENDING_MONTHS = 6;
+
+/** The computer's local month of a moment, as "YYYY-MM". */
+function monthOf(ms: number): string {
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+/** What a workspace's agents spent on model use, by month, as the agent programs reported it (card kcard_b5862c31bc). */
+export interface WorkspaceSpending {
+  /** This month, as "YYYY-MM". */
+  month: string;
+  /** This month and the ones before it that hold spending, newest first, each with its agents, the most spent first. */
+  months: { month: string; usd: number; agents: { id: string; name: string; usd: number }[] }[];
+}
+
+/** How many entries of a workspace's record one read gives. */
+const ACTIVITY_PAGE = 100;
+
+/**
+ * The connector and tool of a tool call's name, as each harness writes it: Claude Code's "mcp__notion__create-pages",
+ * "notion.create-pages", or Goose's title "catervas-workspace: move board card".
+ */
+function toolOfName(name: string): { connector: string; tool: string } | null {
+  const named = connectorTool(name);
+  if (named) return named;
+  const titled = /^([\w-]+):\s+(.+)$/.exec(name.trim());
+  return titled ? { connector: titled[1]!, tool: titled[2]!.trim().toLowerCase().replaceAll(/\s+/g, "_") } : null;
 }

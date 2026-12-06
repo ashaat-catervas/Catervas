@@ -58,6 +58,12 @@ Open the workspace's **More** menu (the **…** beside its name in the sidebar, 
 
 - **Logo**: press **Choose a picture…** and pick a PNG, JPEG, WebP, GIF or SVG picture. Catervas keeps a small square copy of it, 128 pixels on each side. The whole picture fits inside this copy, so a square picture fills it best. The logo then takes the place of the workspace's first letter. It shows in the sidebar, the switcher, the search and at the top of its pages. **Remove the logo** brings the letter back.
 
+## What the workspace's agents spent this month
+
+The line under the workspace's name shows what its agents spent on model use this month, such as "$4.12 model use this month". Press the amount to see each agent's part, and the months before. A freelancer can put this sum on the client's invoice.
+
+The amount comes from the agent programs themselves. Claude Code reports what each conversation cost, at the model maker's prices, and Catervas adds up each reply's part. Catervas only shows the amount and never charges it, because you pay the model's maker directly. If you use a subscription, such as a ChatGPT or Claude plan, you pay the subscription instead, and the amount shows what the same use would cost. A program that does not report its cost adds nothing. Catervas counts from the day that you install this version, by the month on your computer's clock. Catervas Cloud shows its own amounts under **Model and spending**.
+
 ## Putting workspaces in order
 
 The switcher lists your workspaces in the order that you set. To change it, open the workspace's **More** menu (the **…** on its row in the list beside the dark bar, or a right-click) and choose **Move up** or **Move down**. The order is the same in every tab and stays after Catervas restarts. When you move a workspace, its agents never move into another workspace.
@@ -420,6 +426,20 @@ A workspace can also hold pages and spreadsheets that you and its agent share. P
 - When you sign a workspace's connector in or out, or change its GitHub account, the change works at once for every agent in the workspace. This includes the agents that run now.
 - A new connector or a finished sign-in restarts the agents that run, without your help. A task in progress continues after the restart.
 - When you remove a connector, or add or remove a skill, the change takes effect the next time each agent starts. The page offers **Restart now** for the agents that run.
+
+## What the workspace's agents did
+
+Each workspace keeps a record of what its agents did, and as which account. To see it, press **+** at the end of the workspace's tabs and choose **Activity**. The newest entries come first.
+
+The record notes these actions:
+
+- a page, spreadsheet, slides or creative that an agent made or changed, with **Open** to see it;
+- a card that an agent made, moved, changed or wrote a comment on;
+- a job that an agent made or changed, a question that it asked you, and a file that it gave you;
+- each use of an outside service's tool, such as Notion;
+- each push to GitHub and each pull request that an agent opened, with the GitHub account that it used.
+
+When an agent only reads, the record notes nothing. You can show the record to a client, as proof that the workspace's agent worked only with this workspace's own pages, cards and accounts. Each workspace keeps its newest 5,000 entries. Catervas Cloud does not keep this record yet.
 
 ## Handing a workspace over to the client
 

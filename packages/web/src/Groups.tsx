@@ -48,7 +48,9 @@ import { WorkspaceGitHubButton } from "./WorkspaceGitHub";
 import { store, useCatervas, type State, type WorkspaceTab } from "./store";
 import { KanbanView } from "./Kanban";
 import { JobsComingUp, JobsView, useListedJobs } from "./JobsView";
+import { MonthSpending } from "./MonthSpending";
 import { EmailView } from "./Email";
+import { ActivityView } from "./Activity";
 import { WorkspaceDeleteQuestion } from "./WorkspaceDelete";
 import { Checklist } from "./FirstUse";
 import { CustomiseCards, homeCardsFor, PinnedCard, useHiddenCards, WaitingCard } from "./HomeCards";
@@ -369,6 +371,7 @@ function Workspace({
     ...(offers.email ? [{ id: "email" as const, label: "Email" }] : []),
     ...(offers.jobs ? [{ id: "jobs" as const, label: "Schedule", count: jobCount }] : []),
     ...(offers.agents ? [{ id: "goal" as const, label: "Goal" }] : []),
+    ...(offers.activity && offers.agents ? [{ id: "activity" as const, label: "Activity" }] : []),
     ...(items !== null ? [{ id: "pages" as const, label: "Pages", count: items.filter((item) => item.kind === "page").length }] : []),
     ...(items !== null ? [{ id: "files" as const, label: "Sheets and slides", count: items.filter((item) => item.kind !== "page").length }] : []),
     { id: "whiteboards" as const, label: "Whiteboards", count: group.boards.length },
@@ -413,7 +416,15 @@ function Workspace({
           <WorkspaceMark name={group.name} logo={group.logo} colour={group.colour} size={32} />
           <div className="min-w-[11rem] flex-1">
             <h1 className="truncate text-[20px] leading-7 font-semibold tracking-tight">{group.name}</h1>
-            <p className="text-[12px] text-ink-3">{facts}</p>
+            <p className="text-[12px] text-ink-3">
+              {facts}
+              {offers.monthSpending && offers.agents && members.length > 0 && (
+                <>
+                  {facts ? " · " : ""}
+                  <MonthSpending groupId={group.id} />
+                </>
+              )}
+            </p>
           </div>
           {/* On a phone the actions move under the name, so the facts are not squeezed. */}
           <span className="ml-auto flex items-center gap-1">
@@ -491,6 +502,7 @@ function Workspace({
         {tab === "list" && <KanbanView group={group} agents={agents} layout="list" />}
         {tab === "email" && offers.email && <EmailView group={group} agents={agents} />}
         {tab === "jobs" && <JobsView group={group} agents={agents} />}
+        {tab === "activity" && offers.activity && <ActivityView group={group} />}
         {tab === "overview" && (
           <div className="@container">
             {/* The greeting and the message box come first, in the middle (the owner's design of 25 November 2026). */}

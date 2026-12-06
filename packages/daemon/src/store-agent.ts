@@ -320,6 +320,7 @@ export class AgentData {
       this.db.prepare(`DELETE FROM sessions WHERE agent_id = ? AND id = ?`).run(agentId, id);
       this.db.prepare(`DELETE FROM interrupted_turns WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
       this.db.prepare(`DELETE FROM session_activity WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
+      this.db.prepare(`DELETE FROM session_costs WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
     });
   }
 
@@ -552,6 +553,20 @@ export class AgentData {
 
 
   /** The conversation in which an agent talks to one teammate, or to the team in general when the peer is empty. */
+  /**
+   * Take a conversation's running total of what its model use cost, as its program just reported it, and answer the
+   * part that is new since the last report. A total below the last one means the program started counting again, as
+   * after a restart, so the whole total is new (card kcard_b5862c31bc).
+   */
+  takeSessionCost(agentId: string, sessionId: string, total: number): number {
+    const row = this.db.prepare(`SELECT total FROM session_costs WHERE agent_id = ? AND session_id = ?`).get(agentId, sessionId) as { total: number } | undefined;
+    const before = row?.total ?? 0;
+    this.db
+      .prepare(`INSERT INTO session_costs (agent_id, session_id, total) VALUES (?, ?, ?) ON CONFLICT(agent_id, session_id) DO UPDATE SET total = excluded.total`)
+      .run(agentId, sessionId, total);
+    return total >= before ? total - before : total;
+  }
+
   teamConversation(agentId: string, peerId: string): string | null {
     const row = this.db
       .prepare(`SELECT session_id FROM team_conversations WHERE agent_id = ? AND peer_id = ?`)

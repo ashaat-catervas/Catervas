@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { ActivityKind, ActivityPage, WorkspaceActivity } from "@catervas/core";
 import fs from "node:fs";
 import {
   BoardDoc,
@@ -521,6 +522,9 @@ function toTeamTask(row: TeamTaskRow): TeamTaskRecord {
  */
 /** The most of what agents did with a workspace's mailbox that is kept. */
 const EMAIL_ACTIVITY_KEPT = 500;
+
+/** How many entries of each workspace's record of its agents' actions are kept. */
+export const ACTIVITY_KEEP = 5000;
 
 export class WorkspaceData {
   /** The person whose change is being saved, while `Store.asPerson` runs it; null for an agent or Catervas itself. */
@@ -1522,6 +1526,68 @@ export class WorkspaceData {
   }
 
   /** Write a line of a card's history. */
+  /** Add what an agent of a workspace spent on model use to its month, as "YYYY-MM". */
+  addSpending(groupId: string, agent: { id: string; name: string }, month: string, usd: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_spending (group_id, agent_id, agent_name, month, usd) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(group_id, agent_id, month) DO UPDATE SET usd = usd + excluded.usd, agent_name = excluded.agent_name`,
+      )
+      .run(groupId, agent.id, agent.name, month, usd);
+  }
+
+  /** What a workspace's agents spent on model use, by month and agent, newest month first, for the last `months` months. */
+  spending(groupId: string, months: number): { month: string; agentId: string; agentName: string; usd: number }[] {
+    const rows = this.db
+      .prepare(`SELECT month, agent_id, agent_name, usd FROM workspace_spending WHERE group_id = ? ORDER BY month DESC, usd DESC`)
+      .all(groupId) as { month: string; agent_id: string; agent_name: string; usd: number }[];
+    const kept = [...new Set(rows.map((row) => row.month))].slice(0, months);
+    return rows.filter((row) => kept.includes(row.month)).map((row) => ({ month: row.month, agentId: row.agent_id, agentName: row.agent_name, usd: row.usd }));
+  }
+
+  /** Note one thing an agent of a workspace did. Only the newest `keep` of each workspace are kept. */
+  addActivity(entry: Omit<WorkspaceActivity, "id">, groupId: string, keep = ACTIVITY_KEEP): void {
+    const made = this.db
+      .prepare(
+        `INSERT INTO workspace_activity (group_id, agent_id, agent_name, at, kind, what, service, account, item_id, link, session_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(groupId, entry.agent.id, entry.agent.name, entry.at, entry.kind, entry.what, entry.service, entry.account, entry.itemId, entry.link, entry.sessionId);
+    // Trimmed now and then rather than at each entry: one entry in a hundred looks for older ones to drop.
+    if (Number(made.lastInsertRowid) % 100 === 0) {
+      const cut = this.db.prepare(`SELECT id FROM workspace_activity WHERE group_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?`).get(groupId, keep) as { id: number } | undefined;
+      if (cut) this.db.prepare(`DELETE FROM workspace_activity WHERE group_id = ? AND id <= ?`).run(groupId, cut.id);
+    }
+  }
+
+  /** A workspace's record of its agents' actions, newest first, before an entry's id when one is given. */
+  activity(groupId: string, before: number | null, limit: number): ActivityPage {
+    const rows = this.db
+      .prepare(
+        `SELECT id, agent_id, agent_name, at, kind, what, service, account, item_id, link, session_id FROM workspace_activity
+         WHERE group_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+      )
+      .all(groupId, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as {
+      id: number; agent_id: string; agent_name: string; at: number; kind: ActivityKind; what: string;
+      service: string | null; account: string | null; item_id: string | null; link: string | null; session_id: string | null;
+    }[];
+    return {
+      entries: rows.slice(0, limit).map((row) => ({
+        id: row.id,
+        at: row.at,
+        agent: { id: row.agent_id, name: row.agent_name },
+        kind: row.kind,
+        what: row.what,
+        service: row.service,
+        account: row.account,
+        itemId: row.item_id,
+        link: row.link,
+        sessionId: row.session_id,
+      })),
+      more: rows.length > limit,
+    };
+  }
+
   addKanbanHistory(cardId: string, what: string, byName: string | null, byPerson: string | null): void {
     this.db.prepare(`INSERT INTO kanban_card_history (card_id, what, by_name, by_person, created_at) VALUES (?, ?, ?, ?, ?)`).run(cardId, what, byName, byPerson, Date.now());
   }

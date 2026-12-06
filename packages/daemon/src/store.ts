@@ -1126,6 +1126,40 @@ const MIGRATIONS: string[] = [
      what TEXT NOT NULL
    );
    CREATE INDEX IF NOT EXISTS visibility_spend_group ON visibility_spend(group_id, at);`,
+  // What each workspace's agents did, and as which account (card kcard_0ccf1ad774,
+  // 5 December 2026): pages and cards they changed, the services they used and their pushes to GitHub. Written when
+  // each action happens; the newest few thousand of each workspace are kept.
+  `CREATE TABLE IF NOT EXISTS workspace_activity (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     agent_id TEXT NOT NULL,
+     agent_name TEXT NOT NULL,
+     at INTEGER NOT NULL,
+     kind TEXT NOT NULL,
+     what TEXT NOT NULL,
+     service TEXT,
+     account TEXT,
+     item_id TEXT,
+     link TEXT,
+     session_id TEXT
+   );
+   CREATE INDEX IF NOT EXISTS workspace_activity_group ON workspace_activity(group_id, id);`,
+  // What each workspace's agents spent on model use, by month, as the agent programs report it (card kcard_b5862c31bc,
+  // 6 December 2026), and the running total each conversation last reported, to work out each reply's part.
+  `CREATE TABLE IF NOT EXISTS workspace_spending (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     agent_id TEXT NOT NULL,
+     agent_name TEXT NOT NULL,
+     month TEXT NOT NULL,
+     usd REAL NOT NULL,
+     PRIMARY KEY (group_id, agent_id, month)
+   );
+   CREATE TABLE IF NOT EXISTS session_costs (
+     agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+     session_id TEXT NOT NULL,
+     total REAL NOT NULL,
+     PRIMARY KEY (agent_id, session_id)
+   );`,
   // Discord with one channel per workspace (owner, 2 December 2026): the channel of each workspace, and the thread
   // each chat started there has, so that a thread keeps its conversation across a restart.
   `CREATE TABLE IF NOT EXISTS discord_workspace_channels (
@@ -1995,6 +2029,9 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   kanban_comments: "workspace",
   kanban_moves: "workspace",
   workspace_exports: "workspace",
+  workspace_spending: "workspace",
+  session_costs: "agent",
+  workspace_activity: "workspace",
   kanban_sub_cards: "workspace",
   page_blocks: "workspace",
   page_deleted: "workspace",
