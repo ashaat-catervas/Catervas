@@ -188,6 +188,10 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   // A workspace and its people.
   "PATCH /api/groups/:id": at("group", "settings"),
   "DELETE /api/groups/:id": at("group", "delete-workspace"),
+  // Handing a workspace over to its client when the work ends (card kcard_81607cadb1): the whole workspace as one
+  // file, and closing it with its agents and sign-ins. Both are for whoever may delete the workspace.
+  "GET /api/groups/:id/export/download": at("group", "delete-workspace"),
+  "POST /api/groups/:id/close": at("group", "delete-workspace"),
   // Which repositories the workspace's agents work on is a setting of the workspace, like its GitHub account.
   "GET /api/groups/:id/repositories": at("group", "converse"),
   "PUT /api/groups/:id/repositories": at("group", "settings"),

@@ -985,6 +985,19 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.deleteGroup(request.params.id);
     return reply.code(204).send();
   });
+  // The whole workspace as one zip file for its client, and closing it once it is handed over (card kcard_81607cadb1).
+  routes.get<{ Params: Params }>("/api/groups/:id/export/download", async (request, reply) => {
+    manager.group(request.params.id);
+    const { name, bytes } = await manager.exports.forClient(request.params.id);
+    return reply
+      .header("content-type", "application/zip")
+      .header("content-disposition", `attachment; filename="${name.replace(/[^\w.-]/g, "-")}"`)
+      .send(Buffer.from(bytes));
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/close", async (request, reply) => {
+    await manager.closeGroup(request.params.id);
+    return reply.code(204).send();
+  });
   routes.post<{ Params: Params }>("/api/groups/:id/connectors", async (request, reply) => {
     const body = AttachConnectorBody.parse(request.body);
     return reply

@@ -409,6 +409,16 @@ A workspace can also hold pages and spreadsheets that you and its agent share. P
 - A new connector or a finished sign-in restarts the agents that run, without your help. A task in progress continues after the restart.
 - When you remove a connector, or add or remove a skill, the change takes effect the next time each agent starts. The page offers **Restart now** for the agents that run.
 
+## Handing a workspace over to the client
+
+When the work for a client ends, you can give the client everything in the workspace and then close the workspace. The steps are on the workspace's **Shared access** tab, behind **+**, under **Hand over to the client**, below **Export**.
+
+1. Press **Download for the client**. Catervas makes one zip file of the whole workspace: its pages as Markdown files, its spreadsheets as Excel files, its slides and creatives as PowerPoint files, and its board, whiteboards, jobs and files. The zip file holds no key, password or sign-in.
+2. Give the zip file to the client.
+3. Press **Close**, type the workspace's name, and press **Close the workspace**.
+
+Warning: Download the zip file before you close the workspace. Closing deletes the workspace's agents, with their folders, connectors, keys and sign-ins, and then the workspace itself. Catervas keeps nothing of it.
+
 ## Deleting a workspace
 
 You can delete a workspace only when it has no agents in it. If it still has agents, Catervas lists them, and you delete those first. When you then delete the workspace, Catervas removes its pages, spreadsheets, slides, creatives, whiteboards, connectors, keys, sign-ins and skills for good. Catervas asks first, and the question lists what the workspace holds. When it holds pages, spreadsheets, slides, creatives or whiteboards, you type the workspace's name to confirm.
