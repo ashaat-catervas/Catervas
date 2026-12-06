@@ -459,11 +459,13 @@ When an agent only reads, the record notes nothing. You can show the record to a
 
 ## Handing a workspace over to the client
 
-When the work for a client ends, you can give the client everything in the workspace and then close the workspace. The steps are on the workspace's **Shared access** tab, behind **+**, under **Hand over to the client**, below **Export**.
+When the work for a client ends, you can give the client everything in the workspace and then close the workspace. Only an Owner of the workspace can do this, on Catervas on your computer and in Catervas Cloud. The steps are under **Hand over to the client**. On your computer, this section is on the workspace's **Shared access** tab, behind **+**. In Catervas Cloud, it is at the end of the workspace's **Settings** tab.
 
 1. Press **Download for the client**. Catervas makes one zip file of the whole workspace: its pages as Markdown files, its spreadsheets as Excel files, its slides and creatives as PowerPoint files, and its board, whiteboards, jobs and files. The zip file holds no key, password or sign-in.
 2. Give the zip file to the client.
 3. Press **Close**, type the workspace's name, and press **Close the workspace**.
+
+If the workspace holds a very large amount of text in its pages and their versions, or more files than one zip file can hold, Catervas does not make the zip file. Then the download fails in your browser. Delete pages and files that the workspace no longer needs, and try again.
 
 Warning: Download the zip file before you close the workspace. Closing deletes the workspace's agents, with their folders, connectors, keys and sign-ins, and then the workspace itself. Catervas keeps nothing of it.
 

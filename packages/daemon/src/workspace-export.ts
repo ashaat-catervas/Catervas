@@ -1,10 +1,14 @@
 import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, scryptSync, type KeyObject } from "node:crypto";
-import { addDesignSlides, excelParts, zipFiles, type Design, type SlideFile, type SlidePicture, type TableBook } from "@catervas/core";
+import { addDesignSlides, describeWorkflow, excelParts, zipFiles, zipStream, type Design, type SlideFile, type SlidePicture, type TableBook } from "@catervas/core";
 import { imageSize } from "image-size";
 import pptxgenjs from "pptxgenjs";
 import { CatervasError } from "./errors.js";
-import type { CardPack } from "./kanban-moves.js";
-import type { KanbanBoard } from "./kanban.js";
+import type { WorkspaceFiles } from "./files.js";
+import type { WorkspaceItems } from "./items.js";
+import type { JobBook } from "./job-book.js";
+import type { CardMoves, CardPack } from "./kanban-moves.js";
+import type { Kanban, KanbanBoard } from "./kanban.js";
+import type { Store } from "./store.js";
 
 /*
  * The workspace export: a full copy of a workspace's content, written into storage the company owns (workspace-
@@ -43,8 +47,91 @@ export interface ExportSource {
   pack: CardPack | null;
   whiteboards: { id: string; name: string; doc: unknown }[];
   jobs: { id: string; name: string; on: boolean; wakes: string; runsAs: string | null; effort: string; model: string | null; connectors: string[]; skills: string[]; loop: boolean; steps: unknown[] }[];
-  files: { id: string; name: string; type: string; bytes: () => Promise<Uint8Array> }[];
+  /** Each file with its size in bytes, as the database lists it, and a way to read its bytes when they are needed. */
+  files: { id: string; name: string; type: string; size: number; bytes: () => Promise<Uint8Array> }[];
   people: { name: string; email: string | null; role: string }[];
+}
+
+/** The parts of a workspace an export reads, which the daemon's manager and the cloud's workspace object both hold. */
+export interface ExportParts {
+  store: Store;
+  items: WorkspaceItems;
+  kanban: Kanban;
+  cardMoves: CardMoves;
+  jobBook: JobBook;
+  files: WorkspaceFiles;
+}
+
+/**
+ * What a workspace's export is built from, read through the same calls the dashboard uses. The people are given by
+ * the host, which keeps them: the daemon in its account tables, the cloud in its account database.
+ */
+export function exportSourceOf(parts: ExportParts, groupId: string, name: string, people: ExportSource["people"]): ExportSource {
+  const { store, items, kanban, cardMoves, jobBook } = parts;
+  const summaries = items.summaries(groupId);
+  const markdownOf = (content: unknown) => (content && typeof (content as { markdown?: unknown }).markdown === "string" ? (content as { markdown: string }).markdown : "");
+  const pages = summaries
+    .filter((item) => item.kind === "page")
+    .map((item) => {
+      const full = items.get(item.id, groupId);
+      const versions = items.versions(item.id, groupId).map((version) => {
+        let markdown = "";
+        try {
+          markdown = items.readVersion(item.id, version.number, groupId).content.markdown;
+        } catch {
+          // A version that cannot be read is listed without its text.
+        }
+        return { number: version.number, madeAt: version.madeAt, madeBy: version.madeByPerson?.name ?? version.madeBy, name: version.name, markdown };
+      });
+      return { id: item.id, name: item.name, path: item.path ?? item.name, emoji: item.emoji ?? null, parentId: item.parentId ?? null, markdown: markdownOf(full.content), versions };
+    });
+  const spreadsheets = summaries
+    .filter((item) => item.kind === "spreadsheet")
+    .map((item) => {
+      const content = items.get(item.id, groupId).content as TableBook;
+      return { id: item.id, name: item.name, book: content && Array.isArray((content as TableBook).tables) ? content : null };
+    });
+  const designs = summaries.filter((item) => item.kind === "design").map((item) => ({ id: item.id, name: item.name, design: items.get(item.id, groupId).content as Design }));
+  const board = kanban.board(groupId);
+  const pack = board.cards.length > 0 ? cardMoves.pack(groupId, name, [], true, true) : null;
+  const whiteboards = store.listBoards(groupId).map((entry) => ({ id: entry.id, name: entry.name, doc: store.getBoard({ kind: "board", id: entry.id })?.doc ?? null }));
+  const jobs = store
+    .listJobs()
+    .filter((job) => job.groupId === groupId)
+    .map((job) => {
+      const summary = jobBook.summary(job);
+      return {
+        id: job.id,
+        name: summary.name,
+        on: summary.on,
+        wakes: summary.scheduleWords,
+        runsAs: summary.agent?.name ?? null,
+        effort: summary.effort,
+        model: summary.model,
+        connectors: summary.connectors,
+        skills: summary.skills,
+        loop: job.loop !== null,
+        steps: describeWorkflow(job.workflow).steps,
+      };
+    });
+  const files = parts.files.list(groupId).map((file) => ({
+    id: file.id,
+    name: file.name,
+    type: file.type,
+    size: file.bytes,
+    bytes: async () => {
+      const stream = await parts.files.open(file.id, groupId);
+      const chunks: Uint8Array[] = [];
+      const reader = stream.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+      }
+      return new Uint8Array(Buffer.concat(chunks));
+    },
+  }));
+  return { workspace: { id: groupId, name }, pages, spreadsheets, designs, board, pack, whiteboards, jobs, files, people };
 }
 
 /** One file of an export, by its path inside the export's folder. */
@@ -148,8 +235,11 @@ export async function powerPoint(design: { name: string; design: Design }, files
   return new Uint8Array((await file.write({ outputType: "nodebuffer" })) as Buffer);
 }
 
-/** Build every file of an export, in memory, with its manifest last. */
-export async function buildExport(source: ExportSource, madeAt: Date): Promise<{ files: ExportFiles; manifest: ExportManifest }> {
+/**
+ * Build every file of an export, in memory, with its manifest last. With `filesApart`, the workspace's own files are
+ * left out of `files` and of the manifest, for `clientExport`, which sends them one at a time.
+ */
+export async function buildExport(source: ExportSource, madeAt: Date, options: { filesApart?: boolean } = {}): Promise<{ files: ExportFiles; manifest: ExportManifest }> {
   const files: ExportFiles = new Map();
   const put = (path: string, bytes: Uint8Array) => files.set(path, bytes);
 
@@ -197,8 +287,10 @@ export async function buildExport(source: ExportSource, madeAt: Date): Promise<{
   const jobName = uniqueNames();
   for (const job of source.jobs) put(`jobs/${jobName(fileSafe(job.name, "Job"))}.json`, json(job));
 
-  const fileName = uniqueNames();
-  for (const file of source.files) put(`files/${fileName(fileSafe(file.name, file.id))}`, await file.bytes());
+  if (!options.filesApart) {
+    const fileName = uniqueNames();
+    for (const file of source.files) put(`files/${fileName(fileSafe(file.name, file.id))}`, await file.bytes());
+  }
 
   const csv = (value: string) => (/[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
   put("people.csv", text(["name,email,role", ...source.people.map((person) => [person.name, person.email ?? "", person.role].map(csv).join(","))].join("\n") + "\n"));
@@ -228,6 +320,58 @@ export async function buildExport(source: ExportSource, madeAt: Date): Promise<{
     files: [...files].map(([path, bytes]) => ({ path, bytes: bytes.length, sha256: sha256(bytes) })),
   };
   return { files, manifest };
+}
+
+/** The most text a handover export holds before its files, as pages, their versions, the board and the rest. */
+export const CLIENT_EXPORT_TEXT_LIMIT = 48 * 1024 * 1024;
+
+/** The most a zip file without zip64 holds: under 4 GB in all, and 65,535 files. A little is kept free for headers. */
+const ZIP_MOST_BYTES = 4_000_000_000;
+const ZIP_MOST_FILES = 65_000;
+
+/** The size of the text an export will hold besides the workspace's files, counted before anything is built. */
+function textSize(source: ExportSource): number {
+  let size = 0;
+  for (const page of source.pages) {
+    size += page.markdown.length * 2;
+    for (const version of page.versions) size += version.markdown.length;
+  }
+  size += JSON.stringify(source.spreadsheets).length * 2 + JSON.stringify(source.designs).length * 2;
+  size += JSON.stringify(source.pack ?? null).length * 2 + JSON.stringify(source.whiteboards).length * 2 + JSON.stringify(source.jobs).length;
+  return size;
+}
+
+/**
+ * The whole workspace as one zip file for its client, when the work ends: the same files as the export, sent as the
+ * zip is made. The workspace's own files are read one at a time, after the rest, so that a workspace with many large
+ * files never has them all in memory at once, which matters in the cloud, where a workspace's object has little
+ * memory. The manifest, with every file's size and checksum, comes last. A workspace whose text alone is larger than
+ * `textLimit` is refused before anything is built.
+ */
+export async function clientExport(source: ExportSource, madeAt: Date, textLimit = CLIENT_EXPORT_TEXT_LIMIT): Promise<{ name: string; body: ReadableStream<Uint8Array> }> {
+  if (textSize(source) > textLimit) {
+    throw new CatervasError(413, "This workspace holds too much text to download as one file. Delete pages it no longer needs, and try again.");
+  }
+  const fileBytes = source.files.reduce((sum, file) => sum + file.size, 0);
+  if (fileBytes + textSize(source) > ZIP_MOST_BYTES || source.files.length + source.pages.length + source.spreadsheets.length + source.designs.length > ZIP_MOST_FILES) {
+    throw new CatervasError(413, "This workspace holds more files than one zip file can hold. Delete files it no longer needs, and try again.");
+  }
+  const built = await buildExport(source, madeAt, { filesApart: true });
+  const listed = [...built.manifest.files];
+  async function* entries(): AsyncGenerator<{ path: string; bytes: Uint8Array }> {
+    for (const [path, bytes] of built.files) yield { path, bytes };
+    built.files.clear();
+    const fileName = uniqueNames();
+    for (const file of source.files) {
+      const bytes = await file.bytes();
+      const path = `files/${fileName(fileSafe(file.name, file.id))}`;
+      listed.push({ path, bytes: bytes.length, sha256: sha256(bytes) });
+      yield { path, bytes };
+    }
+    yield { path: "manifest.json", bytes: json({ ...built.manifest, files: listed }) };
+  }
+  const name = `${fileSafe(source.workspace.name, "workspace").replace(/\s+/g, "-")}-${madeAt.toISOString().slice(0, 10)}.zip`;
+  return { name, body: zipStream(entries()) };
 }
 
 /* ---------- The lock ---------- */

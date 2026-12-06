@@ -47,6 +47,11 @@ export interface HostOffers {
   email: boolean;
   /** A workspace's export on a schedule into storage the company owns, which an Owner sets on the workspace's settings. */
   exports: boolean;
+  /**
+   * Handing a workspace over to its client when the work ends: one zip file of the whole workspace to download, then
+   * the close of the workspace with its agents and sign-ins, on the workspace's Shared access tab.
+   */
+  handover: boolean;
   /** Levels of access to connectors: Denied, Ask or Always allow for each category of a connector's tools. */
   connectorAccess: boolean;
   /** Visibility under Apps: how Google finds a workspace's site, read from the workspace's Google Search Console. */
@@ -100,6 +105,7 @@ export const EVERYTHING_OFFERED: HostOffers = {
   cardWorkMarks: true,
   email: true,
   exports: true,
+  handover: true,
   connectorAccess: true,
   visibility: true,
   firstUse: true,

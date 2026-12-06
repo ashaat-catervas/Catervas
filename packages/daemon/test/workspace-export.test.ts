@@ -168,7 +168,7 @@ describe("slides in the export", () => {
         { id: "pg_two", pieces: [{ id: "pc_more", kind: "text", x: 100, y: 100, w: 800, text: "Second slide" }] },
       ],
     });
-    const pptx = await powerPoint({ name: "Launch deck", design }, [{ id: "fil_dot", name: "dot.png", type: "image/png", bytes: async () => new Uint8Array(DOT) }]);
+    const pptx = await powerPoint({ name: "Launch deck", design }, [{ id: "fil_dot", name: "dot.png", type: "image/png", size: DOT.length, bytes: async () => new Uint8Array(DOT) }]);
     const parts = unzip(pptx);
     expect([...parts.keys()]).toEqual(expect.arrayContaining(["ppt/presentation.xml", "ppt/slides/slide1.xml", "ppt/slides/slide2.xml"]));
     const first = parts.get("ppt/slides/slide1.xml")!.toString("utf8");

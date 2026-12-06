@@ -3931,9 +3931,23 @@ class Store {
     await this.attempt(() => call("DELETE", `/api/groups/${groupId}`));
   }
 
-  /** Close a workspace that was handed over to its client: its agents, with their sign-ins, and then the workspace go. */
+  /**
+   * Close a workspace that was handed over to its client: its agents, with their sign-ins, and then the workspace go.
+   * The list of workspaces and agents is read again at once, because in the cloud no other connection says that the
+   * workspace is gone, and the person goes home.
+   */
   async closeGroup(groupId: string): Promise<void> {
-    await this.attempt(() => call("POST", `/api/groups/${groupId}/close`));
+    const closed = await this.attempt(async () => {
+      await call("POST", `/api/groups/${groupId}/close`);
+      return true;
+    }, "closeGroup");
+    if (!closed) return;
+    const { [groupId]: _closed, ...people } = this.state.people;
+    const [groups, agents] = await Promise.all([
+      call<GroupView[]>("GET", "/api/groups").catch(() => this.state.groups.filter((group) => group.id !== groupId)),
+      call<AgentView[]>("GET", "/api/agents").catch(() => this.state.agents.filter((agent) => agent.group?.id !== groupId)),
+    ]);
+    this.byItselfDo(() => this.set({ people, groups, agents, ...(this.state.selectedGroupId === groupId && { selectedGroupId: null, page: "home" as const }) }));
   }
 
   private async reloadLibrary(): Promise<void> {

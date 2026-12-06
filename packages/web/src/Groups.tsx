@@ -386,6 +386,19 @@ function Workspace({
     // Its name and logo; also opened from Settings in its "⋯" menu.
     { id: "settings" as const, label: "Settings" },
   ];
+  // Handing the workspace over to its client when the work ends: on the Shared access tab, or on Settings where that
+  // tab is not offered. Only an Owner may, so a Member does not see it; where nobody else is in it, the person is its Owner.
+  const ownerHere = !groupPeople || groupPeople.you.role === "owner";
+  const handover = (
+    <Section
+      title="Hand over to the client"
+      icon={<Archive size={15} aria-hidden />}
+      tone="danger"
+      hint="When the work ends: give the client the whole workspace as files, then close it with its agents and sign-ins."
+    >
+      <WorkspaceHandover group={group} />
+    </Section>
+  );
   // Only the main tabs and those the person added are in the row; the rest wait behind + (the owner's wish of 2026-11-27).
   const { row, extra, visiting } = tabRow(
     tabs.map((each) => each.id),
@@ -671,6 +684,8 @@ function Workspace({
         )}
         {tab === "keys" && <WorkspaceKeysView group={group} people={groupPeople} />}
         {tab === "settings" && <WorkspaceSettings group={group} />}
+        {/* Where there is no Shared access tab, as in the cloud, the handover is the last part of Settings. */}
+        {tab === "settings" && offers.handover && ownerHere && !offers.shelf && <div className="mt-4 max-w-3xl">{handover}</div>}
         {tab === "access" && (
           <div className="max-w-3xl space-y-4">
             <Section
@@ -713,16 +728,7 @@ function Workspace({
                 <WorkspaceExport group={group} people={groupPeople} />
               </Section>
             )}
-            {offers.exports && (
-              <Section
-                title="Hand over to the client"
-                icon={<Archive size={15} aria-hidden />}
-                tone="danger"
-                hint="When the work ends: give the client the whole workspace as files, then close it with its agents and sign-ins."
-              >
-                <WorkspaceHandover group={group} />
-              </Section>
-            )}
+            {offers.handover && ownerHere && handover}
           </div>
         )}
       </div>

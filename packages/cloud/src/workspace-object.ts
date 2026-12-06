@@ -8,6 +8,7 @@ import { answerFetch } from "../../daemon/src/routes-fetch.js";
 import { RouteTable } from "../../daemon/src/routes.js";
 import { overviewSources, registerWorkspaceMcp } from "../../daemon/src/workspace-mcp.js";
 import { workspaceNote } from "../../daemon/src/workspace-context.js";
+import { clientExport, exportSourceOf } from "../../daemon/src/workspace-export.js";
 import { registerWhiteboardMcp, type WhiteboardHost } from "../../daemon/src/whiteboard-mcp.js";
 import { registerJobsMcp } from "../../daemon/src/jobs-mcp.js";
 import { JOB_QUESTION, type JobStatus } from "../../daemon/src/job-runs.js";
@@ -592,9 +593,29 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     }
   }
 
+  /**
+   * The whole workspace as one zip file for its client, when the work ends, as on a person's own computer: the same
+   * files as the export, sent as the zip is made, so that the workspace's files are read one at a time and never all
+   * held in this object's memory. The Worker gives the people, with their email addresses, from the account database.
+   */
+  async handoverExport(people: { name: string; email: string | null; role: string }[], textLimit?: number): Promise<Answer<{ name: string; body: ReadableStream<Uint8Array> }>> {
+    try {
+      const spec = this.workspace.spec();
+      return { value: await clientExport(exportSourceOf(this.workspace, spec.id, spec.name, people), new Date(), textLimit) };
+    } catch (error) {
+      return { refused: { status: error instanceof CatervasError ? error.status : 500, message: (error as Error).message } };
+    }
+  }
+
   /** Forget the workspace: its rows, its pictures, its alarm and its open dashboards. */
   async forget(): Promise<void> {
-    const spec = this.workspace.specOrNull();
+    // Asked again, as a close that stopped halfway does, the object finds its tables already gone.
+    let spec: GroupSpec | null = null;
+    try {
+      spec = this.workspace.specOrNull();
+    } catch {
+      // Emptied already by an earlier forget, in this same run of the object.
+    }
     this.workspace.close();
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, "This workspace was deleted.");
     if (spec) await this.workspace.bytes.removeGroup(spec.id);
