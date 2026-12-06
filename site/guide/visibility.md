@@ -109,9 +109,22 @@ The agent writes at most 1 blog post a day, and Visibility asks for no new draft
 Under **Settings**, in **Where posts go**, choose what **Publish** does for every post of the workspace:
 
 - **By hand** shows no **Publish** button. You copy a post from its page to your site yourself.
+- **WordPress** puts the post live on your WordPress site. Write the address of the site. It needs WordPress 5.6 or later, with application passwords switched on.
 - **A GitHub pull request** adds the post to your site's repository. Choose the repository, the folder of the posts, the branch that takes the pull request, and the address of your posts on the web. The repository must be one of the workspace's own. Connect GitHub and the repository first, with the GitHub button at the top of the workspace.
 
-WordPress comes in a later step.
+### With WordPress
+
+Each person who publishes connects their own WordPress account, because WordPress names the person who publishes as the author.
+
+1. Sign in to your WordPress site in the same browser.
+2. Press **Connect WordPress**, on a blog draft or under **Settings** in **Where posts go**.
+3. On WordPress's page, press **Yes, I approve of this connection**.
+
+WordPress then gives Visibility an application password, a password for one program that you can withdraw at any time in your WordPress profile. Catervas keeps it for you in this workspace only, and never shows it. You can also make an application password in your profile yourself and paste it, with **Paste an application password instead**.
+
+Press **Publish** on a blog draft. Visibility sends the post to WordPress as HTML, under your account, and the post is live at once. The draft is then **Published**, with a link to the post, and its fix is done. If WordPress refuses the post, the draft stays a draft, and Visibility says why. An account with the role Contributor can only send posts for review, so Visibility says so before you press **Publish**. Press **Disconnect my WordPress account** under **Settings** to make Catervas forget your password. Then withdraw it in your WordPress profile too.
+
+### With a GitHub pull request
 
 Press **Publish** on a blog draft. Visibility turns the post into one Markdown file, with its title, description, date, author and address at the top, and opens a pull request with it under the workspace's GitHub account. The person who pressed **Publish** is the author, named in the file and in the pull request. The draft is then **In review**, with a link to the pull request.
 

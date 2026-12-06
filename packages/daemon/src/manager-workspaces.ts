@@ -2,6 +2,7 @@ import { WorkspaceExports } from "./workspace-exports.js";
 import { Visibility } from "./visibility.js";
 import { VisibilityAi, type ClaudeAgentRoute } from "./visibility-ai.js";
 import { VisibilityDrafts } from "./visibility-drafts.js";
+import { VisibilityWordPress } from "./visibility-wordpress.js";
 import type { ExportSource } from "./workspace-export.js";
 import { CardMoves } from "./kanban-moves.js";
 import fs from "node:fs";
@@ -223,6 +224,8 @@ export class WorkspaceManager {
             return spec?.github ? { accountId: spec.github.accountId, repositories: spec.repositories ?? null } : null;
           },
         },
+        // WordPress sends the browser back to Catervas, so it is offered only where Catervas knows its own address.
+        options.baseUrl ? new VisibilityWordPress(this.store, this.vault, options.baseUrl) : null,
       );
     }
     if (options.baseUrl) {

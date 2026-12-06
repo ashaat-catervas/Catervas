@@ -11,6 +11,7 @@ import type { SqlDatabase, SqlValue } from "./sql.js";
 import type { ExportRecord, ExportSettings } from "./workspace-exports.js";
 import type { KeptFix } from "./visibility-fixes.js";
 import type { VisibilityDraftRecord } from "./visibility-drafts.js";
+import type { WordPressPerson } from "./visibility-wordpress.js";
 import type { SearchDimension, SearchRow, VisibilityBrand, VisibilityInspection, VisibilityRecord, VisibilitySite } from "./visibility.js";
 import type { AiAnswer, AiQuestion, AiRecord } from "./visibility-ai.js";
 import type {
@@ -2230,14 +2231,14 @@ export class WorkspaceData {
   }
 
   /** Where a workspace's blog posts go when a person presses Publish, as Visibility's Settings keep it. */
-  visibilityPublishing(groupId: string): { way: "github" | null; repo: string | null; folder: string | null; base: string | null; postsUrl: string | null } {
+  visibilityPublishing(groupId: string): { way: "github" | "wordpress" | null; repo: string | null; folder: string | null; base: string | null; postsUrl: string | null } {
     const row = this.db.prepare(`SELECT way, repo, folder, base, posts_url FROM visibility_publish_ways WHERE group_id = ?`).get(groupId) as
       | { way: string | null; repo: string | null; folder: string | null; base: string | null; posts_url: string | null }
       | undefined;
-    return { way: row?.way === "github" ? "github" : null, repo: row?.repo ?? null, folder: row?.folder ?? null, base: row?.base ?? null, postsUrl: row?.posts_url ?? null };
+    return { way: row?.way === "github" || row?.way === "wordpress" ? row.way : null, repo: row?.repo ?? null, folder: row?.folder ?? null, base: row?.base ?? null, postsUrl: row?.posts_url ?? null };
   }
 
-  setVisibilityPublishing(groupId: string, settings: { way: "github" | null; repo: string | null; folder: string | null; base: string | null; postsUrl: string | null }): void {
+  setVisibilityPublishing(groupId: string, settings: { way: "github" | "wordpress" | null; repo: string | null; folder: string | null; base: string | null; postsUrl: string | null }): void {
     this.db
       .prepare(`INSERT OR REPLACE INTO visibility_publish_ways (group_id, way, repo, folder, base, posts_url) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(groupId, settings.way, settings.repo, settings.folder, settings.base, settings.postsUrl);
@@ -2250,6 +2251,38 @@ export class WorkspaceData {
          ON CONFLICT(group_id) DO UPDATE SET drafts_per_day = excluded.drafts_per_day, drafts_waiting = excluded.drafts_waiting`,
       )
       .run(groupId, limits.perDay, limits.waiting);
+  }
+
+  visibilityWordPressSite(groupId: string): { siteUrl: string; authorizationUrl: string } | undefined {
+    const row = this.db.prepare(`SELECT site_url, authorization_url FROM visibility_wordpress_sites WHERE group_id = ?`).get(groupId) as { site_url: string; authorization_url: string } | undefined;
+    return row ? { siteUrl: row.site_url, authorizationUrl: row.authorization_url } : undefined;
+  }
+
+  setVisibilityWordPressSite(groupId: string, site: { siteUrl: string; authorizationUrl: string } | null): void {
+    if (site === null) this.db.prepare(`DELETE FROM visibility_wordpress_sites WHERE group_id = ?`).run(groupId);
+    else this.db.prepare(`INSERT OR REPLACE INTO visibility_wordpress_sites (group_id, site_url, authorization_url) VALUES (?, ?, ?)`).run(groupId, site.siteUrl, site.authorizationUrl);
+  }
+
+  visibilityWordPressPeople(groupId: string): WordPressPerson[] {
+    const rows = this.db.prepare(`SELECT * FROM visibility_wordpress_people WHERE group_id = ? ORDER BY connected_at`).all(groupId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      personId: row.person_id as string,
+      name: row.name as string,
+      userLogin: row.user_login as string,
+      roles: JSON.parse(row.roles as string) as string[],
+      canPublish: Number(row.can_publish) === 1,
+      connectedAt: row.connected_at as number,
+    }));
+  }
+
+  putVisibilityWordPressPerson(groupId: string, person: WordPressPerson): void {
+    this.db
+      .prepare(`INSERT OR REPLACE INTO visibility_wordpress_people (group_id, person_id, name, user_login, roles, can_publish, connected_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(groupId, person.personId, person.name, person.userLogin, JSON.stringify(person.roles), person.canPublish ? 1 : 0, person.connectedAt);
+  }
+
+  deleteVisibilityWordPressPerson(groupId: string, personId: string): void {
+    this.db.prepare(`DELETE FROM visibility_wordpress_people WHERE group_id = ? AND person_id = ?`).run(groupId, personId);
   }
 
   /** Keep the person who made a change to a card, or forget the last one when an agent made it. */

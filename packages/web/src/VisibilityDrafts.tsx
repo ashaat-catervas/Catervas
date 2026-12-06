@@ -38,12 +38,58 @@ export interface Draft {
 }
 
 export interface Publishing {
-  way: "github" | null;
+  way: "github" | "wordpress" | null;
   repo: string | null;
   folder: string | null;
   base: string | null;
   postsUrl: string | null;
   githubConnected: boolean;
+  wordpressSite: string | null;
+}
+
+export interface WordPressPerson {
+  personId: string;
+  name: string;
+  userLogin: string;
+  roles: string[];
+  canPublish: boolean;
+  connectedAt: number;
+}
+
+export interface WordPressView {
+  siteUrl: string | null;
+  people: WordPressPerson[];
+  me: WordPressPerson | null;
+}
+
+/** The workspace's WordPress site and the accounts connected to it, read again whenever `stamp` changes. */
+function useWordPress(base: string, on: boolean, stamp: unknown): [WordPressView | null, (next: WordPressView) => void, () => void] {
+  const [view, setView] = useState<WordPressView | null>(null);
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    if (!on) return setView(null);
+    void call<WordPressView>("GET", `${base}/wordpress`).then(setView, () => setView(null));
+  }, [base, on, stamp, again]);
+  return [view, setView, () => setAgain((n) => n + 1)];
+}
+
+/** Open WordPress's page that approves Visibility in a new tab, and read the accounts again when the person comes back. */
+async function connectWordPress(base: string, onProblem: (words: string) => void, onBack: () => void): Promise<void> {
+  // The tab opens at once, while the press still counts as the person's.
+  const tab = window.open("about:blank", "_blank");
+  try {
+    const { url } = await call<{ url: string }>("POST", `${base}/wordpress/connect`);
+    if (tab) tab.location.href = url;
+    else window.location.href = url;
+    const back = () => {
+      window.removeEventListener("focus", back);
+      onBack();
+    };
+    window.addEventListener("focus", back);
+  } catch (error) {
+    tab?.close();
+    onProblem((error as Error).message);
+  }
 }
 
 export interface DraftsView {
@@ -181,7 +227,25 @@ function DetailsForm({ draft, base, onChange, onCancel, onProblem }: { draft: Dr
   );
 }
 
-function BlogDraft({ draft, base, groupId, publishing, onChange, onProblem }: { draft: Draft; base: string; groupId: string; publishing: Publishing; onChange: (next: DraftsView) => void; onProblem: (words: string) => void }) {
+function BlogDraft({
+  draft,
+  base,
+  groupId,
+  publishing,
+  wordpress,
+  onWordPress,
+  onChange,
+  onProblem,
+}: {
+  draft: Draft;
+  base: string;
+  groupId: string;
+  publishing: Publishing;
+  wordpress: WordPressView | null;
+  onWordPress: () => void;
+  onChange: (next: DraftsView) => void;
+  onProblem: (words: string) => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [publishingNow, setPublishingNow] = useState(false);
   const publish = () => {
@@ -213,12 +277,15 @@ function BlogDraft({ draft, base, groupId, publishing, onChange, onProblem }: { 
           </p>
           {draft.pageGone && <p className="text-[12px] text-fail-ink">Someone deleted the page of this draft. Bring it back from Deleted pages, or reject the draft.</p>}
           {draft.note && draft.state === "draft" && <p className="text-[12px] text-ink-2">{draft.note}</p>}
+          {draft.state === "draft" && publishing.way === "wordpress" && wordpress?.me && !wordpress.me.canPublish && (
+            <p className="text-[12px] text-fail-ink">Your WordPress account is a Contributor, so it can only send posts for review. Ask the site's administrator for the role Author, then connect WordPress again.</p>
+          )}
           {(draft.state === "in-review" || draft.state === "published") && (
             <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-ink-2">
-              <GitPullRequest size={13} />
+              {draft.prUrl ? <GitPullRequest size={13} /> : <Check size={13} />}
               {draft.state === "in-review"
                 ? `${draft.publishedBy ?? "Someone"} pressed Publish${draft.publishedAt ? `, ${when(draft.publishedAt)}` : ""}. The post goes live when someone merges the pull request.`
-                : `Published by ${draft.publishedBy ?? "someone"}.`}
+                : `Published by ${draft.publishedBy ?? "someone"}${draft.publishedAt ? `, ${when(draft.publishedAt)}` : ""}.`}
               {draft.prUrl && (
                 <a className="font-medium text-[var(--color-focus)] underline-offset-2 hover:underline" href={draft.prUrl} target="_blank" rel="noreferrer">
                   Pull request {draft.prNumber ? `#${draft.prNumber}` : ""}
@@ -238,9 +305,14 @@ function BlogDraft({ draft, base, groupId, publishing, onChange, onProblem }: { 
         <DetailsForm draft={draft} base={base} onChange={onChange} onCancel={() => setEditing(false)} onProblem={onProblem} />
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          {draft.state === "draft" && publishing.way === "github" && (
+          {draft.state === "draft" && (publishing.way === "github" || (publishing.way === "wordpress" && wordpress?.me?.canPublish)) && (
             <Button dense variant="primary" icon={<Send size={14} />} className="mt-1" disabled={publishingNow} onClick={publish}>
-              {publishingNow ? "Opening the pull request…" : "Publish"}
+              {publishingNow ? (publishing.way === "github" ? "Opening the pull request…" : "Publishing…") : "Publish"}
+            </Button>
+          )}
+          {draft.state === "draft" && publishing.way === "wordpress" && wordpress && !wordpress.me && (
+            <Button dense variant="primary" icon={<Send size={14} />} className="mt-1" onClick={() => void connectWordPress(base, onProblem, onWordPress)}>
+              Connect WordPress
             </Button>
           )}
           <DraftButtons draft={draft} base={base} groupId={groupId} onChange={onChange} onProblem={onProblem} />
@@ -257,6 +329,7 @@ function BlogDraft({ draft, base, groupId, publishing, onChange, onProblem }: { 
 
 export function BlogDraftsTab({ base, groupId, stamp, onProblem }: { base: string; groupId: string; stamp: unknown; onProblem: (words: string) => void }) {
   const [view, setView] = useDrafts(base, stamp, onProblem);
+  const [wordpress, , readWordPress] = useWordPress(base, view?.publishing.way === "wordpress", stamp);
   if (!view) return <p className="text-ink-3">Reading the drafts…</p>;
   const blog = view.drafts.filter((draft) => draft.kind === "blog");
   const open = blog.filter((draft) => draft.state !== "rejected");
@@ -269,12 +342,18 @@ export function BlogDraftsTab({ base, groupId, stamp, onProblem }: { base: strin
       </p>
       {view.publishing.way === null && <p className="rounded-lg bg-hover px-3 py-2 text-ink-2">To publish a post, choose where posts go under Settings, in Where posts go.</p>}
       {view.publishing.way === "github" && <p className="text-ink-3">Publish opens a pull request on {view.publishing.repo} with the post. You are named as its author. The post goes live when someone merges the pull request.</p>}
+      {view.publishing.way === "wordpress" && (
+        <p className="text-ink-3">
+          Publish puts the post live on {view.publishing.wordpressSite}, under your own WordPress account
+          {wordpress?.me ? ` (${wordpress.me.name})` : ""}. WordPress names you as the author.
+        </p>
+      )}
       {open.length === 0 ? (
         <p className="rounded-xl border border-line bg-panel p-4 text-ink-3">No blog drafts yet. Open the Fixes tab and press Draft a blog post on a search or a buyer question.</p>
       ) : (
         <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
           {open.map((draft) => (
-            <BlogDraft key={draft.id} draft={draft} base={base} groupId={groupId} publishing={view.publishing} onChange={setView} onProblem={onProblem} />
+            <BlogDraft key={draft.id} draft={draft} base={base} groupId={groupId} publishing={view.publishing} wordpress={wordpress} onWordPress={readWordPress} onChange={setView} onProblem={onProblem} />
           ))}
         </ul>
       )}
@@ -283,7 +362,7 @@ export function BlogDraftsTab({ base, groupId, stamp, onProblem }: { base: strin
           <summary className="cursor-pointer font-medium text-ink-2">Rejected ({rejected.length})</summary>
           <ul className="mt-2 divide-y divide-line rounded-xl border border-line bg-panel">
             {rejected.map((draft) => (
-              <BlogDraft key={draft.id} draft={draft} base={base} groupId={groupId} publishing={view.publishing} onChange={setView} onProblem={onProblem} />
+              <BlogDraft key={draft.id} draft={draft} base={base} groupId={groupId} publishing={view.publishing} wordpress={wordpress} onWordPress={readWordPress} onChange={setView} onProblem={onProblem} />
             ))}
           </ul>
         </details>
@@ -296,7 +375,9 @@ export function BlogDraftsTab({ base, groupId, stamp, onProblem }: { base: strin
 export function PublishSettings({ base, groupId, owner, onProblem }: { base: string; groupId: string; owner: boolean; onProblem: (words: string) => void }) {
   const [view, setView] = useDrafts(base, null, onProblem);
   const [repos, setRepos] = useState<string[] | null>(null);
-  const [form, setForm] = useState<{ way: "github" | null; repo: string; folder: string; base: string; postsUrl: string } | null>(null);
+  const [form, setForm] = useState<{ way: "github" | "wordpress" | null; repo: string; folder: string; base: string; postsUrl: string; siteUrl: string } | null>(null);
+  const [wordpress, setWordPress, readWordPress] = useWordPress(base, view?.publishing.way === "wordpress", view?.publishing.wordpressSite);
+  const [paste, setPaste] = useState({ user: "", password: "" });
   useEffect(() => {
     void call<{ account: { id: string } | null; chosen: boolean; repositories: { fullName: string; status: string }[] }>("GET", `/api/groups/${groupId}/repositories`).then(
       async (found) => {
@@ -309,10 +390,10 @@ export function PublishSettings({ base, groupId, owner, onProblem }: { base: str
     );
   }, [groupId]);
   if (!view) return null;
-  const now = form ?? { way: view.publishing.way, repo: view.publishing.repo ?? "", folder: view.publishing.folder ?? "", base: view.publishing.base ?? "", postsUrl: view.publishing.postsUrl ?? "" };
+  const now = form ?? { way: view.publishing.way, repo: view.publishing.repo ?? "", folder: view.publishing.folder ?? "", base: view.publishing.base ?? "", postsUrl: view.publishing.postsUrl ?? "", siteUrl: view.publishing.wordpressSite ?? "" };
   const set = (change: Partial<typeof now>) => setForm({ ...now, ...change });
   const save = () =>
-    void call<DraftsView>("PUT", `${base}/publishing`, { ...now, repo: now.way ? now.repo : null }).then((next) => {
+    void call<DraftsView>("PUT", `${base}/publishing`, { ...now, repo: now.way === "github" ? now.repo : null }).then((next) => {
       setView(next);
       setForm(null);
     }, (error: Error) => onProblem(error.message));
@@ -323,6 +404,7 @@ export function PublishSettings({ base, groupId, owner, onProblem }: { base: str
         {(
           [
             [null, "By hand", "Publish is not shown. Copy a post from its page to your site yourself."],
+            ["wordpress", "WordPress", "Publish puts the post live on your WordPress site, under the WordPress account of the person who pressed it."],
             ["github", "A GitHub pull request", "Publish adds the post to your site's repository in a pull request. It goes live when someone merges it."],
           ] as const
         ).map(([way, label, words]) => (
@@ -334,8 +416,13 @@ export function PublishSettings({ base, groupId, owner, onProblem }: { base: str
             </span>
           </label>
         ))}
-        <p className="pl-6 text-[12px] text-ink-3">WordPress comes in a later step.</p>
       </div>
+      {now.way === "wordpress" && (
+        <label className="block">
+          <span className="text-[12px] text-ink-3">Address of your WordPress site, such as https://example.com</span>
+          <input className={`${FIELD} block w-full`} disabled={!owner} value={now.siteUrl} onChange={(event) => set({ siteUrl: event.target.value })} />
+        </label>
+      )}
       {now.way === "github" &&
         (!view.publishing.githubConnected ? (
           <p className="rounded-lg bg-hover px-3 py-2 text-ink-2">Connect GitHub to this workspace first, with the GitHub button at the top of the workspace.</p>
@@ -370,6 +457,54 @@ export function PublishSettings({ base, groupId, owner, onProblem }: { base: str
         <Button variant="plain" disabled={form === null} onClick={save}>
           Save where posts go
         </Button>
+      )}
+      {view.publishing.way === "wordpress" && wordpress && form === null && (
+        <div className="space-y-2 border-t border-line pt-3">
+          <p className="font-medium text-ink">People who can publish</p>
+          <p className="text-ink-3">Each person connects their own WordPress account, because WordPress names the person who publishes as the author.</p>
+          {wordpress.people.length === 0 ? (
+            <p className="text-ink-3">Nobody has connected a WordPress account yet.</p>
+          ) : (
+            <ul className="space-y-1">
+              {wordpress.people.map((person) => (
+                <li key={person.personId} className="text-ink-2">
+                  {person.name} ({person.userLogin}){person.canPublish ? "" : ", a Contributor, who can only send posts for review"}
+                </li>
+              ))}
+            </ul>
+          )}
+          {wordpress.me ? (
+            <Button dense icon={<X size={14} />} onClick={() => void call<WordPressView>("DELETE", `${base}/wordpress/account`).then(setWordPress, (error: Error) => onProblem(error.message))}>
+              Disconnect my WordPress account
+            </Button>
+          ) : (
+            <>
+              <Button dense variant="primary" onClick={() => void connectWordPress(base, onProblem, readWordPress)}>
+                Connect WordPress
+              </Button>
+              <details className="text-[12px] text-ink-2">
+                <summary className="cursor-pointer">Paste an application password instead</summary>
+                <p className="mt-1 text-ink-3">In WordPress, open your profile, make an application password named Catervas Visibility, and paste it here.</p>
+                <div className="mt-2 flex flex-wrap items-end gap-2">
+                  <input className={`${FIELD} w-40`} placeholder="WordPress user name" aria-label="WordPress user name" value={paste.user} onChange={(event) => setPaste({ ...paste, user: event.target.value })} />
+                  <input className={`${FIELD} w-64`} type="password" placeholder="Application password" aria-label="Application password" value={paste.password} onChange={(event) => setPaste({ ...paste, password: event.target.value })} />
+                  <Button
+                    dense
+                    disabled={paste.user === "" || paste.password.length < 16}
+                    onClick={() =>
+                      void call<WordPressView>("PUT", `${base}/wordpress/account`, paste).then((next) => {
+                        setWordPress(next);
+                        setPaste({ user: "", password: "" });
+                      }, (error: Error) => onProblem(error.message))
+                    }
+                  >
+                    Save
+                  </Button>
+                </div>
+              </details>
+            </>
+          )}
+        </div>
       )}
     </>
   );
