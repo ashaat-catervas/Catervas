@@ -36,6 +36,10 @@ The bot also understands these commands. They begin with `!`, because Slack keep
 | `!cancel` | Stops the reply that the agent writes now |
 | `!help` | Lists these commands |
 
+## Writing while the agent works
+
+You can write to the agent while it works. If its agent program can read a message during the work, the message goes into the work at once. The agent reads it at its next pause and continues. Goose, Claude Code and Codex can do this. The bot then answers with a short line that says so. For other agent programs, the message waits, and Catervas sends it when the reply ends. A message with files also waits. Several waiting messages go to the agent together, in the order that you wrote them.
+
 ## Sending and getting files in Slack
 
 You can attach files to a message in your direct message with the bot. These files reach the agent in the same way as files that you attach in the dashboard:
