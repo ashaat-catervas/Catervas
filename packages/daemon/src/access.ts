@@ -286,6 +286,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "PUT /api/groups/:id/visibility/ai": at("group", "manage-connections"),
   "PUT /api/groups/:id/visibility/questions": at("group", "write"),
   "POST /api/groups/:id/visibility/questions/suggest": at("group", "write"),
+  "POST /api/groups/:id/visibility/brand/suggest": at("group", "write"),
   "POST /api/groups/:id/visibility/ask": at("group", "write"),
   "GET /api/groups/:id/visibility/answers": at("group", "write"),
   "PUT /api/groups/:id/visibility/answers/recommends": at("group", "write"),

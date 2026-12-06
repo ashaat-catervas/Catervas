@@ -212,6 +212,7 @@ export class WorkspaceManager {
         undefined,
         undefined,
         options.claudeAgents ?? null,
+        (groupId) => visibility.brandDocuments(groupId),
       );
     }
     this.cardMoves = new CardMoves(
