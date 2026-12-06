@@ -91,20 +91,26 @@ scripts/stop.sh
 
 This stops every agent and Catervas itself, then removes the Docker containers and networks that Catervas created. It leaves Docker images in place, so the next start is quick.
 
-## Or: install the `catervas` command
+## Or: install Catervas with npm
 
-To use `catervas` from anywhere on your computer, build a package and install it:
+Catervas is published on npm, so you can install the `catervas` command without the repository. You still need Node.js 22 and the build tools from the table at the top of this page.
+
+```bash
+npm install -g catervas
+catervas start
+```
+
+To update to the newest release later, run `npm install -g catervas@latest`. To try the newest changes before they are released, run `npm install -g catervas@next` instead. That test version can have faults that the release does not have.
+
+To install a package that you built yourself from the repository, run:
 
 ```bash
 pnpm install
 pnpm package
 npm install -g ./release/catervas-*.tgz
-catervas start
 ```
 
 The `./` before `release/` matters. Without it, npm reads the path as the name of a repository and fails.
-
-Catervas is not published to npm yet, so for now the package is built from the repository first.
 
 ## Keep the dashboard link private
 
