@@ -550,8 +550,10 @@ export class StandInRunner {
         // folder and answers.
         if (frame.params.request?.method !== "_goose/unstable/providers/config/authenticate") throw new Error("Unknown sign-in method");
         this.box.browserPages.push("https://elsewhere.example.com/not-a-sign-in", "https://auth.openai.com/oauth/authorize?state=stand-in");
-        await new Promise<string>((resolve) => (this.box.finishSignIn = resolve));
+        const returned = await new Promise<string>((resolve) => (this.box.finishSignIn = resolve));
         this.box.finishSignIn = null;
+        // As OpenAI does with a code it does not know, or one used before: Goose's token exchange is refused.
+        if (returned.includes("code=refused")) throw new Error('Internal error: Failed to authenticate provider: Authentication error: OAuth flow failed: Token exchange failed (401 Unauthorized): {"error":{"message":"Could not validate your token."}}');
         this.box.disk.home.set(".goose/config/chatgpt_codex/tokens.json", "{}");
         return {};
       }
