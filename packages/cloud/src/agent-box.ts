@@ -25,7 +25,18 @@ export interface AgentBox {
   ended(): Promise<{ exitCode: number | null; error: string | null }>;
   /** A snapshot of the whole disk, where this box can take one; null otherwise. */
   snapshot(name: string): Promise<{ id: string } | null>;
+  /**
+   * The key that the program holding the container asks for on every call, given to it at start as
+   * `CATERVAS_BOX_KEY`. The object makes a new one for each start and keeps it, so that it can give it here again
+   * after the object itself restarts.
+   */
+  useKey(key: string | null): void;
 }
+
+/** The header that carries the box key on each call to the program that holds the container. */
+export const BOX_KEY_HEADER = "x-catervas-box-key";
+/** The setting that gives the program holding the container its key at start. */
+export const BOX_KEY_ENV = "CATERVAS_BOX_KEY";
 
 /**
  * The sizes of an agent's container, smallest first, as the hosting plan steps an agent up through them. A new agent
@@ -42,6 +53,16 @@ export type BoxSize = (typeof SIZES)[number];
  */
 export function instanceOf(size: BoxSize): string | { vcpu: number; memoryMib: number; diskMb: number } {
   return size === "small" ? { vcpu: 0.25, memoryMib: 1024, diskMb: 8000 } : size;
+}
+
+/** The largest size an agent reaches by itself where the deployment names none. */
+export const AUTO_SIZE_CAP: BoxSize = "standard-2";
+
+/** The size after this one, or null at the largest or past the deployment's cap (`AGENT_SIZE_CAP`). */
+export function cappedNextSize(size: BoxSize, cap: string | undefined): BoxSize | null {
+  const next = nextSize(size);
+  const most = SIZES.includes(cap as BoxSize) ? (cap as BoxSize) : AUTO_SIZE_CAP;
+  return next && SIZES.indexOf(next) <= SIZES.indexOf(most) ? next : null;
 }
 
 /** The size after this one, or null at the largest. */
@@ -62,6 +83,7 @@ export interface BoxStart {
 /** An agent's own container on Cloudflare: `ctx.container` of its object, in the "durable_object" mode. */
 export class CloudflareBox implements AgentBox {
   private watch: Promise<{ exitCode: number | null; error: string | null }> | null = null;
+  private key: string | null = null;
 
   constructor(
     private readonly container: Container,
@@ -85,8 +107,19 @@ export class CloudflareBox implements AgentBox {
     this.watch = null;
   }
 
+  useKey(key: string | null): void {
+    this.key = key;
+  }
+
+  /** The headers of a call, with the box key added. */
+  private keyed(headers?: HeadersInit): Headers {
+    const all = new Headers(headers);
+    if (this.key) all.set(BOX_KEY_HEADER, this.key);
+    return all;
+  }
+
   call(path: string, init?: RequestInit): Promise<Response> {
-    return this.container.getTcpPort(8080).fetch(`http://box${path}`, init);
+    return this.container.getTcpPort(8080).fetch(`http://box${path}`, { ...init, headers: this.keyed(init?.headers) });
   }
 
   async openRunner(port: number): Promise<WebSocket> {
@@ -96,7 +129,7 @@ export class CloudflareBox implements AgentBox {
   }
 
   async openTerminal(cols: number, rows: number, program?: "claude"): Promise<WebSocket> {
-    const answer = await this.container.getTcpPort(8080).fetch(`http://box/terminal?cols=${cols}&rows=${rows}${program ? `&program=${program}` : ""}`, { headers: { Upgrade: "websocket" } });
+    const answer = await this.container.getTcpPort(8080).fetch(`http://box/terminal?cols=${cols}&rows=${rows}${program ? `&program=${program}` : ""}`, { headers: this.keyed({ Upgrade: "websocket" }) });
     if (!answer.webSocket) throw new Error(`The agent's container did not open a terminal (it answered ${answer.status}).`);
     return answer.webSocket;
   }

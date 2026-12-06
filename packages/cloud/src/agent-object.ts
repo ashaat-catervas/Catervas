@@ -17,9 +17,10 @@ import { turnNews } from "../../daemon/src/notices.js";
 import { isFinishStep, JOBS_CONNECTOR } from "../../daemon/src/job-runs.js";
 import { WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
 import { WHITEBOARD_CONNECTOR } from "../../daemon/src/whiteboard-mcp.js";
-import { CloudflareBox, nextSize, SIZES, type AgentBox, type BoxSize } from "./agent-box.js";
+import { BOX_KEY_ENV, CloudflareBox, nextSize, SIZES, type AgentBox, type BoxSize } from "./agent-box.js";
 import { AgentSaves, type SaveKind } from "./agent-files.js";
 import { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
+import { cappedNextSize } from "./agent-box.js";
 import { RunnerLink, RunnerRefused } from "./runner-link.js";
 import type { CloudLimits } from "./sockets.js";
 import { modelHeaders, PROXIED, STAND_INS, standInFor, TOOLS_HOST, type ProxyProps } from "./proxy.js";
@@ -134,7 +135,16 @@ export interface AgentTimings {
   waitRetryMs?: number;
   /** How long the agent waits for a place before what waited for it is given up. One hour if left out. */
   waitLimitMs?: number;
+  /**
+   * The longest an agent stays awake after the last message it was given, whatever runs inside, an open terminal
+   * too. Four hours if left out. Without it, a program left running in the background kept an agent awake for ever
+   * (gap 1 of the cloud audit).
+   */
+  longestAwakeMs?: number;
 }
+
+/** The longest awake time after the last message, where the timings name none. */
+export const LONGEST_AWAKE_MS = 4 * 60 * 60 * 1000;
 
 export const AGENT_TIMINGS: AgentTimings = { lookMs: 30_000, idleMs: 180_000, projectSaveMs: 600_000, bootMs: 90_000, stopMs: 30_000, signedInIdleMs: 1_800_000 };
 
@@ -392,6 +402,11 @@ export interface CloudAgentView {
   updatedAt: number;
 }
 
+/** A new key for the program that holds an agent's container: 32 random bytes in hex. */
+function newBoxKey(): string {
+  return [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 const K = {
   inbox: "agent.inbox",
   /** What a job lent each of its run's conversations: the job's model and connectors, by Catervas's id for it. */
@@ -412,6 +427,8 @@ const K = {
   projectSaved: "agent.project-saved",
   homeSaved: "agent.home-saved",
   awakeSince: "agent.awake-since",
+  /** When the agent was last given a message, by a person, a job or a loop. */
+  lastMessage: "agent.last-message",
   destroying: "agent.destroying",
   failedSaves: "agent.failed-saves",
   diskWarned: "agent.disk-warned",
@@ -433,6 +450,8 @@ const K = {
   instructions: "agent.instructions",
   modelAccount: "agent.model-account",
   claudeSignIn: "agent.claude-sign-in",
+  /** The key the program holding the running container asks for (gap 12 of the cloud audit). */
+  boxKey: "agent.box-key",
   /** An OpenRouter sign-in under way: its state, the secret behind its challenge, and when it ends. */
   openRouterSignIn: "agent.openrouter-sign-in",
   /** A ChatGPT sign-in under way inside the container: the page Goose gave, and who started it. */
@@ -586,6 +605,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
     this.store = new Store(objectSql(ctx.storage));
     this.made = this.pieces();
     this.box = this.made.box;
+    // An object started again while its container runs needs the key that container was given.
+    this.box?.useKey(this.get<string>(K.boxKey) ?? null);
     this.driver = this.box ? new CloudflareDriver(this.box, this.made.timings.bootMs) : null;
     this.routes = this.agentRoutes();
     this.vault = new ObjectVault(ctx.storage.kv, () => env.VAULT_KEY);
@@ -1872,6 +1893,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       }
       this.stillWorkingTries = 0;
       this.kv(K.inbox, this.inbox().filter((each) => each.id !== next.id));
+      this.kv(K.lastMessage, Date.now());
     }
   }
 
@@ -2064,6 +2086,14 @@ export class AgentObject extends DurableObject<CloudEnv> {
 
   /** Keep one event from the runner under Catervas's own conversation id, numbered for the agent as a whole. */
   private ingest(raw: StoredEvent): void {
+    // Who answered an approval is written only by Catervas, from a person's answer through the Worker. The runner
+    // never sends it, so one that comes from the container was made up there, to show a person's approval that was
+    // never given, and is not kept (gap 4 of the cloud audit).
+    if (raw.event.type === "permission.answered") {
+      this.link?.ack(raw.seq);
+      this.note("raw", { harness: "catervas", payload: { kind: "made-up-answer-refused", id: raw.event.id } });
+      return;
+    }
     const record = this.record();
     let sessionId: string | null = null;
     if (raw.sessionId !== null) sessionId = this.store.findSessionByHarnessId(record.spec.id, record.epoch, raw.sessionId)?.id ?? null;
@@ -2180,10 +2210,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.kv(K.oomSeen, 0);
       // A sign-in to Claude lives only in the container, so a new container starts signed out.
       this.kv(K.claudeSignIn, null);
+      // A new key for each start, so that nothing but this object can command the program that holds the container,
+      // not even another agent's container that could reach its port.
+      const boxKey = newBoxKey();
+      this.kv(K.boxKey, boxKey);
+      this.box.useKey(boxKey);
       await this.box.start({
         size: this.size(),
         // The image's version is given at start, because Cloudflare builds an image with no settings of its own.
-        env: { ...(await this.startEnv(record.spec)), CATERVAS_AGENT: agentId, CATERVAS_IMAGE: this.made.imageVersion },
+        env: { ...(await this.startEnv(record.spec)), CATERVAS_AGENT: agentId, CATERVAS_IMAGE: this.made.imageVersion, [BOX_KEY_ENV]: boxKey },
         labels: { "catervas-agent": agentId },
         snapshot: fromSnapshot,
         internet: !(await this.internet()).locked,
@@ -2502,6 +2537,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
 
     if (this.get<boolean>(K.raise) && busy.length === 0 && this.inbox().length === 0) {
       await this.raiseSize();
+      return;
+    }
+    // However busy, an agent sleeps once it was given no message for the longest awake time.
+    const longest = this.made.timings.longestAwakeMs ?? LONGEST_AWAKE_MS;
+    const asked = Math.max(this.get<number>(K.lastMessage) ?? 0, this.get<number>(K.awakeSince) ?? now);
+    if (!waitingMessages && now - asked >= longest) {
+      const hours = Math.round((longest / 3_600_000) * 10) / 10;
+      this.note("error", { message: `Catervas put the agent to sleep, because nobody gave it a message for ${hours} hours. What was running inside stopped. A new message wakes it.` });
+      await this.sleep("longest awake time");
       return;
     }
     if (!idle) this.kv(K.idleSince, null);
@@ -2828,7 +2872,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.kv(K.oomSeen, stats.oomKills);
       // The conversation to tell is the one in the middle of a reply, or else the last one the agent worked in.
       const during = this.busy()[0] ?? this.store.recentEventsOfType(this.agentId(), "turn.end", 1)[0]?.sessionId ?? null;
-      const next = nextSize(this.size());
+      // The agent moves itself up only as far as the deployment's cap, so that using memory on purpose cannot take it
+      // to the largest size (gap 1 of the cloud audit).
+      const next = cappedNextSize(this.size(), this.env.AGENT_SIZE_CAP);
       this.note("raw", { harness: "catervas", payload: { kind: "ran-out-of-memory", size: this.size(), next, during } });
       if (next) this.kv(K.raise, { to: next, sessionId: during });
     }

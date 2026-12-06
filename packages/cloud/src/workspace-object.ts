@@ -51,6 +51,8 @@ export interface CloudEnv {
   /** The one count of awake containers for the whole deployment, and the most that may be awake at once. */
   CONTAINER_COUNT?: DurableObjectNamespace<ContainerCountObject>;
   CONTAINER_CEILING?: string;
+  /** The largest size an agent moves itself up to after running out of memory. Left out, standard-2 (gap 1). */
+  AGENT_SIZE_CAP?: string;
   /** The most agents one workspace may have. Left out, 10 (production plan, gap 11 of the cloud audit). */
   AGENTS_PER_WORKSPACE?: string;
   /**
