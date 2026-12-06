@@ -1171,6 +1171,16 @@ const MIGRATIONS: string[] = [
      agent_id TEXT NOT NULL,
      session_id TEXT NOT NULL
    );`,
+  // Up to which event each conversation's old tool output was shortened, and when the conversation had last been used
+  // then, so that a use after it makes it due again (owner, 6 December 2026: once a conversation is unused for 30 days,
+  // only the start and the end of each long tool output are kept).
+  `CREATE TABLE IF NOT EXISTS session_trims (
+     agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+     session_id TEXT NOT NULL,
+     through_seq INTEGER NOT NULL,
+     last_active_at INTEGER NOT NULL,
+     PRIMARY KEY (agent_id, session_id)
+   );`,
   // Email with a workspace's own domains, in the person's own Cloudflare account (owner, 5 December 2026). A
   // receiver is the receiving program Catervas placed in one Cloudflare account for one workspace; a domain is one
   // name that receives mail through it; an alias is one address on a domain, with the Cloudflare rule Catervas made
@@ -2091,6 +2101,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   workspace_exports: "workspace",
   workspace_spending: "workspace",
   session_costs: "agent",
+  session_trims: "agent",
   workspace_activity: "workspace",
   kanban_sub_cards: "workspace",
   page_blocks: "workspace",
