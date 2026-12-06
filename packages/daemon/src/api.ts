@@ -1205,6 +1205,15 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.group(request.params.id);
     return manager.visibility.report(request.params.id, request.query.site ?? "", request.query.range);
   });
+  routes.get<{ Params: Params }>("/api/groups/:id/visibility/fixes", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.fixes(request.params.id);
+  });
+  routes.put<{ Params: Params & { fix: string } }>("/api/groups/:id/visibility/fixes/:fix", async (request) => {
+    manager.group(request.params.id);
+    const person = manager.people.person(personOf(request).id);
+    return manager.visibility.chooseFix(request.params.id, request.params.fix, request.body ?? {}, person ? personName(person) : "Owner");
+  });
   routes.put<{ Params: Params }>("/api/groups/:id/visibility/brand", async (request) => {
     manager.group(request.params.id);
     return manager.visibility.saveBrand(request.params.id, request.body ?? {});

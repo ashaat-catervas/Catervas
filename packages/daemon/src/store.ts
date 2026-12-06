@@ -1237,6 +1237,22 @@ const MIGRATIONS: string[] = [
    );
    CREATE UNIQUE INDEX IF NOT EXISTS domain_emails_remote ON domain_emails(group_id, remote_id);
    CREATE INDEX IF NOT EXISTS domain_emails_address ON domain_emails(group_id, address, received_at);`,
+  // Visibility's fixes (Phase 3, 6 December 2026): the list is worked out again at each read from the numbers
+  // kept, so only a person's choice about a fix is kept here, with the fix as it was then.
+  `CREATE TABLE IF NOT EXISTS visibility_fixes (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     id TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     site_url TEXT,
+     subject TEXT NOT NULL,
+     title TEXT NOT NULL,
+     why TEXT NOT NULL,
+     evidence TEXT NOT NULL,
+     state TEXT NOT NULL,
+     changed_at INTEGER NOT NULL,
+     changed_by TEXT,
+     PRIMARY KEY (group_id, id)
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -2101,6 +2117,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   job_loops: "workspace",
   job_loop_choices: "workspace",
   visibility_days: "workspace",
+  visibility_fixes: "workspace",
   visibility_ai: "workspace",
   visibility_answers: "workspace",
   visibility_inspections: "workspace",

@@ -277,6 +277,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   // its sites is a connection, like the workspace's other sign-ins.
   "GET /api/groups/:id/visibility": at("group", "write"),
   "GET /api/groups/:id/visibility/report": at("group", "write"),
+  "GET /api/groups/:id/visibility/fixes": at("group", "write"),
+  "PUT /api/groups/:id/visibility/fixes/:fix": at("group", "write"),
   "PUT /api/groups/:id/visibility/brand": at("group", "write"),
   "PUT /api/groups/:id/visibility/settings": at("group", "write"),
   "POST /api/groups/:id/visibility/refresh": at("group", "write"),

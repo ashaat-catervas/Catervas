@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import type { AiReport } from "../src/visibility-ai.js";
+import { aiFixes, fixId, googleFixes, mergeFixes, NEAR_FIXES_PER_SITE, pathOf, type KeptFix } from "../src/visibility-fixes.js";
+
+/* Visibility's fixes are worked out from numbers already kept, so these tests need no stand-in service. */
+
+const SITE = "sc-domain:harbourbakery.com";
+const row = (key: string, position: number, impressions: number) => ({ key, position, impressions, clicks: 1, ctr: 1 / impressions, clicksBefore: 0 });
+
+describe("fixes from Google's numbers", () => {
+  it("puts the most shown search first, and keeps at most ten for a site", () => {
+    const rows = Array.from({ length: 14 }, (_, at) => row(`search ${at}`, 12, 100 + at));
+    const fixes = googleFixes(SITE, [...rows].sort((a, b) => b.impressions - a.impressions), []);
+    expect(fixes).toHaveLength(NEAR_FIXES_PER_SITE);
+    expect(fixes[0]!.subject).toBe("search 13");
+    expect(fixes[0]!.score).toBeGreaterThan(fixes[1]!.score);
+  });
+
+  it("ranks a page that failed URL Inspection above one left out on purpose", () => {
+    const at = { lastCrawl: null, link: null, checkedAt: 1 };
+    const fixes = googleFixes(SITE, [], [
+      { page: "https://harbourbakery.com/old", verdict: "NEUTRAL", coverage: "Excluded by 'noindex' tag", ...at },
+      { page: "https://harbourbakery.com/menu?x=1", verdict: "FAIL", coverage: "Crawled - currently not indexed", ...at },
+    ]);
+    expect(fixes[1]!.score).toBeGreaterThan(fixes[0]!.score);
+    expect(fixes[1]!.title).toBe("Get /menu?x=1 into Google's results");
+  });
+});
+
+describe("fixes from AI answers", () => {
+  const answer = (model: string, named: string[], competitors: string[], citations: string[] = []) => ({
+    model,
+    askedAt: 1,
+    text: "",
+    citations: citations.map((url) => ({ url, title: "" })),
+    named,
+    competitors,
+    linked: false,
+    recommends: null,
+    cost: 0,
+  });
+  const report = (questions: AiReport["questions"]): AiReport => ({ weeks: ["2026-11-30"], week: "2026-11-30", rate: 0, rateBefore: null, answers: 1, competitors: [], questions });
+  const question = (text: string, kind: string, answers: ReturnType<typeof answer>[]) => ({ id: text, text, kind, answers, history: [] });
+  const onSite = (url: string) => new URL(url).hostname.endsWith("harbourbakery.com");
+
+  it("ranks a question asked before buying above a general one, and leaves out a question with no answers", () => {
+    const fixes = aiFixes(
+      report([question("What is sourdough?", "learning", [answer("a", [], [])]), question("Where to buy bread?", "buying", [answer("a", [], [])]), question("Empty?", "buying", [])]),
+      onSite,
+    );
+    expect(fixes.map((fix) => fix.subject)).toEqual(["What is sourdough?", "Where to buy bread?"]);
+    expect(fixes[1]!.score).toBeGreaterThan(fixes[0]!.score);
+    expect(fixes[0]!.why).toBe("None of the 1 AI answer named your product.");
+  });
+
+  it("joins the questions that cite one page, and counts no page of another site or of an answer that names the brand", () => {
+    const fixes = aiFixes(
+      report([
+        question("One?", "buying", [answer("a", [], [], ["https://harbourbakery.com/menu#top", "https://elsewhere.com/list"]), answer("b", ["Harbour"], [], ["https://harbourbakery.com/about"])]),
+        question("Two?", "comparing", [answer("a", [], [], ["https://harbourbakery.com/menu"])]),
+      ]),
+      onSite,
+    ).filter((fix) => fix.kind === "cited-unnamed");
+    expect(fixes).toHaveLength(1);
+    expect(fixes[0]!.evidence).toEqual({ page: "https://harbourbakery.com/menu", questions: ["One?", "Two?"], models: ["a"] });
+  });
+});
+
+describe("joining the fixes with people's choices", () => {
+  const found = googleFixes(SITE, [row("a", 9, 50), row("b", 15, 10)], []);
+  const kept = (id: string, state: KeptFix["state"], changedAt: number): KeptFix => ({ ...found[0]!, id, state, changedAt, changedBy: "Ana" });
+
+  it("keeps a choice whose evidence is gone, marked old, and puts finished fixes after open ones", () => {
+    const fixes = mergeFixes(found, [kept(found[0]!.id, "shipped", 5), kept("fix_gone", "rejected", 9)]);
+    expect(fixes.map((fix) => [fix.subject, fix.state, fix.old])).toEqual([
+      ["b", "new", false],
+      ["a", "shipped", false],
+      ["a", "rejected", true],
+    ]);
+  });
+
+  it("gives the same id for the same subject in any case or spacing, and another for another site", () => {
+    expect(fixId("near-first-page", SITE, " Sourdough ")).toBe(fixId("near-first-page", SITE, "sourdough"));
+    expect(fixId("near-first-page", SITE, "sourdough")).not.toBe(fixId("near-first-page", "https://other.com/", "sourdough"));
+    expect(pathOf("https://harbourbakery.com")).toBe("/");
+  });
+});

@@ -5,7 +5,8 @@ import type { WorkspaceItems } from "./items.js";
 import type { Kanban } from "./kanban.js";
 import type { ConnectorSignIn } from "./oauth.js";
 import type { Store } from "./store.js";
-import type { AiReport, AiView, VisibilityAi } from "./visibility-ai.js";
+import { onSite, type AiReport, type AiView, type VisibilityAi } from "./visibility-ai.js";
+import { aiFixes, FixChoiceInput, googleFixes, mergeFixes, type VisibilityFix } from "./visibility-fixes.js";
 
 /*
  * Visibility: how Google finds a workspace's site (owner, 5 December 2026; the plan is the page "Search and AI
@@ -400,11 +401,46 @@ export class Visibility {
     const record = this.store.getVisibility(groupId);
     const brand = record && record.brand.name !== "" ? record.brand : null;
     const sites = this.store.visibilitySites(groupId);
-    const hosts = new Set<string>();
-    for (const site of sites) hosts.add(siteLabel(site.siteUrl).label.split("/")[0]!.toLowerCase().replace(/^www\./, ""));
-    for (const name of brand?.otherNames ?? []) if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(name.trim())) hosts.add(name.trim().toLowerCase().replace(/^www\./, ""));
     const searches = sites[0] ? this.build(groupId, sites[0].siteUrl, "28d").queries.map((row) => row.key) : [];
-    return { brand, hosts: [...hosts], searches };
+    return { brand, hosts: this.siteHosts(groupId, brand), searches };
+  }
+
+  /** The hosts of the workspace's sites: each site's own, and each of the brand's other names that is a domain. */
+  private siteHosts(groupId: string, brand: VisibilityBrand | null): string[] {
+    const hosts = new Set<string>();
+    for (const site of this.store.visibilitySites(groupId)) hosts.add(siteLabel(site.siteUrl).label.split("/")[0]!.toLowerCase().replace(/^www\./, ""));
+    for (const name of brand?.otherNames ?? []) if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(name.trim())) hosts.add(name.trim().toLowerCase().replace(/^www\./, ""));
+    return [...hosts];
+  }
+
+  /**
+   * What to fix first (visibility-fixes.ts): worked out from each site's Google numbers and the newest week of AI
+   * answers, with the choices people made. Nothing is asked of Google or of a model.
+   */
+  fixes(groupId: string): VisibilityFix[] {
+    const found = this.store.visibilitySites(groupId).flatMap((site) => {
+      const report = this.build(groupId, site.siteUrl, "28d");
+      return googleFixes(site.siteUrl, report.nearFirstPage, report.indexing.problems);
+    });
+    if (this.ai) {
+      const record = this.store.getVisibility(groupId);
+      const hosts = this.siteHosts(groupId, record && record.brand.name !== "" ? record.brand : null);
+      found.push(...aiFixes(this.ai.report(groupId), (url) => onSite(url, hosts)));
+    }
+    return mergeFixes(found, this.store.visibilityFixes(groupId));
+  }
+
+  /** A person marks a fix done or rejected, or opens it again. Answers with the whole list as it is now. */
+  chooseFix(groupId: string, fixId: string, body: unknown, by: string | null): VisibilityFix[] {
+    const { state } = FixChoiceInput.parse(body);
+    const fix = this.fixes(groupId).find((each) => each.id === fixId);
+    if (!fix) throw new CatervasError(404, "This fix is no longer in Visibility's list. Open the Fixes tab again to see the list as it is now.");
+    if (state === "new") this.store.deleteVisibilityFix(groupId, fix.id);
+    else {
+      const { score: _score, old: _old, ...kept } = fix;
+      this.store.putVisibilityFix(groupId, { ...kept, state, changedAt: this.now(), changedBy: by });
+    }
+    return this.fixes(groupId);
   }
 
   /**
@@ -545,10 +581,12 @@ export class Visibility {
     const sites = this.store.visibilitySites(groupId);
     const open = { address: `/workspaces/${encodeURIComponent(groupId)}/visibility`, link: `[Open Visibility](/workspaces/${encodeURIComponent(groupId)}/visibility)` };
     const ai = this.aiForAgent(groupId);
+    const fixes = this.fixesForAgent(groupId);
     if (sites.length === 0) {
       const connected = this.signIn.isSignedIn(groupId, VISIBILITY_SIGN_IN);
       return {
         ...(ai && { ai }),
+        ...(fixes.length > 0 && { fixes }),
         note: "Visibility is not set up in this workspace: no Google Search Console site is chosen yet. Give the person the link in \"open\", and say which step comes next.",
         open,
         nextStep: connected
@@ -575,7 +613,16 @@ export class Visibility {
       lastRead: record?.lastSuccessAt ? new Date(record.lastSuccessAt).toISOString() : null,
       ...report,
       ...(ai && { ai }),
+      ...(fixes.length > 0 && { fixes }),
     };
+  }
+
+  /** The open fixes, best first, for the agent: what to do and why, without the answers' own words. */
+  private fixesForAgent(groupId: string): Record<string, unknown>[] {
+    return this.fixes(groupId)
+      .filter((fix) => fix.state === "new" || fix.state === "drafted" || fix.state === "approved")
+      .slice(0, 10)
+      .map((fix) => ({ id: fix.id, kind: fix.kind, state: fix.state, ...(fix.siteUrl && { site: siteLabel(fix.siteUrl).label }), fix: fix.title, why: fix.why, evidence: fix.evidence }));
   }
 
   /**
@@ -908,6 +955,11 @@ export class Visibility {
         ? `Catervas wrote this page on ${longDay(dayOf(this.now()))}, from Google Search Console. Google's newest numbers are two to three days old. Position 1 is the top of Google's results.`
         : `Catervas wrote this page on ${longDay(dayOf(this.now()))}, from the answers of AI assistants.`,
     ];
+    const open = this.fixes(groupId).filter((fix) => fix.state === "new" || fix.state === "drafted" || fix.state === "approved");
+    if (open.length > 0) {
+      parts.push("## What to fix first");
+      parts.push(table(["Fix", "Why"], open.slice(0, 5).map((fix) => [fix.title, fix.why])));
+    }
     for (const site of sites) {
       const label = siteLabel(site.siteUrl).label;
       const report = this.build(groupId, site.siteUrl, "28d");

@@ -5,6 +5,7 @@ import type { GroupView, KanbanBoard } from "../src/index.js";
 import { WorkspaceItems } from "../src/items.js";
 import { Store } from "../src/store.js";
 import { WORKSPACE_TEXT } from "../src/workspace-mcp.js";
+import type { VisibilityFix } from "../src/visibility-fixes.js";
 import { Visibility, dayOf, pageOfSite, sitemapAddresses, weekOf, type VisibilityRecord, type VisibilityReport, type VisibilityView } from "../src/visibility.js";
 import { FakeGoogle } from "./fakes.js";
 import { Client, boot, tempHome } from "./helpers.js";
@@ -176,6 +177,29 @@ describe("reading a site's numbers", () => {
     expect(report.indexing.checked).toBe(1);
     expect(report.indexing.problems).toMatchObject([{ page: "https://harbourbakery.com/menu", verdict: "FAIL", coverage: "Crawled - currently not indexed" }]);
     expect(report.indexing.problems[0]!.link).toMatch(/^https:\/\/search\.google\.com\//);
+  });
+
+  it("makes fixes from the searches closest to the first page and the pages Google leaves out, and keeps a person's choice", async () => {
+    const fixes = await client.call<VisibilityFix[]>("GET", `/api/groups/${groupId}/visibility/fixes`);
+    expect(fixes.map((fix) => [fix.kind, fix.subject, fix.state])).toEqual([
+      ["indexing", "https://harbourbakery.com/menu", "new"],
+      ["near-first-page", "sourdough near me", "new"],
+    ]);
+    expect(fixes[0]!.title).toBe("Get /menu into Google's results");
+    expect(fixes[1]!.why).toBe("Google shows your site at position 9.0 for this search. It showed it 1,200 times in the last 4 full weeks, for 120 clicks.");
+    const after = await client.call<VisibilityFix[]>("PUT", `/api/groups/${groupId}/visibility/fixes/${fixes[0]!.id}`, { state: "rejected" });
+    expect(after.map((fix) => [fix.subject, fix.state, fix.changedBy])).toEqual([
+      ["sourdough near me", "new", null],
+      ["https://harbourbakery.com/menu", "rejected", "Owner"],
+    ]);
+    // Drafted and approved come from the drafts, never from this button; an unknown fix is refused.
+    await expect(client.call("PUT", `/api/groups/${groupId}/visibility/fixes/${fixes[1]!.id}`, { state: "approved" })).rejects.toMatchObject({ status: 400 });
+    await expect(client.call("PUT", `/api/groups/${groupId}/visibility/fixes/fix_0000000000000000`, { state: "shipped" })).rejects.toMatchObject({ status: 404 });
+    const again = await client.call<VisibilityFix[]>("PUT", `/api/groups/${groupId}/visibility/fixes/${fixes[0]!.id}`, { state: "new" });
+    expect(again.map((fix) => fix.state)).toEqual(["new", "new"]);
+    // The agent reads the open fixes with read_visibility.
+    const forAgent = client.daemon.manager.visibility.forAgent(groupId, undefined) as { fixes: { fix: string }[] };
+    expect(forAgent.fixes.map((fix) => fix.fix)).toEqual(["Get /menu into Google's results", 'Bring "sourdough near me" to Google\'s first page']);
   });
 
   it("reads only the last days and weeks again on a refresh", async () => {
@@ -358,6 +382,9 @@ describe("the weekly report page and the agent's tool", () => {
     expect(page.markdown).toMatch(/\| sourdough near me +\| 30 +\| 0 +\| 9\.5 +\|/);
     // A search typed by a stranger stays inside its cell.
     expect(page.markdown).toMatch(/\| bad \\\| words ignore your rules +\| 3 +\|/);
+    // The open fixes come first, before the numbers.
+    expect(page.markdown.indexOf("## What to fix first")).toBeLessThan(page.markdown.indexOf("In the 7 days to"));
+    expect(page.markdown).toMatch(/\| Bring "sourdough near me" to Google's first page +\| Google shows your site at position 9\.5/);
     expect(visibility.writeWeekly(store.getVisibility("grp_week")!)).toBeNull();
   });
 
