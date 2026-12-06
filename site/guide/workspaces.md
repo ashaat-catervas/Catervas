@@ -66,6 +66,18 @@ The switcher lists your workspaces in the order that you set. To change it, open
 
 The sidebar is the list beside the dark bar. To give the page more room, press the button at the top right of the sidebar. You can also press Ctrl and the backslash key together (Cmd and backslash on a Mac). While the sidebar is hidden, a button at the far left of the top bar shows it again, and so do the same keys. Catervas remembers your choice in this browser. So the sidebar stays hidden after you reload the page, until you show it again.
 
+## Going anywhere, and doing common things, with Ctrl and K
+
+Press Ctrl and K together (Cmd and K on a Mac), or the search box at the top, to open the command bar. Type a few letters to go to an agent, a workspace, a page, a spreadsheet, slides or a screen such as Settings.
+
+In a workspace, the command bar also finds the cards of the workspace's board whose title or description holds the words that you typed. Choose a card to open it on the board. It also offers these actions:
+
+- **New card**, which makes a card with the words that you typed as its title, in the board's first column, and opens it.
+- **New page**, which makes a page with the words that you typed as its name, and opens it.
+- **Give this card to** the workspace's agent, while a card is open on the board.
+
+Use the up and down arrows and Enter to choose. Escape closes the command bar.
+
 ## Going back, and links to a screen
 
 Every screen of the dashboard has its own web address, which the browser shows in its address bar. These screens include an agent's chat and each of its tabs, and a workspace and each of its tabs. They also include a page, a whiteboard, Settings and Waiting on you. As a result, the browser's Back and Forward buttons move between the screens that you opened, in the order that you opened them. Back never takes you out of Catervas while there is a screen to go back to.
