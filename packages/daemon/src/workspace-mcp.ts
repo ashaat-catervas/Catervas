@@ -632,7 +632,7 @@ const VISIBILITY_TOOLS = [
   {
     name: "save_visibility_draft",
     description:
-      "Hand back a draft that Visibility asked you for on a card: a blog post, or a change to the site for one of its fixes. Visibility keeps it as a page inside \"Visibility drafts\", and the person reads it in Visibility and chooses what happens to it. Call it again with the same draft id to write a better version. It never publishes, pushes or sends anything. Use only the draft id from a card that Visibility made; for a blog post, also give a description for search results and an address.",
+      "Hand back a draft that Visibility asked you for on a card: a blog post, or a change to the site for one of its fixes. Visibility keeps it as a page inside \"Visibility drafts\", and the person reads it in Visibility and chooses what happens to it. Call it again with the same draft id to write the draft again, better. It never publishes, pushes or sends anything. Use only the draft id from a card that Visibility made; for a blog post, also give a description for search results and an address.",
     inputSchema: {
       type: "object",
       properties: {
