@@ -9,7 +9,7 @@ import { useId, type ReactNode } from "react";
  * Apps at first, were coloured the same way on 2026-11-28 at the owner's wish.
  */
 
-const COLOURS = {
+export const COLOURS = {
   yellow: "#ffc23d",
   amber: "#ff9f1c",
   pink: "#ff5c8a",
@@ -42,7 +42,7 @@ export interface SymbolProps {
  * screen gets a mask of its own: two symbols sharing one would both follow the first, and a symbol in a hidden part of
  * the page, such as the phone's list on a wide screen, would then blank out the one that shows.
  */
-function CutSymbol({ size = 20, className, keep, cut, body }: SymbolProps & { keep: ReactNode; cut: ReactNode; body: ReactNode }) {
+export function CutSymbol({ size = 20, className, keep, cut, body }: SymbolProps & { keep: ReactNode; cut: ReactNode; body: ReactNode }) {
   const mask = `place-symbol-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   return (
     <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" aria-hidden className={className}>

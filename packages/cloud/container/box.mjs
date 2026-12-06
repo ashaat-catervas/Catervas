@@ -26,6 +26,9 @@
 //   folder or not an ordinary file, or is larger than `most`.
 // - GET /instructions?file=: the text of the harness's instructions file for this agent (Claude Code's CLAUDE.md or
 //   Goose's AGENTS.md); POST /instructions?file= writes it.
+// - POST /chatgpt-device starts ChatGPT's device-code sign-in for Goose here, inside the agent's own computer: it
+//   answers the short code the person types on auth.openai.com, and keeps asking OpenAI until they did. Then it writes
+//   Goose's own sign-in file. GET /chatgpt-device says how it stands. The sign-in never leaves this computer.
 // - POST /stop-runner: stop the runner and its harness, so that the next /launch starts them in this container.
 // - On SIGTERM, Cloudflare's warning before a planned stop, it saves the home folder and the whole project.
 // - At start it starts Docker's daemon, so that the agent can build and run containers inside its own.
@@ -683,6 +686,97 @@ function openTerminal(request, socket) {
   socket.on("error", end);
 }
 
+// ChatGPT's device-code sign-in, as the Codex program does it with `codex login --device-auth` (codex-rs/login,
+// device_code_auth.rs), for Goose's provider chatgpt_codex, which signs in only through a browser and a callback to
+// localhost:1455. That callback cannot reach an agent's computer in the cloud (owner, 6 December 2026). OpenAI
+// recommends the device code for remote computers; the person must switch it on in ChatGPT's security settings.
+const CHATGPT_ISSUER = process.env.CATERVAS_CHATGPT_ISSUER ?? "https://auth.openai.com";
+const CHATGPT_CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann";
+const CHATGPT_DEVICE_MS = 15 * 60 * 1000;
+let chatgptDevice = null;
+
+async function startChatGptDevice() {
+  const asked = await fetch(`${CHATGPT_ISSUER}/api/accounts/deviceauth/usercode`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ client_id: CHATGPT_CLIENT }),
+  });
+  if (asked.status === 404) return { error: "OpenAI does not offer the device code for this sign-in." };
+  if (!asked.ok) return { error: `OpenAI did not start the sign-in (${asked.status}).` };
+  const given = await asked.json();
+  const userCode = given.user_code ?? given.usercode;
+  if (!given.device_auth_id || !userCode) return { error: "OpenAI's answer had no code." };
+  const started = Date.now();
+  const attempt = { status: "waiting", userCode, verificationUrl: `${CHATGPT_ISSUER}/codex/device`, expiresAt: started + CHATGPT_DEVICE_MS, error: null };
+  chatgptDevice = attempt;
+  const every = Math.max(1, Number(given.interval) || 5) * 1000;
+  const poll = async () => {
+    if (chatgptDevice !== attempt) return;
+    if (Date.now() > attempt.expiresAt) return Object.assign(attempt, { status: "failed", error: "The code expired after 15 minutes." });
+    try {
+      const answer = await fetch(`${CHATGPT_ISSUER}/api/accounts/deviceauth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ device_auth_id: given.device_auth_id, user_code: userCode }),
+      });
+      // OpenAI answers 403 or 404 until the person typed the code.
+      if (answer.status === 403 || answer.status === 404) return void setTimeout(poll, every);
+      if (!answer.ok) return Object.assign(attempt, { status: "failed", error: `OpenAI refused the sign-in (${answer.status}).` });
+      const code = await answer.json();
+      const tokens = await fetch(`${CHATGPT_ISSUER}/oauth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: code.authorization_code,
+          redirect_uri: `${CHATGPT_ISSUER}/deviceauth/callback`,
+          client_id: CHATGPT_CLIENT,
+          code_verifier: code.code_verifier,
+        }),
+      });
+      if (!tokens.ok) return Object.assign(attempt, { status: "failed", error: `OpenAI refused the code (${tokens.status}).` });
+      writeGooseChatGpt(await tokens.json());
+      Object.assign(attempt, { status: "done" });
+    } catch (error) {
+      log(`chatgpt device sign-in: ${error.message}`);
+      setTimeout(poll, every);
+    }
+  };
+  setTimeout(poll, every);
+  return { userCode, verificationUrl: attempt.verificationUrl, expiresAt: attempt.expiresAt };
+}
+
+function chatGptDeviceStatus() {
+  if (!chatgptDevice) return { status: "none" };
+  const { status, error } = chatgptDevice;
+  return { status, ...(error && { error }) };
+}
+
+/** The account a ChatGPT sign-in is for, from the claims of its token, as Goose reads it. */
+function chatGptAccount(token) {
+  try {
+    const claims = JSON.parse(Buffer.from(String(token).split(".")[1], "base64url").toString("utf8"));
+    return claims.chatgpt_account_id ?? claims["https://api.openai.com/auth"]?.chatgpt_account_id ?? claims.organizations?.[0]?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Goose's own sign-in file for its chatgpt_codex provider (TokenData), readable by nobody else. */
+function writeGooseChatGpt(tokens) {
+  const file = path.join(HOME, ".goose/config/chatgpt_codex/tokens.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const data = {
+    access_token: tokens.access_token,
+    refresh_token: tokens.refresh_token,
+    id_token: tokens.id_token ?? null,
+    expires_at: new Date(Date.now() + (Number(tokens.expires_in) || 3600) * 1000).toISOString(),
+    account_id: chatGptAccount(tokens.id_token) ?? chatGptAccount(tokens.access_token),
+  };
+  fs.writeFileSync(file, JSON.stringify(data), { mode: 0o600 });
+  fs.chmodSync(file, 0o600);
+}
+
 const server = http
   .createServer(async (request, response) => {
     const url = new URL(request.url, "http://box");
@@ -710,6 +804,7 @@ const server = http
         if (!file) return send({ error: "That is not an instructions file." }, 400);
         return send({ content: fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "" });
       }
+      if (url.pathname === "/chatgpt-device" && request.method === "GET") return send(chatGptDeviceStatus());
       if (request.method !== "POST") return send({ error: "There is nothing at this address." }, 404);
       if (url.pathname === "/launch") return send(await launch(await body(request)));
       if (url.pathname === "/turn") {
@@ -725,6 +820,7 @@ const server = http
       if (url.pathname === "/browser-pages") return send({ pages: fs.existsSync(BROWSER_PAGES) ? fs.readFileSync(BROWSER_PAGES, "utf8").split("\n").filter(Boolean) : [] });
       if (url.pathname === "/browser-pages-clear") return send((fs.rmSync(BROWSER_PAGES, { force: true }), { ok: true }));
       if (url.pathname === "/sign-in-return") return send(await signInReturn((await body(request)).path));
+      if (url.pathname === "/chatgpt-device") return send(await startChatGptDevice());
       if (url.pathname === "/stop-runner") return send(await stopRunner());
       if (url.pathname === "/instructions") {
         const file = instructionsFile(url);

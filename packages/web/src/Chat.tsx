@@ -296,7 +296,7 @@ export function Chat({
               Newest
             </Button>
           )}
-          <MissingKeyNotice agent={agent} />
+          <MissingKeyNotice agent={agent} onOpenSettings={onOpenSettings} />
           <ConnectorNotices agent={agent} onOpenSettings={onOpenSettings} />
           {!(agent.jobsOnly && sessionId === null) && <Composer
             agent={agent}
@@ -336,7 +336,10 @@ export function Chat({
  * brings its own. Without it, a person who has just made an agent learns only from a refused reply that it cannot
  * answer, and not where the key goes.
  */
-function MissingKeyNotice({ agent }: { agent: AgentView }) {
+/** Catervas's refusal of a model call for a workspace with no model key (packages/cloud/src/proxy.ts). */
+const NO_MODEL_KEY = /has no model key yet/;
+
+function MissingKeyNotice({ agent, onOpenSettings }: { agent: AgentView; onOpenSettings: (section: "access" | "harness") => void }) {
   const { offers, keys, people } = useCatervas();
   const groupId = agent.group?.id;
   useEffect(() => {
@@ -344,13 +347,19 @@ function MissingKeyNotice({ agent }: { agent: AgentView }) {
   }, [offers.workspaceKeys, groupId]);
   // Until the workspace's people are read, whether the reader is an Owner is not known, so nothing is said yet.
   if (!offers.workspaceKeys || !agent.group || !groupId || !people[groupId]) return null;
-  // An agent on a person's own Claude subscription needs no workspace key.
-  if (agent.modelAccount?.uses === "subscription") return null;
-  const notice = missingKeyNotice(keys[groupId]?.key, agent.name, agent.group.name, mayManagePeople(people[groupId]));
+  // An agent on an account of its own (a Claude subscription, a ChatGPT plan or OpenRouter) needs no workspace key.
+  const uses = agent.modelAccount?.uses;
+  if (uses === "subscription" || uses === "chatgpt" || uses === "openrouter") return null;
+  const notice = missingKeyNotice(keys[groupId]?.key, agent.name, agent.group.name, mayManagePeople(people[groupId]), agent.harness.id === "goose");
   if (!notice) return null;
   return (
     <div role="status" className="notice flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-[13px]">
       <span className="min-w-0 flex-1">{notice.text}</span>
+      {notice.signIn && (
+        <Button dense variant="primary" onClick={() => onOpenSettings("harness")}>
+          Sign in with ChatGPT or OpenRouter
+        </Button>
+      )}
       {notice.action === "add" && (
         <Button dense onClick={() => store.showGroup(groupId, "keys")}>
           Add the model key
@@ -620,6 +629,24 @@ function Item({
               <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <Button dense onClick={() => onOpenSettings("harness")}>
                   {subscription?.kind === "limit" ? "Open Agent program" : "Sign in to Claude"}
+                </Button>
+              </span>
+            </span>
+          </p>
+        );
+      }
+      // In the cloud, a Goose agent with no account and no workspace key is refused by Catervas itself, not by Goose,
+      // so the refusal is not a sign-in one. The way to Goose's own sign-ins is offered beside it.
+      if (agent.harness.id === "goose" && NO_MODEL_KEY.test(item.message)) {
+        return (
+          <p role="alert" className="flex items-start gap-2 rounded-md bg-fail-soft px-3 py-2 text-[13px] text-fail-ink">
+            <CircleAlert size={15} aria-hidden className="mt-0.5 shrink-0" />
+            <span>
+              {plainRefusal(agent, item.message)}
+              <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-ink-2">
+                {agent.name} can also think with your ChatGPT plan or your OpenRouter account.
+                <Button dense onClick={() => onOpenSettings("harness")}>
+                  Sign in with ChatGPT or OpenRouter
                 </Button>
               </span>
             </span>

@@ -19,7 +19,7 @@ import type {
   SkillInfo,
 } from "@catervas/daemon";
 import { GoalPanel } from "./GoalPanel";
-import { ConnectorAccess } from "./ConnectorAccess";
+import { ConnectorAccess, FirstDayHomeNote } from "./ConnectorAccess";
 import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
 import { Panel, PanelEmpty, RecentList, SharedAccess, StateBar, usePeek } from "./Dashboard";
 import { AgentListRow } from "./Home";
@@ -60,7 +60,8 @@ import { WorkspaceExport } from "./WorkspaceExport";
 import { VisibilityApp, VisibilityInvite } from "./Visibility";
 import { WorkspaceNameSection, WorkspaceSettings } from "./WorkspaceSettings";
 import { WorkspaceHandover } from "./WorkspaceHandover";
-import { mayInvite, mayMakeWorkspaces, showsMembers } from "./people";
+import { mayInvite, mayMakeWorkspaces, mayManagePeople, showsMembers } from "./people";
+import { CloudWorkspaceGitHubButton } from "./CloudWorkspaceGitHub";
 import { Button, FIELD, PageHeader, ROW, rowTone, Seal, StatusDot, statusOf } from "./ui";
 
 /** A form's button becomes the main button once there is something to send. */
@@ -385,6 +386,19 @@ function Workspace({
     // Its name and logo; also opened from Settings in its "⋯" menu.
     { id: "settings" as const, label: "Settings" },
   ];
+  // Handing the workspace over to its client when the work ends: on the Shared access tab, or on Settings where that
+  // tab is not offered. Only an Owner may, so a Member does not see it; where nobody else is in it, the person is its Owner.
+  const ownerHere = !groupPeople || groupPeople.you.role === "owner";
+  const handover = (
+    <Section
+      title="Hand over to the client"
+      icon={<Archive size={15} aria-hidden />}
+      tone="danger"
+      hint="When the work ends: give the client the whole workspace as files, then close it with its agents and sign-ins."
+    >
+      <WorkspaceHandover group={group} />
+    </Section>
+  );
   // Only the main tabs and those the person added are in the row; the rest wait behind + (the owner's wish of 2026-11-27).
   const { row, extra, visiting } = tabRow(
     tabs.map((each) => each.id),
@@ -474,10 +488,17 @@ function Workspace({
             />
           )}
           {/* The workspace's GitHub account sits at the right end of the tab row (the owner's wish of 27 November 2026). */}
-          {offers.github && (
+          {offers.github ? (
             <span className="ml-auto flex min-w-0 shrink-0 items-center pl-2">
               <WorkspaceGitHubButton group={group} github={github} />
             </span>
+          ) : (
+            // In the cloud the workspace signs in to GitHub by itself, with a code (owner, 6 December 2026).
+            offers.hostedAgents && (
+              <span className="ml-auto flex min-w-0 shrink-0 items-center pl-2">
+                <CloudWorkspaceGitHubButton group={group} owner={mayManagePeople(groupPeople)} />
+              </span>
+            )
           )}
         </div>
       </header>
@@ -513,6 +534,15 @@ function Workspace({
             {/* The first-use checklist sits under the message box, where the rail's Home leads. */}
             <div className="mb-4 empty:hidden">
               <Checklist />
+            </div>
+            {/* The first-day note of levels of access, until it is closed or shown on an Access screen. */}
+            <div className="mb-4 empty:hidden">
+              <FirstDayHomeNote
+                offered={offers.connectorAccess}
+                workspaceConnectors={group.connectors.length}
+                members={members}
+                onOpenWorkspaceAccess={() => setTab("access")}
+              />
             </div>
             {/* The card that leads to Visibility, until a site is chosen or the person closes it. */}
             {offers.visibility && (
@@ -663,6 +693,8 @@ function Workspace({
         )}
         {tab === "keys" && <WorkspaceKeysView group={group} people={groupPeople} />}
         {tab === "settings" && <WorkspaceSettings group={group} />}
+        {/* Where there is no Shared access tab, as in the cloud, the handover is the last part of Settings. */}
+        {tab === "settings" && offers.handover && ownerHere && !offers.shelf && <div className="mt-4 max-w-3xl">{handover}</div>}
         {tab === "access" && (
           <div className="max-w-3xl space-y-4">
             <Section
@@ -705,16 +737,7 @@ function Workspace({
                 <WorkspaceExport group={group} people={groupPeople} />
               </Section>
             )}
-            {offers.exports && (
-              <Section
-                title="Hand over to the client"
-                icon={<Archive size={15} aria-hidden />}
-                tone="danger"
-                hint="When the work ends: give the client the whole workspace as files, then close it with its agents and sign-ins."
-              >
-                <WorkspaceHandover group={group} />
-              </Section>
-            )}
+            {offers.handover && ownerHere && handover}
           </div>
         )}
       </div>
@@ -995,6 +1018,41 @@ function JobsLoading() {
   );
 }
 
+/** The words of a workspace's GitHub and connectors in the cloud, kept together so that the tests can read them. */
+export const CLOUD_ACCESS_PANEL_WORDS = {
+  github: "The account its agents act as on GitHub, unless one has a sign-in of its own.",
+  connectors:
+    "In Catervas Cloud each agent has its own connectors and its own sign-ins. Add a connector on an agent's Connectors tab, or from the Library.",
+  noAgents: "Make an agent first. Then add connectors to it.",
+};
+
+/** A workspace's GitHub and connectors in the cloud, where each agent keeps its own connectors. */
+export function CloudWorkspaceAccess({ group, members, owner }: { group: GroupView; members: AgentView[]; owner: boolean }) {
+  return (
+    <>
+      <Section title="GitHub" icon={<GitBranch size={15} aria-hidden />} hint={CLOUD_ACCESS_PANEL_WORDS.github}>
+        <CloudWorkspaceGitHubButton group={group} owner={owner} />
+      </Section>
+      <Section title="Connectors" icon={<Plug size={15} aria-hidden />} hint={CLOUD_ACCESS_PANEL_WORDS.connectors}>
+        {members.length === 0 ? (
+          <p className="text-[13px] text-ink-3">{CLOUD_ACCESS_PANEL_WORDS.noAgents}</p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {members.map((agent) => (
+              <Button key={agent.id} onClick={() => void store.selectAgent(agent.id, "connectors")}>
+                Connectors of {agent.name}
+              </Button>
+            ))}
+            <Button variant="quiet" onClick={() => store.showPage("library")}>
+              Open the Library
+            </Button>
+          </div>
+        )}
+      </Section>
+    </>
+  );
+}
+
 function NewGroup({ first }: { first: boolean }) {
   const [name, setName] = useState("");
   const [program, setProgram] = useWorkspaceProgram();
@@ -1067,7 +1125,7 @@ function Group({
 }) {
   const [confirming, setConfirming] = useState(false);
   const members = agents.filter((agent) => group.members.includes(agent.id));
-  const { offers } = useCatervas();
+  const { offers, people } = useCatervas();
 
   return (
     <div className="space-y-4">
@@ -1109,21 +1167,30 @@ function Group({
         />
       </Section>
 
-      <Section
-        title="GitHub"
-        icon={<GitBranch size={15} aria-hidden />}
-        hint="The account its agents act as and commit under, unless one has its own."
-      >
-        <GitHubSection agent={group} github={github} />
-      </Section>
+      {offers.shelf ? (
+        <>
+          <Section
+            title="GitHub"
+            icon={<GitBranch size={15} aria-hidden />}
+            hint="The account its agents act as and commit under, unless one has its own."
+          >
+            <GitHubSection agent={group} github={github} />
+          </Section>
 
-      <Section
-        title="Connectors"
-        icon={<Plug size={15} aria-hidden />}
-        hint="One key or sign-in for every agent here. A new connection restarts the running agents by themselves, and their tasks carry on. A removed one goes on the next start."
-      >
-        <Connectors agent={group} library={connectors} catalog={catalog} />
-      </Section>
+          <Section
+            title="Connectors"
+            icon={<Plug size={15} aria-hidden />}
+            hint="One key or sign-in for every agent here. A new connection restarts the running agents by themselves, and their tasks carry on. A removed one goes on the next start."
+          >
+            <Connectors agent={group} library={connectors} catalog={catalog} />
+          </Section>
+        </>
+      ) : (
+        // In the cloud there is no shelf of a computer to share connectors from: each agent has its own connectors and
+        // sign-ins, and the workspace signs in to GitHub by itself. Until 6 December 2026 this place showed the
+        // computer's forms, and adding a connector answered "This is not offered by Catervas in the cloud yet".
+        <CloudWorkspaceAccess group={group} members={members} owner={mayManagePeople(people[group.id])} />
+      )}
 
       {offers.connectorAccess && (
         <Section

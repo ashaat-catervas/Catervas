@@ -19,6 +19,25 @@ export function cardWorkStatus(state: CardWorkState): Status {
   }
 }
 
+/**
+ * The mark on a card's tile in the board's columns (card kcard_669f08a4a7): only for the states that ask for the
+ * person's attention or show that work goes on, in short words. Other states show no mark, and the tile shows the
+ * agent's own state as before. "Not started" is left out because a card worked on from another conversation, such as
+ * a loop's, has no conversation of its own and would say "not started" while its agent works on it.
+ */
+export function cardTileMark(state: CardWorkState | undefined): Status | null {
+  switch (state) {
+    case "waiting":
+      return { label: "Waiting for you", tone: "wait", pulse: false };
+    case "working":
+      return { label: "Working", tone: "work", pulse: true };
+    case "stuck":
+      return { label: "Stuck", tone: "fail", pulse: false };
+    default:
+      return null;
+  }
+}
+
 /** The sentence under the agent's name, which says what the person can do. */
 export function cardWorkHint(work: CardWork): string | null {
   switch (work.state) {

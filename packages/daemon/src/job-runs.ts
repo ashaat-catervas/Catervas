@@ -933,6 +933,11 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
     return [...this.runs.values()].some((run) => run.agentId === agentId && run.progress.sessionIds.includes(sessionId));
   }
 
+  /** The job whose going run holds this conversation, or null when no run does. */
+  jobOfSession(agentId: string, sessionId: string): string | null {
+    return [...this.runs.values()].find((run) => run.agentId === agentId && run.progress.sessionIds.includes(sessionId))?.jobId ?? null;
+  }
+
   // ---- what the rest of Catervas tells the runs -------------------------
 
   /** Every event of every agent passes through here. */

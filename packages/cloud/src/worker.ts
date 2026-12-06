@@ -121,10 +121,15 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     monthSpending: false,
     // The record of a workspace's agents' actions is kept by the installed Catervas only, for now.
     activity: false,
+    // What an agent does with each card, as a mark on the board, needs each agent object to tell the workspace object (card kcard_669f08a4a7).
+    cardWorkMarks: false,
     // The Email place in the cloud is a piece of work of its own (card kcard_8cd3d55a6f).
     email: false,
     // The export in the cloud is to be made in parts, through Catervas's own file storage; it is not built yet.
     exports: false,
+    // The handover is offered: its zip file is sent as it is made, one file at a time, so it needs no storage of its
+    // own, and the close deletes each agent and then the workspace, as their own deletions do.
+    handover: true,
     // Levels of access to connectors are checked by the installed Catervas only; the cloud's check is not built yet.
     connectorAccess: false,
     visibility: false,
@@ -477,10 +482,15 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     ...(pieces.firstOwner && { mayInviteToCloud: firstOwner }),
     workspaces: await accounts.workspacesOf(person.id),
   }));
-  table.get("/api/groups", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).view())));
+  // A workspace whose object a delete or a close emptied before it stopped is left out, rather than failing the list.
+  table.get("/api/groups", async () =>
+    (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).listedView()))).filter((view) => view !== null),
+  );
   // How every job of the caller's workspaces stands, for the Jobs screen.
   table.get("/api/jobs", async () => (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).jobStatuses()))).flat());
-  table.get("/api/goals", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).goalView())));
+  table.get("/api/goals", async () =>
+    (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).listedGoal()))).filter((goal) => goal !== null),
+  );
   /** Make an agent in a workspace, for a caller already checked: Claude Code, in a container of its own. */
   const makeAgent = env.AGENTS
     ? async (groupId: string, input: Pick<CreateAgentInput, "name" | "harness" | "settings" | "approvals" | "jobsOnly">): Promise<CloudAgentView> => {
@@ -584,6 +594,35 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     await accounts.deleteWorkspace(groupId);
     return reply.code(204).send();
   });
+  // Handing a workspace over to its client when the work ends, as on a person's own computer (card kcard_daac0ae5ee):
+  // the whole workspace as one zip file, sent as it is made, and then the close of the workspace with its agents.
+  table.get<{ Params: { id: string } }>("/api/groups/:id/export/download", async (call, reply) => {
+    const groupId = call.params.id;
+    await role(groupId, "delete-workspace");
+    const people = (await accounts.members(groupId)).map((member) => ({ name: member.name, email: member.email || null, role: member.role }));
+    const { name, body } = unwrap(await stubOf(groupId).handoverExport(people));
+    return reply
+      .header("content-type", "application/zip")
+      .header("content-disposition", `attachment; filename="${name.replace(/[^\w.-]/g, "-")}"`)
+      .send(body);
+  });
+  // Each agent goes as its own deletion takes it, with its container, files and sign-ins, and then the workspace, with
+  // its pages, files, keys and people. A close stopped halfway is finished by closing again: what is gone is not asked for.
+  table.post<{ Params: { id: string } }>("/api/groups/:id/close", async (call, reply) => {
+    const groupId = call.params.id;
+    await role(groupId, "delete-workspace");
+    const workspace = stubOf(groupId);
+    for (const agent of await accounts.agentsOf(groupId)) {
+      if (env.AGENTS) {
+        await workspace.stopWaiting(agent.id).catch(() => undefined);
+        await env.AGENTS.get(env.AGENTS.idFromName(agent.id)).forget();
+      }
+      await accounts.removeAgent(agent.id);
+    }
+    await workspace.forget();
+    await accounts.deleteWorkspace(groupId);
+    return reply.code(204).send();
+  });
   if (env.AGENTS) {
     const agents = env.AGENTS;
     const agentStub = (agentId: string) => agents.get(agents.idFromName(agentId));
@@ -601,7 +640,10 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     table.get("/api/agents", async () => {
       const views: CloudAgentView[] = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
-        const kept = new Map((await stubOf(entry.spec.id).agentViews()).map((view) => [view.id, view]));
+        // A workspace emptied by a delete or a close that stopped halfway is left out, and its agents are not asked.
+        const listed = await stubOf(entry.spec.id).agentViews();
+        if (!listed) continue;
+        const kept = new Map(listed.map((view) => [view.id, view]));
         let people: Awaited<ReturnType<typeof peopleOf>> | null = null;
         for (const agent of await accounts.agentsOf(entry.spec.id)) {
           const view = kept.get(agent.id);
@@ -626,6 +668,7 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       const answered = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
         const inbox = await stubOf(entry.spec.id).inbox();
+        if (!inbox) continue;
         const views = new Map(inbox.views.map((view) => [view.id, view]));
         const sentAnswers = new Set(inbox.answeredBy);
         answered.push(...inbox.answered);
@@ -783,6 +826,13 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt", async (call) =>
       unwrap(await (await agentIn(call.params.id, "manage-connections")).beginChatGptSignIn({ id: person.id, name: person.name, email: person.email })),
     );
+    // The sign-in with a device code, run inside the agent's computer: no address is pasted back.
+    table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/device", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).beginChatGptDevice({ id: person.id, name: person.name, email: person.email })),
+    );
+    table.get<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/device", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).chatGptDeviceStatus()),
+    );
     table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/return", async (call) =>
       unwrap(await (await agentIn(call.params.id, "manage-connections")).returnChatGptSignIn((call.body as { address?: unknown } | undefined)?.address)),
     );
@@ -842,6 +892,35 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     await role(call.params.id, "converse");
     if (!(await stubOf(call.params.id).dismissNotice(person.id, call.params.notice))) throw new CatervasError(404, "There is no such notice.");
     return reply.code(204).send();
+  });
+  // The workspace's own GitHub sign-in, which its agents use when they have none of their own (owner, 6 December
+  // 2026). Everyone in the workspace sees the account; an Owner signs it in, chooses the repositories or signs it out.
+  table.get<{ Params: { id: string } }>("/api/groups/:id/github", async (call) => {
+    await role(call.params.id, "converse");
+    return stubOf(call.params.id).gitHubStatus();
+  });
+  table.post<{ Params: { id: string } }>("/api/groups/:id/github/sign-in", async (call, reply) => {
+    await role(call.params.id, "manage-connections");
+    return reply.code(201).send(unwrap((await stubOf(call.params.id).beginGitHub()) as Answer<unknown>));
+  });
+  table.get<{ Params: { id: string; attempt: string } }>("/api/groups/:id/github/sign-in/:attempt", async (call) => {
+    await role(call.params.id, "manage-connections");
+    return unwrap((await stubOf(call.params.id).gitHubAttempt(call.params.attempt)) as Answer<unknown>);
+  });
+  table.get<{ Params: { id: string } }>("/api/groups/:id/github/repositories", async (call) => {
+    await role(call.params.id, "manage-connections");
+    return unwrap((await stubOf(call.params.id).gitHubRepositoryChoices()) as Answer<unknown>);
+  });
+  table.put<{ Params: { id: string } }>("/api/groups/:id/github/repositories", async (call) => {
+    await role(call.params.id, "manage-connections");
+    const body = z.object({ repositories: z.array(z.string().max(200)).max(200) }).parse(call.body);
+    await stubOf(call.params.id).setGitHubRepositories(body.repositories);
+    return stubOf(call.params.id).gitHubStatus();
+  });
+  table.delete<{ Params: { id: string } }>("/api/groups/:id/github", async (call) => {
+    await role(call.params.id, "manage-connections");
+    await stubOf(call.params.id).forgetGitHub();
+    return stubOf(call.params.id).gitHubStatus();
   });
   table.get<{ Params: { id: string } }>("/api/groups/:id/members", async (call) => {
     await role(call.params.id, "converse");

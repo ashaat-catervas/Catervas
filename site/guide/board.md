@@ -74,6 +74,14 @@ When you give a card to an agent, Catervas opens a conversation of that agent fo
 
 Under this line, the card lists the agent's steps, when the agent made a list of them, with the steps that are done struck through. The card also names the newest pull request that the work led to, from the agent's comments on the card or from its conversation. Press **Open conversation** to open the card's conversation.
 
+You can also see the state without opening the card. On the board and on the **List** tab, the card shows a short mark in place of the agent's own state:
+
+- **Working** when the agent works on the card now.
+- **Waiting for you** when the agent asked you something in the card's conversation.
+- **Stuck** when the last reply did not finish.
+
+In the other states, the card shows the agent's own state, as before. A card in the finished column has no mark.
+
 The card shows this to the people who can read that agent's conversations. Catervas Cloud does not show it yet: there, the card shows the agent's own state.
 
 To delete a card, use the bin at the top of the opened card, or **Delete card** in its **⋯** menu. Its comments go with it, and so do its sub-cards. Catervas first says how many sub-cards will go.

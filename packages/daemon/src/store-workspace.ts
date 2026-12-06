@@ -845,6 +845,20 @@ export class WorkspaceData {
     return { converted: waiting.length, copy };
   }
 
+  /** Note that a run of a job had to ask the person about a category of a connector. Only the first time is kept. */
+  noteJobAccessAsk(jobId: string, connector: string, category: string, at: number): void {
+    this.db
+      .prepare(`INSERT INTO job_access_asks (job_id, connector, category, first_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+      .run(jobId, connector, category, at);
+  }
+
+  /** The categories of connectors that runs of a job had to ask about, oldest first. */
+  jobAccessAsks(jobId: string): { connector: string; category: string }[] {
+    return this.db
+      .prepare(`SELECT connector, category FROM job_access_asks WHERE job_id = ? ORDER BY first_at, connector, category`)
+      .all(jobId) as { connector: string; category: string }[];
+  }
+
   /** When a job that wakes for each email began to watch its folder, and when its person was last told of its hourly limit. */
   emailJobMark(jobId: string): { since: number; toldAt: number | null } | undefined {
     const row = this.db.prepare(`SELECT since, told_at FROM email_job_marks WHERE job_id = ?`).get(jobId) as { since: number; told_at: number | null } | undefined;
@@ -1352,6 +1366,19 @@ export class WorkspaceData {
       subCards.set(row.card, { total: row.n, done: row.done ?? 0 });
     }
     return { comments, files, asks, subCards };
+  }
+
+  /**
+   * The cards of a board given to an agent, outside the finished column, with the agent's id: the cards whose tile can
+   * show what the agent does with them (card kcard_669f08a4a7).
+   */
+  listKanbanAgentCards(groupId: string, finishedColumnId: string | null): { cardId: string; agentId: string }[] {
+    return this.db
+      .prepare(
+        `SELECT id AS cardId, assignee AS agentId FROM kanban_cards
+         WHERE group_id = ? AND column_id <> ? AND assignee IS NOT NULL AND assignee <> 'owner' AND assignee NOT LIKE 'person:%'`,
+      )
+      .all(groupId, finishedColumnId ?? "") as { cardId: string; agentId: string }[];
   }
 
   /**

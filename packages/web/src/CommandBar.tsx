@@ -1,10 +1,10 @@
 import { FileText, MessagesSquare, Moon, Play, Plus, Search, Settings as SettingsIcon, Settings2, Sheet, Square, Sun, Layers, Mic, RotateCw, UserCheck } from "lucide-react";
-import type { KanbanCardView } from "@catervas/daemon";
+import type { KanbanCardView, PageTextHit } from "@catervas/daemon";
 import { chatAgentsIn } from "./goal";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createElement } from "react";
 import { iconFor, toneFor } from "./itemIcon";
-import { itemHits, matchesQuery, queryRank, type ItemSection } from "./itemSearch";
+import { itemHits, matchesQuery, type ItemSection } from "./itemSearch";
 import { PageMark } from "./PageTree";
 import { WorkspaceMark } from "./Rail";
 import { store, useCatervas } from "./store";
@@ -13,7 +13,7 @@ import { Seal, StatusDot, statusOf } from "./ui";
 import { foldersOf, itemsOf } from "./workspaceItems";
 import { openDirectory } from "./Directory";
 import { BoardSymbol, HomeSymbol, LibrarySymbol, WaitingSymbol } from "./placeSymbols";
-import { commandWorkspace, newThingTitle } from "./commandActions";
+import { commandRank, commandWorkspace, newThingTitle, PAGE_TEXT_MIN_LETTERS, pagesFoundInside } from "./commandActions";
 
 interface Entry {
   id: string;
@@ -26,6 +26,8 @@ interface Entry {
   section: "Go to" | "Agents" | "Workspaces" | ItemSection | "Cards" | "Actions";
   /** Shown only once something has been typed, so the empty list stays short. */
   onlyWhenSearching?: boolean;
+  /** True for an action that makes something new from the words typed, which comes after everything found. */
+  makesNew?: boolean;
   run: () => void;
 }
 
@@ -43,10 +45,14 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
   // The cards of that workspace's board whose title or description holds what was typed, read from Catervas a moment
   // after the typing stops, so that the board on screen is left as it is.
   const [cardHits, setCardHits] = useState<{ words: string; cards: KanbanCardView[] }>({ words: "", cards: [] });
+  // The same workspace's pages whose text holds the words, so that one search finds words inside pages and cards
+  // together (card kcard_c288074ce2).
+  const [pageHits, setPageHits] = useState<{ words: string; pages: PageTextHit[] }>({ words: "", pages: [] });
   useEffect(() => {
     const words = query.trim();
     if (!open || here === null || words.length < 2) {
       setCardHits({ words: "", cards: [] });
+      setPageHits({ words: "", pages: [] });
       return;
     }
     let current = true;
@@ -54,6 +60,13 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
       void store.searchCards(here, words).then((cards) => {
         if (current) setCardHits({ words, cards: cards.slice(0, 8) });
       });
+      // The text of every page is read for this search, so it waits for a third letter, which most pages do not
+      // all hold.
+      if (words.length >= PAGE_TEXT_MIN_LETTERS) {
+        void store.searchPageText(here, words).then((pages) => {
+          if (current) setPageHits({ words, pages });
+        });
+      } else setPageHits({ words: "", pages: [] });
     }, 150);
     return () => {
       current = false;
@@ -203,8 +216,27 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         });
       }
     }
-    // Cards of the workspace on screen, found by Catervas: what was typed already matched them there.
+    // Pages of the workspace on screen whose text holds the words, found by Catervas, each with the line that holds
+    // them. A page the list already offers because its name matches is not offered twice.
     const hereGroup = state.groups.find((group) => group.id === here);
+    const listedByName = (pageId: string) => {
+      const entry = list.find((each) => each.id === `item-${pageId}`);
+      return entry !== undefined && matchesQuery(entry, pageHits.words);
+    };
+    for (const page of pagesFoundInside(pageHits.pages, listedByName)) {
+      const item = (hereGroup ? itemsOf(hereGroup) ?? [] : []).find((each) => each.id === page.id);
+      list.push({
+        id: `pagetext-${page.id}`,
+        label: page.name,
+        also: pageHits.words,
+        where: `“${page.line}”`,
+        icon: item?.kind === "page" ? <PageMark page={item} /> : <FileText size={15} />,
+        section: "Pages",
+        onlyWhenSearching: true,
+        run: () => store.showItem(here!, page.id),
+      });
+    }
+    // Cards of the workspace on screen, found by Catervas: what was typed already matched them there.
     const columnName = (card: KanbanCardView) => state.kanban[here ?? ""]?.columns.find((column) => column.id === card.columnId)?.name;
     for (const card of cardHits.cards) {
       list.push({
@@ -231,6 +263,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
           icon: <Plus size={14} />,
           section: "Actions",
           onlyWhenSearching: true,
+          makesNew: true,
           run: () => void store.addCardAndOpen(hereGroup.id, title),
         },
         {
@@ -241,6 +274,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
           icon: <FileText size={14} />,
           section: "Actions",
           onlyWhenSearching: true,
+          makesNew: true,
           run: () => void store.createItem(hereGroup.id, "page", title),
         },
       );
@@ -270,7 +304,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
       run: () => setThemeChoice(dark ? "light" : "dark"),
     });
     return list;
-  }, [state.agents, state.groups, state.kanban, state.openCard, theme, here, cardHits, query]);
+  }, [state.agents, state.groups, state.kanban, state.openCard, theme, here, cardHits, pageHits, query]);
 
   const searching = query.trim() !== "";
   const shown = entries.filter((entry) => (searching ? matchesQuery(entry, query) : !entry.onlyWhenSearching));
@@ -278,9 +312,9 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
   // comes first. So typing a page's whole name opens that page, not a screen that only mentions the words.
   const groupsOf = SECTIONS.map((section) => {
     const inSection = shown.filter((entry) => entry.section === section);
-    return searching ? [...inSection].sort((a, b) => queryRank(a, query) - queryRank(b, query)) : inSection;
+    return searching ? [...inSection].sort((a, b) => commandRank(a, query) - commandRank(b, query)) : inSection;
   });
-  const best = (entries: Entry[]) => (entries.length === 0 ? 99 : queryRank(entries[0]!, query));
+  const best = (entries: Entry[]) => (entries.length === 0 ? 99 : commandRank(entries[0]!, query));
   const ordered = (searching ? [...groupsOf].sort((a, b) => best(a) - best(b)) : groupsOf).flat();
   const pick = Math.min(active, Math.max(0, ordered.length - 1));
   // The highlighted entry is kept in view, so Enter never runs one the person cannot see.
@@ -316,7 +350,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
             aria-expanded
             aria-controls="command-results"
             aria-activedescendant={ordered[pick] ? `command-${ordered[pick].id}` : undefined}
-            placeholder="Go to an agent, workspace, page or card, or make one…"
+            placeholder="Search pages and cards, go to an agent or workspace, or make one…"
             spellCheck={false}
             autoComplete="off"
             className="bare h-12 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-ink-3"

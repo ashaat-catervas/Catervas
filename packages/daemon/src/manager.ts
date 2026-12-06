@@ -59,6 +59,9 @@ import {
   ConnectorAccess,
   EMPTY_ACCESS,
   applyAccessChange,
+  categoriesOf,
+  decide,
+  levelFor,
   connectorAccessView,
   type AccessChange,
   type AccessView,
@@ -80,6 +83,7 @@ import {
   cardWorkState,
   pullRequestsIn,
   type CardWork,
+  type CardWorkState,
 } from "@catervas/core";
 import type { AgentTerminal, AgentUsage, RuntimeDriver } from "@catervas/runtimes";
 import { CatervasError } from "./errors.js";
@@ -105,7 +109,7 @@ import type { LoopBook } from "./loop-book.js";
 import { JOB_QUESTION, JOB_RUN_EFFORT, JOBS_CONNECTOR, JobRunner, type JobLimits, type SessionChoices } from "./job-runs.js";
 import { refuseSecondAgent } from "./one-agent.js";
 import { Notices, chatAgentOf, turnNews, type NoticeCaller, type NoticeLimits } from "./notices.js";
-import { JobBook, type JobOwner } from "./job-book.js";
+import { JobBook, type JobAccessNeed, type JobOwner } from "./job-book.js";
 import { syncSkills, type Library } from "./library.js";
 import { CATALOG } from "./catalog.js";
 import { ConnectorGate, type GateAnswer, type GateQuestion } from "./connector-gate.js";
@@ -556,6 +560,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         modelChoices: (agentId) => this.modelChoices(agentId),
         jobShelf: () => this.jobShelf(),
         jobMissingKeys: (jobId, name) => this.jobMissingKeys(jobId, name),
+        jobAccessNeeds: (jobId, runnerId) => this.jobAccessNeeds(jobId, runnerId),
         lendJobSkills: (agentId, runId, names) => this.lendJobSkills(agentId, runId, names),
         takeBackJobSkills: (agentId, runId) => this.takeBackJobSkills(agentId, runId),
         forgetJobKeys: (jobId) => this.vault.removePrefix(`agent/${jobId}/`),
@@ -2904,6 +2909,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   /** Ask the person about one connector tool call at Ask, with the three answers the spec names. */
   private async askAboutTool(question: GateQuestion, signal: AbortSignal | undefined): Promise<GateAnswer> {
     const name = this.store.getAgent(question.agentId)?.spec.name ?? "The agent";
+    this.noteJobAccessAsk(question);
     const text = [
       `${name} wants to use "${question.tool}" (${question.category}) in ${question.title}.`,
       ...(question.details ? [question.details] : []),
@@ -2922,6 +2928,39 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     );
     if (choice === null) return "withdrawn";
     return choice === "always" ? "always" : choice === "allow" ? "once" : "refuse";
+  }
+
+  /**
+   * When the question comes from a run of a job, keep its connector and category with the job, so that the job's
+   * screen can say that a run waits for the person there. The conversation is found as `askOwnerChoice` finds it.
+   */
+  private noteJobAccessAsk(question: GateQuestion): void {
+    const { agentId } = question;
+    const sessionId =
+      question.conversation !== undefined && this.store.getSession(agentId, question.conversation)
+        ? question.conversation
+        : ([...this.liveState(agentId).busy].pop() ?? null);
+    if (sessionId === null) return;
+    const jobId = this.jobs.jobOfSession(agentId, sessionId);
+    // A loop is kept as a job too, but it has no job screen to show the line on.
+    if (jobId === null || this.store.getJob(jobId)?.loop !== null) return;
+    this.store.noteJobAccessAsk(jobId, question.connector, question.category, Date.now());
+  }
+
+  /**
+   * The categories a job's runs had to ask about that would still be asked about now, for the agent that runs it:
+   * one the person since set to Always allow or Denied, or a connector the agent no longer has, is left out, and so
+   * is everything for an agent set to Allow everything, which is never asked.
+   */
+  jobAccessNeeds(jobId: string, runnerId: string): JobAccessNeed[] {
+    return this.store.jobAccessAsks(jobId).flatMap(({ connector, category: name }) => {
+      const subject = this.gateSubject(runnerId, connector);
+      if (!subject) return [];
+      const category = categoriesOf(connector, subject.held).find((each) => each.name === name);
+      if (!category) return [];
+      const { level } = levelFor(category, subject.own, subject.workspace);
+      return decide(level, subject.spec.approvals) === "ask" ? [{ connector, title: subject.title, category: name }] : [];
+    });
   }
 
   /** The connector as an agent uses it, for the check of its tool calls. */
@@ -4487,22 +4526,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     const stored = this.store.teamConversation(agentId, `card:${card.id}`);
     const sessionId = stored !== null && this.store.getSession(agentId, stored) ? stored : null;
     const events = sessionId !== null ? this.store.cardWorkEvents(agentId, sessionId) : null;
-    const running = record.state === "running";
-    const live = running ? this.liveState(agentId) : null;
-    const asking =
-      sessionId !== null &&
-      ((live !== null && [...live.permissions.values()].some((permission) => permission.sessionId === sessionId)) ||
-        this.chatQuestions(agentId).some((question) => question.sessionId === sessionId));
-    const busy = sessionId !== null && live !== null && (live.busy.has(sessionId) || waitingSessions(live, Date.now()).includes(sessionId));
-    const end = events?.lastEnd?.event.type === "turn.end" ? events.lastEnd.event.reason : null;
-    const state = cardWorkState({
-      hasConversation: sessionId !== null,
-      asking,
-      busy,
-      agentFailed: record.state === "error",
-      lastEnd: end,
-      cardDone: this.kanban.isFinishedColumn(groupId, card.columnId),
-    });
+    const state = this.cardWorkStateOf(record, sessionId, events?.lastEnd ?? null, this.kanban.isFinishedColumn(groupId, card.columnId));
     const steps = events?.steps?.event.type === "plan.update" ? events.steps.event.steps : [];
     // The pull request: the agent's own comments on the card first, as the board's rules ask it to name it there, newest first.
     const fromComments = [...comments].reverse().flatMap((comment) => (comment.author?.id === agentId ? pullRequestsIn(comment.body).reverse() : []));
@@ -4515,6 +4539,49 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       pullRequest: fromComments[0] ?? fromConversation[0] ?? null,
       lastActive: events?.lastTs ?? null,
     };
+  }
+
+  /**
+   * What the agent does with each card of a board that has a conversation of its agent, outside the finished column,
+   * for the small mark on the card's tile (card kcard_669f08a4a7). Only the state is worked out, from the same facts
+   * as the opened card, so that the tile and the opened card always agree. `sees` leaves out the agents whose
+   * conversations the person may not read.
+   */
+  cardWorkMarks(groupId: string, sees: (agentId: string) => boolean): Record<string, CardWorkState> {
+    const marks: Record<string, CardWorkState> = {};
+    const finished = this.kanban.finishedColumnId(groupId);
+    // The board's cards and the agents' conversations are kept apart in the store, so they are read one after the other.
+    const agents = new Map<string, { record: AgentRecord; conversations: Map<string, string> } | null>();
+    for (const { cardId, agentId } of this.store.listKanbanAgentCards(groupId, finished)) {
+      if (!agents.has(agentId)) {
+        const record = this.store.getAgent(agentId);
+        agents.set(agentId, record && record.spec.group?.groupId === groupId && sees(agentId) ? { record, conversations: this.store.cardConversations(agentId) } : null);
+      }
+      const agent = agents.get(agentId);
+      const sessionId = agent?.conversations.get(cardId);
+      if (!agent || sessionId === undefined || !this.store.getSession(agentId, sessionId)) continue;
+      marks[cardId] = this.cardWorkStateOf(agent.record, sessionId, this.store.lastTurnEnd(agentId, sessionId), false);
+    }
+    return marks;
+  }
+
+  /** The state of a card's work, from the agent, the card's conversation, how its newest reply ended and the card's column. */
+  private cardWorkStateOf(record: AgentRecord, sessionId: string | null, lastEnd: StoredEvent | null, cardDone: boolean): CardWorkState {
+    const agentId = record.spec.id;
+    const live = record.state === "running" ? this.liveState(agentId) : null;
+    const asking =
+      sessionId !== null &&
+      ((live !== null && [...live.permissions.values()].some((permission) => permission.sessionId === sessionId)) ||
+        this.chatQuestions(agentId).some((question) => question.sessionId === sessionId));
+    const busy = sessionId !== null && live !== null && (live.busy.has(sessionId) || waitingSessions(live, Date.now()).includes(sessionId));
+    return cardWorkState({
+      hasConversation: sessionId !== null,
+      asking,
+      busy,
+      agentFailed: record.state === "error",
+      lastEnd: lastEnd?.event.type === "turn.end" ? lastEnd.event.reason : null,
+      cardDone,
+    });
   }
 
   /** The kinds of event that change what a card's work shows: its state, its steps or its pull request. */

@@ -1,6 +1,6 @@
 import { LOOSE_SPACE, workspaceOnScreen } from "./space";
 import { useSyncExternalStore } from "react";
-import { EVERYTHING_OFFERED, type ActivityPage, type AccessChange, type AccessView, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type ConnectorConfig, type DesignChange, type HostOffers, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
+import { EVERYTHING_OFFERED, type ActivityPage, type AccessChange, type AccessView, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type CardWorkState, type ConnectorConfig, type DesignChange, type HostOffers, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
 import { itemsOf, type FolderSummary, type Makeable, type WorkspaceItemSummary } from "./workspaceItems";
 import { movedWords, placeOf } from "./pageTree";
 import { deletedWords, restoredWords } from "./pageVersions";
@@ -22,6 +22,7 @@ import type {
   JobStatus,
   KanbanBoard,
   KanbanCardView,
+  PageTextHit,
   KanbanCardDetail,
   PageChange,
   PageConnections,
@@ -169,6 +170,12 @@ export interface State {
   activityChanges: Record<string, number>;
   /** How many times the work of each card changed, by the card's id, so that an open card reads it again. */
   cardWorkChanges: Record<string, number>;
+  /**
+   * What the agent does with each card of a workspace's board, by the workspace's id and then the card's id, for the
+   * mark on the card's tile (card kcard_669f08a4a7). Only cards with a conversation of their agent, outside the
+   * finished column, are listed.
+   */
+  cardWorkMarks: Record<string, Record<string, CardWorkState>>;
   /** How many times each workspace's mailbox changed, so that the Email place reads it again. */
   emailChanges: Record<string, number>;
   /**
@@ -245,6 +252,15 @@ export interface State {
 
 /** The sections of an agent's settings panel. */
 export type SettingsSection = "details" | "general" | "instructions" | "access" | "harness" | "safety" | "manage";
+
+/** A workspace's own GitHub sign-in in the cloud, as `GET /api/groups/:id/github` gives it. Never the token. */
+export interface CloudWorkspaceGitHub {
+  signedIn: boolean;
+  login: string | null;
+  at: number | null;
+  /** The repositories its agents may work on, as "owner/name"; none means every one the account can reach. */
+  repositories: string[];
+}
 
 /** An invitation to Catervas Cloud itself, as `GET /api/cloud-invitations` gives it. */
 export interface CloudInvitation {
@@ -370,6 +386,7 @@ class Store {
     spendingChanges: {},
     activityChanges: {},
     cardWorkChanges: {},
+    cardWorkMarks: {},
     emailChanges: {},
     mailChecks: {},
     cardToOpen: null,
@@ -1248,6 +1265,8 @@ class Store {
       // What an agent does with a card changed: an open card reads its work again; nothing else is read.
       const cardId = message.cardId as string;
       this.set({ cardWorkChanges: { ...this.state.cardWorkChanges, [cardId]: (this.state.cardWorkChanges[cardId] ?? 0) + 1 } });
+      // The marks on the board's tiles are read again too, a moment later, so that a burst of changes reads them once.
+      this.cardWorkMarksSoon(message.groupId as string);
     } else if (message.type === "email") {
       this.emailChanged(message.groupId as string);
     } else if (message.type === "spending") {
@@ -2187,6 +2206,20 @@ class Store {
     return answer?.page ?? null;
   }
 
+  /** In the cloud: start a ChatGPT sign-in with a device code, run inside the agent's computer. */
+  async cloudChatGptDevice(agentId: string): Promise<{ userCode: string; verificationUrl: string; expiresAt: number } | undefined> {
+    return this.attempt(() => call<{ userCode: string; verificationUrl: string; expiresAt: number }>("POST", `/api/agents/${agentId}/harness/chatgpt/device`), "chatgpt-device");
+  }
+
+  /** How a ChatGPT sign-in with a device code stands. Nothing when it cannot be read just now. */
+  async cloudChatGptDeviceStatus(agentId: string): Promise<{ status: "none" | "waiting" | "done" | "failed"; error?: string } | undefined> {
+    try {
+      return await call<{ status: "none" | "waiting" | "done" | "failed"; error?: string }>("GET", `/api/agents/${agentId}/harness/chatgpt/device`);
+    } catch {
+      return undefined;
+    }
+  }
+
   /** In the cloud: pass on the address ChatGPT sent the browser to (localhost:1455) to the agent's container. */
   async returnChatGptSignIn(agentId: string, address: string): Promise<boolean> {
     const answer = await this.attempt(() => call("POST", `/api/agents/${agentId}/harness/chatgpt/return`, { address }));
@@ -2548,6 +2581,19 @@ class Store {
     try {
       const board = await call<KanbanBoard>("GET", `/api/groups/${groupId}/kanban?${new URLSearchParams({ search: words.slice(0, 200) })}`);
       return board.cards.filter((card) => card.parentId === null);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * The pages of a workspace whose name or text holds the words, best first, each with the line that holds them, for
+   * the command bar (card kcard_c288074ce2).
+   */
+  async searchPageText(groupId: string, words: string): Promise<PageTextHit[]> {
+    try {
+      const answer = await call<{ pages: PageTextHit[] }>("GET", `/api/groups/${groupId}/pages/search?${new URLSearchParams({ words: words.slice(0, 200) })}`);
+      return answer.pages;
     } catch {
       return [];
     }
@@ -2941,6 +2987,32 @@ class Store {
     return this.attempt(() => call<GitHubAttempt>("GET", `/api/agents/${agentId}/github/sign-in/${attemptId}`), "gitHubAttempt");
   }
 
+  /** In the cloud: the workspace's own GitHub sign-in, which its agents use when they have none of their own. */
+  workspaceGitHub(groupId: string): Promise<CloudWorkspaceGitHub | undefined> {
+    return this.attempt(() => call<CloudWorkspaceGitHub>("GET", `/api/groups/${groupId}/github`), "workspaceGitHub");
+  }
+
+  beginWorkspaceGitHub(groupId: string): Promise<GitHubAttempt | undefined> {
+    return this.attempt(() => call<GitHubAttempt>("POST", `/api/groups/${groupId}/github/sign-in`), "beginWorkspaceGitHub");
+  }
+
+  workspaceGitHubAttempt(groupId: string, attemptId: string): Promise<GitHubAttempt | undefined> {
+    return this.attempt(() => call<GitHubAttempt>("GET", `/api/groups/${groupId}/github/sign-in/${attemptId}`), "workspaceGitHubAttempt");
+  }
+
+  /** In the cloud: every repository the workspace's GitHub account reaches, for the dropdown on its GitHub panel. */
+  workspaceRepositoryChoices(groupId: string): Promise<{ repositories: { fullName: string; private: boolean }[]; moreOnGitHub: string | null } | undefined> {
+    return this.attempt(() => call<{ repositories: { fullName: string; private: boolean }[]; moreOnGitHub: string | null }>("GET", `/api/groups/${groupId}/github/repositories`), "workspaceGitHub");
+  }
+
+  setWorkspaceRepositories(groupId: string, repositories: string[]): Promise<CloudWorkspaceGitHub | undefined> {
+    return this.attempt(() => call<CloudWorkspaceGitHub>("PUT", `/api/groups/${groupId}/github/repositories`, { repositories }), "workspaceGitHub");
+  }
+
+  forgetWorkspaceGitHub(groupId: string): Promise<CloudWorkspaceGitHub | undefined> {
+    return this.attempt(() => call<CloudWorkspaceGitHub>("DELETE", `/api/groups/${groupId}/github`), "workspaceGitHub");
+  }
+
   /** Sign a cloud agent out of GitHub. */
   async forgetGitHub(agentId: string): Promise<void> {
     const done = await this.attempt(() => call("DELETE", `/api/agents/${agentId}/github`), "forgetGitHub");
@@ -3195,6 +3267,33 @@ class Store {
     if (!view && search.trim() === "" && held === null) return Promise.resolve();
     this.kanbanViews.set(groupId, { offsets: {}, search, held });
     return this.loadKanban(groupId);
+  }
+
+  private cardWorkMarkTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private cardWorkMarkReads = new Map<string, number>();
+
+  /**
+   * Read what the agent does with each card of a board, for the marks on its tiles (card kcard_669f08a4a7). A host that
+   * does not offer the marks, such as the cloud, is not asked. A read that fails leaves the marks as they were.
+   */
+  async loadCardWorkMarks(groupId: string): Promise<void> {
+    if (!this.state.offers.cardWorkMarks) return;
+    const asked = (this.cardWorkMarkReads.get(groupId) ?? 0) + 1;
+    this.cardWorkMarkReads.set(groupId, asked);
+    const answer = await call<{ cards: Record<string, CardWorkState> }>("GET", `/api/groups/${groupId}/kanban/work`).catch(() => undefined);
+    if (answer && this.cardWorkMarkReads.get(groupId) === asked) this.set({ cardWorkMarks: { ...this.state.cardWorkMarks, [groupId]: answer.cards } });
+  }
+
+  /** Read a board's marks again a moment from now, once, however many changes come before then; only for a board read already. */
+  cardWorkMarksSoon(groupId: string): void {
+    if (!this.state.cardWorkMarks[groupId] || this.cardWorkMarkTimers.has(groupId)) return;
+    this.cardWorkMarkTimers.set(
+      groupId,
+      setTimeout(() => {
+        this.cardWorkMarkTimers.delete(groupId);
+        void this.loadCardWorkMarks(groupId);
+      }, 300),
+    );
   }
 
   private keepKanban(board: KanbanBoard): void {
@@ -3846,9 +3945,23 @@ class Store {
     await this.attempt(() => call("DELETE", `/api/groups/${groupId}`));
   }
 
-  /** Close a workspace that was handed over to its client: its agents, with their sign-ins, and then the workspace go. */
+  /**
+   * Close a workspace that was handed over to its client: its agents, with their sign-ins, and then the workspace go.
+   * The list of workspaces and agents is read again at once, because in the cloud no other connection says that the
+   * workspace is gone, and the person goes home.
+   */
   async closeGroup(groupId: string): Promise<void> {
-    await this.attempt(() => call("POST", `/api/groups/${groupId}/close`));
+    const closed = await this.attempt(async () => {
+      await call("POST", `/api/groups/${groupId}/close`);
+      return true;
+    }, "closeGroup");
+    if (!closed) return;
+    const { [groupId]: _closed, ...people } = this.state.people;
+    const [groups, agents] = await Promise.all([
+      call<GroupView[]>("GET", "/api/groups").catch(() => this.state.groups.filter((group) => group.id !== groupId)),
+      call<AgentView[]>("GET", "/api/agents").catch(() => this.state.agents.filter((agent) => agent.group?.id !== groupId)),
+    ]);
+    this.byItselfDo(() => this.set({ people, groups, agents, ...(this.state.selectedGroupId === groupId && { selectedGroupId: null, page: "home" as const }) }));
   }
 
   private async reloadLibrary(): Promise<void> {

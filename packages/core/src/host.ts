@@ -34,6 +34,12 @@ export interface HostOffers {
    */
   activity: boolean;
   /**
+   * A small mark on each card of the board that says what the card's agent does with it: works on it, waits for the
+   * person's answer, or is stuck (card kcard_669f08a4a7). The cloud keeps each agent's conversations in the agent's
+   * own object, so it does not offer the marks yet.
+   */
+  cardWorkMarks: boolean;
+  /**
    * Each workspace's own mailbox, an Outlook account an Owner signs in to on the Email place: the person reads and
    * writes email there, and the workspace's agents read it, write drafts and ask to send. The workspace owns the
    * mailbox; a person cannot connect a private mailbox of their own (owner, 5 December 2026).
@@ -41,6 +47,11 @@ export interface HostOffers {
   email: boolean;
   /** A workspace's export on a schedule into storage the company owns, which an Owner sets on the workspace's settings. */
   exports: boolean;
+  /**
+   * Handing a workspace over to its client when the work ends: one zip file of the whole workspace to download, then
+   * the close of the workspace with its agents and sign-ins, on the workspace's Shared access tab.
+   */
+  handover: boolean;
   /** Levels of access to connectors: Denied, Ask or Always allow for each category of a connector's tools. */
   connectorAccess: boolean;
   /** Visibility under Apps: how Google finds a workspace's site, read from the workspace's Google Search Console. */
@@ -91,8 +102,10 @@ export const EVERYTHING_OFFERED: HostOffers = {
   loops: true,
   monthSpending: true,
   activity: true,
+  cardWorkMarks: true,
   email: true,
   exports: true,
+  handover: true,
   connectorAccess: true,
   visibility: true,
   firstUse: true,
