@@ -34,14 +34,17 @@ describe("the record of what a workspace's agents did", () => {
     ];
     await client.ask(ada.id, session.id, `steps ${JSON.stringify(steps)}`);
     const record = await client.call<ActivityPage>("GET", `/api/groups/${group.id}/activity`);
-    const said = record.entries.map((entry) => entry.what).reverse();
+    // The order is left out. Catervas notes a page it made at once, but a tool's end only when the harness reports it,
+    // so on a slow computer the move of the card can arrive after the page made by the next step. GitHub's run failed
+    // this way on 6 December 2026.
+    const said = record.entries.map((entry) => entry.what).sort();
     expect(said).toEqual([
       'Made the card "Write the newsletter"',
       'Moved the card "Write the newsletter" to Doing',
       'Made the page "Launch plan"',
       "Used notion: notion create pages",
       "Pushed commits to GitHub",
-    ]);
+    ].sort());
     expect(record.entries.every((entry) => entry.agent.id === ada.id && entry.sessionId === session.id)).toBe(true);
     expect(record.entries.find((entry) => entry.kind === "item")?.itemId).toBeTruthy();
     expect(record.entries.find((entry) => entry.kind === "service")?.service).toBe("notion");

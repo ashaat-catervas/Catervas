@@ -227,6 +227,29 @@ export class AgentData {
     this.db.prepare(`DELETE FROM discord_channels WHERE agent_id = ?`).run(agentId);
   }
 
+  /** The Discord thread of each chat started in a workspace's channel, with its agent and conversation. */
+  discordThreads(): { threadId: string; agentId: string; sessionId: string }[] {
+    const rows = this.db.prepare(`SELECT thread_id, agent_id, session_id FROM discord_threads`).all() as {
+      thread_id: string;
+      agent_id: string;
+      session_id: string;
+    }[];
+    return rows.map((row) => ({ threadId: row.thread_id, agentId: row.agent_id, sessionId: row.session_id }));
+  }
+
+  setDiscordThread(threadId: string, agentId: string, sessionId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO discord_threads (thread_id, agent_id, session_id) VALUES (?, ?, ?)
+         ON CONFLICT(thread_id) DO UPDATE SET agent_id = excluded.agent_id, session_id = excluded.session_id`,
+      )
+      .run(threadId, agentId, sessionId);
+  }
+
+  deleteDiscordThreads(agentId: string): void {
+    this.db.prepare(`DELETE FROM discord_threads WHERE agent_id = ?`).run(agentId);
+  }
+
   insertSession(session: SessionRecord, ownerId: string): void {
     this.db
       .prepare(
