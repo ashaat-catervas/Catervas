@@ -387,7 +387,8 @@ function Workspace({
     { id: "settings" as const, label: "Settings" },
   ];
   // Handing the workspace over to its client when the work ends: on the Shared access tab, or on Settings where that
-  // tab is not offered.
+  // tab is not offered. Only an Owner may, so a Member does not see it; where nobody else is in it, the person is its Owner.
+  const ownerHere = !groupPeople || groupPeople.you.role === "owner";
   const handover = (
     <Section
       title="Hand over to the client"
@@ -684,7 +685,7 @@ function Workspace({
         {tab === "keys" && <WorkspaceKeysView group={group} people={groupPeople} />}
         {tab === "settings" && <WorkspaceSettings group={group} />}
         {/* Where there is no Shared access tab, as in the cloud, the handover is the last part of Settings. */}
-        {tab === "settings" && offers.handover && !offers.shelf && <div className="mt-4 max-w-3xl">{handover}</div>}
+        {tab === "settings" && offers.handover && ownerHere && !offers.shelf && <div className="mt-4 max-w-3xl">{handover}</div>}
         {tab === "access" && (
           <div className="max-w-3xl space-y-4">
             <Section
@@ -727,7 +728,7 @@ function Workspace({
                 <WorkspaceExport group={group} people={groupPeople} />
               </Section>
             )}
-            {offers.handover && handover}
+            {offers.handover && ownerHere && handover}
           </div>
         )}
       </div>

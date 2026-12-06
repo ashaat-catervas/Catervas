@@ -131,9 +131,11 @@ describe("handing a workspace over to its client, in the cloud", () => {
 
   it("finishes a close that stopped halfway when it is asked again", async () => {
     const { group, agent } = await workspace();
-    // The agent's object was emptied, and then the close stopped: the account database still holds the agent.
+    // The agent's object and the workspace's object were emptied, and then the close stopped: the account database
+    // still holds the agent and the workspace.
     await env.AGENTS.get(env.AGENTS.idFromName(agent)).forget();
-    expect((await call("ada", "GET", "/api/groups")).body.map((each: { id: string }) => each.id)).toContain(group);
+    await env.WORKSPACES.get(env.WORKSPACES.idFromName(group)).forget();
+    expect(await env.ACCOUNTS.prepare(`SELECT id FROM workspaces WHERE id = ?`).bind(group).first()).not.toBeNull();
 
     expect((await call("ada", "POST", `/api/groups/${group}/close`)).status).toBe(204);
     expect((await call("ada", "GET", "/api/groups")).body.map((each: { id: string }) => each.id)).not.toContain(group);

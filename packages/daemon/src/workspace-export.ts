@@ -47,7 +47,8 @@ export interface ExportSource {
   pack: CardPack | null;
   whiteboards: { id: string; name: string; doc: unknown }[];
   jobs: { id: string; name: string; on: boolean; wakes: string; runsAs: string | null; effort: string; model: string | null; connectors: string[]; skills: string[]; loop: boolean; steps: unknown[] }[];
-  files: { id: string; name: string; type: string; bytes: () => Promise<Uint8Array> }[];
+  /** Each file with its size in bytes, as the database lists it, and a way to read its bytes when they are needed. */
+  files: { id: string; name: string; type: string; size: number; bytes: () => Promise<Uint8Array> }[];
   people: { name: string; email: string | null; role: string }[];
 }
 
@@ -117,6 +118,7 @@ export function exportSourceOf(parts: ExportParts, groupId: string, name: string
     id: file.id,
     name: file.name,
     type: file.type,
+    size: file.bytes,
     bytes: async () => {
       const stream = await parts.files.open(file.id, groupId);
       const chunks: Uint8Array[] = [];
@@ -323,6 +325,10 @@ export async function buildExport(source: ExportSource, madeAt: Date, options: {
 /** The most text a handover export holds before its files, as pages, their versions, the board and the rest. */
 export const CLIENT_EXPORT_TEXT_LIMIT = 48 * 1024 * 1024;
 
+/** The most a zip file without zip64 holds: under 4 GB in all, and 65,535 files. A little is kept free for headers. */
+const ZIP_MOST_BYTES = 4_000_000_000;
+const ZIP_MOST_FILES = 65_000;
+
 /** The size of the text an export will hold besides the workspace's files, counted before anything is built. */
 function textSize(source: ExportSource): number {
   let size = 0;
@@ -344,7 +350,11 @@ function textSize(source: ExportSource): number {
  */
 export async function clientExport(source: ExportSource, madeAt: Date, textLimit = CLIENT_EXPORT_TEXT_LIMIT): Promise<{ name: string; body: ReadableStream<Uint8Array> }> {
   if (textSize(source) > textLimit) {
-    throw new CatervasError(413, "This workspace holds too much text to download as one file. Move some pages out of it, or delete old ones, and try again.");
+    throw new CatervasError(413, "This workspace holds too much text to download as one file. Delete pages it no longer needs, and try again.");
+  }
+  const fileBytes = source.files.reduce((sum, file) => sum + file.size, 0);
+  if (fileBytes + textSize(source) > ZIP_MOST_BYTES || source.files.length + source.pages.length + source.spreadsheets.length + source.designs.length > ZIP_MOST_FILES) {
+    throw new CatervasError(413, "This workspace holds more files than one zip file can hold. Delete files it no longer needs, and try again.");
   }
   const built = await buildExport(source, madeAt, { filesApart: true });
   const listed = [...built.manifest.files];

@@ -465,7 +465,7 @@ When the work for a client ends, you can give the client everything in the works
 2. Give the zip file to the client.
 3. Press **Close**, type the workspace's name, and press **Close the workspace**.
 
-If the workspace holds a very large amount of text in its pages and their versions, Catervas does not make the zip file, and says so. Then move some pages out of the workspace, or delete old ones, and try again.
+If the workspace holds a very large amount of text in its pages and their versions, or more files than one zip file can hold, Catervas does not make the zip file. Then the download fails in your browser. Delete pages and files that the workspace no longer needs, and try again.
 
 Warning: Download the zip file before you close the workspace. Closing deletes the workspace's agents, with their folders, connectors, keys and sign-ins, and then the workspace itself. Catervas keeps nothing of it.
 

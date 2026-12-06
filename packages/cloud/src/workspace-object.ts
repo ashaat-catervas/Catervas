@@ -577,7 +577,13 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
 
   /** Forget the workspace: its rows, its pictures, its alarm and its open dashboards. */
   async forget(): Promise<void> {
-    const spec = this.workspace.specOrNull();
+    // Asked again, as a close that stopped halfway does, the object finds its tables already gone.
+    let spec: GroupSpec | null = null;
+    try {
+      spec = this.workspace.specOrNull();
+    } catch {
+      // Emptied already by an earlier forget, in this same run of the object.
+    }
     this.workspace.close();
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, "This workspace was deleted.");
     if (spec) await this.workspace.bytes.removeGroup(spec.id);
