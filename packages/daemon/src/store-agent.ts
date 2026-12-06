@@ -7,6 +7,7 @@ import {
   type StoredEvent,
 } from "@catervas/core";
 import type { SqlDatabase } from "./sql.js";
+import { KEEP_CHARS, shortenValue } from "./history-trim.js";
 import type { SessionRemote } from "./remote.js";
 import type {
   AgentRecord,
@@ -298,7 +299,59 @@ export class AgentData {
       this.db.prepare(`DELETE FROM interrupted_turns WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
       this.db.prepare(`DELETE FROM session_activity WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
       this.db.prepare(`DELETE FROM session_costs WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
+      this.db.prepare(`DELETE FROM session_trims WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
     });
+  }
+
+  /**
+   * Shorten the long texts in the tool calls of up to `limit` conversations last used before `cutoff`, which were not
+   * shortened since that use (owner, 6 December 2026). Messages are not touched. Each conversation is one change, and
+   * only its events after the ones shortened before are read. Answers what it did, in characters saved.
+   */
+  trimToolOutput(cutoff: number, limit: number): { sessions: number; events: number; savedChars: number } {
+    const due = this.db
+      .prepare(
+        `SELECT session_activity.agent_id AS agentId, session_activity.session_id AS sessionId, session_activity.last_active_at AS lastActiveAt,
+                session_trims.through_seq AS throughSeq
+           FROM session_activity
+           LEFT JOIN session_trims ON session_trims.agent_id = session_activity.agent_id AND session_trims.session_id = session_activity.session_id
+          WHERE session_activity.last_active_at < ?
+            AND (session_trims.last_active_at IS NULL OR session_trims.last_active_at < session_activity.last_active_at)
+          LIMIT ?`,
+      )
+      .all(cutoff, limit) as { agentId: string; sessionId: string; lastActiveAt: number; throughSeq: number | null }[];
+    let events = 0;
+    let savedChars = 0;
+    for (const { agentId, sessionId, lastActiveAt, throughSeq } of due) {
+      this.db.transaction(() => {
+        const rows = this.db
+          .prepare(
+            `SELECT seq, payload FROM events INDEXED BY events_session
+              WHERE agent_id = ? AND session_id = ? AND seq > ? AND type IN ('tool.call', 'tool.update') AND length(payload) > ?`,
+          )
+          .all(agentId, sessionId, throughSeq ?? -1, KEEP_CHARS * 2) as { seq: number; payload: string }[];
+        const update = this.db.prepare(`UPDATE events SET payload = ? WHERE agent_id = ? AND seq = ?`);
+        for (const row of rows) {
+          const event = JSON.parse(row.payload) as Record<string, unknown>;
+          const shortened = { ...event, ...("input" in event && { input: shortenValue(event.input) }), ...("output" in event && { output: shortenValue(event.output) }) };
+          const payload = JSON.stringify(shortened);
+          if (payload.length >= row.payload.length) continue;
+          update.run(payload, agentId, row.seq);
+          events += 1;
+          savedChars += row.payload.length - payload.length;
+        }
+        const last = this.db
+          .prepare(`SELECT MAX(seq) AS seq FROM events INDEXED BY events_session WHERE agent_id = ? AND session_id = ?`)
+          .get(agentId, sessionId) as { seq: number | null };
+        this.db
+          .prepare(
+            `INSERT INTO session_trims (agent_id, session_id, through_seq, last_active_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT (agent_id, session_id) DO UPDATE SET through_seq = excluded.through_seq, last_active_at = excluded.last_active_at`,
+          )
+          .run(agentId, sessionId, last.seq ?? throughSeq ?? -1, lastActiveAt);
+      });
+    }
+    return { sessions: due.length, events, savedChars };
   }
 
   /** Mark a conversation as belonging to the agent's current run, once it has been picked up again. */
