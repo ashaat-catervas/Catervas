@@ -19,6 +19,12 @@ export interface WorkspaceActivity {
   account: string | null;
   /** The page, spreadsheet or design it changed, for a link. */
   itemId: string | null;
+  /**
+   * For a page the agent changed, the number of the page's version just before the change, which the person can open
+   * to see what the page held then (card kcard_401b4c21ac). Null for a new page, a spreadsheet or design, which keep
+   * no versions, a change that made no new version, and entries written before 6 December 2026.
+   */
+  versionBefore: number | null;
   /** An address outside Catervas, such as a pull request. */
   link: string | null;
   /** The agent's conversation it happened in. */

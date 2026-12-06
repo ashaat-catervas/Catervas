@@ -72,6 +72,19 @@ export function ActivityView({ group }: { group: GroupView }) {
                   Open
                 </button>
               )}
+              {entry.itemId && entry.versionBefore !== null && (
+                <button
+                  type="button"
+                  className="text-[12px] underline underline-offset-2"
+                  title={`Open version ${entry.versionBefore} of the page, as it was just before this change`}
+                  onClick={() => {
+                    store.showItem(group.id, entry.itemId!);
+                    store.viewVersion(entry.itemId!, entry.versionBefore);
+                  }}
+                >
+                  Before the change
+                </button>
+              )}
               {entry.link && (
                 <a href={entry.link} target="_blank" rel="noreferrer" className="text-[12px] underline underline-offset-2">
                   Open on GitHub

@@ -1530,6 +1530,21 @@ export class WorkspaceItems extends EventEmitter<{
 
   // ---- Versions (stage 4) -----------------------------------------------------
 
+  /**
+   * The page a name or id points to in a workspace, and its current version number, or null when it names no page
+   * (a spreadsheet, a design, or nothing). Used to note which version a change by an agent started from.
+   */
+  pageVersionOf(groupId: string, idOrName: string): { id: string; version: number } | null {
+    try {
+      const record = this.resolve(groupId, idOrName);
+      if (record.kind !== "page") return null;
+      const info = this.store.pages.info(record.id);
+      return info ? { id: record.id, version: info.version } : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** A page's versions, newest first: each one's number, who made it and when, and its name and emoji. */
   versions(id: string, groupId?: string): VersionInfo[] {
     const record = this.pageRecord(id, groupId, true);

@@ -452,8 +452,12 @@ The record notes these actions:
 - a page, spreadsheet, slides or creative that an agent made or changed, with **Open** to see it;
 - a card that an agent made, moved, changed or wrote a comment on;
 - a job that an agent made or changed, a question that it asked you, and a file that it gave you;
-- each use of an outside service's tool, such as Notion;
+- each use of an outside service's tool, such as Notion, with the account that the agent used;
 - each push to GitHub and each pull request that an agent opened, with the GitHub account that it used.
+
+When an agent changes a page, the entry also shows **Before the change**. This button opens the page's version from just before that change, so that you can compare it with the page now.
+
+For an outside service, the record names the account that the service gave when you signed in, such as an email address. Some services, and connectors that use a key, do not say whose account it is. Their entries name the service but no account. A sign-in made before 6 December 2026 also names no account until you sign in again.
 
 When an agent only reads, the record notes nothing. You can show the record to a client, as proof that the workspace's agent worked only with this workspace's own pages, cards and accounts. Each workspace keeps its newest 5,000 entries. Catervas Cloud does not keep this record yet.
 

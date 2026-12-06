@@ -1321,6 +1321,9 @@ const MIGRATIONS: string[] = [
      connected_at INTEGER NOT NULL,
      PRIMARY KEY (group_id, person_id)
    );`,
+  // The record of a workspace's agents' actions names, for a page an agent changed, the page's version just before the
+  // change, so that the person can open it (card kcard_401b4c21ac, 6 December 2026).
+  `ALTER TABLE workspace_activity ADD COLUMN version_before INTEGER;`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */

@@ -1552,10 +1552,10 @@ export class WorkspaceData {
   addActivity(entry: Omit<WorkspaceActivity, "id">, groupId: string, keep = ACTIVITY_KEEP): void {
     const made = this.db
       .prepare(
-        `INSERT INTO workspace_activity (group_id, agent_id, agent_name, at, kind, what, service, account, item_id, link, session_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO workspace_activity (group_id, agent_id, agent_name, at, kind, what, service, account, item_id, version_before, link, session_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(groupId, entry.agent.id, entry.agent.name, entry.at, entry.kind, entry.what, entry.service, entry.account, entry.itemId, entry.link, entry.sessionId);
+      .run(groupId, entry.agent.id, entry.agent.name, entry.at, entry.kind, entry.what, entry.service, entry.account, entry.itemId, entry.versionBefore ?? null, entry.link, entry.sessionId);
     // Trimmed now and then rather than at each entry: one entry in a hundred looks for older ones to drop.
     if (Number(made.lastInsertRowid) % 100 === 0) {
       const cut = this.db.prepare(`SELECT id FROM workspace_activity WHERE group_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?`).get(groupId, keep) as { id: number } | undefined;
@@ -1567,12 +1567,12 @@ export class WorkspaceData {
   activity(groupId: string, before: number | null, limit: number): ActivityPage {
     const rows = this.db
       .prepare(
-        `SELECT id, agent_id, agent_name, at, kind, what, service, account, item_id, link, session_id FROM workspace_activity
+        `SELECT id, agent_id, agent_name, at, kind, what, service, account, item_id, version_before, link, session_id FROM workspace_activity
          WHERE group_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
       )
       .all(groupId, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as {
       id: number; agent_id: string; agent_name: string; at: number; kind: ActivityKind; what: string;
-      service: string | null; account: string | null; item_id: string | null; link: string | null; session_id: string | null;
+      service: string | null; account: string | null; item_id: string | null; version_before: number | null; link: string | null; session_id: string | null;
     }[];
     return {
       entries: rows.slice(0, limit).map((row) => ({
@@ -1584,6 +1584,7 @@ export class WorkspaceData {
         service: row.service,
         account: row.account,
         itemId: row.item_id,
+        versionBefore: row.version_before,
         link: row.link,
         sessionId: row.session_id,
       })),
