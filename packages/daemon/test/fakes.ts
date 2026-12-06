@@ -333,6 +333,28 @@ export class FakeGitHub {
     });
   }
 
+  /** Comments on pull requests, as GitHub lists them, by repository (card kcard_716c18fa97). */
+  private readonly comments = new Map<string, Record<string, unknown>[]>();
+
+  /** Someone comments on a pull request on "GitHub", now. */
+  addComment(repo: string, comment: { number: number; author: string; association: string; body: string; kind?: "conversation" | "review"; path?: string }): void {
+    const id = ++this.counter;
+    const kind = comment.kind ?? "conversation";
+    const list = this.comments.get(repo.toLowerCase()) ?? [];
+    list.push({
+      kind,
+      id,
+      html_url: `${this.origin}/${repo}/pull/${comment.number}#${kind === "review" ? "discussion_r" : "issuecomment-"}${id}`,
+      ...(kind === "review" && { pull_request_url: `${this.origin}/repos/${repo}/pulls/${comment.number}`, path: comment.path ?? "README.md" }),
+      user: { login: comment.author },
+      author_association: comment.association,
+      body: comment.body,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    this.comments.set(repo.toLowerCase(), list);
+  }
+
   /** The person types the code on GitHub and approves, signed in there as `login`. */
   confirm(userCode: string, login: string): void {
     this.confirmed.set(userCode, login);
@@ -409,6 +431,17 @@ export class FakeGitHub {
         archived: found.archived === true,
         permissions: { pull: true, push: found.push !== false, admin: false },
       });
+    }
+    const listed = /^\/repos\/([^/]+\/[^/]+)\/(issues|pulls)\/comments$/.exec(request.url?.split("?")[0] ?? "");
+    if (listed) {
+      if (!login) return json({ message: "Requires authentication" }, 401);
+      const since = Date.parse(new URLSearchParams(request.url?.split("?")[1] ?? "").get("since") ?? "") || 0;
+      const kind = listed[2] === "pulls" ? "review" : "conversation";
+      return json(
+        (this.comments.get(listed[1]!.toLowerCase()) ?? [])
+          .filter((each) => each.kind === kind && Date.parse(String(each.updated_at)) >= since)
+          .map(({ kind: _kind, ...rest }) => rest),
+      );
     }
     switch (request.url?.split("?")[0]) {
       case "/user/installations":

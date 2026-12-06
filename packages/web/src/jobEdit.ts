@@ -45,6 +45,11 @@ export interface Draft {
   cardColumn?: string | null;
   /** Its limit of runs in an hour, kept as the job had it. */
   cardPerHour?: number;
+  /**
+   * For a job that wakes each time someone comments on a pull request (card kcard_716c18fa97): the repository, or null
+   * for every one connected to the workspace, and its limit of runs in an hour. Null or left out for other jobs.
+   */
+  pullRequestComment?: { repository: string | null; perHour: number } | null;
   /** The workspace's agent that runs it, or null for an agent's own job or when none is chosen. */
   runner: string | null;
   effort: string;
@@ -62,6 +67,8 @@ export interface DraftSource {
   schedule: { days: number[]; time: string } | null;
   /** For a job that wakes when a card lands in a column. Left out by a job read before jobs could. */
   card?: { column: string; perHour: number } | null;
+  /** For a job that wakes when someone comments on a pull request. Left out by a job read before jobs could. */
+  pullRequestComment?: { repository: string | null; perHour: number } | null;
   agent: { id: string } | null;
   effort: string;
   /** Left out by a job read before jobs had them. */
@@ -153,6 +160,7 @@ export function draftOf(source: DraftSource): Draft {
     time: source.schedule?.time ?? "09:00",
     cardColumn: source.card?.column ?? null,
     cardPerHour: source.card?.perHour ?? 20,
+    pullRequestComment: source.pullRequestComment ?? null,
     runner: source.agent?.id ?? null,
     effort: source.effort,
     model: source.model ?? null,
@@ -423,7 +431,10 @@ export function problemsOf(draft: Draft, members: string[] | null): DraftProblem
     }
   }
   if (draft.name.trim() === "") add(null, "Give the job a name.");
-  if (draft.cardColumn != null) {
+  if (draft.pullRequestComment) {
+    const repository = draft.pullRequestComment.repository;
+    if (repository !== null && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository.trim())) add(WAKE, 'Write the repository as "owner/name", such as "acme/website".');
+  } else if (draft.cardColumn != null) {
     if (draft.cardColumn.trim() === "") add(WAKE, "Choose the column a card lands in.");
   } else if (draft.days.length === 0) add(WAKE, "Choose at least one day to wake up on.");
   if (out.count > 0 || draft.steps.every((step) => step.kind === "note")) {
@@ -500,6 +511,8 @@ export function sameDraft(a: Draft, b: Draft): boolean {
     name: draft.name.trim(),
     days: [...new Set(draft.days)].sort(),
     time: draft.time,
+    // A change between a schedule, a column and pull request comments, or of the column or repository, is a change too.
+    wake: wakeToSave(draft),
     runner: draft.runner,
     effort: draft.effort,
     model: draft.model,
@@ -541,8 +554,15 @@ export function jobLine(
  * kcard_716c18fa97). Jobs that woke for each email that arrived left on 29 November 2026, for the launch.
  */
 export function wakeToSave(
-  draft: Pick<Draft, "days" | "time" | "cardColumn" | "cardPerHour">,
-): { schedule: { days: number[]; time: string } } | { card: { column: string; perHour: number } } {
+  draft: Pick<Draft, "days" | "time" | "cardColumn" | "cardPerHour" | "pullRequestComment">,
+):
+  | { schedule: { days: number[]; time: string } }
+  | { card: { column: string; perHour: number } }
+  | { pullRequestComment: { repository?: string; perHour: number } } {
+  if (draft.pullRequestComment) {
+    const { repository, perHour } = draft.pullRequestComment;
+    return { pullRequestComment: { ...(repository && repository.trim() !== "" && { repository: repository.trim() }), perHour } };
+  }
   if (draft.cardColumn != null) return { card: { column: draft.cardColumn.trim(), perHour: draft.cardPerHour ?? 20 } };
   return { schedule: { days: draft.days, time: draft.time } };
 }

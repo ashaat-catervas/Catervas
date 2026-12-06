@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  WAKE_CHOICES,
   buildWorkflow,
   checkWorkflow,
   describeWorkflow,
@@ -56,6 +57,12 @@ export interface JobBookHost {
   missingKeys?(jobId: string, connector: string): string[];
   /** Forget the keys a deleted job held. */
   forgetKeys?(jobId: string): void;
+  /**
+   * For a host that watches GitHub for pull request comments, so that a job can wake for them (card kcard_716c18fa97):
+   * the repositories the person chose for a workspace, or null when it has no GitHub account or no choice yet. A host
+   * that does not watch, such as the cloud for now, leaves this out, and such jobs are refused.
+   */
+  pullRequestRepositories?(groupId: string): string[] | null;
 }
 
 /** The models an agent's program offers, or null while they are not known. */
@@ -117,7 +124,9 @@ export interface JobSummary {
   schedule: { days: number[]; time: string } | null;
   /** For a job that wakes each time a card lands in a column, that column and its limit of runs in an hour (card kcard_716c18fa97). */
   card: { column: string; perHour: number } | null;
-  /** Such as "on weekdays at 09:00", or "when a card lands in To do". */
+  /** For a job that wakes each time someone comments on a pull request, the repository (null for every connected one) and its limit of runs in an hour. */
+  pullRequestComment: { repository: string | null; perHour: number } | null;
+  /** Such as "on weekdays at 09:00", "when a card lands in To do" or "when someone comments on a pull request". */
   scheduleWords: string;
   /** When it next wakes up, while it is switched on and ready; null otherwise. */
   nextWake: number | null;
@@ -179,6 +188,11 @@ export function cardWakeWords(card: { column: string }): string {
   return `when a card lands in ${card.column}`;
 }
 
+/** When a job wakes for pull request comments, in words: "when someone comments on a pull request in acme/website". */
+export function pullRequestCommentWords(wake: { repository?: string | null }): string {
+  return `when someone comments on a pull request${wake.repository ? ` in ${wake.repository}` : ""}`;
+}
+
 /** A schedule in words, such as "on weekdays at 09:00". */
 export function scheduleWords(schedule: Pick<Schedule, "days" | "time"> | undefined | null): string {
   if (!schedule) return "no schedule";
@@ -228,8 +242,10 @@ export function parseJobSave(body: unknown): z.output<typeof JobSave> {
   try {
     const save = JobSave.parse(body);
     // A job wakes on a schedule or each time a card lands in a column: one of the two (card kcard_716c18fa97).
-    if (save.schedule && save.card) throw new CatervasError(400, 'A job wakes up on a schedule or when a card lands in a column, not both. Give "schedule" or "card".');
-    if (!save.schedule && !save.card) throw new CatervasError(400, 'Say when the job wakes up: "schedule" with days and a time, or "card" with the column a card lands in.');
+    // Or each time someone comments on a pull request (card kcard_716c18fa97).
+    const given = [save.schedule, save.card, save.pullRequestComment].filter((each) => each !== undefined).length;
+    if (given > 1) throw new CatervasError(400, `A job wakes up in one way only. ${WAKE_CHOICES}`);
+    if (given === 0) throw new CatervasError(400, `Say when the job wakes up. ${WAKE_CHOICES}`);
     return save;
   } catch (error) {
     if (error instanceof ZodError) {
@@ -312,7 +328,12 @@ export class JobBook {
       agent: runnerId !== null && runnerName !== null ? { id: runnerId, name: runnerName } : null,
       schedule: wake?.schedule ? { days: wake.schedule.days, time: wake.schedule.time } : null,
       card: wake?.card ? { column: wake.card.column, perHour: wake.card.perHour } : null,
-      scheduleWords: wake?.card ? cardWakeWords(wake.card) : scheduleWords(wake?.schedule),
+      pullRequestComment: wake?.pullRequestComment ? { repository: wake.pullRequestComment.repository ?? null, perHour: wake.pullRequestComment.perHour } : null,
+      scheduleWords: wake?.card
+        ? cardWakeWords(wake.card)
+        : wake?.pullRequestComment
+          ? pullRequestCommentWords(wake.pullRequestComment)
+          : scheduleWords(wake?.schedule),
       nextWake: next ? next.getTime() : null,
       lastRun,
       effort: job.effort,
@@ -612,6 +633,21 @@ export class JobBook {
 
   /** Build the job's steps, and refuse it with what to fix, by the save's own step keys, when it is not ready to run. */
   private ready(owner: JobOwner, input: JobInput, frame: Parameters<typeof buildWorkflow>[1], doc: BoardDoc | null): Workflow {
+    if (input.pullRequestComment) {
+      if (!this.host.pullRequestRepositories) {
+        throw new CatervasError(400, "A job that wakes when someone comments on a pull request works only in Catervas on your own computer for now.");
+      }
+      if (!("groupId" in owner)) throw new CatervasError(400, "Only a workspace's job can wake when someone comments on a pull request.");
+      // Only the repositories the person chose for the workspace are watched.
+      const chosen = this.host.pullRequestRepositories(owner.groupId);
+      if (!chosen || chosen.length === 0) {
+        throw new CatervasError(400, "Connect a GitHub account to the workspace and choose its repositories first: only those are watched for pull request comments.");
+      }
+      const named = input.pullRequestComment.repository;
+      if (named && !chosen.some((each) => each.toLowerCase() === named.toLowerCase())) {
+        throw new CatervasError(400, `${named} is not one of the workspace's repositories. Name one of these, or none for all of them: ${chosen.join(", ")}.`);
+      }
+    }
     let workflow: Workflow;
     try {
       workflow = buildWorkflow(input, frame, idMaker(doc, [frame.id]));
