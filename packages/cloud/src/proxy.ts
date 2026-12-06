@@ -274,15 +274,19 @@ export class AgentProxy extends WorkerEntrypoint<CloudEnv, ProxyProps> {
     return workspace.agentTool(agentId, tool, request.method, headers, body);
   }
 
-  /** A service a connector program calls: its stand-in key is swapped for the one kept in the agent's vault. */
+  /**
+   * A service a connector program calls: its stand-in key is swapped for the one kept in the agent's vault, in the
+   * headers only. The address keeps the stand-in, because a service that repeats the address back, as many do in an
+   * error message, would hand the real key to the container (gap 10 of the cloud audit). A program that sends its
+   * key in the address is refused by its service, with the stand-in, and nothing leaks.
+   */
   private async keyed(request: Request, { agentId, secret }: ProxyProps): Promise<Response> {
     const real = secret ? await this.agent(agentId)?.secretFor(secret) : undefined;
     if (!real || !secret) return this.send(request);
     const stand = standInFor(secret);
     const headers = new Headers();
     for (const [name, value] of request.headers) headers.set(name, value.split(stand).join(real));
-    const url = request.url.split(stand).join(real);
-    return this.send(new Request(url, { method: request.method, headers, body: request.body, redirect: "manual" }));
+    return this.send(new Request(request.url, { method: request.method, headers, body: request.body, redirect: "manual" }));
   }
 }
 

@@ -188,14 +188,16 @@ describe("the proxy", () => {
     expect(await stub.secretFor("anything-else")).toBeUndefined();
   });
 
-  it("swaps a connector program's stand-in key for the one kept in the agent's vault", async () => {
+  // Gap 10 of the cloud audit: the key was swapped into the address too, which a service can repeat back.
+  it("swaps a connector program's stand-in key for the one kept in the agent's vault, in the headers and never in the address", async () => {
     const { groupId, agents } = await workspace("Ann");
     await env.AGENTS.get(env.AGENTS.idFromName(agents.Ann!)).saveSecret("connector/weather/api-key", "real-weather-key", "ada");
     const stand = standInFor("connector/weather/api-key");
     const proxy = proxyFor({ agentId: agents.Ann!, groupId, to: "keyed", secret: "connector/weather/api-key" });
-    await proxy.fetch(`https://api.weather.example/v1/today?key=${stand}`, { headers: { "x-key": stand } });
-    expect(internet.sent[0]!.url).toBe("https://api.weather.example/v1/today?key=real-weather-key");
+    await proxy.fetch(`https://api.weather.example/v1/today?key=${stand}`, { headers: { "x-key": stand, authorization: `Bearer ${stand}` } });
+    expect(internet.sent[0]!.url).toBe(`https://api.weather.example/v1/today?key=${stand}`);
     expect(internet.sent[0]!.headers["x-key"]).toBe("real-weather-key");
+    expect(internet.sent[0]!.headers.authorization).toBe("Bearer real-weather-key");
   });
 
   it("refuses to lock an agent with an address that is not a host name, and keeps the list it was given", async () => {
