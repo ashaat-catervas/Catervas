@@ -1681,8 +1681,8 @@ export interface FolderRow {
 export type JobRunState = "waiting" | "running" | "asking" | "done" | "failed" | "stopped" | "skipped" | "missed";
 
 /**
- * What started a run: its schedule, a wake-up caught up on after Catervas was off, or a person pressing Run now.
- * "email" is only in the history of runs started before email left Catervas for its launch (29 November 2026).
+ * What started a run: its schedule, a wake-up caught up on after Catervas was off, a person pressing Run now, an
+ * email that arrived, a card that landed in a column or a pull request comment.
  */
 export type JobRunTrigger = "schedule" | "catch-up" | "manual" | "email" | "card" | "pull-request-comment";
 
@@ -1720,8 +1720,10 @@ export interface JobRunPullRequestComment {
 
 /** The email that started a run of a job that woke for each email, kept in the history of such runs. */
 export interface JobRunEmail {
-  /** Outlook's code for the email, which read_email takes. */
+  /** The email's id: Outlook's code, which read_email takes, or for an address of the workspace's own domains, the id read_domain_email takes. */
   id: string;
+  /** For an email to an address of the workspace's own domains, that address; absent for the Outlook mailbox. */
+  address?: string | null;
   from: string | null;
   subject: string;
   /** When it arrived, in UTC. */

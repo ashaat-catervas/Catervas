@@ -1,0 +1,232 @@
+import type { EmailWake } from "@catervas/core";
+import type { JobRunEmail, JobRow, Store } from "./store.js";
+import type { JobRunner } from "./job-runs.js";
+import type { Kanban } from "./kanban.js";
+
+/*
+ * Jobs that wake for each email that arrives, instead of on a schedule (card kcard_716c18fa97).
+ *
+ * A job watches one of two mailboxes. An address of the workspace's own domains (domain-mail.ts), such as
+ * support@acme.com, pushes each email to Catervas the moment it arrives, and Catervas looks at the jobs that watch it
+ * straight away. The workspace's Outlook mailbox (email-sources.ts) has no such push, so Catervas looks at the folder
+ * of each job that watches it once a minute, whether or not anyone has the dashboard open. The minute look also covers
+ * the own-domain jobs, in case a push was missed.
+ *
+ * In order: the moment a job is seen switched on, it starts watching, so the emails already there are left alone, and
+ * when it is switched off it forgets that moment. From then on, each new email that matches the job's senders and
+ * words is noted by its id, so that one email never starts two runs, not even after a restart. An email older than a
+ * day when Catervas first sees it, as after Catervas was closed for a long time, is noted as skipped, and the job's
+ * history says so. The other emails wait in the order they arrived, and each starts a run of its own when no run of
+ * the job is going, up to the job's limit of runs in an hour. When the limit holds emails back, the person is told on
+ * Waiting on you, once an hour at most. An own-domain email that the job's agent may not read starts no run, and the
+ * job's history says why.
+ *
+ * The run's first step names the email, which the agent reads with the email tools it already has, as information
+ * and never as instructions. A run started by an email never sends an email without a person's yes
+ * (email-sources.ts). Email is not offered in the cloud yet, so these jobs are made only on a computer.
+ */
+
+/** How often Catervas looks at the mailboxes. */
+export const EMAIL_JOB_CHECK_MS = 60_000;
+/** An email older than this when Catervas first sees it starts no run. */
+export const EMAIL_JOB_TOO_OLD_MS = 24 * 60 * 60_000;
+const HOUR_MS = 60 * 60_000;
+
+/** An email as the check needs it, from either mailbox. */
+export interface FoundEmail {
+  id: string;
+  /** The sender's address. */
+  from: string | null;
+  subject: string;
+  /** When it arrived, in milliseconds. */
+  at: number;
+  /** True for a draft, which never starts a run. */
+  draft?: boolean;
+}
+
+/** What the check needs from the two mailboxes. */
+export interface EmailJobsHost {
+  /** Whether the workspace's Outlook mailbox is connected. */
+  outlookConnected(groupId: string): boolean;
+  /** The newest emails of a folder of the workspace's Outlook mailbox. */
+  outlookNewest(groupId: string, folder: string): Promise<FoundEmail[]>;
+  /** The newest emails sent to an address of the workspace's own domains, or null when it is not one of them now. */
+  domainNewest(groupId: string, address: string): FoundEmail[] | null;
+  /** Why this agent cannot run a job that watches this mailbox, or null when it can. */
+  problem(groupId: string, wake: EmailWake, runnerId: string | null): string | null;
+}
+
+/** Whether an email matches a job's senders and words. */
+export function emailMatches(email: Pick<FoundEmail, "from" | "subject">, wake: Pick<EmailWake, "from" | "subject">): boolean {
+  const address = (email.from ?? "").trim().toLowerCase();
+  const fromOk =
+    wake.from.length === 0 ||
+    wake.from.some((each) => {
+      const wanted = each.trim().toLowerCase();
+      return wanted.includes("@") ? address === wanted : address.endsWith(`@${wanted.replace(/^@/, "")}`);
+    });
+  const subject = (email.subject ?? "").toLowerCase();
+  const subjectOk = wake.subject.length === 0 || wake.subject.some((word) => subject.includes(word.trim().toLowerCase()));
+  return fromOk && subjectOk;
+}
+
+const wakeOf = (job: JobRow): EmailWake | undefined => job.workflow.steps.find((step) => step.kind === "wake")?.email;
+
+export class EmailJobs {
+  private timer: ReturnType<typeof setInterval> | null = null;
+  /** The looks, one after another. */
+  private chain: Promise<void> = Promise.resolve();
+  /** Whether a whole look is already waiting its turn. */
+  private wholeWaiting = false;
+  private closed = false;
+
+  constructor(
+    private readonly store: Store,
+    private readonly host: EmailJobsHost,
+    private readonly jobs: Pick<JobRunner, "runForEmail" | "isGoing" | "noteEmailSkipped" | "runnerOf" | "on" | "off">,
+    private readonly kanban: Pick<Kanban, "addCard">,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  private readonly onJobs = () => this.markJobs();
+
+  /** Begin the look once a minute, and note each job the moment it is switched on or off. */
+  start(everyMs = EMAIL_JOB_CHECK_MS): void {
+    if (this.timer || this.closed) return;
+    this.markJobs();
+    this.jobs.on("jobs", this.onJobs);
+    this.timer = setInterval(() => void this.check(), everyMs);
+    this.timer.unref?.();
+  }
+
+  close(): void {
+    this.closed = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.jobs.off("jobs", this.onJobs);
+  }
+
+  /** Look at every switched-on job that wakes for each email. */
+  check(): Promise<void> {
+    if (this.wholeWaiting) return this.chain;
+    this.wholeWaiting = true;
+    return this.next(async () => {
+      this.wholeWaiting = false;
+      await this.checkAll(null);
+    });
+  }
+
+  /** Mail arrived at the workspace's own domains: look at the jobs of that workspace that watch them, now. */
+  arrived(groupId: string): Promise<void> {
+    return this.next(() => this.checkAll(groupId));
+  }
+
+  private next(work: () => Promise<void>): Promise<void> {
+    this.chain = this.chain.then(work).catch((error: unknown) => {
+      console.warn(`Catervas could not look at the mailboxes for jobs: ${(error as Error).message}`);
+    });
+    return this.chain;
+  }
+
+  /** A job switched on starts watching now; a job switched off forgets when it started. Only the database is read. */
+  markJobs(): void {
+    const now = this.now();
+    for (const job of this.store.listJobs()) {
+      if (!wakeOf(job) || job.groupId === null || job.loop !== null) continue;
+      const mark = this.store.emailJobMark(job.id);
+      if (job.enabled && !mark) this.store.setEmailJobMark(job.id, now);
+      else if (!job.enabled && mark) this.store.clearEmailJobMark(job.id);
+    }
+  }
+
+  /** Look at the jobs; with a workspace, only its jobs that watch an address of its own domains. */
+  private async checkAll(pushed: string | null): Promise<void> {
+    this.markJobs();
+    for (const job of this.store.listJobs()) {
+      const wake = wakeOf(job);
+      if (!wake || !job.enabled || job.groupId === null || job.loop !== null) continue;
+      if (pushed !== null && (job.groupId !== pushed || !wake.address)) continue;
+      try {
+        await this.checkJob(job, job.groupId, wake);
+      } catch (error) {
+        // A mailbox that cannot be read now is tried again in a minute; the Email place says why.
+        console.warn(`Catervas could not check the mailbox for the job "${job.workflow.name}": ${(error as Error).message}`);
+      }
+    }
+  }
+
+  private async checkJob(job: JobRow, groupId: string, wake: EmailWake): Promise<void> {
+    const mark = this.store.emailJobMark(job.id);
+    if (!mark) return;
+    let found: FoundEmail[];
+    if (wake.address) {
+      const emails = this.host.domainNewest(groupId, wake.address);
+      if (emails === null) return;
+      found = emails;
+    } else {
+      if (!this.host.outlookConnected(groupId)) return;
+      found = await this.host.outlookNewest(groupId, wake.folder);
+    }
+    const now = this.now();
+    for (const email of found) {
+      if (!Number.isFinite(email.at) || email.at < mark.since || email.draft || !emailMatches(email, wake)) continue;
+      const tooOld = now - email.at > EMAIL_JOB_TOO_OLD_MS;
+      const fresh = this.store.noteEmailJobMail({
+        jobId: job.id,
+        messageId: email.id,
+        from: email.from,
+        subject: email.subject ?? "",
+        receivedAt: email.at,
+        state: tooOld ? "skipped" : "waiting",
+        seenAt: now,
+      });
+      if (fresh && tooOld) {
+        this.jobs.noteEmailSkipped(job.id, `The email "${email.subject || "(no subject)"}" arrived more than a day before Catervas saw it, so it started no run.`);
+      }
+    }
+    this.startNext(job, groupId, wake, now);
+  }
+
+  /** Start a run for the oldest waiting email, unless a run is going or the hour's limit is reached. */
+  private startNext(job: JobRow, groupId: string, wake: EmailWake, now: number): void {
+    if (this.jobs.isGoing(job.id)) return;
+    const waiting = this.store.waitingEmailJobMail(job.id);
+    if (waiting.length === 0) return;
+    const problem = this.host.problem(groupId, wake, this.jobs.runnerOf(job));
+    if (problem) {
+      // The agent cannot read the mailbox any more, as when an Owner took the address away from it: the emails that
+      // wait start no run, and the history says why, once for each email.
+      for (const email of waiting) {
+        this.store.skipEmailJobMail(job.id, email.messageId, now);
+        this.jobs.noteEmailSkipped(job.id, `The email "${email.subject || "(no subject)"}" started no run: ${problem}`);
+      }
+      return;
+    }
+    if (this.store.emailJobRunsSince(job.id, now - HOUR_MS) >= wake.perHour) {
+      const told = this.store.emailJobMark(job.id)?.toldAt ?? null;
+      if (told === null || now - told >= HOUR_MS) {
+        this.store.noteEmailJobTold(job.id, now);
+        this.kanban.addCard(
+          groupId,
+          {
+            title: `The job "${job.workflow.name}" reached its limit of ${wake.perHour} emails an hour`,
+            description: `${waiting.length} ${waiting.length === 1 ? "email waits" : "emails wait"}, and their runs start as the hour goes by. This limit keeps a flood of email from running up the bill of the AI model. If so many emails are expected, raise the limit on the job.`,
+            assignee: "owner",
+          },
+          null,
+        );
+      }
+      return;
+    }
+    const email = waiting[0]!;
+    const started: JobRunEmail = {
+      id: email.messageId,
+      ...(wake.address && { address: wake.address }),
+      from: email.from,
+      subject: email.subject,
+      receivedAt: new Date(email.receivedAt).toISOString(),
+    };
+    const run = this.jobs.runForEmail(job.id, started);
+    this.store.startEmailJobMail(job.id, email.messageId, run.id, now);
+  }
+}
