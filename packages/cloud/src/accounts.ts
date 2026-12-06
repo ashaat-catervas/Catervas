@@ -205,6 +205,22 @@ export class Accounts {
   }
 
   /**
+   * How many people a person invited since a moment, in every workspace: the invitations still waiting and the
+   * memberships they brought, which an invitation becomes when its person signs in. An invitation asked again counts
+   * from when it was last asked.
+   */
+  async invitationsSentSince(personId: string, since: number): Promise<number> {
+    const row = await this.db
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM invitations WHERE invited_by = ?1 AND created_at > ?2)
+              + (SELECT COUNT(*) FROM memberships WHERE invited_by = ?1 AND created_at > ?2) AS sent`,
+      )
+      .bind(personId, since)
+      .first<{ sent: number }>();
+    return row?.sent ?? 0;
+  }
+
+  /**
    * Ask someone to join a workspace. A person Catervas already knows by that address joins at once; anyone else is
    * kept as an invitation until they first sign in, for seven days. Asking again changes the role and starts the
    * seven days afresh.

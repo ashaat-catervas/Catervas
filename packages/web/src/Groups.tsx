@@ -60,7 +60,7 @@ import { WorkspaceExport } from "./WorkspaceExport";
 import { VisibilityApp, VisibilityInvite } from "./Visibility";
 import { WorkspaceNameSection, WorkspaceSettings } from "./WorkspaceSettings";
 import { WorkspaceHandover } from "./WorkspaceHandover";
-import { showsMembers } from "./people";
+import { mayInvite, mayMakeWorkspaces, showsMembers } from "./people";
 import { Button, FIELD, PageHeader, ROW, rowTone, Seal, StatusDot, statusOf } from "./ui";
 
 /** A form's button becomes the main button once there is something to send. */
@@ -658,7 +658,7 @@ function Workspace({
         {tab === "whiteboards" && <WhiteboardsDashboard group={group} />}
         {tab === "visibility" && offers.visibility && <VisibilityApp group={group} people={groupPeople} />}
         {tab === "items" && items !== null && <ItemList group={group} items={items} />}
-        {tab === "members" && <MembersView group={group} people={groupPeople} />}
+        {tab === "members" && <MembersView group={group} people={groupPeople} invites={mayInvite(me)} />}
         {tab === "keys" && <WorkspaceKeysView group={group} people={groupPeople} />}
         {tab === "settings" && <WorkspaceSettings group={group} />}
         {tab === "access" && (
@@ -996,7 +996,8 @@ function JobsLoading() {
 function NewGroup({ first }: { first: boolean }) {
   const [name, setName] = useState("");
   const [program, setProgram] = useWorkspaceProgram();
-  const { offers } = useCatervas();
+  const { offers, me } = useCatervas();
+  if (!mayMakeWorkspaces(me)) return null;
   return (
     <Section
       title={first ? "Make your first workspace" : "Make another workspace"}

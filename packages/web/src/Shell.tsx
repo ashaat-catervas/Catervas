@@ -23,6 +23,7 @@ import { agentsOn, looseAgents, placeOf, type Place } from "./space";
 export { agentsOn, looseAgents, placeOf, spaceOn, type Place } from "./space";
 import { Button, LogoMark, Seal } from "./ui";
 import { PersonMark } from "./PersonMark";
+import { mayMakeWorkspaces } from "./people";
 
 /** How many questions wait for the person among these agents. */
 function asking(agents: AgentView[]): number {
@@ -564,7 +565,7 @@ export function TopBar({
 
 /** The button at the top left that says which workspace is on screen, and its menu of the others. */
 function WorkspaceSwitcher({ space }: { space: string | null }) {
-  const { groups, agents, offers } = useCatervas();
+  const { groups, agents, offers, me } = useCatervas();
   const opener = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ top: number; left: number } | null>(null);
   const [find, setFind] = useState("");
@@ -679,8 +680,8 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
             </>
           )}
           {shownGroups.length === 0 && shownLoose.length === 0 && <p className="px-2.5 py-2 text-[13px] text-ink-3">Nothing has that name.</p>}
-          <MenuSeparator />
-          {making === null ? (
+          {mayMakeWorkspaces(me) && <MenuSeparator />}
+          {!mayMakeWorkspaces(me) ? null : making === null ? (
             <button role="menuitem" tabIndex={-1} className={MENU_ITEM} onClick={() => setMaking("")}>
               <Plus size={15} aria-hidden className="text-ink-3" />
               New workspace

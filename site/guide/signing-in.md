@@ -124,6 +124,8 @@ Every workspace has at least one Owner and can have several. Catervas does not l
 
 An Owner adds someone on the workspace's **Members** tab by their email address. The person is in the workspace from the first time that they sign in with that address. If they do not sign in within seven days, the invitation ends, and the Members tab says so. A sign-in after that does not let them in. To give them seven more days, add the address again. The tab shows the day that each invitation ends under its address.
 
+While Catervas in the cloud is open to invited people only, only its first Owners make workspaces and invite people. An Owner of a workspace who is not a first Owner does not see **New workspace** or **Add someone**. One person can invite at most 20 people in one day.
+
 ## If an agent says it is not signed in
 
 You can send a message to an agent whose program is not signed in yet. Then a red banner says that the agent is not signed in yet and cannot answer.

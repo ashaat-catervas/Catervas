@@ -24,7 +24,18 @@ function dayOf(at: number): string {
  * Where the host ends invitations (the cloud, after seven days), each one says
  * when it ends, and an ended one says so and lets nobody in.
  */
-export function MembersView({ group, people, now = Date.now() }: { group: GroupView; people: Members | undefined; now?: number }) {
+export function MembersView({
+  group,
+  people,
+  now = Date.now(),
+  invites = true,
+}: {
+  group: GroupView;
+  people: Members | undefined;
+  now?: number;
+  /** Whether the caller may invite people, which the cloud lets only its first Owners do while it is invited only. */
+  invites?: boolean;
+}) {
   if (!people) {
     return (
       <Panel title="Members" icon={<Users size={14} aria-hidden />}>
@@ -35,7 +46,7 @@ export function MembersView({ group, people, now = Date.now() }: { group: GroupV
   const manages = mayManagePeople(people);
   return (
     <div className="max-w-4xl space-y-4">
-      {manages && <Invite group={group} />}
+      {manages && invites && <Invite group={group} />}
       <Panel title="Members" icon={<Users size={14} aria-hidden />} count={people.members.length + people.invitations.length}>
         <ul>
           {people.members.map((member) => {

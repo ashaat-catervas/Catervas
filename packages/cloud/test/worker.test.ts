@@ -3,6 +3,8 @@ import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
 import { PERSON_HEADER } from "../src/workspace-object.js";
+import { INVITATIONS_PER_DAY, ONLY_FIRST_OWNERS_INVITE, ONLY_FIRST_OWNERS_MAKE } from "../src/worker.js";
+import { invitedPhase } from "./worker.js";
 
 type Answer = { status: number; body: any };
 
@@ -35,6 +37,58 @@ async function workspace() {
 }
 
 describe("the Worker", () => {
+  // Gap 2 of the cloud audit: an invited person made a workspace and invited anyone, who could invite more.
+  it("lets only the first Owners make workspaces and invite people, in the invited phase", async () => {
+    const id = await workspace();
+    expect((await call("bo", "GET", `/api/groups/${id}/kanban`)).status).toBe(200);
+    // Bo becomes an Owner of Ada's workspace, but is not one of the first Owners.
+    expect((await call("ada", "PUT", `/api/groups/${id}/members/bo`, { role: "owner" })).status).toBe(200);
+    invitedPhase.firstOwners = new Set(["ada"]);
+    try {
+      expect(await call("bo", "POST", "/api/groups", { name: "Bo's own" })).toMatchObject({ status: 403, body: { error: ONLY_FIRST_OWNERS_MAKE } });
+      expect(await call("bo", "POST", `/api/groups/${id}/invitations`, { email: "friend@example.com", role: "member" })).toMatchObject({
+        status: 403,
+        body: { error: ONLY_FIRST_OWNERS_INVITE },
+      });
+      expect((await call("bo", "GET", `/api/groups/${id}/members`)).body.invitations.map((each: { email: string }) => each.email)).not.toContain("friend@example.com");
+      // The dashboard is told, so that it can leave out what the person cannot do.
+      expect((await call("bo", "GET", "/api/me")).body).toMatchObject({ mayMakeWorkspaces: false, mayInvite: false });
+      expect((await call("ada", "GET", "/api/me")).body).toMatchObject({ mayMakeWorkspaces: true, mayInvite: true });
+      // A first Owner still makes workspaces and invites.
+      expect((await call("ada", "POST", "/api/groups", { name: `First owner's ${made}` })).status).toBe(201);
+      expect((await call("ada", "POST", `/api/groups/${id}/invitations`, { email: "dee@example.com", role: "member" })).status).toBe(201);
+    } finally {
+      invitedPhase.firstOwners = null;
+    }
+  });
+
+  it("limits how many people one person invites in a day", async () => {
+    const made_ = await call("cy", "POST", "/api/groups", { name: `Cy invites ${++made}` });
+    const id = made_.body.id as string;
+    const at = Date.now();
+    // Earlier invitations by Cy today, kept in the account database as the Worker keeps them.
+    const already = INVITATIONS_PER_DAY - 1;
+    await env.ACCOUNTS.batch(
+      Array.from({ length: already }, (_, n) =>
+        env.ACCOUNTS.prepare(`INSERT INTO invitations (id, workspace_id, email, role, invited_by, created_at, expires_at) VALUES (?, ?, ?, 'member', 'cy', ?, ?)`).bind(
+          `inv_cy${id}${n}`,
+          id,
+          `earlier${n}-${id}@example.com`,
+          at - 1000,
+          at + 86_400_000,
+        ),
+      ),
+    );
+    // One more is still allowed, and the next is refused until a day has passed.
+    expect((await call("cy", "POST", `/api/groups/${id}/invitations`, { email: `last-${id}@example.com`, role: "member" })).status).toBe(201);
+    const refused = await call("cy", "POST", `/api/groups/${id}/invitations`, { email: `one-too-many-${id}@example.com`, role: "member" });
+    expect(refused.status).toBe(429);
+    expect(refused.body.error).toContain(`${INVITATIONS_PER_DAY} people`);
+    // Invitations sent more than a day ago do not count.
+    await env.ACCOUNTS.prepare(`UPDATE invitations SET created_at = ? WHERE invited_by = 'cy' AND workspace_id = ?`).bind(at - 2 * 86_400_000, id).run();
+    expect((await call("cy", "POST", `/api/groups/${id}/invitations`, { email: `next-day-${id}@example.com`, role: "member" })).status).toBe(201);
+  });
+
   it("checks only the caller in a workspace of 1500 people, and its object keeps the whole list", async () => {
     const id = await workspace();
     // Bo signs in once, so the invitation becomes a membership.
