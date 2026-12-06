@@ -32,6 +32,8 @@ The open dashboard page keeps the waiting messages. If you close or reload the p
 
 You can also correct or guide the agent while it works, without stopping it. The agent reads your message at its next pause, for example after a step finishes. Then it continues the same work with your words in mind. Goose, Claude Code and Codex can do this. For other agent programs, the message waits for the end of the reply, as above.
 
+Claude Code reads the message at once. A command that still runs then continues in the background, and Claude Code goes on with the work when the command ends.
+
 To send a message into the agent's work:
 
 1. Write the message in the box while the agent works.
