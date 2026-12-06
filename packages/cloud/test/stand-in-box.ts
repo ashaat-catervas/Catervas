@@ -1,7 +1,7 @@
 import { withoutWorkspaceNote } from "@catervas/core";
 import type { DaemonFrame, RunnerFrame, RunnerLaunch, StoredEvent, AgentEvent } from "@catervas/core";
 import { CONVERSATION_PLACEHOLDER } from "@catervas/core";
-import type { AgentBox, BoxStart } from "../src/agent-box.js";
+import { BOX_KEY_ENV, type AgentBox, type BoxStart } from "../src/agent-box.js";
 import { AgentSaves, type SaveKind } from "../src/agent-files.js";
 import type { BoxStats } from "../src/cloudflare-driver.js";
 
@@ -76,9 +76,20 @@ export class StandInBox implements AgentBox {
 
   constructor(public bucket: R2Bucket) {}
 
+  /** The key the object gave at start, which the box program asks for on every call, and the key the object uses. */
+  private startKey = "";
+  private usedKey: string | null = null;
+  /** Calls refused for want of the key, as the box program refuses them. */
+  refusedForKey = 0;
+
+  useKey(key: string | null): void {
+    this.usedKey = key;
+  }
+
   async start(options: BoxStart): Promise<void> {
     if (this.running) return;
     this.starts.push(options);
+    this.startKey = options.env[BOX_KEY_ENV] ?? "";
     this.size = options.size;
     if (options.snapshot) {
       const taken = this.snapshots.get(options.snapshot.id);
@@ -98,6 +109,11 @@ export class StandInBox implements AgentBox {
   async call(path: string, init?: RequestInit): Promise<Response> {
     if (!this.running) throw new Error("The container is not running.");
     const url = new URL(path, "http://box");
+    // As the box program does: every call but /health carries the key given at start.
+    if (url.pathname !== "/health" && this.startKey && this.usedKey !== this.startKey) {
+      this.refusedForKey += 1;
+      return Response.json({ error: "This call does not carry the box key." }, { status: 403 });
+    }
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
     switch (url.pathname) {
       case "/attach": {
