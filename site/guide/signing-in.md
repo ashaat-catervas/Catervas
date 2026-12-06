@@ -57,7 +57,7 @@ Then every agent that you choose can use your Claude subscription. A pay-as-you-
 
 ## In the cloud: Goose and its sign-ins
 
-Catervas in the cloud is in testing, with invited people only. In the cloud, a new agent runs Goose unless you choose another program. Each deployment says which programs it offers, and some offer Claude Code too. An agent made earlier on Claude Code keeps Claude Code. A Goose agent thinks with the workspace's model key until an Owner signs it in to another account. Open the agent's **Settings**, then **Agent program**.
+Catervas in the cloud is in testing, with invited people only. In the cloud, a new agent runs Goose unless you choose another program. Each deployment says which programs it offers, and some offer Claude Code too. An agent made earlier on Claude Code keeps Claude Code. A Goose agent thinks with the workspace's model key until an Owner signs it in to another account. Open the agent's **Settings**, then **Agent program**. While the workspace has no model key, a notice above the agent's message box also offers **Sign in with ChatGPT or OpenRouter**, which opens the same place.
 
 To use your OpenRouter account:
 
