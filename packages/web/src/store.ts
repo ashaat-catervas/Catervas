@@ -2986,6 +2986,11 @@ class Store {
     return this.attempt(() => call<GitHubAttempt>("GET", `/api/groups/${groupId}/github/sign-in/${attemptId}`), "workspaceGitHubAttempt");
   }
 
+  /** In the cloud: every repository the workspace's GitHub account reaches, for the dropdown on its GitHub panel. */
+  workspaceRepositoryChoices(groupId: string): Promise<{ repositories: { fullName: string; private: boolean }[]; moreOnGitHub: string | null } | undefined> {
+    return this.attempt(() => call<{ repositories: { fullName: string; private: boolean }[]; moreOnGitHub: string | null }>("GET", `/api/groups/${groupId}/github/repositories`), "workspaceGitHub");
+  }
+
   setWorkspaceRepositories(groupId: string, repositories: string[]): Promise<CloudWorkspaceGitHub | undefined> {
     return this.attempt(() => call<CloudWorkspaceGitHub>("PUT", `/api/groups/${groupId}/github/repositories`, { repositories }), "workspaceGitHub");
   }

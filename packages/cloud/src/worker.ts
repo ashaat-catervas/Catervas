@@ -866,6 +866,10 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     await role(call.params.id, "manage-connections");
     return unwrap((await stubOf(call.params.id).gitHubAttempt(call.params.attempt)) as Answer<unknown>);
   });
+  table.get<{ Params: { id: string } }>("/api/groups/:id/github/repositories", async (call) => {
+    await role(call.params.id, "manage-connections");
+    return unwrap((await stubOf(call.params.id).gitHubRepositoryChoices()) as Answer<unknown>);
+  });
   table.put<{ Params: { id: string } }>("/api/groups/:id/github/repositories", async (call) => {
     await role(call.params.id, "manage-connections");
     const body = z.object({ repositories: z.array(z.string().max(200)).max(200) }).parse(call.body);

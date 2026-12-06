@@ -1,13 +1,14 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { CLOUD_GITHUB_WORDS, CloudWorkspaceGitHubPanel } from "../src/CloudWorkspaceGitHub";
+import { CLOUD_GITHUB_WORDS, CloudWorkspaceGitHubPanel, RepositoryPicker } from "../src/CloudWorkspaceGitHub";
 
 // The owner looked for the GitHub button at the top of a workspace in the cloud on 6 December 2026, and it was not there.
 const group = { id: "grp_1", name: "Acme" } as never;
 const none = { signedIn: false, login: null, at: null, repositories: [] };
 const signedIn = { signedIn: true, login: "ada-on-github", at: 1, repositories: ["acme/site"] };
-const render = (owner: boolean, status: typeof none) => renderToStaticMarkup(createElement(CloudWorkspaceGitHubPanel, { group, owner, status, onStatus: () => undefined }));
+const plain = (html: string) => html.replaceAll("&#x27;", "'");
+const render = (owner: boolean, status: typeof none) => plain(renderToStaticMarkup(createElement(CloudWorkspaceGitHubPanel, { group, owner, status, onStatus: () => undefined })));
 
 describe("a workspace's GitHub panel in the cloud", () => {
   it("lets an Owner sign the workspace in with a code, and tells a Member that only an Owner can", () => {
@@ -22,8 +23,30 @@ describe("a workspace's GitHub panel in the cloud", () => {
     expect(owner).toContain("ada-on-github");
     expect(owner).toContain(CLOUD_GITHUB_WORDS.someRepositories);
     expect(owner).toContain("acme/site");
-    expect(owner).toContain("Limit to this repository");
-    expect(render(false, signedIn)).not.toContain("Limit to this repository");
+    expect(owner).toContain(CLOUD_GITHUB_WORDS.reading);
+    expect(render(false, signedIn)).not.toContain(CLOUD_GITHUB_WORDS.reading);
     expect(render(true, { ...signedIn, repositories: [] })).toContain(CLOUD_GITHUB_WORDS.allRepositories);
+  });
+});
+
+// The owner asked on 6 December 2026 for a dropdown of the account's repositories instead of typing them.
+describe("the dropdown of the account's repositories", () => {
+  const choices = { repositories: [{ fullName: "ada/site", private: false }, { fullName: "ada/api", private: true }], moreOnGitHub: "https://github.com/apps/catervas/installations/new" };
+  const picker = (offered: typeof choices.repositories, chosen = "") =>
+    plain(renderToStaticMarkup(createElement(RepositoryPicker, { choices, offered, chosen, onChoose: () => undefined, onAdd: () => undefined })));
+
+  it("offers each repository the workspace does not have yet, marks the private ones, and links to more on GitHub", () => {
+    const page = picker(choices.repositories);
+    expect(page).toContain("<select");
+    expect(page).toContain(CLOUD_GITHUB_WORDS.choose(2));
+    expect(page).toContain(">ada/site</option>");
+    expect(page).toContain("ada/api (private)");
+    expect(page).toContain('href="https://github.com/apps/catervas/installations/new"');
+  });
+
+  it("says so when every repository is chosen, or GitHub lists none", () => {
+    expect(picker([])).toContain(CLOUD_GITHUB_WORDS.allChosen);
+    const none = plain(renderToStaticMarkup(createElement(RepositoryPicker, { choices: { repositories: [], moreOnGitHub: null }, offered: [], chosen: "", onChoose: () => undefined, onAdd: () => undefined })));
+    expect(none).toContain(CLOUD_GITHUB_WORDS.noneListed);
   });
 });

@@ -5,7 +5,7 @@ import { afterCheck, attemptWords, GITHUB_CHECK_MS, type GitHubAttempt } from ".
 import { Modal } from "./Directory";
 import { store, type CloudWorkspaceGitHub } from "./store";
 import { Button, ConfirmButton, FIELD } from "./ui";
-import { GitHubMark, typedRepository } from "./WorkspaceGitHub";
+import { GitHubMark } from "./WorkspaceGitHub";
 
 /** The words of the workspace's GitHub panel in the cloud, kept together so that the tests can read them. */
 export const CLOUD_GITHUB_WORDS = {
@@ -15,6 +15,11 @@ export const CLOUD_GITHUB_WORDS = {
   ownerOnly: "Only an Owner of the workspace can connect GitHub.",
   allRepositories: "The agents may work on every repository that the account can reach.",
   someRepositories: "The agents may work only on these repositories:",
+  reading: "Reading the account's repositories from GitHub…",
+  choose: (count: number) => `Choose one of ${count} repositories`,
+  noneListed: "GitHub lists no repositories for this account through Catervas's app yet.",
+  allChosen: "Every repository the account reaches is chosen.",
+  more: "Give Catervas's GitHub app more repositories on GitHub",
 };
 
 /**
@@ -171,8 +176,13 @@ function Repositories({
   status: CloudWorkspaceGitHub;
   onStatus: (status: CloudWorkspaceGitHub) => void;
 }) {
-  const [typed, setTyped] = useState("");
-  const repository = typedRepository(typed);
+  const [choices, setChoices] = useState<RepositoryChoices | null>(null);
+  const [chosen, setChosen] = useState("");
+  useEffect(() => {
+    if (!owner) return;
+    void store.workspaceRepositoryChoices(groupId).then((got) => setChoices(got ?? { repositories: [], moreOnGitHub: null }));
+  }, [groupId, owner]);
+  const offered = (choices?.repositories ?? []).filter((each) => !status.repositories.includes(each.fullName));
   const save = async (next: string[]) => {
     const got = await store.setWorkspaceRepositories(groupId, next);
     if (got) onStatus(got);
@@ -192,29 +202,63 @@ function Repositories({
           ))}
         </ul>
       )}
-      {owner && (
+      {owner && <RepositoryPicker choices={choices} offered={offered} chosen={chosen} onChoose={setChosen} onAdd={(name) => void save([...status.repositories, name]).then(() => setChosen(""))} />}
+    </div>
+  );
+}
+
+/** What GitHub lists for the workspace's account: its repositories, and where the app gets more. */
+type RepositoryChoices = { repositories: { fullName: string; private: boolean }[]; moreOnGitHub: string | null };
+
+/** The dropdown of the account's repositories that the workspace does not have yet, with Add. */
+export function RepositoryPicker({
+  choices,
+  offered,
+  chosen,
+  onChoose,
+  onAdd,
+}: {
+  choices: RepositoryChoices | null;
+  offered: { fullName: string; private: boolean }[];
+  chosen: string;
+  onChoose: (name: string) => void;
+  onAdd: (name: string) => void;
+}) {
+  if (choices === null) return <p className="text-ink-3">{CLOUD_GITHUB_WORDS.reading}</p>;
+  return (
+    <div className="space-y-2">
+      {offered.length === 0 ? (
+        <p className="text-ink-3">{choices.repositories.length === 0 ? CLOUD_GITHUB_WORDS.noneListed : CLOUD_GITHUB_WORDS.allChosen}</p>
+      ) : (
         <form
           className="flex flex-wrap items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!repository) return;
-            void save([...status.repositories, repository]).then(() => setTyped(""));
+            if (chosen) onAdd(chosen);
           }}
         >
           <label htmlFor="cloud-ws-repository" className="sr-only">
             Repository
           </label>
-          <input
-            id="cloud-ws-repository"
-            placeholder="owner/name, such as acme/website"
-            value={typed}
-            onChange={(event) => setTyped(event.target.value)}
-            className={`${FIELD} min-w-0 flex-[1_1_14rem]`}
-          />
-          <Button type="submit" variant={repository ? "primary" : "plain"} disabled={!repository}>
+          <select id="cloud-ws-repository" value={chosen} onChange={(event) => onChoose(event.target.value)} className={`${FIELD} min-w-0 flex-[1_1_14rem]`}>
+            <option value="">{CLOUD_GITHUB_WORDS.choose(offered.length)}</option>
+            {offered.map((each) => (
+              <option key={each.fullName} value={each.fullName}>
+                {each.fullName}
+                {each.private ? " (private)" : ""}
+              </option>
+            ))}
+          </select>
+          <Button type="submit" variant={chosen ? "primary" : "plain"} disabled={!chosen}>
             Limit to this repository
           </Button>
         </form>
+      )}
+      {choices.moreOnGitHub && (
+        <a href={choices.moreOnGitHub} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[13px] underline underline-offset-2">
+          {CLOUD_GITHUB_WORDS.more}
+          <ExternalLink size={12} aria-hidden />
+        </a>
       )}
     </div>
   );
