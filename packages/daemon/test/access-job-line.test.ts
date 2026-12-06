@@ -156,6 +156,14 @@ describe("the line on a job's screen about levels of access", () => {
     expect(await waiting).toContain("did write_note");
     // Allow once leaves the level at Ask, so the next run waits again and the line stays.
     expect(await needs(job.id)).toEqual([{ connector: "notes", title: "notes", category: "Write" }]);
+
+    // A second question about the same category keeps one line, and the question itself still works.
+    const later = (await client.events(agent.id)).length;
+    const again = call(server, run.sessionIds[0]!, "write_note");
+    const second = await question(agent.id, later);
+    await client.call("POST", `/api/agents/${agent.id}/permissions/${second.id}`, { optionId: "allow" });
+    expect(await again).toContain("did write_note");
+    expect(await needs(job.id)).toEqual([{ connector: "notes", title: "notes", category: "Write" }]);
   });
 
   it("goes once the level is Always allow or Denied, and comes back when it is Ask again", async () => {
