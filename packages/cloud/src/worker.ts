@@ -785,6 +785,13 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt", async (call) =>
       unwrap(await (await agentIn(call.params.id, "manage-connections")).beginChatGptSignIn({ id: person.id, name: person.name, email: person.email })),
     );
+    // The sign-in with a device code, run inside the agent's computer: no address is pasted back.
+    table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/device", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).beginChatGptDevice({ id: person.id, name: person.name, email: person.email })),
+    );
+    table.get<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/device", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).chatGptDeviceStatus()),
+    );
     table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/return", async (call) =>
       unwrap(await (await agentIn(call.params.id, "manage-connections")).returnChatGptSignIn((call.body as { address?: unknown } | undefined)?.address)),
     );

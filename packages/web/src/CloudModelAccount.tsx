@@ -139,6 +139,16 @@ function ClaudeModelAccount({ agent }: { agent: AgentView }) {
  * person's own OpenRouter account, whose key Catervas keeps outside the agent's computer, or a person's own ChatGPT
  * plan, which Goose signs in to itself inside the agent's computer.
  */
+/** How often the panel asks whether the person typed the device code on OpenAI's page. */
+const CHATGPT_DEVICE_CHECK_MS = 3000;
+
+/** The words of the ChatGPT sign-in with a device code, kept together so that the tests can read them. */
+export const CHATGPT_DEVICE_WORDS = {
+  waiting: (name: string) => `Catervas checks every few seconds. When OpenAI accepts the code, ${name} starts again on your ChatGPT plan. The code works for 15 minutes.`,
+  switchOn:
+    "If OpenAI says that this sign-in is not allowed, switch on device code sign-in in ChatGPT's settings, under Security, and start again. You can also sign in with the browser instead.",
+};
+
 function GooseModelAccount({ agent }: { agent: AgentView }) {
   const { me, people, keys } = useCatervas();
   const groupId = agent.group?.id ?? null;
@@ -154,6 +164,8 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
   const mine = account.person?.id === me?.personId;
   const whose = mine ? "your" : `${account.person?.name ?? "Someone"}'s`;
   const underWay = account.chatgptSignIn ?? null;
+  const device = account.chatgptDevice ?? null;
+  const [deviceProblem, setDeviceProblem] = useState<string | null>(null);
 
   async function startChatGpt() {
     setStarting(true);
@@ -161,6 +173,23 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
     await store.cloudChatGptSignIn(agent.id);
     setStarting(false);
   }
+
+  async function startChatGptDevice() {
+    setStarting(true);
+    setDeviceProblem(null);
+    await store.cloudChatGptDevice(agent.id);
+    setStarting(false);
+  }
+
+  // While a code waits to be typed on OpenAI's page, Catervas asks how it stands every few seconds.
+  useEffect(() => {
+    if (!device) return;
+    const timer = setInterval(async () => {
+      const answer = await store.cloudChatGptDeviceStatus(agent.id);
+      if (answer?.status === "failed") setDeviceProblem(answer.error ?? "The sign-in did not finish. Start it again.");
+    }, CHATGPT_DEVICE_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [agent.id, device]);
 
   return (
     <div className="space-y-3 text-[13px]">
@@ -180,17 +209,39 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
 
       {!owner && <p className="text-ink-3">Only an Owner of the workspace can change this.</p>}
 
-      {owner && !underWay && (
+      {owner && !underWay && !device && (
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => void store.openRouterSignIn(agent.id)}>Sign in with OpenRouter</Button>
-          <Button disabled={starting} aria-busy={starting} onClick={() => void startChatGpt()}>
+          <Button disabled={starting} aria-busy={starting} onClick={() => void startChatGptDevice()}>
             Sign in with ChatGPT
+          </Button>
+          <Button variant="quiet" disabled={starting} onClick={() => void startChatGpt()}>
+            Sign in with ChatGPT in the browser instead
           </Button>
           {account.uses !== "workspace-key" && (
             <Button variant="quiet" onClick={() => void store.chooseModelAccount(agent.id, "workspace-key")}>
               Use the workspace's key instead
             </Button>
           )}
+        </div>
+      )}
+
+      {deviceProblem && !device && <p role="alert" className="text-fail-ink">{deviceProblem}</p>}
+
+      {owner && device && (
+        <div className="notice space-y-2 px-3 py-3">
+          <p>
+            1.{" "}
+            <a href={device.verificationUrl} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-2">
+              Open OpenAI's sign-in page
+            </a>{" "}
+            and sign in to your ChatGPT account.
+          </p>
+          <p className="flex flex-wrap items-center gap-2">
+            2. Type this code there: <span className="font-mono text-[18px] font-semibold tracking-[0.15em]">{device.userCode}</span>
+          </p>
+          <p className="text-ink-2">{CHATGPT_DEVICE_WORDS.waiting(agent.name)}</p>
+          <p className="text-[12px] text-ink-3">{CHATGPT_DEVICE_WORDS.switchOn}</p>
         </div>
       )}
 

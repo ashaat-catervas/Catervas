@@ -172,6 +172,30 @@ describe("Goose in the cloud", () => {
     expect((await call("GET", `/api/agents/${made.body.id}`)).body.modelAccount.uses).toBe("workspace-key");
   });
 
+  // The owner chose the device code on 6 December 2026: the browser sign-in's page at localhost:1455 cannot open in
+  // the cloud, and OpenAI recommends the device code for remote computers.
+  it("signs a Goose agent in to ChatGPT with a short code typed on OpenAI's page, and nothing pasted back", async () => {
+    const group = (await call("POST", "/api/groups", { name: "Goose code" })).body.id as string;
+    const made = await call("POST", "/api/agents", { name: "Dev", harness: { id: "goose" }, groupId: group });
+    const begun = await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/device`);
+    expect(begun.status, JSON.stringify(begun.body)).toBe(200);
+    expect(begun.body).toMatchObject({ userCode: "WXYZ-1234", verificationUrl: "https://auth.openai.com/codex/device" });
+    expect((await call("GET", `/api/agents/${made.body.id}`)).body.modelAccount.chatgptDevice).toMatchObject({ userCode: "WXYZ-1234" });
+    expect((await call("GET", `/api/agents/${made.body.id}/harness/chatgpt/device`)).body).toEqual({ status: "waiting" });
+
+    // The person types the code on OpenAI's page; the program in the container writes Goose's sign-in file.
+    const box = boxOf(made.body.id);
+    const startsBefore = box.starts.length;
+    box.chatgptDevice = "done";
+    expect((await call("GET", `/api/agents/${made.body.id}/harness/chatgpt/device`)).body).toEqual({ status: "done" });
+    for (let tries = 0; tries < 200 && box.starts.length === startsBefore; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+    const view = (await call("GET", `/api/agents/${made.body.id}`)).body;
+    expect(view.modelAccount.uses).toBe("chatgpt");
+    expect(view.modelAccount.chatgptDevice ?? null).toBeNull();
+    expect(box.disk.home.has(".goose/config/chatgpt_codex/tokens.json")).toBe(true);
+    expect(box.starts.at(-1)!.env.GOOSE_PROVIDER).toBe("chatgpt_codex");
+  });
+
   it("says plainly when Goose stopped waiting for the address", async () => {
     const { chatGptFailureWords } = await import("../src/agent-object.js");
     expect(chatGptFailureWords("OAuth flow failed: timed out waiting for callback")).toContain("waits only 5 minutes");

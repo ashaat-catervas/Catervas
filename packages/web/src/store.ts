@@ -2205,6 +2205,20 @@ class Store {
     return answer?.page ?? null;
   }
 
+  /** In the cloud: start a ChatGPT sign-in with a device code, run inside the agent's computer. */
+  async cloudChatGptDevice(agentId: string): Promise<{ userCode: string; verificationUrl: string; expiresAt: number } | undefined> {
+    return this.attempt(() => call<{ userCode: string; verificationUrl: string; expiresAt: number }>("POST", `/api/agents/${agentId}/harness/chatgpt/device`), "chatgpt-device");
+  }
+
+  /** How a ChatGPT sign-in with a device code stands. Nothing when it cannot be read just now. */
+  async cloudChatGptDeviceStatus(agentId: string): Promise<{ status: "none" | "waiting" | "done" | "failed"; error?: string } | undefined> {
+    try {
+      return await call<{ status: "none" | "waiting" | "done" | "failed"; error?: string }>("GET", `/api/agents/${agentId}/harness/chatgpt/device`);
+    } catch {
+      return undefined;
+    }
+  }
+
   /** In the cloud: pass on the address ChatGPT sent the browser to (localhost:1455) to the agent's container. */
   async returnChatGptSignIn(agentId: string, address: string): Promise<boolean> {
     const answer = await this.attempt(() => call("POST", `/api/agents/${agentId}/harness/chatgpt/return`, { address }));
