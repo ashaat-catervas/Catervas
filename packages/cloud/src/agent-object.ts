@@ -2064,6 +2064,14 @@ export class AgentObject extends DurableObject<CloudEnv> {
 
   /** Keep one event from the runner under Catervas's own conversation id, numbered for the agent as a whole. */
   private ingest(raw: StoredEvent): void {
+    // Who answered an approval is written only by Catervas, from a person's answer through the Worker. The runner
+    // never sends it, so one that comes from the container was made up there, to show a person's approval that was
+    // never given, and is not kept (gap 4 of the cloud audit).
+    if (raw.event.type === "permission.answered") {
+      this.link?.ack(raw.seq);
+      this.note("raw", { harness: "catervas", payload: { kind: "made-up-answer-refused", id: raw.event.id } });
+      return;
+    }
     const record = this.record();
     let sessionId: string | null = null;
     if (raw.sessionId !== null) sessionId = this.store.findSessionByHarnessId(record.spec.id, record.epoch, raw.sessionId)?.id ?? null;
