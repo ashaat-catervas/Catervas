@@ -123,11 +123,13 @@ To set the levels for one agent, follow these steps:
 
 A change counts at once. You do not need to save it or restart the agent. **Set every category at once** changes all the categories of a connector together. Before it makes a connector looser, it asks you and names what will change.
 
-A new connector starts with its reading tools at **Always allow** and all its other tools at **Ask**. Nothing starts at **Denied**. Connectors that your agents had before this feature start in the same way. As a result, those agents now ask before they write, send or delete with a connector.
+A new connector starts with its reading tools at **Always allow** and all its other tools at **Ask**. Nothing starts at **Denied**. Connectors that your agents had before this feature start in the same way. As a result, those agents now ask before they write, send or delete with a connector. To tell you about this change, a blue note appears one time. It shows on the workspace's **Home** until you close it, and on the **Access** screen the first time that you open it. Your browser remembers that you saw the note.
 
 Under each category, the number of tools opens the list of its tools. There, you can move a tool to another category of the same connector. A tool that you move stays where you put it when Catervas is updated. When a service adds a tool that Catervas does not know, the tool goes to **Other**, at **Ask**, with the mark **new**.
 
 For a connector that the whole workspace has, set its levels in the workspace's settings. These levels apply to every agent in the workspace. An agent can also have its own level for a category, which wins over the workspace's level. In that case, the agent's screen says that its level is different from the workspace's level. **Use the workspace's level** puts it back.
+
+A job can also stop at a category at **Ask**. Then its run waits on **Waiting on you** until you answer. After the first run that waits, the job's screen shows a line under **Runs as**, for example: "This job needs Send mail in Gmail, which is at Ask, so a run waits for you there." **Change the level** opens the agent's levels. The line goes away when the category is no longer at **Ask**.
 
 An agent with the Safety setting **Allow everything** never asks about connector tools. A category at **Ask** runs as if it were at **Always allow**. A category at **Denied** still refuses.
 

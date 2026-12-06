@@ -18,7 +18,8 @@ import {
 import { ComingSoonTag } from "./comingSoon";
 import { VisibilityTimers } from "./Visibility";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AgentView, GroupView, JobDetail, JobRunEntry, JobSummary } from "@catervas/daemon";
+import type { AgentView, GroupView, JobAccessNeed, JobDetail, JobRunEntry, JobSummary } from "@catervas/daemon";
+import { accessNeedWords } from "./connectorAccess";
 import {
   addStep,
   changeStep,
@@ -405,6 +406,7 @@ function JobEditor({ owner, agents, jobId }: { owner: JobsOwner; agents: AgentVi
         </select>
       </label>
       )}
+      {detail?.agent && detail.accessNeeds.length > 0 && <AccessNeeds agentId={detail.agent.id} needs={detail.accessNeeds} />}
       <WakesUp draft={draft} onChange={update} problems={problems.wake} inWorkspace={owner.kind === "group"} groupId={owner.kind === "group" ? owner.id : null} />
       <div className="space-y-1">
         {efforts && efforts.length > 0 ? (
@@ -1359,6 +1361,26 @@ export function JobsComingUp({ jobs, limit = 5, showOwner = true }: { jobs: List
         );
       })}
       {jobs.length > limit && <li className="border-t border-line px-4 py-2 text-[12px] text-ink-3">{jobs.length - limit} more</li>}
+    </ul>
+  );
+}
+
+/**
+ * Under the agent that runs a job, a line for each category of a connector its runs had to ask about and that is
+ * still at Ask, with a link to the level (the screen design of levels of access, section "Jobs"). Catervas writes
+ * it after the first run that asked, and it goes once the level is no longer Ask.
+ */
+function AccessNeeds({ agentId, needs }: { agentId: string; needs: JobAccessNeed[] }) {
+  return (
+    <ul className="space-y-1" aria-label="Levels of access this job waits on">
+      {needs.map((need) => (
+        <li key={`${need.connector}/${need.category}`} className="text-[12px] text-wait-ink">
+          {accessNeedWords(need)}{" "}
+          <button type="button" className="font-medium underline underline-offset-2" onClick={() => store.openSettings(agentId, "access")}>
+            Change the level
+          </button>
+        </li>
+      ))}
     </ul>
   );
 }

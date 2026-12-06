@@ -96,3 +96,58 @@ export function differentWords(category: AccessCategoryView): string | null {
   if (category.workspaceLevel === null || category.from !== "agent" || category.level === category.workspaceLevel) return null;
   return `Different from the workspace, which says ${LEVEL_WORDS[category.workspaceLevel]}.`;
 }
+
+/**
+ * The first-day note (the screen design, section "The first day"). Connectors that agents already had took the
+ * starting levels, so agents began to ask before they send, change or delete. The Access screen shows this note the
+ * first time a person opens it, and the workspace's Home shows it until it is closed or shown there.
+ */
+export const FIRST_DAY_TITLE = "New: levels of access.";
+export const FIRST_DAY_WORDS =
+  "Your agents now ask before they send, change or delete with a connector. Reading still goes ahead. Set a category to Always allow where you want no question.";
+
+/** Where this browser remembers that the first-day note was shown. */
+export const FIRST_DAY_KEY = "catervas.accessLevels.firstDayShown";
+
+/** The part of the browser's storage the note needs, or null where storage is closed. */
+export type NoteStorage = Pick<Storage, "getItem" | "setItem"> | null;
+
+/** The browser's storage, or null where it is closed, as it is in some private windows. */
+export function noteStorage(): NoteStorage {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether this browser already showed the first-day note. Without storage it counts as shown, so it never nags. */
+export function firstDayShown(storage: NoteStorage): boolean {
+  if (storage === null) return true;
+  try {
+    return storage.getItem(FIRST_DAY_KEY) !== null;
+  } catch {
+    return true;
+  }
+}
+
+export function markFirstDayShown(storage: NoteStorage, now: number = Date.now()): void {
+  try {
+    storage?.setItem(FIRST_DAY_KEY, String(now));
+  } catch {
+    // Without storage the note is not shown at all, so there is nothing to remember.
+  }
+}
+
+/**
+ * Whether the first-day note shows: only where this Catervas has levels of access, only once there is a connector
+ * whose levels changed, and only until this browser showed it.
+ */
+export function showsFirstDayNote(input: { offered: boolean; connectors: number; shown: boolean }): boolean {
+  return input.offered && input.connectors > 0 && !input.shown;
+}
+
+/** The line on a job's screen for a category its runs ask about (the screen design, section "Jobs"). */
+export function accessNeedWords(need: { title: string; category: string }): string {
+  return `This job needs ${need.category} in ${need.title}, which is at Ask, so a run waits for you there.`;
+}

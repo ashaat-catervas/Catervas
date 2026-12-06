@@ -19,7 +19,7 @@ import type {
   SkillInfo,
 } from "@catervas/daemon";
 import { GoalPanel } from "./GoalPanel";
-import { ConnectorAccess } from "./ConnectorAccess";
+import { ConnectorAccess, FirstDayHomeNote } from "./ConnectorAccess";
 import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
 import { Panel, PanelEmpty, RecentList, SharedAccess, StateBar, usePeek } from "./Dashboard";
 import { AgentListRow } from "./Home";
@@ -534,6 +534,15 @@ function Workspace({
             {/* The first-use checklist sits under the message box, where the rail's Home leads. */}
             <div className="mb-4 empty:hidden">
               <Checklist />
+            </div>
+            {/* The first-day note of levels of access, until it is closed or shown on an Access screen. */}
+            <div className="mb-4 empty:hidden">
+              <FirstDayHomeNote
+                offered={offers.connectorAccess}
+                workspaceConnectors={group.connectors.length}
+                members={members}
+                onOpenWorkspaceAccess={() => setTab("access")}
+              />
             </div>
             {/* The card that leads to Visibility, until a site is chosen or the person closes it. */}
             {offers.visibility && (

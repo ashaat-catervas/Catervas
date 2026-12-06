@@ -37,7 +37,7 @@ import type { Sockets } from "./sockets.js";
 import type { GitHub } from "./github.js";
 import { WorkspaceItems } from "./items.js";
 import { LoopBook } from "./loop-book.js";
-import { JobBook, type JobOwner, type JobShelf } from "./job-book.js";
+import { JobBook, type JobAccessNeed, type JobOwner, type JobShelf } from "./job-book.js";
 import { JobRunner, type SessionChoices } from "./job-runs.js";
 import { Kanban } from "./kanban.js";
 import type { ManagerOptions } from "./manager.js";
@@ -77,6 +77,8 @@ export interface WorkspaceAgents {
   /** The connectors and skills on the shelf, which a job can be given; left out where there is no shelf. */
   jobShelf?(): JobShelf;
   jobMissingKeys?(jobId: string, name: string): string[];
+  /** The categories of connectors a job's runs asked about that are still at Ask for the agent that runs it. */
+  jobAccessNeeds?(jobId: string, runnerId: string): JobAccessNeed[];
   lendJobSkills?(agentId: string, runId: string, names: string[]): { name: string; path: string; description: string }[];
   takeBackJobSkills?(agentId: string, runId: string): void;
   /** Forget every key a deleted job held for its connectors. */
@@ -323,6 +325,7 @@ export class WorkspaceManager {
         ...(agents.modelChoices && { models: (agentId: string) => agents.modelChoices!(agentId) }),
         ...(agents.jobShelf && { shelf: () => agents.jobShelf!() }),
         ...(agents.jobMissingKeys && { missingKeys: (jobId: string, name: string) => agents.jobMissingKeys!(jobId, name) }),
+        ...(agents.jobAccessNeeds && { accessNeeds: (jobId: string, runnerId: string) => agents.jobAccessNeeds!(jobId, runnerId) }),
         ...(agents.forgetJobKeys && { forgetKeys: (jobId: string) => agents.forgetJobKeys!(jobId) }),
         pullRequestRepositories: (groupId: string) => {
           const spec = this.store.listGroups().find((group) => group.spec.id === groupId)?.spec;
