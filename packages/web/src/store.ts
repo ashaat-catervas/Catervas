@@ -3620,6 +3620,11 @@ class Store {
     await this.attempt(() => call("DELETE", `/api/groups/${groupId}`));
   }
 
+  /** Close a workspace that was handed over to its client: its agents, with their sign-ins, and then the workspace go. */
+  async closeGroup(groupId: string): Promise<void> {
+    await this.attempt(() => call("POST", `/api/groups/${groupId}/close`));
+  }
+
   private async reloadLibrary(): Promise<void> {
     const [connectors, skills] = await Promise.all([
       call<LibraryConnector[]>("GET", "/api/connectors"),

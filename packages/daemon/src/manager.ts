@@ -1268,6 +1268,17 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.mail.forget(id);
   }
 
+  /**
+   * Close a workspace when its work ends and it is handed to the client (card kcard_81607cadb1): delete each of its
+   * agents, with their folders, connectors, keys and sign-ins, then the workspace itself with its own sign-ins. The
+   * person downloads the workspace for the client first; nothing of it is kept after.
+   */
+  async closeGroup(id: string): Promise<void> {
+    this.workspaces.groupSpec(id);
+    for (const member of this.workspaces.members(id)) await this.destroy(member.id);
+    this.deleteGroup(id);
+  }
+
   groupSpec(id: string): GroupSpec {
     return this.workspaces.groupSpec(id);
   }
