@@ -155,5 +155,26 @@ describe("Goose in the cloud", () => {
     expect(started.GOOSE_PROVIDER).toBe("chatgpt_codex");
     expect(started.ANTHROPIC_API_KEY).toBeUndefined();
   });
+
+  // On 6 December 2026 the owner's ChatGPT sign-in failed on staging, and the panel still said "Sent".
+  it("answers a pasted address with OpenAI's real refusal, in words that say what to do", async () => {
+    const group = (await call("POST", "/api/groups", { name: "Goose refused" })).body.id as string;
+    const made = await call("POST", "/api/agents", { name: "Rex", harness: { id: "goose" }, groupId: group });
+    expect((await call("POST", `/api/agents/${made.body.id}/harness/chatgpt`)).status).toBe(200);
+    const refused = await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/return`, { address: "http://localhost:1455/auth/callback?code=refused&state=stand-in" });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain("OpenAI did not accept this sign-in");
+    expect(JSON.stringify(refused.body)).toContain("within 5 minutes");
+    // The same address again: the sign-in has ended, and the answer says why.
+    const again = await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/return`, { address: "http://localhost:1455/auth/callback?code=refused&state=stand-in" });
+    expect(again.status).toBe(409);
+    expect(JSON.stringify(again.body)).toContain("OpenAI did not accept this sign-in");
+    expect((await call("GET", `/api/agents/${made.body.id}`)).body.modelAccount.uses).toBe("workspace-key");
+  });
+
+  it("says plainly when Goose stopped waiting for the address", async () => {
+    const { chatGptFailureWords } = await import("../src/agent-object.js");
+    expect(chatGptFailureWords("OAuth flow failed: timed out waiting for callback")).toContain("waits only 5 minutes");
+  });
 });
 

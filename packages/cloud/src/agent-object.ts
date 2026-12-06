@@ -407,6 +407,23 @@ function newBoxKey(): string {
   return [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** How long a pasted ChatGPT address waits for Goose's answer before the person is told it was sent. */
+const CHATGPT_RESULT_WAIT_MS = 30_000;
+
+/**
+ * Why a ChatGPT sign-in did not finish, in words a person can act on. Goose waits 300 seconds for the address
+ * (OAUTH_TIMEOUT_SECS in its chatgpt_codex provider), and OpenAI takes each code once.
+ */
+export function chatGptFailureWords(error: string): string {
+  if (/timed? ?out|timeout|elapsed/i.test(error)) {
+    return "The ChatGPT sign-in ended, because Goose waits only 5 minutes for the address. Start it again, and paste the new address within 5 minutes.";
+  }
+  if (/401|403|unauthori[sz]ed|invalid_grant|validate your token|exchange failed/i.test(error)) {
+    return "OpenAI did not accept this sign-in. Each address works only once, and only for the sign-in page that was opened last. Start the sign-in again, and paste the new address within 5 minutes.";
+  }
+  return `The ChatGPT sign-in did not finish: ${error.slice(0, 300)} Start it again.`;
+}
+
 const K = {
   inbox: "agent.inbox",
   /** What a job lent each of its run's conversations: the job's model and connectors, by Catervas's id for it. */
@@ -456,6 +473,8 @@ const K = {
   openRouterSignIn: "agent.openrouter-sign-in",
   /** A ChatGPT sign-in under way inside the container: the page Goose gave, and who started it. */
   chatgptSignIn: "agent.chatgpt-sign-in",
+  /** How the last ChatGPT sign-in ended, so that a pasted address can be answered with the real result. */
+  chatgptOutcome: "agent.chatgpt-outcome",
   heldForSignIn: "agent.held-for-sign-in",
   /** Set while the agent waits for a place to wake after a cap refused it (`WantsWake`). */
   wantsWake: "agent.wants-wake",
@@ -2786,6 +2805,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
         if (!this.box?.running || !this.link) await this.wake("a ChatGPT sign-in");
         await this.boxCall("/browser-pages-clear");
         this.kv(K.chatgptSignIn, { page: null });
+        this.kv(K.chatgptOutcome, null);
       });
       // Goose answers only when the sign-in has ended, so its answer is waited for apart from this call.
       this.ctx.waitUntil(this.runChatGptSignIn(person));
@@ -2806,7 +2826,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
   /** The person pasted the address ChatGPT sent their browser to: it is passed on to Goose in the container. */
   async returnChatGptSignIn(address: unknown): Promise<Answer<{ ok: true }>> {
     return guarded(async () => {
-      if (this.get(K.chatgptSignIn) == null || !this.box?.running) throw new CatervasError(409, "No ChatGPT sign-in is under way for this agent. Start it again.");
+      if (this.get(K.chatgptSignIn) == null || !this.box?.running) {
+        const ended = this.get<{ ok: boolean; error?: string }>(K.chatgptOutcome);
+        if (ended && !ended.ok) throw new CatervasError(409, chatGptFailureWords(ended.error ?? ""));
+        throw new CatervasError(409, "No ChatGPT sign-in is under way for this agent. Start it again.");
+      }
       let url: URL;
       try {
         url = new URL(String(address ?? "").trim());
@@ -2819,6 +2843,14 @@ export class AgentObject extends DurableObject<CloudEnv> {
       }
       const answer = (await this.boxCall("/sign-in-return", { path: url.pathname + url.search })) as { status?: number; error?: string };
       if (answer.error) throw new CatervasError(502, answer.error);
+      // Goose now trades the code with OpenAI. Its answer is waited for, so that the person learns whether it worked:
+      // until 6 December 2026 "Sent" was shown even when OpenAI refused the code.
+      for (let waited = 0; waited < CHATGPT_RESULT_WAIT_MS; waited += 250) {
+        const outcome = this.get<{ ok: boolean; error?: string }>(K.chatgptOutcome);
+        if (outcome?.ok) return { ok: true as const };
+        if (outcome && !outcome.ok) throw new CatervasError(400, chatGptFailureWords(outcome.error ?? ""));
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
       return { ok: true as const };
     });
   }
@@ -2827,6 +2859,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
   private async runChatGptSignIn(person: { id: string; name?: string | null; email?: string | null }): Promise<void> {
     try {
       await this.link!.request("harness.signIn", { methodId: "chatgpt", request: CHATGPT_REQUEST }, CHATGPT_SIGN_IN_MS);
+      this.kv(K.chatgptOutcome, { ok: true, at: Date.now() });
       await this.serial(async () => {
         this.kv<ModelAccount>(K.modelAccount, { uses: "chatgpt", personId: person.id, name: person.name ?? person.email ?? "Someone", since: Date.now() });
         this.kv(K.chatgptSignIn, null);
@@ -2838,6 +2871,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       });
     } catch (error) {
       this.kv(K.chatgptSignIn, null);
+      this.kv(K.chatgptOutcome, { ok: false, error: (error as Error).message, at: Date.now() });
       this.note("error", { message: `The ChatGPT sign-in did not finish: ${(error as Error).message}` });
       await this.tellWorkspace().catch(() => undefined);
     }
