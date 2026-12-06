@@ -578,7 +578,19 @@ function BrandStep({
     setFilling(true);
     try {
       const filled = await call<{ brand: Brand; pages: { id: string; path: string }[] }>("POST", `${base}/brand/suggest`);
-      setBrand(filled.brand);
+      // The lists gain what the pages name, after what the form holds already. A name the person typed stays; the
+      // pages' name replaces only an empty name or the one guessed from the site's address.
+      const merge = (had: string[], found: string[]) => {
+        const kept = [...had];
+        for (const each of found) if (!kept.some((item) => item.toLowerCase() === each.toLowerCase())) kept.push(each);
+        return kept.slice(0, 20);
+      };
+      setBrand((had) => ({
+        name: had.name.trim() === "" || had.name === view.brandSuggestion.name ? filled.brand.name : had.name,
+        otherNames: merge(had.otherNames, filled.brand.otherNames),
+        competitors: merge(had.competitors, filled.brand.competitors),
+        exclude: merge(had.exclude, filled.brand.exclude),
+      }));
       setFilledFrom(filled.pages);
     } catch (error) {
       onProblem((error as Error).message);
@@ -607,7 +619,7 @@ function BrandStep({
                 <Button variant={view.brand ? "plain" : "primary"} disabled={filling || saving} onClick={() => void fill()}>
                   <Sparkles size={14} aria-hidden /> {filling ? "Reading your pages…" : "Fill from your pages"}
                 </Button>
-                <span className="text-ink-3">Visibility sends the text of up to 12 of the workspace's pages to the cheapest of your models, in one call on your OpenRouter account.</span>
+                <span className="text-ink-3">Visibility sends the text of up to 12 of the workspace's pages to the cheapest of your models that does not search the web, in one call on your OpenRouter account.</span>
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-3">
@@ -625,7 +637,7 @@ function BrandStep({
             )}
             {filledFrom && (
               <p className="text-ink-2" role="status">
-                Filled from {filledFrom.length === 1 ? "1 page" : `${filledFrom.length} pages`}: {filledFrom.map((page) => page.path).join(", ")}. Check each field, then save.
+                Filled from {filledFrom.length === 1 ? "1 page" : `${filledFrom.length} pages`}: {filledFrom.map((page) => page.path).join(", ")}. Visibility added what it found to each field. Check each field, then save.
               </p>
             )}
           </div>

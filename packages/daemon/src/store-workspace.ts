@@ -1526,6 +1526,25 @@ export class WorkspaceData {
   }
 
   /** Write a line of a card's history. */
+  /** Add what an agent of a workspace spent on model use to its month, as "YYYY-MM". */
+  addSpending(groupId: string, agent: { id: string; name: string }, month: string, usd: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_spending (group_id, agent_id, agent_name, month, usd) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(group_id, agent_id, month) DO UPDATE SET usd = usd + excluded.usd, agent_name = excluded.agent_name`,
+      )
+      .run(groupId, agent.id, agent.name, month, usd);
+  }
+
+  /** What a workspace's agents spent on model use, by month and agent, newest month first, for the last `months` months. */
+  spending(groupId: string, months: number): { month: string; agentId: string; agentName: string; usd: number }[] {
+    const rows = this.db
+      .prepare(`SELECT month, agent_id, agent_name, usd FROM workspace_spending WHERE group_id = ? ORDER BY month DESC, usd DESC`)
+      .all(groupId) as { month: string; agent_id: string; agent_name: string; usd: number }[];
+    const kept = [...new Set(rows.map((row) => row.month))].slice(0, months);
+    return rows.filter((row) => kept.includes(row.month)).map((row) => ({ month: row.month, agentId: row.agent_id, agentName: row.agent_name, usd: row.usd }));
+  }
+
   /** Note one thing an agent of a workspace did. Only the newest `keep` of each workspace are kept. */
   addActivity(entry: Omit<WorkspaceActivity, "id">, groupId: string, keep = ACTIVITY_KEEP): void {
     const made = this.db
