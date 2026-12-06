@@ -13,6 +13,11 @@ export class FakeService {
   renewals = 0;
   /** How long a sign-in lasts, in seconds. */
   lifetime = 3600;
+  /**
+   * True to name who signed in, as an OpenID service does, in an identity token beside the first sign-in (never beside
+   * a renewal), with the email address "<login>@example.com".
+   */
+  namesAccount = false;
   private counter = 0;
   private readonly clients = new Set<string>();
   private readonly codes = new Map<string, { challenge: string; account: string; client: string }>();
@@ -228,7 +233,8 @@ export class FakeService {
             return json(400, { error: "invalid_grant" });
           }
           this.revokeEarlier(entry.account, entry.client);
-          return json(200, this.issue(entry.account, entry.client));
+          const identity = this.namesAccount ? { id_token: identityToken({ sub: entry.account, email: `${entry.account}@example.com` }) } : {};
+          return json(200, { ...this.issue(entry.account, entry.client), ...identity });
         }
         const account = this.refresh.get(form.get("refresh_token") ?? "");
         if (!account) return json(400, { error: "invalid_grant" });
@@ -2373,4 +2379,10 @@ export class FakeRelay {
     }
     answer(404, "{}", "relay");
   }
+}
+
+/** An identity token as an OpenID service gives it: three parts, of which Catervas reads only the middle one. */
+function identityToken(claims: Record<string, unknown>): string {
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return `${part({ alg: "none" })}.${part(claims)}.`;
 }

@@ -77,6 +77,7 @@ export type { SlackStatus } from "./slack-bridge.js";
 export type { ConnectedPage, DeletedPage, PageConnections, PageContent, PageVersion, FolderSummary, ItemKind, WorkspaceItem, WorkspaceItemSummary } from "./items.js";
 export type { PageChange, VersionInfo } from "./page-store.js";
 export type { KanbanAssignee, KanbanBoard, KanbanCardDetail, KanbanCardView, KanbanColumnView, KanbanComment, KanbanPlace } from "./kanban.js";
+export type { PageTextHit } from "./page-search.js";
 export { KANBAN_PAGE_SIZE } from "./kanban.js";
 export type { AgentDraftView, MailboxSettings, MailboxView, MailLevel, MailListItem, MailListView, MailMessageView, MailTag } from "./email-sources.js";
 export type { DomainAliasView, DomainEmailList, DomainEmailSummary, DomainEmailView, DomainMailView, MailDomainView } from "./domain-mail.js";
@@ -87,7 +88,7 @@ export type { FieldInfo, RecordInfo, TableRead } from "./tables.js";
 export { WORKSPACE_CONNECTOR } from "./workspace-mcp.js";
 export { WHITEBOARD_CONNECTOR, setWhiteboardAskWait } from "./whiteboard-mcp.js";
 export { JOBS_CONNECTOR, JOB_QUESTION, JOB_LIMITS, type JobLimits, type JobRunView, type JobStatus, type EffortLevels } from "./job-runs.js";
-export { JobSave, RUN_RESULT_WORDS, type JobDetail, type JobRunEntry, type JobSummary, type RunResult } from "./job-book.js";
+export { JobSave, RUN_RESULT_WORDS, type JobAccessNeed, type JobDetail, type JobRunEntry, type JobSummary, type RunResult } from "./job-book.js";
 export { LOOP_DEFAULTS, LOOP_MAX, type LoopRunView, type LoopSettings, type LoopState, type LoopView } from "./loop-book.js";
 export { BUILT_IN_LOOP_TEMPLATES, LOOP_SYMBOLS, type LoopSymbol, type LoopTemplateQuestion, type LoopTemplateView } from "./loop-templates.js";
 export type { JobDrawing } from "./store.js";
@@ -183,6 +184,8 @@ export interface DaemonOptions {
   exportCheckMs?: number;
   /** How often Catervas asks GitHub for new pull request comments that wake a job; once a minute unless a test asks for less. */
   pullRequestCheckMs?: number;
+  /** How often Catervas looks at the mailboxes for jobs that wake for each email; once a minute unless a test asks for less. */
+  emailCheckMs?: number;
   /** False to leave old tool output whole, for tests that read it; Catervas shortens it after 30 days otherwise. */
   historyTrim?: boolean;
   /** The limits on handing Catervas's notices to agents. Tests change them. */
@@ -444,6 +447,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   manager.visibility.start(options.exportCheckMs);
   // Jobs that wake for pull request comments: Catervas asks GitHub once a minute for new comments (card kcard_716c18fa97).
   manager.workspaces.pullRequestComments.start(options.pullRequestCheckMs);
+  // Jobs that wake for each email: at once for the workspace's own domains, and once a minute for Outlook.
+  manager.emailJobs.start(options.emailCheckMs);
   // Conversations unused for 30 days keep only the start and the end of each long tool output, looked at once a day.
   if (options.historyTrim !== false) manager.historyTrim.start();
   // Notices that were waiting when Catervas went down are handed over now.

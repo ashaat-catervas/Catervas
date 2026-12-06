@@ -776,9 +776,17 @@ export class AgentObject extends DurableObject<CloudEnv> {
     };
   }
 
-  /** Delete the agent: its container, its saves and its record. */
+  /**
+   * Delete the agent: its container, its saves and its record. Asked again, as a workspace's close that stopped
+   * halfway does, it finds its tables already gone and only makes sure the container and the alarm are too.
+   */
   async forget(): Promise<void> {
-    const id = this.agentIdOrNull();
+    let id: string | null = null;
+    try {
+      id = this.agentIdOrNull();
+    } catch {
+      // Emptied already by an earlier forget, in this same run of the object.
+    }
     this.link?.close();
     this.kv(K.destroying, true);
     await this.endBox();

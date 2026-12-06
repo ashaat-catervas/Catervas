@@ -753,6 +753,8 @@ export interface ItemChange {
   name: string;
   kind: "page" | "spreadsheet" | "slides" | "creative";
   made: boolean;
+  /** For a page that was there, its version just before the change, when the change made a new version. */
+  versionBefore?: number;
 }
 
 /**
@@ -792,7 +794,14 @@ const ITEM_CHANGING_TOOLS = new Set([
  * item is the one the answer names, or else the one the call named. Nothing is shown when neither is found, and a
  * failure here never fails the tool, whose work is done.
  */
-function showChange(items: WorkspaceItems, caller: WorkspaceCaller, name: string, args: Args, answer: unknown): void {
+function showChange(
+  items: WorkspaceItems,
+  caller: WorkspaceCaller,
+  name: string,
+  args: Args,
+  answer: unknown,
+  before: { id: string; version: number } | null = null,
+): void {
   if (!caller.showItemChanged || !ITEM_CHANGING_TOOLS.has(name)) return;
   // add_knowledge that found the lesson already written changed nothing.
   if ((answer as { added?: unknown } | null)?.added === false) return;
@@ -801,16 +810,30 @@ function showChange(items: WorkspaceItems, caller: WorkspaceCaller, name: string
     const named = [answered, args.item, args.page, args.design].find((each): each is string => typeof each === "string" && each !== "");
     if (named === undefined) return;
     const record = items.resolve(caller.groupId, named);
+    // The version the page had before the call is named only when the call made a new one after it.
+    const after = before?.id === record.id ? items.pageVersionOf(caller.groupId, record.id) : null;
+    const versionBefore = before && after && after.version > before.version ? before.version : undefined;
     caller.showItemChanged({
       groupId: caller.groupId,
       itemId: record.id,
       name: record.name,
       kind: kindName(record) as ItemChange["kind"],
       made: name.startsWith("create_"),
+      ...(versionBefore !== undefined && { versionBefore }),
     });
   } catch {
     // The item went meanwhile, or the answer named something else: there is nothing to show.
   }
+}
+
+/**
+ * The page a tool that changes items is about to change, and its version now, read before the call so that the
+ * version before the change is known after it. Null for a tool that makes something new or names no page.
+ */
+function pageBefore(items: WorkspaceItems, caller: WorkspaceCaller, name: string, args: Args): { id: string; version: number } | null {
+  if (!caller.showItemChanged || !ITEM_CHANGING_TOOLS.has(name) || name.startsWith("create_")) return null;
+  const named = [args.item, args.page].find((each): each is string => typeof each === "string" && each !== "");
+  return named === undefined ? null : items.pageVersionOf(caller.groupId, named);
 }
 
 /** How long a delete waits for the owner's answer before telling the agent it is still waiting. */
@@ -1383,6 +1406,7 @@ export async function registerWorkspaceMcp(
     removed: REMOVED_TOOLS,
     authorise,
     call: async (caller, name, args) => {
+      const before = pageBefore(items, caller, name, args);
       const result =
         notices && name === "read_goal"
           ? notices.readGoal(caller)
@@ -1397,7 +1421,7 @@ export async function registerWorkspaceMcp(
             : name === "read_workspace_overview"
               ? workspaceOverview(overviewSources(items, caller.groupId, kanban, caller.book, notices && (() => notices.readGoal(caller))), caller)
               : await callTool(items, files, kanban, mail, caller, name, args);
-      showChange(items, caller, name, args, result);
+      showChange(items, caller, name, args, result, before);
       // Whatever arrived for the agent while it was working comes with the answer, so that it need not wait for the reply to end.
       const arrived = notices?.arrived(caller) ?? "";
       if (arrived === "") return result;

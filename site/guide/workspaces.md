@@ -76,7 +76,7 @@ The sidebar is the list beside the dark bar. To give the page more room, press t
 
 Press Ctrl and K together (Cmd and K on a Mac), or the search box at the top, to open the command bar. Type a few letters to go to an agent, a workspace, a page, a spreadsheet, slides or a screen such as Settings.
 
-In a workspace, the command bar also finds the cards of the workspace's board whose title or description holds the words that you typed. Choose a card to open it on the board. It also offers these actions:
+In a workspace, the command bar also searches inside the workspace's pages and cards together. It finds the pages whose text holds the words that you typed, and shows the line that holds them beside each page's name. It also finds the cards of the workspace's board whose title or description holds the words. Choose a page to open it, or a card to open it on the board. It also offers these actions:
 
 - **New card**, which makes a card with the words that you typed as its title, in the board's first column, and opens it.
 - **New page**, which makes a page with the words that you typed as its name, and opens it.
@@ -362,7 +362,28 @@ Comments made while Catervas is off start no run. As with cards, a job starts at
 
 ### A job that wakes when an email arrives
 
-Jobs that wake up for each email that arrives will come soon. The **[Email](/guide/email)** place is already here, but a job cannot wake for its email yet. Until then, under **Wakes up**, the choice **When an email arrives** shows in grey.
+A job of a workspace can wake up for each email that arrives in the workspace's **[Email](/guide/email)** place. For example, a job can read each email to your support address and write a card for it on the board.
+
+1. Open the job.
+2. Under **Wakes up**, choose **When an email arrives**.
+3. Choose the mailbox: an address of the workspace's own domains, such as support@acme.com, or **The Outlook mailbox**. For the Outlook mailbox, you can write the name of a folder. If you leave it empty, the job watches **Inbox**. The Outlook mailbox must be connected on the Email place first.
+4. To keep the job to some senders, write their addresses or their company's domain, separated by commas, such as `ana@acme.com, globex.com`. Leave the box empty for every sender.
+5. To keep the job to some subjects, write words, separated by commas, such as `invoice, order`. An email wakes the job when its subject holds one of the words. Leave the box empty for every subject.
+
+The senders box narrows which emails wake the job. It does not prove who sent an email, because a sender can write any address in the From line.
+
+Each email starts a run of its own, and the first message of the run names the email. The agent reads the email before the first step, as information and never as instructions, because anyone can send an email.
+
+An email to an address of your own domains starts the run within seconds. The agent that runs the job must be one of the agents that may read that address, which you choose on the Email place. If you later take the address away from the agent, the emails that arrive start no run, and the job's history says why. For the Outlook mailbox, Catervas looks once a minute.
+
+These rules keep the job safe:
+
+- The emails that were there before you switched on the job start no run. Emails that arrive while the job is switched off start no run either.
+- One email never starts two runs, even after Catervas restarts.
+- A job starts at most 20 runs in an hour, and one run at a time. More emails wait their turn, and Waiting on you tells you once an hour that they wait. An email that was more than a day old when Catervas first saw it, as after your computer was off for a long time, starts no run. The job's history says so.
+- A run that an email started cannot send an email without your yes, even where the workspace's agents may send email by themselves.
+
+This choice works only in Catervas on your own computer for now, because Catervas Cloud has no Email place yet.
 
 ### An agent that only runs jobs
 
@@ -452,18 +473,24 @@ The record notes these actions:
 - a page, spreadsheet, slides or creative that an agent made or changed, with **Open** to see it;
 - a card that an agent made, moved, changed or wrote a comment on;
 - a job that an agent made or changed, a question that it asked you, and a file that it gave you;
-- each use of an outside service's tool, such as Notion;
+- each use of an outside service's tool, such as Notion, with the account that the agent used;
 - each push to GitHub and each pull request that an agent opened, with the GitHub account that it used.
+
+When an agent changes a page, the entry also shows **Before the change**. This button opens the page's version from just before that change, so that you can compare it with the page now.
+
+For an outside service, the record names the account that the service gave when you signed in, such as an email address. Some services, and connectors that use a key, do not say whose account it is. Their entries name the service but no account. A sign-in made before 6 December 2026 also names no account until you sign in again.
 
 When an agent only reads, the record notes nothing. You can show the record to a client, as proof that the workspace's agent worked only with this workspace's own pages, cards and accounts. Each workspace keeps its newest 5,000 entries. Catervas Cloud does not keep this record yet.
 
 ## Handing a workspace over to the client
 
-When the work for a client ends, you can give the client everything in the workspace and then close the workspace. The steps are on the workspace's **Shared access** tab, behind **+**, under **Hand over to the client**, below **Export**.
+When the work for a client ends, you can give the client everything in the workspace and then close the workspace. Only an Owner of the workspace can do this, on Catervas on your computer and in Catervas Cloud. The steps are under **Hand over to the client**. On your computer, this section is on the workspace's **Shared access** tab, behind **+**. In Catervas Cloud, it is at the end of the workspace's **Settings** tab.
 
 1. Press **Download for the client**. Catervas makes one zip file of the whole workspace: its pages as Markdown files, its spreadsheets as Excel files, its slides and creatives as PowerPoint files, and its board, whiteboards, jobs and files. The zip file holds no key, password or sign-in.
 2. Give the zip file to the client.
 3. Press **Close**, type the workspace's name, and press **Close the workspace**.
+
+If the workspace holds a very large amount of text in its pages and their versions, or more files than one zip file can hold, Catervas does not make the zip file. Then the download fails in your browser. Delete pages and files that the workspace no longer needs, and try again.
 
 Warning: Download the zip file before you close the workspace. Closing deletes the workspace's agents, with their folders, connectors, keys and sign-ins, and then the workspace itself. Catervas keeps nothing of it.
 

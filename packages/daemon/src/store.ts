@@ -1321,6 +1321,24 @@ const MIGRATIONS: string[] = [
      connected_at INTEGER NOT NULL,
      PRIMARY KEY (group_id, person_id)
    );`,
+  // Levels of access on a job's screen (6 December 2026): each category of a connector that a run of the job had to
+  // ask the person about, so that the job's screen can say "This job needs Send mail in Gmail, which is at Ask, so a
+  // run waits for you there". Only the first time is kept; the level itself is worked out when the job is read.
+  `CREATE TABLE IF NOT EXISTS job_access_asks (
+     job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+     connector TEXT NOT NULL,
+     category TEXT NOT NULL,
+     first_at INTEGER NOT NULL,
+     PRIMARY KEY (job_id, connector, category)
+   );`,
+  // The record of a workspace's agents' actions names, for a page an agent changed, the page's version just before the
+  // change, so that the person can open it (card kcard_401b4c21ac, 6 December 2026). A table of its own rather than a
+  // column, so that the step makes a table only when it is missing, as every step since the early ones does.
+  `CREATE TABLE IF NOT EXISTS workspace_activity_versions (
+     activity_id INTEGER PRIMARY KEY REFERENCES workspace_activity(id) ON DELETE CASCADE,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     version_before INTEGER NOT NULL
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -1681,8 +1699,8 @@ export interface FolderRow {
 export type JobRunState = "waiting" | "running" | "asking" | "done" | "failed" | "stopped" | "skipped" | "missed";
 
 /**
- * What started a run: its schedule, a wake-up caught up on after Catervas was off, or a person pressing Run now.
- * "email" is only in the history of runs started before email left Catervas for its launch (29 November 2026).
+ * What started a run: its schedule, a wake-up caught up on after Catervas was off, a person pressing Run now, an
+ * email that arrived, a card that landed in a column or a pull request comment.
  */
 export type JobRunTrigger = "schedule" | "catch-up" | "manual" | "email" | "card" | "pull-request-comment";
 
@@ -1720,8 +1738,10 @@ export interface JobRunPullRequestComment {
 
 /** The email that started a run of a job that woke for each email, kept in the history of such runs. */
 export interface JobRunEmail {
-  /** Outlook's code for the email, which read_email takes. */
+  /** The email's id: Outlook's code, which read_email takes, or for an address of the workspace's own domains, the id read_domain_email takes. */
   id: string;
+  /** For an email to an address of the workspace's own domains, that address; absent for the Outlook mailbox. */
+  address?: string | null;
   from: string | null;
   subject: string;
   /** When it arrived, in UTC. */
@@ -2184,6 +2204,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   job_extras: "workspace",
   job_loops: "workspace",
   job_loop_choices: "workspace",
+  job_access_asks: "workspace",
   visibility_days: "workspace",
   visibility_fixes: "workspace",
   visibility_drafts: "workspace",
@@ -2221,6 +2242,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   session_costs: "agent",
   session_trims: "agent",
   workspace_activity: "workspace",
+  workspace_activity_versions: "workspace",
   kanban_sub_cards: "workspace",
   page_blocks: "workspace",
   page_deleted: "workspace",

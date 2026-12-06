@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { AccessCategoryView, AccessConnectorView, AccessLevel } from "@catervas/core";
 import {
+  FIRST_DAY_KEY,
+  FIRST_DAY_TITLE,
+  FIRST_DAY_WORDS,
+  accessNeedWords,
   accessSentence,
+  firstDayShown,
+  markFirstDayShown,
+  showsFirstDayNote,
   countsWords,
   differentWords,
   loosenedBy,
@@ -66,5 +73,50 @@ describe("the words of the Access screen", () => {
       "Different from the workspace, which says Ask.",
     );
     expect(differentWords(category("Send mail", "ask", { from: "workspace", workspaceLevel: "ask" }))).toBeNull();
+  });
+});
+
+describe("the first-day note", () => {
+  const memory = () => {
+    const kept = new Map<string, string>();
+    return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), kept };
+  };
+
+  it("uses the words of the screen design", () => {
+    expect(`${FIRST_DAY_TITLE} ${FIRST_DAY_WORDS}`).toBe(
+      "New: levels of access. Your agents now ask before they send, change or delete with a connector. Reading still goes ahead. Set a category to Always allow where you want no question.",
+    );
+  });
+
+  it("shows once in a browser: not shown before, shown after it is marked", () => {
+    const storage = memory();
+    expect(firstDayShown(storage)).toBe(false);
+    markFirstDayShown(storage, 1000);
+    expect(firstDayShown(storage)).toBe(true);
+    expect(storage.kept.get(FIRST_DAY_KEY)).toBe("1000");
+  });
+
+  it("counts as shown where storage is closed, so that it never comes back on every visit", () => {
+    expect(firstDayShown(null)).toBe(true);
+    const broken = { getItem: () => { throw new Error("closed"); }, setItem: () => { throw new Error("closed"); } };
+    expect(firstDayShown(broken)).toBe(true);
+    expect(() => markFirstDayShown(broken)).not.toThrow();
+  });
+
+  it("shows only where levels of access are offered, once there is a connector, and only until it was shown", () => {
+    expect(showsFirstDayNote({ offered: true, connectors: 2, shown: false })).toBe(true);
+    // The cloud offers no levels of access yet.
+    expect(showsFirstDayNote({ offered: false, connectors: 2, shown: false })).toBe(false);
+    // With no connector, no level changed, so there is nothing to say.
+    expect(showsFirstDayNote({ offered: true, connectors: 0, shown: false })).toBe(false);
+    expect(showsFirstDayNote({ offered: true, connectors: 2, shown: true })).toBe(false);
+  });
+});
+
+describe("the line on a job's screen", () => {
+  it("names the category, the connector and the level, as the screen design says", () => {
+    expect(accessNeedWords({ title: "Gmail", category: "Send mail" })).toBe(
+      "This job needs Send mail in Gmail, which is at Ask, so a run waits for you there.",
+    );
   });
 });

@@ -314,6 +314,20 @@ let made_ = 0;
 describe("jobs on the cloud host", () => {
   const job = (runner: string, steps: unknown[]) => ({ name: "Morning notes", schedule: { days: "every day", time: "07:00" }, runner, steps });
 
+  it("refuses a job that wakes for an email or a pull request comment, which only a person's own computer watches for now", async () => {
+    const made = await call("ada", "POST", "/api/groups", { name: `No watches ${++made_}`, welcomePage: true });
+    const groupId = made.body.id as string;
+    const created = await call("ada", "POST", "/api/agents", { name: "Ray", harness: { id: "claude-code" }, groupId, approvals: "auto-all" });
+    const agentId = created.body.id as string;
+    const steps = [{ key: "a", kind: "task", instructions: "Do it." }];
+    const byEmail = await call("ada", "POST", `/api/groups/${groupId}/jobs`, { name: "Mail", email: { address: "support@acme.com" }, runner: agentId, steps });
+    expect(byEmail.status).toBe(400);
+    expect(JSON.stringify(byEmail.body)).toContain("only in Catervas on your own computer");
+    const byComment = await call("ada", "POST", `/api/groups/${groupId}/jobs`, { name: "Comments", pullRequestComment: {}, runner: agentId, steps });
+    expect(byComment.status).toBe(400);
+    expect(JSON.stringify(byComment.body)).toContain("only in Catervas on your own computer");
+  });
+
   it("tells a run that writes something down to say so in the step's summary, not in a reply", async () => {
     const made = await call("ada", "POST", "/api/groups", { name: `Run learns ${++made_}`, welcomePage: true });
     const groupId = made.body.id as string;
@@ -646,7 +660,7 @@ describe("the Inbox on the cloud host", () => {
     expect(answered).toMatchObject({ by: { name: "Ada" }, choiceLabel: "Allow" });
     // The workspace's object holds the agent's answers and its view, so the Inbox is one call to it, not one call to
     // each agent (scaling study, step 3).
-    const inbox = await runInDurableObject(env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId)), (instance) => instance.inbox());
+    const inbox = await runInDurableObject(env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId)), async (instance) => (await instance.inbox())!);
     expect(inbox.answeredBy).toContain(agentId);
     expect(inbox.answered[0]).toMatchObject({ agentId, by: { name: "Ada" }, choiceLabel: "Allow" });
     expect(inbox.views.find((view) => view.id === agentId)?.pendingPermissions).toEqual([]);

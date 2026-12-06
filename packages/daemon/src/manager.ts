@@ -2,6 +2,8 @@ import { HistoryTrim } from "./history-trim.js";
 import type { CardMoves } from "./kanban-moves.js";
 import { WorkspaceMail } from "./email-sources.js";
 import { DomainMail, type DomainMailOptions } from "./domain-mail.js";
+import { EmailJobs } from "./email-jobs.js";
+import type { EmailWake } from "@catervas/core";
 import type { WorkspaceExports } from "./workspace-exports.js";
 import { VISIBILITY_SIGN_IN, type Visibility } from "./visibility.js";
 import { EventEmitter } from "node:events";
@@ -59,6 +61,9 @@ import {
   ConnectorAccess,
   EMPTY_ACCESS,
   applyAccessChange,
+  categoriesOf,
+  decide,
+  levelFor,
   connectorAccessView,
   type AccessChange,
   type AccessView,
@@ -106,7 +111,7 @@ import type { LoopBook } from "./loop-book.js";
 import { JOB_QUESTION, JOB_RUN_EFFORT, JOBS_CONNECTOR, JobRunner, type JobLimits, type SessionChoices } from "./job-runs.js";
 import { refuseSecondAgent } from "./one-agent.js";
 import { Notices, chatAgentOf, turnNews, type NoticeCaller, type NoticeLimits } from "./notices.js";
-import { JobBook, type JobOwner } from "./job-book.js";
+import { JobBook, type JobAccessNeed, type JobOwner } from "./job-book.js";
 import { syncSkills, type Library } from "./library.js";
 import { CATALOG } from "./catalog.js";
 import { ConnectorGate, type GateAnswer, type GateQuestion } from "./connector-gate.js";
@@ -557,9 +562,11 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         modelChoices: (agentId) => this.modelChoices(agentId),
         jobShelf: () => this.jobShelf(),
         jobMissingKeys: (jobId, name) => this.jobMissingKeys(jobId, name),
+        jobAccessNeeds: (jobId, runnerId) => this.jobAccessNeeds(jobId, runnerId),
         lendJobSkills: (agentId, runId, names) => this.lendJobSkills(agentId, runId, names),
         takeBackJobSkills: (agentId, runId) => this.takeBackJobSkills(agentId, runId),
         forgetJobKeys: (jobId) => this.vault.removePrefix(`agent/${jobId}/`),
+        emailWakeProblem: (groupId, wake, runnerId) => this.emailWakeProblem(groupId, wake, runnerId),
       },
     });
     this.jobs = this.workspaces.jobs;
@@ -584,6 +591,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       microsoft: options.microsoft,
       callLimits: this.callLimits,
       tell: (groupId, agentId, words, shown, about) => this.notices.tellAboutCard(groupId, agentId, words, shown, about),
+      // A run started by an email never sends one without a person's yes (card kcard_716c18fa97).
+      startedByEmail: (agentId, conversation) => this.jobs.startedByEmail(agentId, conversation),
     });
     this.domainMail = new DomainMail({
       signIn: this.signIn,
@@ -593,6 +602,59 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       ...options.domainMail,
     });
     this.domainMail.start();
+    // Jobs that wake for each email: at once for the workspace's own domains, once a minute for Outlook.
+    this.emailJobs = new EmailJobs(
+      this.store,
+      {
+        outlookConnected: (groupId) => this.mail.connected(groupId),
+        outlookNewest: async (groupId, folder) =>
+          (await this.mail.newest(groupId, folder)).map((each) => ({
+            id: each.id,
+            from: each.from?.email ?? null,
+            subject: each.subject,
+            at: each.at ? Date.parse(each.at) : NaN,
+            draft: each.draft,
+          })),
+        domainNewest: (groupId, address) => {
+          if (!this.store.mailAliases(groupId).some((alias) => alias.address === address)) return null;
+          return this.store
+            .domainEmails(groupId, [address], { limit: 50 })
+            .map((each) => ({ id: each.id, from: each.fromEmail, subject: each.subject, at: each.receivedAt }));
+        },
+        problem: (groupId, wake, runnerId) => this.emailWakeProblem(groupId, wake, runnerId),
+      },
+      this.jobs,
+      this.kanban,
+    );
+    this.domainMail.on("arrived", (groupId) => void this.emailJobs.arrived(groupId));
+  }
+
+  /** Catervas's own look at the mailboxes, for jobs that wake for each email (card kcard_716c18fa97). */
+  readonly emailJobs: EmailJobs;
+
+  /**
+   * Why a workspace's job cannot wake for this mailbox with this agent, or null when it can. An address must be one
+   * of the workspace's own domains, and the agent must be one of those an Owner lets read it. Without an address,
+   * the Outlook mailbox must be connected, or the job would never wake.
+   */
+  emailWakeProblem(groupId: string, wake: EmailWake, runnerId: string | null): string | null {
+    if (!wake.address) {
+      return this.mail.connected(groupId)
+        ? null
+        : "Connect the workspace's Outlook mailbox on the Email place first, or choose an address of the workspace's own domains.";
+    }
+    const aliases = this.store.mailAliases(groupId);
+    const alias = aliases.find((each) => each.address === wake.address);
+    if (!alias) {
+      return aliases.length === 0
+        ? `${wake.address} is not an address of the workspace's own domains. An Owner adds domains and addresses on the Email place.`
+        : `${wake.address} is not an address of the workspace's own domains. Name one of these: ${aliases.map((each) => each.address).join(", ")}.`;
+    }
+    if (runnerId !== null && alias.readers !== null && !alias.readers.includes(runnerId)) {
+      const name = this.store.getAgent(runnerId)?.spec.name ?? "The agent that runs the job";
+      return `${name} may not read ${wake.address}. An Owner chooses which agents read each address, on the Email place.`;
+    }
+    return null;
   }
 
   /**
@@ -873,6 +935,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         kind: "item",
         what: `${event.made ? "Made" : "Changed"} the ${event.kind === "page" ? "page" : event.kind === "spreadsheet" ? "spreadsheet" : event.kind} "${event.name}"`,
         itemId: event.itemId,
+        versionBefore: event.versionBefore ?? null,
       });
       return;
     }
@@ -898,7 +961,25 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       if (said) this.addActivity(agentId, sessionId, said);
       return;
     }
-    this.addActivity(agentId, sessionId, { kind: "service", what: `Used ${tool.connector}: ${tool.tool.replaceAll(/[_-]+/g, " ")}`, service: tool.connector });
+    this.addActivity(agentId, sessionId, {
+      kind: "service",
+      what: `Used ${tool.connector}: ${tool.tool.replaceAll(/[_-]+/g, " ")}`,
+      service: tool.connector,
+      account: this.connectorAccountOf(agentId, tool.connector),
+    });
+  }
+
+  /**
+   * The account an agent's connector acts as, as the service named it when the person signed in (card
+   * kcard_401b4c21ac), read at the moment of the action. Null for a connector with a key or no sign-in, and for a
+   * sign-in whose service did not say who signed in.
+   */
+  private connectorAccountOf(agentId: string, connector: string): string | null {
+    const record = this.store.getAgent(agentId);
+    if (!record) return null;
+    const used = this.uses(record.spec).connectors.find((each) => each.config.name === connector);
+    if (!used || used.config.kind !== "http" || !used.config.signIn) return null;
+    return this.signIn.accountOf(used.holderId, connector);
   }
 
   private addActivity(agentId: string, sessionId: string | null, entry: Partial<Omit<WorkspaceActivity, "id" | "agent" | "at">> & Pick<WorkspaceActivity, "kind" | "what">): void {
@@ -907,7 +988,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     if (!record || !groupId) return;
     try {
       this.store.addActivity(
-        { at: Date.now(), agent: { id: agentId, name: record.spec.name }, service: null, account: null, itemId: null, link: null, sessionId, ...entry },
+        { at: Date.now(), agent: { id: agentId, name: record.spec.name }, service: null, account: null, itemId: null, versionBefore: null, link: null, sessionId, ...entry },
         groupId,
       );
       this.emit("activity", groupId);
@@ -2886,6 +2967,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   /** Ask the person about one connector tool call at Ask, with the three answers the spec names. */
   private async askAboutTool(question: GateQuestion, signal: AbortSignal | undefined): Promise<GateAnswer> {
     const name = this.store.getAgent(question.agentId)?.spec.name ?? "The agent";
+    this.noteJobAccessAsk(question);
     const text = [
       `${name} wants to use "${question.tool}" (${question.category}) in ${question.title}.`,
       ...(question.details ? [question.details] : []),
@@ -2904,6 +2986,39 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     );
     if (choice === null) return "withdrawn";
     return choice === "always" ? "always" : choice === "allow" ? "once" : "refuse";
+  }
+
+  /**
+   * When the question comes from a run of a job, keep its connector and category with the job, so that the job's
+   * screen can say that a run waits for the person there. The conversation is found as `askOwnerChoice` finds it.
+   */
+  private noteJobAccessAsk(question: GateQuestion): void {
+    const { agentId } = question;
+    const sessionId =
+      question.conversation !== undefined && this.store.getSession(agentId, question.conversation)
+        ? question.conversation
+        : ([...this.liveState(agentId).busy].pop() ?? null);
+    if (sessionId === null) return;
+    const jobId = this.jobs.jobOfSession(agentId, sessionId);
+    // A loop is kept as a job too, but it has no job screen to show the line on.
+    if (jobId === null || this.store.getJob(jobId)?.loop !== null) return;
+    this.store.noteJobAccessAsk(jobId, question.connector, question.category, Date.now());
+  }
+
+  /**
+   * The categories a job's runs had to ask about that would still be asked about now, for the agent that runs it:
+   * one the person since set to Always allow or Denied, or a connector the agent no longer has, is left out, and so
+   * is everything for an agent set to Allow everything, which is never asked.
+   */
+  jobAccessNeeds(jobId: string, runnerId: string): JobAccessNeed[] {
+    return this.store.jobAccessAsks(jobId).flatMap(({ connector, category: name }) => {
+      const subject = this.gateSubject(runnerId, connector);
+      if (!subject) return [];
+      const category = categoriesOf(connector, subject.held).find((each) => each.name === name);
+      if (!category) return [];
+      const { level } = levelFor(category, subject.own, subject.workspace);
+      return decide(level, subject.spec.approvals) === "ask" ? [{ connector, title: subject.title, category: name }] : [];
+    });
   }
 
   /** The connector as an agent uses it, for the check of its tool calls. */
@@ -3746,6 +3861,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.exports.close();
     this.visibility.close();
     this.workspaces.pullRequestComments.close();
+    this.emailJobs.close();
     this.historyTrim.close();
     this.notices.close();
     this.domainMail.stop();

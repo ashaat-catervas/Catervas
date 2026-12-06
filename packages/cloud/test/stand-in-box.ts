@@ -241,15 +241,18 @@ export class StandInBox implements AgentBox {
 
   private async save(kind: SaveKind, ifChanged: boolean) {
     if (kind === "project-light" && ifChanged && !this.changedSinceSave) return { kind, skipped: true };
+    // Two saves of one kind in the same millisecond would share a name.
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    // As the box program does: the name and the mark of the last save are taken before the files are read, so a
+    // file written while the save is sent is in the next save. Until 2026-12-06 the mark was set after the save
+    // was sent, which lost such a file, and the test of a death with no warning failed now and then on GitHub.
+    const name = `${kind}-${Date.now()}`;
+    if (kind !== "home") this.changedSinceSave = false;
     const source = kind === "home" ? this.disk.home : this.disk.project;
     // As the box program does: the sign-in to Claude never leaves the container.
     const files = [...source].filter(([file]) => (kind !== "project-light" || !file.startsWith("node_modules/")) && !(kind === "home" && file === CLAUDE_SIGN_IN));
-    // Two saves of one kind in the same millisecond would share a name.
-    await new Promise((resolve) => setTimeout(resolve, 2));
-    const name = `${kind}-${Date.now()}`;
     const bytes = new TextEncoder().encode(JSON.stringify(files));
     await new AgentSaves(this.bucket, this.agentId()).put(name, new Blob([bytes]).stream());
-    if (kind !== "home") this.changedSinceSave = false;
     this.saved.push(name);
     return { kind, name, bytes: bytes.length };
   }

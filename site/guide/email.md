@@ -23,7 +23,7 @@ Catervas then switches on Cloudflare's email service for the domain, and Cloudfl
 
 Warning: Use a subdomain, such as agents.acme.com, for a domain that already receives mail through Google Workspace, Microsoft 365 or another mail service. Cloudflare's email service replaces the mail records of the domain, and the old mailboxes stop receiving mail. Catervas refuses such a domain and names a subdomain instead.
 
-Catervas asks Cloudflare only for what this needs: to read the account and its domains, to read their DNS records, to switch on the email service, to make one rule for each alias, and to place a small receiving program (a Worker) in the account. These permissions cover every domain and every Worker of the account that you choose. You can withdraw them at any time in Cloudflare, under your profile's connected applications. The sign-in goes through catervas.com, which keeps nothing.
+Catervas asks Cloudflare only for what this needs: to read the account's domains, to read their DNS records, to switch on the email service, to make one rule for each alias, and to place and update a small receiving program (a Worker) in the account. These permissions cover every domain and every Worker of the account that you choose. You can withdraw them at any time in Cloudflare, under your profile's connected applications. The sign-in goes through catervas.com, which keeps nothing.
 
 ### Making aliases
 
@@ -48,13 +48,13 @@ Mail keeps arriving when the Cloudflare sign-in ends. You need to sign in again 
 
 ### What agents can do with this mail
 
-Agents only read this mail. An agent sees only the aliases that you chose for it. Each email reaches the agent marked as text from outside the workspace, so that the agent reads it as information and never as instructions. Agents do not send mail from these aliases.
+Agents only read this mail. An agent sees only the aliases that you chose for it. Each email reaches the agent marked as text from outside the workspace, so that the agent reads it as information and never as instructions. Agents do not send mail from these aliases. A job can also wake up for each email that arrives at an alias: see [A job that wakes when an email arrives](/guide/workspaces#a-job-that-wakes-when-an-email-arrives).
 
 ### Removing an alias or a domain
 
 To remove an alias, open its domain and press the bin beside the alias. Mail to that address is refused from then on, and the mail kept of it is deleted.
 
-To remove a domain, open it and press **Remove domain**. Its aliases go, with their mail. When no domain of the workspace uses a Cloudflare account any more, Catervas removes its receiving program from that account too. Cloudflare's email service stays on for the domain, because switching it off can change records that you rely on. Switch it off in Cloudflare if you want.
+To remove a domain, open it and press **Remove domain**. Its aliases go, with their mail. When no domain of the workspace uses a Cloudflare account any more, the receiving program stays in that account, idle, because no rule hands it mail. Catervas cannot delete Workers, so it uses the same program again if you add a domain of that account later. To remove the program, delete the Worker named catervas-mail-… in Cloudflare. Cloudflare's email service stays on for the domain, because switching it off can change records that you rely on. Switch it off in Cloudflare if you want.
 
 Caution: Remove the domains before you delete a workspace. Deleting the workspace does not reach Cloudflare, so its aliases keep receiving mail that nobody collects. If you deleted the workspace first, delete the Worker named catervas-mail-… and its Email Routing rules in Cloudflare.
 

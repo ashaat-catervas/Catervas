@@ -11,6 +11,7 @@ import {
   stepLabel,
   type BoardDoc,
   type BoardScope,
+  type EmailWake,
   type Schedule,
   type Workflow,
 } from "@catervas/core";
@@ -63,6 +64,25 @@ export interface JobBookHost {
    * that does not watch, such as the cloud for now, leaves this out, and such jobs are refused.
    */
   pullRequestRepositories?(groupId: string): string[] | null;
+  /**
+   * For a host with the Email place, so that a job can wake for each email that arrives (card kcard_716c18fa97): why
+   * a workspace's job cannot watch this mailbox with this agent, or null when it can. A host without the Email place,
+   * such as the cloud for now, leaves this out, and such jobs are refused.
+   */
+  emailWakeProblem?(groupId: string, wake: EmailWake, runnerId: string | null): string | null;
+  /**
+   * The categories of connectors that runs of a job had to ask about and that are still at Ask for the agent that
+   * runs it. A host without levels of access, such as the cloud for now, leaves this out.
+   */
+  accessNeeds?(jobId: string, runnerId: string): JobAccessNeed[];
+}
+
+/** A category of a connector that a job's runs ask about, as the job's screen names it. */
+export interface JobAccessNeed {
+  connector: string;
+  /** The connector's name for the person, such as "Gmail". */
+  title: string;
+  category: string;
 }
 
 /** The models an agent's program offers, or null while they are not known. */
@@ -126,6 +146,8 @@ export interface JobSummary {
   card: { column: string; perHour: number } | null;
   /** For a job that wakes each time someone comments on a pull request, the repository (null for every connected one) and its limit of runs in an hour. */
   pullRequestComment: { repository: string | null; perHour: number } | null;
+  /** For a job that wakes for each email that arrives, the mailbox, senders, words and limit of runs in an hour. */
+  email: EmailWake | null;
   /** Such as "on weekdays at 09:00", "when a card lands in To do" or "when someone comments on a pull request". */
   scheduleWords: string;
   /** When it next wakes up, while it is switched on and ready; null otherwise. */
@@ -164,6 +186,11 @@ export interface JobDetail extends JobSummary {
   whiteboards: { boardId: string; name: string }[];
   /** Its run that is going, if one is. */
   run: JobRunView | null;
+  /**
+   * The categories of connectors its runs had to ask the person about and that are still at Ask, so that its screen
+   * says a run waits there. Empty until a run asks, and where there are no levels of access.
+   */
+  accessNeeds: JobAccessNeed[];
 }
 
 /** One earlier run, as the Jobs screen lists it: the run as the dashboard shows it, and what it came to. */
@@ -191,6 +218,14 @@ export function cardWakeWords(card: { column: string }): string {
 /** When a job wakes for pull request comments, in words: "when someone comments on a pull request in acme/website". */
 export function pullRequestCommentWords(wake: { repository?: string | null }): string {
   return `when someone comments on a pull request${wake.repository ? ` in ${wake.repository}` : ""}`;
+}
+
+/** When a job wakes for each email, in words: "when an email arrives at support@acme.com from acme.com". */
+export function emailWakeWords(wake: EmailWake): string {
+  const where = wake.address ? `at ${wake.address}` : `in ${wake.folder.toLowerCase() === "inbox" ? "Inbox" : wake.folder} of the Outlook mailbox`;
+  const from = wake.from.length > 0 ? ` from ${wake.from.join(", ")}` : "";
+  const words = wake.subject.length > 0 ? ` with ${wake.subject.map((word) => `"${word}"`).join(" or ")} in the subject` : "";
+  return `when an email arrives ${where}${from}${words}`;
 }
 
 /** A schedule in words, such as "on weekdays at 09:00". */
@@ -243,7 +278,8 @@ export function parseJobSave(body: unknown): z.output<typeof JobSave> {
     const save = JobSave.parse(body);
     // A job wakes on a schedule or each time a card lands in a column: one of the two (card kcard_716c18fa97).
     // Or each time someone comments on a pull request (card kcard_716c18fa97).
-    const given = [save.schedule, save.card, save.pullRequestComment].filter((each) => each !== undefined).length;
+    // Or for each email that arrives (card kcard_716c18fa97).
+    const given = [save.schedule, save.card, save.pullRequestComment, save.email].filter((each) => each !== undefined).length;
     if (given > 1) throw new CatervasError(400, `A job wakes up in one way only. ${WAKE_CHOICES}`);
     if (given === 0) throw new CatervasError(400, `Say when the job wakes up. ${WAKE_CHOICES}`);
     return save;
@@ -329,11 +365,14 @@ export class JobBook {
       schedule: wake?.schedule ? { days: wake.schedule.days, time: wake.schedule.time } : null,
       card: wake?.card ? { column: wake.card.column, perHour: wake.card.perHour } : null,
       pullRequestComment: wake?.pullRequestComment ? { repository: wake.pullRequestComment.repository ?? null, perHour: wake.pullRequestComment.perHour } : null,
+      email: wake?.email ?? null,
       scheduleWords: wake?.card
         ? cardWakeWords(wake.card)
         : wake?.pullRequestComment
           ? pullRequestCommentWords(wake.pullRequestComment)
-          : scheduleWords(wake?.schedule),
+          : wake?.email
+            ? emailWakeWords(wake.email)
+            : scheduleWords(wake?.schedule),
       nextWake: next ? next.getTime() : null,
       lastRun,
       effort: job.effort,
@@ -365,6 +404,7 @@ export class JobBook {
       agents: job.groupId === null ? null : this.host.members(job.groupId),
       whiteboards: this.whiteboardsOf(jobOwner),
       run: this.runner.goingRun(job.id),
+      accessNeeds: runnerId === null ? [] : (this.host.accessNeeds?.(job.id, runnerId) ?? []),
     };
   }
 
@@ -647,6 +687,14 @@ export class JobBook {
       if (named && !chosen.some((each) => each.toLowerCase() === named.toLowerCase())) {
         throw new CatervasError(400, `${named} is not one of the workspace's repositories. Name one of these, or none for all of them: ${chosen.join(", ")}.`);
       }
+    }
+    if (input.email) {
+      if (!this.host.emailWakeProblem) {
+        throw new CatervasError(400, "A job that wakes when an email arrives works only in Catervas on your own computer for now, because only it has the Email place.");
+      }
+      if (!("groupId" in owner)) throw new CatervasError(400, "Only a workspace's job can wake when an email arrives, because the mailbox belongs to the workspace.");
+      const problem = this.host.emailWakeProblem(owner.groupId, input.email, frame.runnerId ?? null);
+      if (problem) throw new CatervasError(400, problem);
     }
     let workflow: Workflow;
     try {

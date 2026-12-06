@@ -34,6 +34,15 @@ export interface DraftStep {
   exits: Partial<Record<Exit, Target>>;
 }
 
+/** How a job that wakes for each email is kept while it is changed: `address` null for the Outlook mailbox. */
+export interface DraftEmail {
+  address: string | null;
+  folder: string;
+  from: string[];
+  subject: string[];
+  perHour: number;
+}
+
 export interface Draft {
   name: string;
   days: number[];
@@ -50,6 +59,12 @@ export interface Draft {
    * for every one connected to the workspace, and its limit of runs in an hour. Null or left out for other jobs.
    */
   pullRequestComment?: { repository: string | null; perHour: number } | null;
+  /**
+   * For a job that wakes for each email that arrives (card kcard_716c18fa97): an address of the workspace's own
+   * domains, or none for a folder of the Outlook mailbox, the senders and words it is kept to, and its limit of runs in
+   * an hour. Null or left out for other jobs.
+   */
+  email?: DraftEmail | null;
   /** The workspace's agent that runs it, or null for an agent's own job or when none is chosen. */
   runner: string | null;
   effort: string;
@@ -69,6 +84,8 @@ export interface DraftSource {
   card?: { column: string; perHour: number } | null;
   /** For a job that wakes when someone comments on a pull request. Left out by a job read before jobs could. */
   pullRequestComment?: { repository: string | null; perHour: number } | null;
+  /** For a job that wakes for each email that arrives, without `address` for the Outlook mailbox. Left out by a job read before jobs could. */
+  email?: (Omit<DraftEmail, "address"> & { address?: string | null }) | null;
   agent: { id: string } | null;
   effort: string;
   /** Left out by a job read before jobs had them. */
@@ -161,6 +178,7 @@ export function draftOf(source: DraftSource): Draft {
     cardColumn: source.card?.column ?? null,
     cardPerHour: source.card?.perHour ?? 20,
     pullRequestComment: source.pullRequestComment ?? null,
+    email: source.email ? { ...source.email, address: source.email.address ?? null } : null,
     runner: source.agent?.id ?? null,
     effort: source.effort,
     model: source.model ?? null,
@@ -431,7 +449,10 @@ export function problemsOf(draft: Draft, members: string[] | null): DraftProblem
     }
   }
   if (draft.name.trim() === "") add(null, "Give the job a name.");
-  if (draft.pullRequestComment) {
+  if (draft.email) {
+    const address = draft.email.address?.trim() ?? "";
+    if (address !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) add(WAKE, 'Write the address as "name@domain", such as "support@acme.com".');
+  } else if (draft.pullRequestComment) {
     const repository = draft.pullRequestComment.repository;
     if (repository !== null && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository.trim())) add(WAKE, 'Write the repository as "owner/name", such as "acme/website".');
   } else if (draft.cardColumn != null) {
@@ -550,15 +571,29 @@ export function jobLine(
 }
 
 /**
- * When the draft wakes, in the form the daemon saves: its days and time, or the column a card lands in (card
- * kcard_716c18fa97). Jobs that woke for each email that arrived left on 29 November 2026, for the launch.
+ * When the draft wakes, in the form the daemon saves: its days and time, the column a card lands in, the pull request
+ * comments or the emails that arrive (card kcard_716c18fa97).
  */
 export function wakeToSave(
-  draft: Pick<Draft, "days" | "time" | "cardColumn" | "cardPerHour" | "pullRequestComment">,
+  draft: Pick<Draft, "days" | "time" | "cardColumn" | "cardPerHour" | "pullRequestComment" | "email">,
 ):
   | { schedule: { days: number[]; time: string } }
   | { card: { column: string; perHour: number } }
-  | { pullRequestComment: { repository?: string; perHour: number } } {
+  | { pullRequestComment: { repository?: string; perHour: number } }
+  | { email: { address?: string; folder: string; from: string[]; subject: string[]; perHour: number } } {
+  if (draft.email) {
+    const { address, folder, from, subject, perHour } = draft.email;
+    const words = (list: string[]) => list.map((each) => each.trim()).filter((each) => each !== "");
+    return {
+      email: {
+        ...(address && address.trim() !== "" && { address: address.trim().toLowerCase() }),
+        folder: folder.trim() || "inbox",
+        from: words(from),
+        subject: words(subject),
+        perHour,
+      },
+    };
+  }
   if (draft.pullRequestComment) {
     const { repository, perHour } = draft.pullRequestComment;
     return { pullRequestComment: { ...(repository && repository.trim() !== "" && { repository: repository.trim() }), perHour } };

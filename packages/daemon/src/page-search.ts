@@ -248,3 +248,23 @@ export function useWhenOf(markdown: string): string | null {
   const words = match[1]!.replace(/^(\*\*|__|\*|_)+|(\*\*|__|\*|_)+$/g, "").trim();
   return words === "" ? null : words;
 }
+
+/** A page the command bar found by the words inside it: where it is and the first line that holds them. */
+export interface PageTextHit {
+  id: string;
+  name: string;
+  path: string;
+  /** The best line that holds the words, with the heading it sits under, or null when only the name matched. */
+  line: { section: string | null; text: string } | null;
+}
+
+/** The most pages the command bar's search answers with (card kcard_c288074ce2). */
+export const PAGE_TEXT_HITS = 8;
+
+/** What GET /api/groups/:id/pages/search answers: the best pages of a search, each with one line to show. */
+export function pageTextAnswer(result: { words: string[]; found: PageFound[] }): { words: string[]; pages: PageTextHit[] } {
+  return {
+    words: result.words,
+    pages: result.found.slice(0, PAGE_TEXT_HITS).map((page) => ({ id: page.id, name: page.name, path: page.path, line: page.lines[0] ?? null })),
+  };
+}

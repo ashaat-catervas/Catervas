@@ -127,6 +127,9 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     email: false,
     // The export in the cloud is to be made in parts, through Catervas's own file storage; it is not built yet.
     exports: false,
+    // The handover is offered: its zip file is sent as it is made, one file at a time, so it needs no storage of its
+    // own, and the close deletes each agent and then the workspace, as their own deletions do.
+    handover: true,
     // Levels of access to connectors are checked by the installed Catervas only; the cloud's check is not built yet.
     connectorAccess: false,
     visibility: false,
@@ -479,10 +482,15 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     ...(pieces.firstOwner && { mayInviteToCloud: firstOwner }),
     workspaces: await accounts.workspacesOf(person.id),
   }));
-  table.get("/api/groups", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).view())));
+  // A workspace whose object a delete or a close emptied before it stopped is left out, rather than failing the list.
+  table.get("/api/groups", async () =>
+    (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).listedView()))).filter((view) => view !== null),
+  );
   // How every job of the caller's workspaces stands, for the Jobs screen.
   table.get("/api/jobs", async () => (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).jobStatuses()))).flat());
-  table.get("/api/goals", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).goalView())));
+  table.get("/api/goals", async () =>
+    (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).listedGoal()))).filter((goal) => goal !== null),
+  );
   /** Make an agent in a workspace, for a caller already checked: Claude Code, in a container of its own. */
   const makeAgent = env.AGENTS
     ? async (groupId: string, input: Pick<CreateAgentInput, "name" | "harness" | "settings" | "approvals" | "jobsOnly">): Promise<CloudAgentView> => {
@@ -586,6 +594,35 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     await accounts.deleteWorkspace(groupId);
     return reply.code(204).send();
   });
+  // Handing a workspace over to its client when the work ends, as on a person's own computer (card kcard_daac0ae5ee):
+  // the whole workspace as one zip file, sent as it is made, and then the close of the workspace with its agents.
+  table.get<{ Params: { id: string } }>("/api/groups/:id/export/download", async (call, reply) => {
+    const groupId = call.params.id;
+    await role(groupId, "delete-workspace");
+    const people = (await accounts.members(groupId)).map((member) => ({ name: member.name, email: member.email || null, role: member.role }));
+    const { name, body } = unwrap(await stubOf(groupId).handoverExport(people));
+    return reply
+      .header("content-type", "application/zip")
+      .header("content-disposition", `attachment; filename="${name.replace(/[^\w.-]/g, "-")}"`)
+      .send(body);
+  });
+  // Each agent goes as its own deletion takes it, with its container, files and sign-ins, and then the workspace, with
+  // its pages, files, keys and people. A close stopped halfway is finished by closing again: what is gone is not asked for.
+  table.post<{ Params: { id: string } }>("/api/groups/:id/close", async (call, reply) => {
+    const groupId = call.params.id;
+    await role(groupId, "delete-workspace");
+    const workspace = stubOf(groupId);
+    for (const agent of await accounts.agentsOf(groupId)) {
+      if (env.AGENTS) {
+        await workspace.stopWaiting(agent.id).catch(() => undefined);
+        await env.AGENTS.get(env.AGENTS.idFromName(agent.id)).forget();
+      }
+      await accounts.removeAgent(agent.id);
+    }
+    await workspace.forget();
+    await accounts.deleteWorkspace(groupId);
+    return reply.code(204).send();
+  });
   if (env.AGENTS) {
     const agents = env.AGENTS;
     const agentStub = (agentId: string) => agents.get(agents.idFromName(agentId));
@@ -603,7 +640,10 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     table.get("/api/agents", async () => {
       const views: CloudAgentView[] = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
-        const kept = new Map((await stubOf(entry.spec.id).agentViews()).map((view) => [view.id, view]));
+        // A workspace emptied by a delete or a close that stopped halfway is left out, and its agents are not asked.
+        const listed = await stubOf(entry.spec.id).agentViews();
+        if (!listed) continue;
+        const kept = new Map(listed.map((view) => [view.id, view]));
         let people: Awaited<ReturnType<typeof peopleOf>> | null = null;
         for (const agent of await accounts.agentsOf(entry.spec.id)) {
           const view = kept.get(agent.id);
@@ -628,6 +668,7 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       const answered = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
         const inbox = await stubOf(entry.spec.id).inbox();
+        if (!inbox) continue;
         const views = new Map(inbox.views.map((view) => [view.id, view]));
         const sentAnswers = new Set(inbox.answeredBy);
         answered.push(...inbox.answered);

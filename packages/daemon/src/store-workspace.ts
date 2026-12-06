@@ -845,7 +845,21 @@ export class WorkspaceData {
     return { converted: waiting.length, copy };
   }
 
-  /** When a job that wakes for each email began to watch its folder, and when its person was last told of its hourly limit. */
+  /** Note that a run of a job had to ask the person about a category of a connector. Only the first time is kept. */
+  noteJobAccessAsk(jobId: string, connector: string, category: string, at: number): void {
+    this.db
+      .prepare(`INSERT INTO job_access_asks (job_id, connector, category, first_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+      .run(jobId, connector, category, at);
+  }
+
+  /** The categories of connectors that runs of a job had to ask about, oldest first. */
+  jobAccessAsks(jobId: string): { connector: string; category: string }[] {
+    return this.db
+      .prepare(`SELECT connector, category FROM job_access_asks WHERE job_id = ? ORDER BY first_at, connector, category`)
+      .all(jobId) as { connector: string; category: string }[];
+  }
+
+  /** When a job that wakes for each email began to watch its mailbox, and when its person was last told of its hourly limit. */
   emailJobMark(jobId: string): { since: number; toldAt: number | null } | undefined {
     const row = this.db.prepare(`SELECT since, told_at FROM email_job_marks WHERE job_id = ?`).get(jobId) as { since: number; told_at: number | null } | undefined;
     return row ? { since: row.since, toldAt: row.told_at } : undefined;
@@ -853,6 +867,16 @@ export class WorkspaceData {
 
   setEmailJobMark(jobId: string, since: number): void {
     this.db.prepare(`INSERT INTO email_job_marks (job_id, since) VALUES (?, ?) ON CONFLICT(job_id) DO UPDATE SET since = excluded.since`).run(jobId, since);
+  }
+
+  /** Forget when a job began to watch, as when it is switched off, so that it starts afresh when switched on again. */
+  clearEmailJobMark(jobId: string): void {
+    this.db.prepare(`DELETE FROM email_job_marks WHERE job_id = ?`).run(jobId);
+  }
+
+  /** A waiting email starts no run after all, as when the job's agent may no longer read its mailbox. */
+  skipEmailJobMail(jobId: string, messageId: string, at: number): void {
+    this.db.prepare(`UPDATE email_job_mail SET state = 'skipped', seen_at = ? WHERE job_id = ? AND message_id = ? AND state = 'waiting'`).run(at, jobId, messageId);
   }
 
   noteEmailJobTold(jobId: string, at: number): void {
@@ -1569,10 +1593,18 @@ export class WorkspaceData {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(groupId, entry.agent.id, entry.agent.name, entry.at, entry.kind, entry.what, entry.service, entry.account, entry.itemId, entry.link, entry.sessionId);
+    if (entry.versionBefore !== null && entry.versionBefore !== undefined) {
+      this.db
+        .prepare(`INSERT INTO workspace_activity_versions (activity_id, group_id, version_before) VALUES (?, ?, ?)`)
+        .run(Number(made.lastInsertRowid), groupId, entry.versionBefore);
+    }
     // Trimmed now and then rather than at each entry: one entry in a hundred looks for older ones to drop.
     if (Number(made.lastInsertRowid) % 100 === 0) {
       const cut = this.db.prepare(`SELECT id FROM workspace_activity WHERE group_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?`).get(groupId, keep) as { id: number } | undefined;
-      if (cut) this.db.prepare(`DELETE FROM workspace_activity WHERE group_id = ? AND id <= ?`).run(groupId, cut.id);
+      if (cut) {
+        this.db.prepare(`DELETE FROM workspace_activity_versions WHERE group_id = ? AND activity_id <= ?`).run(groupId, cut.id);
+        this.db.prepare(`DELETE FROM workspace_activity WHERE group_id = ? AND id <= ?`).run(groupId, cut.id);
+      }
     }
   }
 
@@ -1580,12 +1612,14 @@ export class WorkspaceData {
   activity(groupId: string, before: number | null, limit: number): ActivityPage {
     const rows = this.db
       .prepare(
-        `SELECT id, agent_id, agent_name, at, kind, what, service, account, item_id, link, session_id FROM workspace_activity
-         WHERE group_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+        `SELECT a.id, a.agent_id, a.agent_name, a.at, a.kind, a.what, a.service, a.account, a.item_id, v.version_before, a.link, a.session_id
+           FROM workspace_activity a
+           LEFT JOIN workspace_activity_versions v ON v.activity_id = a.id
+          WHERE a.group_id = ? AND a.id < ? ORDER BY a.id DESC LIMIT ?`,
       )
       .all(groupId, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as {
       id: number; agent_id: string; agent_name: string; at: number; kind: ActivityKind; what: string;
-      service: string | null; account: string | null; item_id: string | null; link: string | null; session_id: string | null;
+      service: string | null; account: string | null; item_id: string | null; version_before: number | null; link: string | null; session_id: string | null;
     }[];
     return {
       entries: rows.slice(0, limit).map((row) => ({
@@ -1597,6 +1631,7 @@ export class WorkspaceData {
         service: row.service,
         account: row.account,
         itemId: row.item_id,
+        versionBefore: row.version_before,
         link: row.link,
         sessionId: row.session_id,
       })),

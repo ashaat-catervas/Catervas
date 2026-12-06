@@ -8,6 +8,7 @@ import { answerFetch } from "../../daemon/src/routes-fetch.js";
 import { RouteTable } from "../../daemon/src/routes.js";
 import { overviewSources, registerWorkspaceMcp } from "../../daemon/src/workspace-mcp.js";
 import { workspaceNote } from "../../daemon/src/workspace-context.js";
+import { clientExport, exportSourceOf } from "../../daemon/src/workspace-export.js";
 import { registerWhiteboardMcp, type WhiteboardHost } from "../../daemon/src/whiteboard-mcp.js";
 import { registerJobsMcp } from "../../daemon/src/jobs-mcp.js";
 import { JOB_QUESTION, type JobStatus } from "../../daemon/src/job-runs.js";
@@ -491,9 +492,37 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     return this.workspace.view();
   }
 
+  /**
+   * The workspace for the list of every workspace, or null when this object holds none. A delete or a close empties
+   * the object before the account database forgets the workspace, so when one stops between the two, the account
+   * database still names a workspace that is gone. The list leaves it out, rather than failing for every person in
+   * it, until the delete or the close is asked again (card kcard_5d718d3e25).
+   */
+  async listedView(): Promise<GroupView | null> {
+    return this.holdsWorkspace() ? this.workspace.view() : null;
+  }
+
+  /** The workspace's goal for the list of every workspace's goal, or null when this object holds no workspace. */
+  async listedGoal(): Promise<GoalView | null> {
+    return this.holdsWorkspace() ? this.goalView() : null;
+  }
+
+  /**
+   * Does this object hold a workspace? Not when it was emptied: in a new run its tables are made again and hold no
+   * workspace, and in the run that emptied it the tables are gone.
+   */
+  private holdsWorkspace(): boolean {
+    try {
+      return this.workspace.specOrNull() !== null;
+    } catch (error) {
+      if (/no such table/.test(String(error))) return false;
+      throw error;
+    }
+  }
+
   /** How each of the workspace's jobs stands, for the Jobs screen. */
   async jobStatuses(): Promise<JobStatus[]> {
-    return this.workspace.specOrNull() ? this.workspace.jobs.statuses() : [];
+    return this.holdsWorkspace() ? this.workspace.jobs.statuses() : [];
   }
 
   /** The workspace's goal and how it stands, for the list of every workspace's goal. */
@@ -592,9 +621,29 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     }
   }
 
+  /**
+   * The whole workspace as one zip file for its client, when the work ends, as on a person's own computer: the same
+   * files as the export, sent as the zip is made, so that the workspace's files are read one at a time and never all
+   * held in this object's memory. The Worker gives the people, with their email addresses, from the account database.
+   */
+  async handoverExport(people: { name: string; email: string | null; role: string }[], textLimit?: number): Promise<Answer<{ name: string; body: ReadableStream<Uint8Array> }>> {
+    try {
+      const spec = this.workspace.spec();
+      return { value: await clientExport(exportSourceOf(this.workspace, spec.id, spec.name, people), new Date(), textLimit) };
+    } catch (error) {
+      return { refused: { status: error instanceof CatervasError ? error.status : 500, message: (error as Error).message } };
+    }
+  }
+
   /** Forget the workspace: its rows, its pictures, its alarm and its open dashboards. */
   async forget(): Promise<void> {
-    const spec = this.workspace.specOrNull();
+    // Asked again, as a close that stopped halfway does, the object finds its tables already gone.
+    let spec: GroupSpec | null = null;
+    try {
+      spec = this.workspace.specOrNull();
+    } catch {
+      // Emptied already by an earlier forget, in this same run of the object.
+    }
     this.workspace.close();
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, "This workspace was deleted.");
     if (spec) await this.workspace.bytes.removeGroup(spec.id);
@@ -648,18 +697,23 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   /**
    * What the Inbox shows for this workspace, from what its agents sent: each agent's last view, with what it waits
    * on, and the requests people answered lately. The Worker then makes one call to each workspace, not one to each
-   * agent, one after another (scaling study, step 3). `answered` lists the agents that sent their answers.
+   * agent, one after another (scaling study, step 3). `answered` lists the agents that sent their answers. Null
+   * when this object holds no workspace, as after a close that stopped halfway, so that its agents are not asked.
    */
-  async inbox(): Promise<{ views: CloudAgentView[]; answered: AnsweredApproval[]; answeredBy: string[] }> {
+  async inbox(): Promise<{ views: CloudAgentView[]; answered: AnsweredApproval[]; answeredBy: string[] } | null> {
+    const views = await this.agentViews();
+    if (!views) return null;
     const kept = [...this.ctx.storage.kv.list<AnsweredApproval[]>({ prefix: ANSWERED_KEY })];
     return {
-      views: await this.agentViews(),
+      views,
       answered: kept.flatMap(([, list]) => list),
       answeredBy: kept.map(([key]) => key.slice(ANSWERED_KEY.length)),
     };
   }
 
-  async agentViews(): Promise<CloudAgentView[]> {
+  /** Every agent's last view, or null when this object holds no workspace (card kcard_5d718d3e25). */
+  async agentViews(): Promise<CloudAgentView[] | null> {
+    if (!this.holdsWorkspace()) return null;
     const people = this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? [];
     return [...this.ctx.storage.kv.list<CloudAgentView>({ prefix: VIEW_KEY })].map(([, view]) => withFirstReaders(view, people));
   }

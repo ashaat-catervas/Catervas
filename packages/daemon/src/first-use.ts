@@ -23,9 +23,25 @@ import type { Secrets } from "./vault.js";
  * account was connected.
  */
 
-/** The five uses offered on first use, in the order they are shown. */
-export const FIRST_USES = ["writing", "tools", "schedule", "software", "explore"] as const;
+/**
+ * The kinds of project offered on first use, in the order they are shown. Until 6 December 2026 the question asked
+ * what kind of work the person wanted help with first; since then it asks for the first project's name and then its
+ * kind, because each project gets a workspace of its own (owner, in chat).
+ */
+export const FIRST_USES = ["software", "client", "marketing", "business", "research", "other"] as const;
 export type FirstUseChoice = (typeof FIRST_USES)[number];
+
+/**
+ * The kind each answer of the earlier question now counts as. Each one leads to the same steps as before, under the
+ * same names, so a checklist already under way keeps its ticks.
+ */
+const EARLIER: Record<string, FirstUseChoice> = { writing: "research", tools: "business", schedule: "marketing", explore: "other" };
+
+function useOf(saved: string | null | undefined): FirstUseChoice | null {
+  if (!saved) return null;
+  if ((FIRST_USES as readonly string[]).includes(saved)) return saved as FirstUseChoice;
+  return EARLIER[saved] ?? null;
+}
 
 export interface FirstUseView {
   /** The use chosen, or null when the question has not been answered or was skipped. */
@@ -66,8 +82,9 @@ export class FirstUse extends EventEmitter<{ changed: [FirstUseView] }> {
     if (!saved) return { ...EMPTY, ticks: {}, replies: {} };
     const parsed = JSON.parse(saved) as Partial<FirstUseView>;
     return {
-      // A use that is no longer offered, such as a team of agents, counts as none chosen.
-      use: parsed.use && (FIRST_USES as readonly string[]).includes(parsed.use) ? parsed.use : null,
+      // An answer to the earlier question counts as the kind that took its place. One that is no longer offered at
+      // all, such as a team of agents, counts as none chosen.
+      use: useOf(parsed.use),
       words: parsed.words ?? null,
       asked: parsed.asked ?? false,
       hidden: parsed.hidden ?? false,
@@ -78,7 +95,7 @@ export class FirstUse extends EventEmitter<{ changed: [FirstUseView] }> {
 
   change(input: FirstUseChange): FirstUseView {
     if (input.use !== undefined && input.use !== null && !FIRST_USES.includes(input.use)) {
-      throw new CatervasError(400, "That is not one of the uses Catervas offers.");
+      throw new CatervasError(400, "That is not one of the kinds of project Catervas offers.");
     }
     const view = this.view();
     const next: FirstUseView = {

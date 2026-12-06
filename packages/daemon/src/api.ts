@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import fastifyStatic from "@fastify/static";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
@@ -28,6 +30,7 @@ import type { Toolchain } from "@catervas/runtimes";
 import { createBackup, listBackups } from "./backup.js";
 import { catalogOffered, skillCatalogEntries } from "./catalog.js";
 import { kanbanPageQuery, type KanbanBoard } from "./kanban.js";
+import { pageTextAnswer } from "./page-search.js";
 import { isAppProvider, type AppProvider, type OwnApps } from "./own-apps.js";
 import type { SignInRelay } from "./sign-in-relay.js";
 import { ECOSYSTEMS } from "./ecosystems.js";
@@ -1023,11 +1026,11 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   // The whole workspace as one zip file for its client, and closing it once it is handed over (card kcard_81607cadb1).
   routes.get<{ Params: Params }>("/api/groups/:id/export/download", async (request, reply) => {
     manager.group(request.params.id);
-    const { name, bytes } = await manager.exports.forClient(request.params.id);
+    const { name, body } = await manager.exports.forClient(request.params.id);
     return reply
       .header("content-type", "application/zip")
       .header("content-disposition", `attachment; filename="${name.replace(/[^\w.-]/g, "-")}"`)
-      .send(Buffer.from(bytes));
+      .send(Readable.fromWeb(body as NodeReadableStream<Uint8Array>));
   });
   routes.post<{ Params: Params }>("/api/groups/:id/close", async (request, reply) => {
     await manager.closeGroup(request.params.id);
@@ -1187,6 +1190,11 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.group(request.params.id);
     const before = Number(request.query?.before);
     return manager.activity(request.params.id, Number.isInteger(before) && before > 0 ? before : null);
+  });
+  // The pages whose name or text holds the words, for the command bar's search (card kcard_c288074ce2).
+  routes.get<{ Params: Params; Querystring: { words?: string } }>("/api/groups/:id/pages/search", async (request) => {
+    manager.group(request.params.id);
+    return pageTextAnswer(manager.items.searchPages(request.params.id, String(request.query?.words ?? "").slice(0, 200)));
   });
   routes.get<{ Params: Params }>("/api/groups/:id/kanban", async (request) => {
     manager.group(request.params.id);

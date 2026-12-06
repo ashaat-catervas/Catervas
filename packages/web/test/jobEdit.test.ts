@@ -174,3 +174,19 @@ describe("sameDraft and how a job wakes", () => {
     expect(sameDraft(onComments, { ...onComments })).toBe(true);
   });
 });
+
+describe("a job that wakes when an email arrives (card kcard_716c18fa97)", () => {
+  it("is read, checked and saved with its address, or for the Outlook mailbox, with its senders and words tidied", () => {
+    const email = { address: "support@acme.com", folder: "inbox", from: ["acme.com"], subject: [], perHour: 20 };
+    const draft = draftOf({ ...source, schedule: null, email });
+    expect(wakeToSave(draft)).toEqual({ email });
+    // The senders and words are typed with commas; the spaces and empty ones are left out when saved.
+    const typed = { ...draft, email: { ...draft.email!, address: null, from: ["ana@acme.com", " globex.com", " "], subject: [" invoice"] } };
+    expect(wakeToSave(typed)).toEqual({ email: { folder: "inbox", from: ["ana@acme.com", "globex.com"], subject: ["invoice"], perHour: 20 } });
+    expect(problemsOf({ ...draft, email: { ...draft.email!, address: "not an address" } }, null).count).toBeGreaterThan(0);
+    expect(problemsOf(draft, null).count).toBe(0);
+    // A change of the mailbox is a change; the same draft is not.
+    expect(sameDraft(draft, { ...draft, email: { ...draft.email!, address: "billing@acme.com" } })).toBe(false);
+    expect(sameDraft(draft, { ...draft })).toBe(true);
+  });
+});

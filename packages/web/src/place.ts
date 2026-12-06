@@ -19,7 +19,7 @@ export type Place =
   | { page: "board"; boardId: string }
   | { page: "deleted"; groupId?: string }
   | { page: "settings"; section?: GlobalSection }
-  /** The question "What would you like Catervas to help with first?". */
+  /** The first-use question: the first project's name, then its kind. */
   | { page: "start" }
   | { page: "home" | "waiting" | "library" | "discord" | "voice" };
 

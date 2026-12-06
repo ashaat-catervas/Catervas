@@ -260,6 +260,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/items/:id/versions/:number": at("item", "write"),
   "POST /api/items/:id/versions/:number/restore": at("item", "write"),
   "POST /api/items/:id/seen": at("item", "write"),
+  // The pages that hold some words, for the command bar (card kcard_c288074ce2).
+  "GET /api/groups/:id/pages/search": at("group", "write"),
   "GET /api/groups/:id/kanban": at("group", "write"),
   // What the workspace's agents spent on model use this month (card kcard_b5862c31bc).
   "GET /api/groups/:id/spending-by-month": at("group", "write"),

@@ -197,6 +197,11 @@ export const AgentEvent = z.discriminatedUnion("type", [
     kind: z.enum(["page", "spreadsheet", "slides", "creative"]),
     /** True when the call made the item, false when it changed one that was there. */
     made: z.boolean(),
+    /**
+     * For a page that was there, the number of its version just before this change, when the change made a new
+     * version. Left out for anything else, and in events stored before 6 December 2026.
+     */
+    versionBefore: z.number().int().positive().optional(),
   }),
   /** Catervas's own: the person answered the card, and who it was. The answers went to the agent as a message. */
   z.object({

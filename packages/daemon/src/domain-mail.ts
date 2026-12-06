@@ -131,7 +131,11 @@ export interface DomainMailOptions {
   now?: () => number;
 }
 
-export class DomainMail extends EventEmitter<{ changed: [groupId: string] }> {
+/**
+ * "changed" for anything the Email place shows, and "arrived" only when new mail was kept, which wakes the jobs that
+ * watch an address (email-jobs.ts).
+ */
+export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arrived: [groupId: string] }> {
   private readonly links = new Map<string, Link>();
   private readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
   private readonly now: () => number;
@@ -289,7 +293,9 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string] }> {
   /**
    * Remove a domain: the rules Catervas made for its aliases, and the mail kept of them. Cloudflare's email service
    * stays on for the domain, as switching it off could change records the person relies on. When no domain of the
-   * workspace uses the account any more, the receiving program goes too.
+   * workspace uses the account any more, Catervas tries to delete the receiving program. Its permission ("Workers
+   * Editor") does not allow that, so the program usually stays, idle, and Catervas keeps it to use again when a
+   * domain of that account is added; the person can delete it in Cloudflare.
    */
   async removeDomain(groupId: string, domainId: string): Promise<DomainMailView> {
     const domain = this.domain(groupId, domainId);
@@ -303,10 +309,11 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string] }> {
     if (!this.options.store.mailDomains(groupId).some((each) => each.accountId === domain.accountId)) {
       const receiver = this.options.store.mailReceivers(groupId).find((each) => each.accountId === domain.accountId);
       if (receiver) {
-        await api.removeScript(receiver.accountId, receiver.script);
-        this.disconnect(groupId, receiver.accountId);
-        this.options.store.deleteMailReceiver(groupId, receiver.accountId);
-        this.options.vault.removePrefix(keyKey(groupId, receiver.accountId));
+        if (await api.removeScript(receiver.accountId, receiver.script)) {
+          this.disconnect(groupId, receiver.accountId);
+          this.options.store.deleteMailReceiver(groupId, receiver.accountId);
+          this.options.vault.removePrefix(keyKey(groupId, receiver.accountId));
+        }
       }
     }
     this.emit("changed", groupId);
@@ -640,7 +647,10 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string] }> {
       // Deleted from the mailbox only once it is kept here; one kept twice is kept once, by its id.
       await this.fetch(`${url}/mail/${entry.id}`, { method: "DELETE", headers, signal: AbortSignal.timeout(30_000) }).catch(() => null);
     }
-    if (kept) this.emit("changed", groupId);
+    if (kept) {
+      this.emit("changed", groupId);
+      this.emit("arrived", groupId);
+    }
   }
 
   /* ---------- Helpers ---------- */

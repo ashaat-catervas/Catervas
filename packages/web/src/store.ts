@@ -22,6 +22,7 @@ import type {
   JobStatus,
   KanbanBoard,
   KanbanCardView,
+  PageTextHit,
   KanbanCardDetail,
   PageChange,
   PageConnections,
@@ -2585,6 +2586,19 @@ class Store {
     }
   }
 
+  /**
+   * The pages of a workspace whose name or text holds the words, best first, each with the line that holds them, for
+   * the command bar (card kcard_c288074ce2).
+   */
+  async searchPageText(groupId: string, words: string): Promise<PageTextHit[]> {
+    try {
+      const answer = await call<{ pages: PageTextHit[] }>("GET", `/api/groups/${groupId}/pages/search?${new URLSearchParams({ words: words.slice(0, 200) })}`);
+      return answer.pages;
+    } catch {
+      return [];
+    }
+  }
+
   /** The board has opened the card it was asked to open. */
   cardOpened(): void {
     if (this.state.cardToOpen !== null) this.set({ cardToOpen: null });
@@ -2801,6 +2815,15 @@ class Store {
   }
 
   /* ---------- Email with the workspace's own domains (EmailDomains.tsx) ---------- */
+
+  /**
+   * The addresses of a workspace's own domains, for a job that wakes for each email (card kcard_716c18fa97). Quiet:
+   * none, and no message, where they cannot be read, as in the cloud, which has no Email place yet.
+   */
+  async domainAddresses(groupId: string): Promise<string[]> {
+    const view = await call<DomainMailView>("GET", `/api/groups/${groupId}/email/domains`).catch(() => undefined);
+    return view ? view.domains.flatMap((domain) => domain.aliases.map((alias) => alias.address)) : [];
+  }
 
   loadDomains(groupId: string): Promise<DomainMailView | undefined> {
     return this.attempt(() => call<DomainMailView>("GET", `/api/groups/${groupId}/email/domains`), "loadDomains");
@@ -3931,9 +3954,23 @@ class Store {
     await this.attempt(() => call("DELETE", `/api/groups/${groupId}`));
   }
 
-  /** Close a workspace that was handed over to its client: its agents, with their sign-ins, and then the workspace go. */
+  /**
+   * Close a workspace that was handed over to its client: its agents, with their sign-ins, and then the workspace go.
+   * The list of workspaces and agents is read again at once, because in the cloud no other connection says that the
+   * workspace is gone, and the person goes home.
+   */
   async closeGroup(groupId: string): Promise<void> {
-    await this.attempt(() => call("POST", `/api/groups/${groupId}/close`));
+    const closed = await this.attempt(async () => {
+      await call("POST", `/api/groups/${groupId}/close`);
+      return true;
+    }, "closeGroup");
+    if (!closed) return;
+    const { [groupId]: _closed, ...people } = this.state.people;
+    const [groups, agents] = await Promise.all([
+      call<GroupView[]>("GET", "/api/groups").catch(() => this.state.groups.filter((group) => group.id !== groupId)),
+      call<AgentView[]>("GET", "/api/agents").catch(() => this.state.agents.filter((agent) => agent.group?.id !== groupId)),
+    ]);
+    this.byItselfDo(() => this.set({ people, groups, agents, ...(this.state.selectedGroupId === groupId && { selectedGroupId: null, page: "home" as const }) }));
   }
 
   private async reloadLibrary(): Promise<void> {

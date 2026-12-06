@@ -1,3 +1,4 @@
+import type { EmailWake } from "@catervas/core";
 import { CatervasError } from "./errors.js";
 import { type JobBook, parseJobSave, scheduleWords, type JobDetail, type JobSummary } from "./job-book.js";
 
@@ -58,7 +59,7 @@ const jobSchema = {
   card: {
     type: "object",
     description:
-      'Instead of a schedule: wake up each time a card lands in this column of the workspace\'s board, that is, someone makes it there or moves it there, such as {"column": "To do"}. A card that this job\'s own agent puts there starts no run. Give only one of "schedule", "card" and "pullRequestComment".',
+      'Instead of a schedule: wake up each time a card lands in this column of the workspace\'s board, that is, someone makes it there or moves it there, such as {"column": "To do"}. A card that this job\'s own agent puts there starts no run. Give only one of "schedule", "card", "pullRequestComment" and "email".',
     properties: {
       column: { type: "string", description: "The column's name, such as \"To do\"." },
       perHour: { type: "number", description: "The most runs it starts in an hour; 20 if left out." },
@@ -68,10 +69,22 @@ const jobSchema = {
   pullRequestComment: {
     type: "object",
     description:
-      'Instead of a schedule: wake up each time someone comments on a pull request in a repository the person chose for the workspace, such as {"repository": "acme/website"}, or {} for every chosen repository. Only comments from the repository\'s owner, members of the organisation that owns it and people invited to work on it count, and never a comment from the workspace\'s own GitHub account, which is the account its agents use. Catervas looks for new comments once a minute, and the new comments on one pull request start one run together. Only in Catervas on a person\'s own computer for now. Give only one of "schedule", "card" and "pullRequestComment".',
+      'Instead of a schedule: wake up each time someone comments on a pull request in a repository the person chose for the workspace, such as {"repository": "acme/website"}, or {} for every chosen repository. Only comments from the repository\'s owner, members of the organisation that owns it and people invited to work on it count, and never a comment from the workspace\'s own GitHub account, which is the account its agents use. Catervas looks for new comments once a minute, and the new comments on one pull request start one run together. Only in Catervas on a person\'s own computer for now. Give only one of "schedule", "card", "pullRequestComment" and "email".',
     properties: {
       repository: { type: "string", description: 'The repository, as "owner/name", one of those chosen for the workspace. Left out, every chosen repository.' },
       perHour: { type: "number", description: "The most runs it starts in an hour; 20 if left out." },
+    },
+  },
+  email: {
+    type: "object",
+    description:
+      'Instead of a schedule: wake up once for each email that arrives in the workspace\'s mailbox. For an address of the workspace\'s own domains, give it, such as {"address": "support@acme.com"}: Catervas starts the run within seconds of the email arriving, and the agent that runs the job must be one of those allowed to read that address. Without "address", the job watches the Outlook mailbox an Owner connected on the Email place, in "folder", and Catervas looks once a minute. Each run is told which email started it. A run started by an email cannot send an email without the person\'s yes. Only in Catervas on a person\'s own computer for now. Give only one of "schedule", "card", "pullRequestComment" and "email".',
+    properties: {
+      address: { type: "string", description: "An address of the workspace's own domains, from list_domain_aliases, such as support@acme.com. Left out, the Outlook mailbox." },
+      folder: { type: "string", description: 'Only for the Outlook mailbox: the folder to watch, such as "inbox" (the Inbox, if left out) or a folder\'s name.' },
+      from: { type: "array", items: { type: "string" }, description: 'Only emails from these senders: addresses such as "ana@acme.com", or whole company domains such as "acme.com". Every sender, if left out.' },
+      subject: { type: "array", items: { type: "string" }, description: "Only emails whose subject holds one of these words. Every subject, if left out." },
+      perHour: { type: "number", description: "The most runs it starts in an hour; 20 if left out. More emails wait for the next hour, and the person is told." },
     },
   },
   steps: {
@@ -284,7 +297,9 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
           ? { card: found.card }
           : found.pullRequestComment
             ? { pullRequestComment: { ...(found.pullRequestComment.repository && { repository: found.pullRequestComment.repository }), perHour: found.pullRequestComment.perHour } }
-            : { schedule: found.schedule ?? { days: [], time: "07:00" } }),
+            : found.email
+              ? { email: found.email }
+              : { schedule: found.schedule ?? { days: [], time: "07:00" } }),
         steps: found.steps,
       };
     }
@@ -294,6 +309,7 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
         schedule: args.schedule,
         card: args.card,
         pullRequestComment: args.pullRequestComment,
+        email: args.email,
         steps: args.steps,
         runner: runnerArg(args),
         effort: text(args, "effort", true),
@@ -311,7 +327,10 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
     case "update_job": {
       const found = findJob(caller, text(args, "job")!);
       const replacing =
-        args.name !== undefined || args.schedule !== undefined || args.card !== undefined || args.pullRequestComment !== undefined || args.steps !== undefined;
+        args.name !== undefined || args.schedule !== undefined || args.card !== undefined ||
+        args.pullRequestComment !== undefined ||
+        args.email !== undefined ||
+        args.steps !== undefined;
       const runner = runnerArg(args);
       const effortWanted = text(args, "effort", true);
       if (replacing) {
@@ -320,6 +339,7 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
           schedule: args.schedule,
           card: args.card,
           pullRequestComment: args.pullRequestComment,
+          email: args.email,
           steps: args.steps,
           runner,
           effort: effortWanted,
@@ -387,9 +407,15 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
 
 export { scheduleWords };
 
-/** How a job read back wakes up, in the form a save takes: one of its schedule, its column or its pull request comments. */
-function wakeOfSummary(found: { schedule: { days: number[]; time: string } | null; card: { column: string; perHour: number } | null; pullRequestComment: { repository: string | null; perHour: number } | null }) {
+/** How a job read back wakes up, in the form a save takes: one of its schedule, its column, its pull request comments or its emails. */
+function wakeOfSummary(found: {
+  schedule: { days: number[]; time: string } | null;
+  card: { column: string; perHour: number } | null;
+  pullRequestComment: { repository: string | null; perHour: number } | null;
+  email: EmailWake | null;
+}) {
   if (found.card) return { card: found.card };
+  if (found.email) return { email: found.email };
   if (found.pullRequestComment) {
     return { pullRequestComment: { ...(found.pullRequestComment.repository && { repository: found.pullRequestComment.repository }), perHour: found.pullRequestComment.perHour } };
   }

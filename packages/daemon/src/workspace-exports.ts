@@ -1,11 +1,11 @@
-import { previousWake, zipFiles } from "@catervas/core";
+import { previousWake } from "@catervas/core";
 import { z } from "zod";
 import { CatervasError } from "./errors.js";
 import type { Kanban } from "./kanban.js";
 import { S3Bucket, type S3Place } from "./s3.js";
 import type { Store } from "./store.js";
 import type { Secrets } from "./vault.js";
-import { buildExport, fileSafe, lockExport, lockFor, type ExportLock, type ExportSource } from "./workspace-export.js";
+import { buildExport, clientExport, fileSafe, lockExport, lockFor, type ExportLock, type ExportSource } from "./workspace-export.js";
 
 /*
  * Exports on a schedule: each workspace may have one, set by an Owner, into storage that speaks S3 (workspace-export.ts
@@ -169,16 +169,11 @@ export class WorkspaceExports {
 
   /**
    * The whole workspace as one zip file for its client, when the work ends (card kcard_81607cadb1): the same export as
-   * the scheduled one, made now, never locked and written to no storage. It holds no key, password or sign-in.
+   * the scheduled one, made now, never locked and written to no storage, sent as it is made (`clientExport`). It
+   * holds no key, password or sign-in.
    */
-  async forClient(groupId: string): Promise<{ name: string; bytes: Uint8Array }> {
-    const source = this.source(groupId);
-    const at = new Date(this.now());
-    const built = await buildExport(source, at);
-    const files: Record<string, Uint8Array> = Object.fromEntries(built.files);
-    files["manifest.json"] = new TextEncoder().encode(`${JSON.stringify(built.manifest, null, 2)}\n`);
-    const name = `${fileSafe(source.workspace.name, "workspace").replace(/\s+/g, "-")}-${at.toISOString().slice(0, 10)}.zip`;
-    return { name, bytes: zipFiles(files) };
+  async forClient(groupId: string): Promise<{ name: string; body: ReadableStream<Uint8Array> }> {
+    return clientExport(this.source(groupId), new Date(this.now()));
   }
 
   /** Make an export now, whatever the schedule says. Answers the folder it was written to. */

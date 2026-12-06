@@ -373,7 +373,7 @@ export function DomainSettings({
               dense
               variant="danger"
               confirmLabel={`Remove ${domain.name}`}
-              question="Its aliases stop receiving mail, and the mail kept of them is deleted. Cloudflare's email service stays on for the domain."
+              question="Its aliases stop receiving mail, and the mail kept of them is deleted. Cloudflare's email service and the receiving program stay in your Cloudflare account."
               onConfirm={() =>
                 void store.removeDomain(group.id, domain.id).then((next) => {
                   if (!next) return;
