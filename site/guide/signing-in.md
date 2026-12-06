@@ -118,6 +118,8 @@ Catervas in the cloud provides no AI model. An agent there thinks with its works
 
 A workspace in the cloud has Owners and Members. A Member can talk to the agents, give the workspace's goal to its agent, and work on pages, the board and the whiteboards. Only an Owner can open an agent's terminal, write or change the workspace's goal, or change the board's settings. In the place where a Member expects one of these buttons, Catervas shows a sentence instead. The sentence says that only an Owner can do this action.
 
+A Member cannot add connections, but a Member can ask an agent to use the connections and the GitHub account that an Owner added. A Member can also approve what the agent asks to do. So add as Members only people whom you trust with these. The **Members** tab says this too.
+
 Every workspace has at least one Owner and can have several. Catervas does not let the last Owner leave, or let anyone remove that Owner or make that Owner a Member. So, first make someone else an Owner. A person sees only the workspaces that they made and the ones that an Owner added them to. When you add someone to one workspace, that person sees that workspace and nothing else.
 
 An Owner adds someone on the workspace's **Members** tab by their email address. The person is in the workspace from the first time that they sign in with that address. If they do not sign in within seven days, the invitation ends, and the Members tab says so. A sign-in after that does not let them in. To give them seven more days, add the address again. The tab shows the day that each invitation ends under its address.

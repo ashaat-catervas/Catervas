@@ -4,7 +4,7 @@ import type { GroupView } from "@catervas/daemon";
 import type { Role } from "@catervas/core";
 import { Panel } from "./Dashboard";
 import { PersonMark } from "./PersonMark";
-import { invitationEnded, isLastOwner, lastHereWords, looksLikeEmail, mayManagePeople, roleWord, type Members } from "./people";
+import { invitationEnded, isLastOwner, lastHereWords, looksLikeEmail, mayManagePeople, MEMBER_REACH, roleWord, type Members } from "./people";
 import { store } from "./store";
 import { Button, ConfirmButton, FIELD } from "./ui";
 
@@ -147,6 +147,9 @@ export function MembersView({ group, people, now = Date.now() }: { group: GroupV
             <li>Change pages, spreadsheets, whiteboards and cards</li>
             <li>Start and stop agents, and answer their questions</li>
           </ul>
+          <p className="border-t border-line px-4 py-2.5 text-[12px] text-pretty text-ink-2">
+            {MEMBER_REACH}
+          </p>
         </Panel>
         <Panel title="Only Owners can">
           <ul className="list-disc space-y-1.5 py-3 pr-4 pl-8 text-[13px] text-ink-2">
