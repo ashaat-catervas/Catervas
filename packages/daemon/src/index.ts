@@ -79,6 +79,8 @@ export type { PageChange, VersionInfo } from "./page-store.js";
 export type { KanbanAssignee, KanbanBoard, KanbanCardDetail, KanbanCardView, KanbanColumnView, KanbanComment, KanbanPlace } from "./kanban.js";
 export { KANBAN_PAGE_SIZE } from "./kanban.js";
 export type { AgentDraftView, MailboxSettings, MailboxView, MailLevel, MailListItem, MailListView, MailMessageView, MailTag } from "./email-sources.js";
+export type { DomainAliasView, DomainEmailList, DomainEmailSummary, DomainEmailView, DomainMailView, MailDomainView } from "./domain-mail.js";
+export type { CloudflareZone } from "./cloudflare-api.js";
 export type { MailAddress, MailAttachment, MailFolder, MailMessage, MailSummary } from "./outlook-mail.js";
 export type { PictureType, WorkspaceFileSummary } from "./files.js";
 export type { FieldInfo, RecordInfo, TableRead } from "./tables.js";
@@ -128,6 +130,8 @@ const INSTALLATION_KEY = "install/relay-installation";
 
 export interface DaemonOptions {
   home?: string;
+  /** Stand-ins for Cloudflare and the receiving programs of email with a workspace's own domains, for tests. */
+  domainMail?: import("./manager.js").ManagerOptions["domainMail"];
   /** 0 picks any free port. */
   port?: number;
   /**
@@ -333,6 +337,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       : new CallLimits(options.callLimits ?? {});
   const manager = new AgentManager({
     callLimits,
+    cloudflareOffered: async () => (signInRelay ? (await signInRelay.apps()).cloudflare : false),
+    ...(options.domainMail && { domainMail: options.domainMail }),
     catervasHome: home,
     store,
     runtimes: { local, ...(docker && { docker }) },

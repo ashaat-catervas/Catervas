@@ -24,6 +24,8 @@ import type { AgentDraftView, AgentView, GroupView, MailboxView, MailListItem, M
 import { mayManagePeople } from "./people";
 import { store, useCatervas } from "./store";
 import { Button, ConfirmButton, Switch } from "./ui";
+import type { DomainMailView } from "@catervas/daemon";
+import { AddDomain, AliasInbox, DomainSettings, DomainsSidebar, choiceExists, firstChoice, keepChoice, keptChoice, type EmailChoice } from "./EmailDomains";
 import { checkedWords, fullWhen, isFolder, joinFirstPage, listKey, mailBoxes, rowPerson, safeEmailPage, splitAddresses, tagWords, whenWords, type MailBoxEntry } from "./emailView";
 
 /*
@@ -86,6 +88,26 @@ export function EmailView({ group, agents }: { group: GroupView; agents: AgentVi
     setView(next);
   };
 
+  // Email with the workspace's own domains, read again whenever the stream says the mail changed.
+  const [domains, setDomains] = useState<DomainMailView | null>(null);
+  const [choice, setChosen] = useState<EmailChoice | null>(() => keptChoice(group.id));
+  const setChoice = (next: EmailChoice) => {
+    keepChoice(group.id, next);
+    setChosen(next);
+  };
+  useEffect(() => {
+    if (!owner) return;
+    let current = true;
+    void store.loadDomains(group.id).then((next) => {
+      if (current && next) setDomains(next);
+    });
+    return () => {
+      current = false;
+    };
+  }, [group.id, changes, owner]);
+  useEffect(() => setChosen(keptChoice(group.id)), [group.id]);
+  const shown: EmailChoice = choice !== null && choiceExists(domains, choice) ? choice : firstChoice(domains, view?.signedIn === true);
+
   if (!owner) {
     return (
       <Shell>
@@ -93,16 +115,36 @@ export function EmailView({ group, agents }: { group: GroupView; agents: AgentVi
       </Shell>
     );
   }
-  if (view === null) return <Shell><p className="text-[13px] text-ink-3">Reading…</p></Shell>;
-  if (!view.offered) {
-    return (
-      <Shell>
-        <Empty title="Email cannot be connected here yet" text="This copy of Catervas has no app with Microsoft, so it cannot connect an Outlook mailbox." />
-      </Shell>
-    );
+  const outlook = view !== null && (view.offered || view.signedIn);
+  let right: ReactNode;
+  if (shown.kind === "outlook") {
+    right =
+      view === null ? (
+        <Shell><p className="text-[13px] text-ink-3">Reading…</p></Shell>
+      ) : !view.offered && !view.signedIn ? (
+        <Shell>
+          <Empty title="Email cannot be connected here yet" text="This copy of Catervas has no app with Microsoft, so it cannot connect an Outlook mailbox." />
+        </Shell>
+      ) : !view.signedIn ? (
+        <Connect group={group} view={view} />
+      ) : (
+        <Mailbox group={group} view={view} members={members} onView={keepView} changes={changes} checks={checks} />
+      );
+  } else if (domains === null) {
+    right = <Shell><p className="text-[13px] text-ink-3">Reading…</p></Shell>;
+  } else if (shown.kind === "add") {
+    right = <AddDomain group={group} view={domains} onView={setDomains} onAdded={(id) => setChoice({ kind: "domain", id })} />;
+  } else if (shown.kind === "domain") {
+    right = <DomainSettings group={group} view={domains} domain={domains.domains.find((each) => each.id === shown.id)!} members={members} onView={setDomains} onChoose={setChoice} />;
+  } else {
+    right = <AliasInbox group={group} view={domains} aliasId={shown.id} members={members} changes={changes} onChoose={setChoice} />;
   }
-  if (!view.signedIn) return <Connect group={group} view={view} />;
-  return <Mailbox group={group} view={view} members={members} onView={keepView} changes={changes} checks={checks} />;
+  return (
+    <div className="flex gap-4">
+      <DomainsSidebar view={domains} choice={shown} onChoose={setChoice} outlook={outlook} />
+      <div className="min-w-0 flex-1">{right}</div>
+    </div>
+  );
 }
 
 function Shell({ children }: { children: ReactNode }) {
