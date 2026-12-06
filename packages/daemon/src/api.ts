@@ -1127,6 +1127,12 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   // here is done by the owner, so `by` is null. The dashboard reads one page of each column at a time,
   // newest first, and the stream below tells every open dashboard that the board changed, so that it
   // reads the pages it shows again.
+  // What the workspace's agents did, and as which account, newest first; "before" pages back through older entries.
+  routes.get<{ Params: Params; Querystring: { before?: string } }>("/api/groups/:id/activity", async (request) => {
+    manager.group(request.params.id);
+    const before = Number(request.query?.before);
+    return manager.activity(request.params.id, Number.isInteger(before) && before > 0 ? before : null);
+  });
   routes.get<{ Params: Params }>("/api/groups/:id/kanban", async (request) => {
     manager.group(request.params.id);
     return manager.kanban.boardPage(request.params.id, kanbanPageQuery(request.query));
@@ -1657,6 +1663,11 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       send({ type: "groups", groups: groups.filter((group) => inGroup(group.id)) });
     };
     manager.on("groups", onGroups);
+    // An agent did something the workspace's record notes: the dashboard reads the record again if it shows it.
+    const onActivity = (groupId: string) => {
+      if (inGroup(groupId)) send({ type: "activity", groupId });
+    };
+    manager.on("activity", onActivity);
     const onBoard = (board: BoardView) => {
       if (board.groupId !== null ? inGroup(board.groupId) : board.scope.kind === "agent" && seesAgentId(board.scope.id)) send({ type: "board", board });
     };
@@ -1720,6 +1731,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       manager.notices.off("goal", onGoal);
       options.firstUse.off("changed", onFirstUse);
       manager.off("groups", onGroups);
+      manager.off("activity", onActivity);
       manager.off("event", onEvent);
       manager.off("agent", onAgent);
       manager.off("removed", onRemoved);
