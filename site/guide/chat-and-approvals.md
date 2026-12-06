@@ -119,6 +119,8 @@ A delete removes the conversation and everything said in it, and you cannot undo
 
 If the agent is in the middle of a reply in that conversation, Catervas stops the reply first. Catervas does not touch the agent's other conversations.
 
+Catervas keeps every message of a conversation. After nobody uses a conversation for 30 days, Catervas shortens the long results of its tools, such as the full text of a file that the agent read. Of each long result, Catervas keeps the start and the end, and a line that says how much it took out. As a result, an old conversation uses much less space on your computer. If you use the conversation again, its new results stay whole for 30 days after that use. The agent program keeps its own record, and Catervas does not change it.
+
 Each conversation shows in the list under a short title. The menu's button shows this title while the conversation is open. At first, the title is the start of your first message. A few seconds later, an agent that runs on Claude Code replaces it with a title of its own. That title says what the conversation is about, such as "Conversation status marks". Other agent programs keep the start of your first message.
 
 ### The marks beside each conversation

@@ -1,3 +1,4 @@
+import { HistoryTrim } from "./history-trim.js";
 import type { CardMoves } from "./kanban-moves.js";
 import { WorkspaceMail } from "./email-sources.js";
 import type { WorkspaceExports } from "./workspace-exports.js";
@@ -556,6 +557,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.cardMoves = this.workspaces.cardMoves;
     this.exports = this.workspaces.exports;
     this.visibility = this.workspaces.visibility;
+    this.historyTrim = new HistoryTrim(this.store);
     this.designAsks = this.workspaces.designAsks;
     this.mail = new WorkspaceMail({
       signIn: this.signIn,
@@ -603,6 +605,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   readonly exports: WorkspaceExports;
   /** Each workspace's Visibility: how Google finds its site. */
   readonly visibility: Visibility;
+  /** Shortens the tool output of conversations unused for 30 days, once a day. */
+  readonly historyTrim: HistoryTrim;
 
   /** Requests to agents about a design, sent from the design's own page. */
   readonly designAsks: DesignAsks;
@@ -3703,6 +3707,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.jobs.close();
     this.exports.close();
     this.visibility.close();
+    this.historyTrim.close();
     this.notices.close();
     this.detaching = true;
     for (const live of this.live.values()) live.client?.close();

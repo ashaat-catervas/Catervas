@@ -1171,6 +1171,16 @@ const MIGRATIONS: string[] = [
      agent_id TEXT NOT NULL,
      session_id TEXT NOT NULL
    );`,
+  // Up to which event each conversation's old tool output was shortened, and when the conversation had last been used
+  // then, so that a use after it makes it due again (owner, 6 December 2026: once a conversation is unused for 30 days,
+  // only the start and the end of each long tool output are kept).
+  `CREATE TABLE IF NOT EXISTS session_trims (
+     agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+     session_id TEXT NOT NULL,
+     through_seq INTEGER NOT NULL,
+     last_active_at INTEGER NOT NULL,
+     PRIMARY KEY (agent_id, session_id)
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -2031,6 +2041,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   workspace_exports: "workspace",
   workspace_spending: "workspace",
   session_costs: "agent",
+  session_trims: "agent",
   workspace_activity: "workspace",
   kanban_sub_cards: "workspace",
   page_blocks: "workspace",
