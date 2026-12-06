@@ -11,7 +11,7 @@ import { DraftButtons, useDrafts, type Draft, type DraftsView } from "./Visibili
 
 export interface Fix {
   id: string;
-  kind: "near-first-page" | "not-named" | "cited-unnamed" | "indexing";
+  kind: "near-first-page" | "not-named" | "cited-unnamed" | "indexing" | "link-chance";
   siteUrl: string | null;
   subject: string;
   title: string;
@@ -29,6 +29,7 @@ const KIND_LABEL: Record<Fix["kind"], string> = {
   indexing: "Google indexing",
   "not-named": "AI answers",
   "cited-unnamed": "AI answers",
+  "link-chance": "Link chance",
 };
 
 const STATE_LABEL: Record<Fix["state"], string> = { new: "New", drafted: "Drafted", approved: "Approved", rejected: "Rejected", shipped: "Done" };
@@ -51,7 +52,7 @@ function siteWords(siteUrl: string): string {
 }
 
 /** Read the fixes, again whenever `stamp` changes, such as after a new reading from Google. */
-function useFixes(base: string, stamp: unknown, onProblem: (words: string) => void): [Fix[] | null, (next: Fix[]) => void] {
+export function useFixes(base: string, stamp: unknown, onProblem: (words: string) => void): [Fix[] | null, (next: Fix[]) => void] {
   const [fixes, setFixes] = useState<Fix[] | null>(null);
   useEffect(() => {
     void call<Fix[]>("GET", `${base}/fixes`).then(setFixes, (error: Error) => onProblem(error.message));
@@ -158,7 +159,9 @@ function FixCard({ fix, base, compact, drafts, onChange, onProblem }: { fix: Fix
 export function FixesTab({ base, groupId, stamp, onProblem }: { base: string; groupId: string; stamp: unknown; onProblem: (words: string) => void }) {
   const [drafts, setDrafts] = useDrafts(base, stamp, onProblem);
   // A draft that changes state changes its fix's state too, so the fixes are read again with every change of the drafts.
-  const [fixes, setFixes] = useFixes(base, `${String(stamp)}-${JSON.stringify(drafts?.drafts.map((draft) => [draft.id, draft.state]) ?? [])}`, onProblem);
+  const [all, setFixes] = useFixes(base, `${String(stamp)}-${JSON.stringify(drafts?.drafts.map((draft) => [draft.id, draft.state]) ?? [])}`, onProblem);
+  // Chances for links have their own tab.
+  const fixes = all?.filter((fix) => fix.kind !== "link-chance") ?? null;
   const draftOf = (fix: Fix) => drafts?.drafts.find((draft) => draft.fixId === fix.id && draft.state !== "rejected");
   const [shown, setShown] = useState<Shown>("open");
   if (!fixes) return <p className="text-ink-3">Reading the fixes…</p>;
@@ -213,7 +216,7 @@ export function FixesTab({ base, groupId, stamp, onProblem }: { base: string; gr
 /** The 5 most useful open fixes, for the Overview tab. */
 export function TopFixes({ base, stamp, onAll, onProblem }: { base: string; stamp: unknown; onAll: () => void; onProblem: (words: string) => void }) {
   const [fixes, setFixes] = useFixes(base, stamp, onProblem);
-  const open = (fixes ?? []).filter(isOpen);
+  const open = (fixes ?? []).filter((fix) => fix.kind !== "link-chance" && isOpen(fix));
   return (
     <section className="space-y-2">
       <div className="flex items-center gap-3">

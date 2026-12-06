@@ -12,7 +12,7 @@ import { Button, FIELD } from "./ui";
 export interface Draft {
   id: string;
   fixId: string;
-  kind: "blog" | "change";
+  kind: "blog" | "change" | "note";
   state: "asked" | "draft" | "approved" | "rejected" | "in-review" | "published";
   fix: { kind: string; subject: string; title: string; why: string };
   cardId: string | null;
@@ -28,6 +28,8 @@ export interface Draft {
   changedAt: number | null;
   checks: { problems: string[]; facts: string[]; words: number } | null;
   pageGone: boolean;
+  /** For a note: its text, for the person's own mail program. */
+  noteText?: string;
   prRepo?: string | null;
   prNumber?: number | null;
   prUrl?: string | null;

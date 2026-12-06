@@ -59,6 +59,7 @@ The report has these tabs:
 - **Overview** shows the clicks and the times your site was shown in Google over the last 7 days, compared with the 7 days before, and your average position. Under them, **What to fix first** lists the 5 most useful fixes from the **Fixes** tab.
 - **Google** shows the clicks of each day for 28 days, 3 months or 16 months. Under the chart, choose **Searches**, **Pages**, **Countries** or **Devices** to see the top rows of the last 4 full weeks, against the 4 weeks before. Type in **Filter by words** to keep only the rows that hold those words, such as a town's name. The filter works on one table at a time: Google's numbers for one search in one country are not kept. The tab also lists the searches closest to Google's first page, at positions 8 to 20.
 - **Fixes** lists what to change first. See [What to fix first](#what-to-fix-first).
+- **Links** lists chances to be mentioned by other sites. See [Chances for links](#chances-for-links).
 - **Blog drafts** lists the blog posts that the workspace's agent wrote for you, and publishes them. See [Drafts from the agent](#drafts-from-the-agent) and [Publishing a blog post](#publishing-a-blog-post).
 - **Settings** lets you change the sites, the brand, the time of the daily reading, and the day and time of the weekly report page. It also has **Disconnect**.
 
@@ -81,6 +82,18 @@ The **Fixes** tab lists what to change on your site, the most useful first. Cate
 
 When you changed your site for a fix, press **Mark done**. When a fix does not fit, press **Reject**. Both move the fix to its own list, **Done** or **Rejected**, with your name and the time. Press **Open again** to move it back. Catervas works out the list again after each reading. A fix that the newest numbers no longer show leaves the list, unless someone marked it.
 
+## Chances for links
+
+A link from another site to yours makes search engines and AI assistants trust your site more. The **Links** tab lists pages of other sites that AI assistants cite for your buyer questions, while their answers name your competitors and not you. It shows only after you ask AI assistants, because Visibility finds the chances in their answers.
+
+For each chance, you can do three things:
+
+- **Draft a note** asks the workspace's agent for one short, personal note to the page's owner. It says what the page covers and why your product fits, with a link to your most useful page. If the page names a public contact address, the note starts with it.
+- **Open in my mail program** opens the note in your own mail program, with the address, the subject and the text filled in. You read it, change it if you like, and send it yourself. Catervas sends nothing.
+- **Mark sent** or **Reject** moves the chance to the list **Sent or rejected**. **Open again** brings it back.
+
+Visibility never offers money, a gift or a link in return, never asks for chosen link words, and never writes to someone who said no. Search engines punish bought and swapped links. Visibility finds chances only in the pages that AI answers cite. It does not list every link to your site or to a competitor's, because such lists come only from paid services.
+
 ## Drafts from the agent
 
 The workspace's agent can draft a fix for you. Visibility never asks it by itself: you press a button on a fix.
@@ -102,7 +115,7 @@ A program cannot tell a true fact from an invented one. So Visibility also lists
 
 Press **Reject** on a draft you do not want. The fix opens again, and the agent cannot change the draft any more. **Open again** brings back a rejected draft, and **Delete from the list** removes it from the tab. Its page stays among your pages.
 
-The agent writes at most 1 blog post a day, and Visibility asks for no new draft while 5 drafts wait for your choice. Change both numbers under **Settings**, in **Drafts**.
+The agent writes at most 1 blog post a day, and Visibility asks for no new draft while 5 drafts wait for your choice, notes for links included. Change both numbers under **Settings**, in **Drafts**.
 
 ## Publishing a blog post
 
