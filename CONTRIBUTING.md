@@ -33,7 +33,7 @@ Outside `packages/`, `docs/` holds the guide to adding a harness, the specs and 
 
 The repository has three long-lived branches:
 
-- `development` is where every change lands first. It is the branch GitHub shows first. After each merge, the merged code is published as a test package, which anyone can try with `npm install -g catervas@next`.
+- `development` is where every change lands first. It is the branch GitHub shows first. When the maintainers switch it on, each merge also publishes a test package, `catervas@next`, on npm.
 - `main` holds released code. Each release of `catervas` on npm comes from it.
 - `production` is the code the hosted service runs. It takes no pull requests.
 

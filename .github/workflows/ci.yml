@@ -87,9 +87,12 @@ jobs:
   # test version under the tag "next", so that anyone can try it with `npm install -g catervas@next`. It never runs
   # for a pull request, so code from outside is published only after a maintainer merged it. It signs in to npm
   # through npm's trusted publishing, so the repository holds no npm key.
+  # It runs only when the repository variable PUBLISH_NEXT is "true" (Settings, Secrets and variables, Actions,
+  # Variables). Catervas is installed from GitHub for now, and npm's trusted publishing for the package is not set up,
+  # so without the switch every run on development failed at this job.
   next-package:
     needs: [no-png, test]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/development' && github.repository == 'ashaat-catervas/Catervas'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development' && github.repository == 'ashaat-catervas/Catervas' && vars.PUBLISH_NEXT == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
