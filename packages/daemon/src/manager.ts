@@ -3744,6 +3744,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.jobs.close();
     this.exports.close();
     this.visibility.close();
+    this.workspaces.pullRequestComments.close();
     this.historyTrim.close();
     this.notices.close();
     this.domainMail.stop();

@@ -58,12 +58,21 @@ const jobSchema = {
   card: {
     type: "object",
     description:
-      'Instead of a schedule: wake up each time a card lands in this column of the workspace\'s board, that is, someone makes it there or moves it there, such as {"column": "To do"}. A card that this job\'s own agent puts there starts no run. Give "schedule" or "card", not both.',
+      'Instead of a schedule: wake up each time a card lands in this column of the workspace\'s board, that is, someone makes it there or moves it there, such as {"column": "To do"}. A card that this job\'s own agent puts there starts no run. Give only one of "schedule", "card" and "pullRequestComment".',
     properties: {
       column: { type: "string", description: "The column's name, such as \"To do\"." },
       perHour: { type: "number", description: "The most runs it starts in an hour; 20 if left out." },
     },
     required: ["column"],
+  },
+  pullRequestComment: {
+    type: "object",
+    description:
+      'Instead of a schedule: wake up each time someone comments on a pull request in a repository the person chose for the workspace, such as {"repository": "acme/website"}, or {} for every chosen repository. Only comments from the repository\'s owner, members of the organisation that owns it and people invited to work on it count, and never a comment from the workspace\'s own GitHub account, which is the account its agents use. Catervas looks for new comments once a minute, and the new comments on one pull request start one run together. Only in Catervas on a person\'s own computer for now. Give only one of "schedule", "card" and "pullRequestComment".',
+    properties: {
+      repository: { type: "string", description: 'The repository, as "owner/name", one of those chosen for the workspace. Left out, every chosen repository.' },
+      perHour: { type: "number", description: "The most runs it starts in an hour; 20 if left out." },
+    },
   },
   steps: {
     type: "array",
@@ -271,12 +280,25 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
         shelf: found.shelf ? { connectors: found.shelf.connectors.filter((each) => !each.signIn).map((each) => each.name), skills: found.shelf.skills.map((each) => each.name) } : null,
         drawnOn: found.drawing?.boardName ?? null,
         name: found.name,
-        ...(found.card ? { card: found.card } : { schedule: found.schedule ?? { days: [], time: "07:00" } }),
+        ...(found.card
+          ? { card: found.card }
+          : found.pullRequestComment
+            ? { pullRequestComment: { ...(found.pullRequestComment.repository && { repository: found.pullRequestComment.repository }), perHour: found.pullRequestComment.perHour } }
+            : { schedule: found.schedule ?? { days: [], time: "07:00" } }),
         steps: found.steps,
       };
     }
     case "create_job": {
-      const input = parseJobSave({ name: args.name, schedule: args.schedule, card: args.card, steps: args.steps, runner: runnerArg(args), effort: text(args, "effort", true), ...extrasArgs(args) });
+      const input = parseJobSave({
+        name: args.name,
+        schedule: args.schedule,
+        card: args.card,
+        pullRequestComment: args.pullRequestComment,
+        steps: args.steps,
+        runner: runnerArg(args),
+        effort: text(args, "effort", true),
+        ...extrasArgs(args),
+      });
       const on = flag(args, "on") ?? true;
       const made = book.create(mine, input, { on, drawOn: text(args, "draw_on", true) ?? null, defaultRunner: caller.agentId });
       const shown = book.summary(made);
@@ -288,16 +310,25 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
     }
     case "update_job": {
       const found = findJob(caller, text(args, "job")!);
-      const replacing = args.name !== undefined || args.schedule !== undefined || args.steps !== undefined;
+      const replacing =
+        args.name !== undefined || args.schedule !== undefined || args.card !== undefined || args.pullRequestComment !== undefined || args.steps !== undefined;
       const runner = runnerArg(args);
       const effortWanted = text(args, "effort", true);
       if (replacing) {
-        const input = parseJobSave({ name: args.name, schedule: args.schedule, card: args.card, steps: args.steps, runner, effort: effortWanted });
+        const input = parseJobSave({
+          name: args.name,
+          schedule: args.schedule,
+          card: args.card,
+          pullRequestComment: args.pullRequestComment,
+          steps: args.steps,
+          runner,
+          effort: effortWanted,
+        });
         book.save(found.id, input, mine);
       } else if (runner !== undefined) {
         // Only the agent changes: the job is saved again as it is, with the new agent.
         const current = book.detail(found.id, mine);
-        book.save(found.id, parseJobSave({ name: current.name, schedule: current.schedule, card: current.card, steps: current.steps, runner, effort: effortWanted }), mine);
+        book.save(found.id, parseJobSave({ ...wakeOfSummary(current), name: current.name, steps: current.steps, runner, effort: effortWanted }), mine);
       } else if (effortWanted !== undefined) {
         book.setEffort(found.id, effortWanted, mine);
       }
@@ -355,3 +386,12 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
 }
 
 export { scheduleWords };
+
+/** How a job read back wakes up, in the form a save takes: one of its schedule, its column or its pull request comments. */
+function wakeOfSummary(found: { schedule: { days: number[]; time: string } | null; card: { column: string; perHour: number } | null; pullRequestComment: { repository: string | null; perHour: number } | null }) {
+  if (found.card) return { card: found.card };
+  if (found.pullRequestComment) {
+    return { pullRequestComment: { ...(found.pullRequestComment.repository && { repository: found.pullRequestComment.repository }), perHour: found.pullRequestComment.perHour } };
+  }
+  return { schedule: found.schedule ?? { days: [], time: "07:00" } };
+}

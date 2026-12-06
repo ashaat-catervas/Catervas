@@ -344,9 +344,25 @@ A job of a workspace can wake up each time a card lands in a column of the works
 
 The first message of each run names the card, and the agent reads it before the first step. A card that the job's own agent puts in the column starts no run, so that one run cannot start the next one without end. If a run of the job still goes when a card lands, or if the job already started 20 runs in the last hour, the card starts no run, and the job's history says so. An agent can make such a job too, when you ask for one.
 
+### A job that wakes when someone comments on a pull request
+
+A job of a workspace can wake up each time someone comments on a pull request in one of the workspace's GitHub repositories. For example, a job can read the new review comments and change the code that they are about.
+
+1. Connect a GitHub account to the workspace, and choose its repositories. Catervas watches only the repositories that you choose.
+2. Open the job.
+3. Under **Wakes up**, choose **When someone comments on a pull request**.
+4. To watch one repository only, write its name, such as `acme/website`. Leave the box empty to watch every chosen repository.
+
+Catervas looks for new comments once a minute. The new comments on one pull request that Catervas finds in one look, such as the comments of one review, start one run together. The first message of the run gives each comment, who wrote it and a link to it. Two rules keep the job safe:
+
+- Only a comment from the repository's owner, a member of the organisation that owns it, or a person invited to work on it wakes the job. On a public repository anyone can comment, and a stranger's comment starts no run.
+- A comment from the workspace's own GitHub account never wakes the job. The workspace's agents comment as that account, so one run cannot start the next one. If you comment as the same account, your comment starts no run either.
+
+Comments made while Catervas is off start no run. As with cards, a job starts at most 20 runs in an hour, and one run at a time. This choice works only in Catervas on your own computer for now.
+
 ### A job that wakes when an email arrives
 
-Jobs that wake up for each email that arrives will come soon. The **[Email](/guide/email)** place is already here, but a job cannot wake for its email yet. Until then, under **Wakes up**, the choice **When an email arrives** shows in grey. Every job wakes on the days and at the time that you choose.
+Jobs that wake up for each email that arrives will come soon. The **[Email](/guide/email)** place is already here, but a job cannot wake for its email yet. Until then, under **Wakes up**, the choice **When an email arrives** shows in grey.
 
 ### An agent that only runs jobs
 

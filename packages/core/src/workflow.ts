@@ -42,6 +42,23 @@ export const CardWake = z.object({
 });
 export type CardWake = z.infer<typeof CardWake>;
 
+/**
+ * When a job wakes up each time someone comments on a pull request, instead of on a schedule (card kcard_716c18fa97):
+ * the repository, as "owner/name", or none for every repository the person chose for the workspace. Only a comment
+ * from the repository's owner, a member of its organisation or an invited person counts, and never one from the
+ * workspace's own GitHub account. A job
+ * starts at most `perHour` runs in an hour.
+ */
+export const PullRequestCommentWake = z.object({
+  repository: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, 'A repository is written as "owner/name", such as "acme/website".')
+    .optional(),
+  perHour: z.number().int().min(1).max(200).default(20),
+});
+export type PullRequestCommentWake = z.infer<typeof PullRequestCommentWake>;
+
 export const WorkflowStep = z.object({
   id: Id,
   kind: StepKind,
@@ -60,6 +77,8 @@ export const WorkflowStep = z.object({
   schedule: Schedule.optional(),
   /** Only for Wake up, instead of a schedule: it wakes up each time a card lands in a column of the board. */
   card: CardWake.optional(),
+  /** Only for Wake up, instead of a schedule: it wakes up each time someone comments on a pull request. */
+  pullRequestComment: PullRequestCommentWake.optional(),
   /**
    * Which agent does this step. Always null for now: one agent runs a whole
    * workflow. Kept so that saved workflows need no change when steps can be
@@ -198,7 +217,7 @@ export function checkWorkflow(workflow: Workflow, context: CheckContext): Workfl
   if (wakes.length === 0) say(null, "Add a Wake up step: it is where every run starts.");
   for (const extra of wakes.slice(1)) say(extra.id, "A job has only one Wake up step. Delete this one.");
   for (const wake of wakes) {
-    if (wake.card) continue;
+    if (wake.card || wake.pullRequestComment) continue;
     if (!wake.schedule) say(wake.id, "Choose when the job wakes up.");
     else if (wake.schedule.days.length === 0) say(wake.id, "Choose at least one day to wake up on.");
   }

@@ -66,6 +66,6 @@ describe("a job that wakes when a card lands in a column", () => {
     await expect(client.call("POST", `/api/groups/${group.id}/jobs`, { name: "Neither", steps })).rejects.toThrow(/Say when the job wakes up/);
     await expect(
       client.call("POST", `/api/groups/${group.id}/jobs`, { name: "Both", steps, card: { column: "To do" }, schedule: { days: "weekdays", time: "09:00" } }),
-    ).rejects.toThrow(/not both/);
+    ).rejects.toThrow(/one way only/);
   });
 });
