@@ -80,6 +80,7 @@ import {
   cardWorkState,
   pullRequestsIn,
   type CardWork,
+  type CardWorkState,
 } from "@catervas/core";
 import type { AgentTerminal, AgentUsage, RuntimeDriver } from "@catervas/runtimes";
 import { CatervasError } from "./errors.js";
@@ -4468,22 +4469,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     const stored = this.store.teamConversation(agentId, `card:${card.id}`);
     const sessionId = stored !== null && this.store.getSession(agentId, stored) ? stored : null;
     const events = sessionId !== null ? this.store.cardWorkEvents(agentId, sessionId) : null;
-    const running = record.state === "running";
-    const live = running ? this.liveState(agentId) : null;
-    const asking =
-      sessionId !== null &&
-      ((live !== null && [...live.permissions.values()].some((permission) => permission.sessionId === sessionId)) ||
-        this.chatQuestions(agentId).some((question) => question.sessionId === sessionId));
-    const busy = sessionId !== null && live !== null && (live.busy.has(sessionId) || waitingSessions(live, Date.now()).includes(sessionId));
-    const end = events?.lastEnd?.event.type === "turn.end" ? events.lastEnd.event.reason : null;
-    const state = cardWorkState({
-      hasConversation: sessionId !== null,
-      asking,
-      busy,
-      agentFailed: record.state === "error",
-      lastEnd: end,
-      cardDone: this.kanban.isFinishedColumn(groupId, card.columnId),
-    });
+    const state = this.cardWorkStateOf(record, sessionId, events?.lastEnd ?? null, this.kanban.isFinishedColumn(groupId, card.columnId));
     const steps = events?.steps?.event.type === "plan.update" ? events.steps.event.steps : [];
     // The pull request: the agent's own comments on the card first, as the board's rules ask it to name it there, newest first.
     const fromComments = [...comments].reverse().flatMap((comment) => (comment.author?.id === agentId ? pullRequestsIn(comment.body).reverse() : []));
@@ -4496,6 +4482,47 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       pullRequest: fromComments[0] ?? fromConversation[0] ?? null,
       lastActive: events?.lastTs ?? null,
     };
+  }
+
+  /**
+   * What the agent does with each card of a board that has a conversation of its agent, outside the finished column,
+   * for the small mark on the card's tile (card kcard_669f08a4a7). Only the state is worked out, from the same facts
+   * as the opened card, so that the tile and the opened card always agree. `sees` leaves out the agents whose
+   * conversations the person may not read.
+   */
+  cardWorkMarks(groupId: string, sees: (agentId: string) => boolean): Record<string, CardWorkState> {
+    const marks: Record<string, CardWorkState> = {};
+    const finished = this.kanban.finishedColumnId(groupId);
+    const agents = new Map<string, AgentRecord | null>();
+    for (const { cardId, agentId, sessionId } of this.store.boardCardConversations(groupId, finished)) {
+      if (!agents.has(agentId)) {
+        const record = this.store.getAgent(agentId);
+        agents.set(agentId, record && record.spec.group?.groupId === groupId && sees(agentId) ? record : null);
+      }
+      const record = agents.get(agentId);
+      if (!record || !this.store.getSession(agentId, sessionId)) continue;
+      marks[cardId] = this.cardWorkStateOf(record, sessionId, this.store.lastTurnEnd(agentId, sessionId), false);
+    }
+    return marks;
+  }
+
+  /** The state of a card's work, from the agent, the card's conversation, how its newest reply ended and the card's column. */
+  private cardWorkStateOf(record: AgentRecord, sessionId: string | null, lastEnd: StoredEvent | null, cardDone: boolean): CardWorkState {
+    const agentId = record.spec.id;
+    const live = record.state === "running" ? this.liveState(agentId) : null;
+    const asking =
+      sessionId !== null &&
+      ((live !== null && [...live.permissions.values()].some((permission) => permission.sessionId === sessionId)) ||
+        this.chatQuestions(agentId).some((question) => question.sessionId === sessionId));
+    const busy = sessionId !== null && live !== null && (live.busy.has(sessionId) || waitingSessions(live, Date.now()).includes(sessionId));
+    return cardWorkState({
+      hasConversation: sessionId !== null,
+      asking,
+      busy,
+      agentFailed: record.state === "error",
+      lastEnd: lastEnd?.event.type === "turn.end" ? lastEnd.event.reason : null,
+      cardDone,
+    });
   }
 
   /** The kinds of event that change what a card's work shows: its state, its steps or its pull request. */

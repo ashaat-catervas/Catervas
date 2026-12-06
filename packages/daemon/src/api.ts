@@ -1212,6 +1212,12 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.group(request.params.id);
     return reply.code(201).send(manager.kanban.addCard(request.params.id, KanbanNewCardBody.parse(request.body), null, null, personOf(request).id));
   });
+  // What the agent does with each card of the board that it has a conversation for, for the mark on the card's tile
+  // (card kcard_669f08a4a7): card id to state, only for agents whose conversations this person may read.
+  routes.get<{ Params: Params }>("/api/groups/:id/kanban/work", async (request) => {
+    manager.group(request.params.id);
+    return { cards: manager.cardWorkMarks(request.params.id, (agentId) => seesAgent(request, agentId)) };
+  });
   routes.get<{ Params: Params }>("/api/groups/:id/kanban/cards/:card", async (request) => {
     const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
     manager.group(id);

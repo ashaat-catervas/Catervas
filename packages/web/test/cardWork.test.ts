@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardWorkHint, cardWorkStatus, pullRequestName, stepsDone } from "../src/cardWork";
+import { cardTileMark, cardWorkHint, cardWorkStatus, pullRequestName, stepsDone } from "../src/cardWork";
 
 describe("the agent's work on a card, in words", () => {
   it("names each state, with the dot it shows", () => {
@@ -19,5 +19,14 @@ describe("the agent's work on a card, in words", () => {
     expect(stepsDone([])).toBeNull();
     expect(stepsDone([{ text: "a", status: "done" }, { text: "b", status: "pending" }])).toBe("1 of 2 steps done");
     expect(pullRequestName("https://github.com/acme/shop/pull/12")).toBe("acme/shop #12");
+  });
+});
+
+describe("the mark on a card's tile", () => {
+  it("shows only work under way, a question for the person and a stuck card, in short words", () => {
+    expect(cardTileMark("working")).toMatchObject({ label: "Working", tone: "work", pulse: true });
+    expect(cardTileMark("waiting")).toMatchObject({ label: "Waiting for you", tone: "wait" });
+    expect(cardTileMark("stuck")).toMatchObject({ label: "Stuck", tone: "fail" });
+    for (const state of ["idle", "finished", "not-started", undefined] as const) expect(cardTileMark(state)).toBeNull();
   });
 });

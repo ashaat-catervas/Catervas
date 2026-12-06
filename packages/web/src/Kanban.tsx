@@ -29,7 +29,8 @@ import { KanbanPager } from "./KanbanPager";
 import { FloatingMenu, MenuItem, MenuSeparator, anchorBelow, useDismiss } from "./Menu";
 import { ownerOnly } from "./cloudWords";
 import { store, useCatervas } from "./store";
-import { Button, Cato, ConfirmButton, FIELD, Seal, StatusDot, statusOf, Switch } from "./ui";
+import { Button, Cato, ConfirmButton, FIELD, Seal, StatusDot, StatusPill, statusOf, Switch } from "./ui";
+import { cardTileMark } from "./cardWork";
 
 /*
  * A workspace's board of cards, which people see as "Board". It follows
@@ -70,6 +71,13 @@ export function KanbanView({ group, agents, layout = "board" }: { group: GroupVi
   useEffect(() => {
     if (!board) void store.loadKanban(group.id);
   }, [board, group.id]);
+
+  // What each card's agent does with it, for the marks on the tiles (card kcard_669f08a4a7), read again when the board
+  // changes and when an agent's own state changes, such as a program that stops with a problem in the middle of a reply.
+  const agentStates = members.map((agent) => `${agent.id}:${agent.state}:${agent.activity}:${agent.waitingForResult ? 1 : 0}`).join(",");
+  useEffect(() => {
+    if (board) void store.loadCardWorkMarks(group.id);
+  }, [board, group.id, agentStates]);
 
   // The search and the "whose cards" choice are answered by Catervas, which reads only the matching cards from the
   // disk, a moment after the person stops typing.
@@ -580,7 +588,8 @@ function CardRow({
   onOpen: (cardId: string) => void;
   onMove: (card: KanbanCardView, columnId: string, place: ShownPlace) => void;
 }) {
-  const groupPeople = useCatervas().people[group.id];
+  const { people, cardWorkMarks } = useCatervas();
+  const groupPeople = people[group.id];
   const shared = boardPeople(board, groupPeople).length > 1;
   const youId = groupPeople?.you.personId ?? null;
   const [menuAt, setMenuAt] = useState<{ top: number; left: number } | null>(null);
@@ -593,6 +602,7 @@ function CardRow({
   const assignee = card.assignee;
   const agent = assignee?.kind === "agent" ? members.find((member) => member.id === assignee.id) : undefined;
   const due = card.dueDate ? dueWords(card.dueDate, today()) : null;
+  const mark = assignee?.kind === "agent" ? cardTileMark(cardWorkMarks[group.id]?.[card.id]) : null;
 
   /** Alt and an arrow key moves a focused card, as dragging would. */
   const keys = (event: KeyboardEvent) => {
@@ -621,6 +631,7 @@ function CardRow({
   const label = [
     card.title,
     who,
+    mark ? mark.label.toLowerCase() : null,
     due ? `due ${due.words}${due.overdue ? ", overdue" : ""}` : null,
     card.labels.length > 0 ? `labels ${card.labels.join(", ")}` : null,
     card.priority ? `${card.priority} priority` : null,
@@ -672,7 +683,7 @@ function CardRow({
                 <span className="flex min-w-0 items-center gap-1.5">
                   <Seal agent={{ id: card.assignee.id, name: card.assignee.name }} size={20} />
                   <span className="truncate">{card.assignee.name}</span>
-                  {agent && <StatusDot status={statusOf(agent)} />}
+                  {mark ? <StatusPill status={mark} /> : agent && <StatusDot status={statusOf(agent)} />}
                 </span>
               )}
               {card.assignee?.kind === "owner" && (

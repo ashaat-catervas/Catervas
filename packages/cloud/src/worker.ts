@@ -85,6 +85,8 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     monthSpending: false,
     // The record of a workspace's agents' actions is kept by the installed Catervas only, for now.
     activity: false,
+    // What an agent does with each card, as a mark on the board, needs each agent object to tell the workspace object (card kcard_669f08a4a7).
+    cardWorkMarks: false,
     // The Email place in the cloud is a piece of work of its own (card kcard_8cd3d55a6f).
     email: false,
     // The export in the cloud is to be made in parts, through Catervas's own file storage; it is not built yet.
