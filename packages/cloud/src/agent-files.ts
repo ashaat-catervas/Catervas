@@ -12,9 +12,19 @@ const PART_BYTES = 16 * 1024 * 1024;
 export interface SaveEntry {
   name: string;
   kind: SaveKind;
+  /** When the container says it made the save, from the save's name. */
   at: number;
+  /** When R2 received the save. Saves are ordered by this, which the container cannot choose. */
+  uploaded: number;
   bytes: number;
 }
+
+/**
+ * How far from Catervas's own clock the time in a new save's name may be. The container names each save with its
+ * own clock; a name far in the future was the way to plant a save that came back after every restart (gap 5 of the
+ * cloud audit).
+ */
+export const SAVE_CLOCK_SLACK_MS = 10 * 60 * 1000;
 
 /** What the files code outside each container is given, by the agent's object that hands it the calls. */
 export interface AgentFilesProps {
@@ -45,11 +55,12 @@ export class AgentSaves {
       for (const object of page.objects) {
         const name = object.key.slice(object.key.lastIndexOf("/") + 1).replace(/\.tar\.zst$/, "");
         const match = NAME.exec(name);
-        if (match) found.push({ name, kind: match[1] as SaveKind, at: Number(match[2]), bytes: object.size });
+        if (match) found.push({ name, kind: match[1] as SaveKind, at: Number(match[2]), uploaded: object.uploaded.getTime(), bytes: object.size });
       }
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
-    return found.sort((a, b) => b.at - a.at);
+    // Newest first by when R2 received each save, which the container cannot set, then by the name's time.
+    return found.sort((a, b) => b.uploaded - a.uploaded || b.at - a.at);
   }
 
   /**
@@ -65,7 +76,7 @@ export class AgentSaves {
     return [
       ...(home ? [home.name] : []),
       ...(full ? [full.name] : []),
-      ...(light && (!full || light.at > full.at) ? [light.name] : []),
+      ...(light && (!full || light.uploaded > full.uploaded || (light.uploaded === full.uploaded && light.at > full.at)) ? [light.name] : []),
     ];
   }
 
@@ -144,6 +155,8 @@ export class AgentFiles extends WorkerEntrypoint<{ FILES: R2Bucket }, AgentFiles
         return found ? new Response(found.body, { headers: { "content-length": String(found.size) } }) : new Response("There is no such save.", { status: 404 });
       }
       if (request.method !== "PUT" || !request.body) return new Response("A save is sent with PUT.", { status: 400 });
+      const at = Number(/(\d+)$/.exec(name)?.[1]);
+      if (!(Math.abs(at - Date.now()) <= SAVE_CLOCK_SLACK_MS)) return new Response("A save's name must hold the time it was made.", { status: 400 });
       return Response.json({ name, ...(await saves.put(name, request.body)) });
     } catch (error) {
       return new Response((error as Error).message, { status: 500 });
