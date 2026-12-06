@@ -109,7 +109,7 @@ A connector often has many tools, and they do very different things. For example
 | Level | What happens |
 | --- | --- |
 | Denied | The agent never uses these tools. Catervas does not offer them to the agent. If the agent tries one anyway, Catervas refuses it and tells the agent that you did not allow it. |
-| Ask | The agent stops and asks you first, on **Waiting on you** and in the chat. You can allow the use once, refuse it, or always allow that category for this agent. |
+| Ask | The agent stops and asks you first, on **Waiting on you** and in the chat. If the agent is connected to Discord or Slack, the question also arrives there with buttons. You can allow the use once, refuse it, or always allow that category for this agent. |
 | Always allow | The agent uses these tools with no question. |
 
 Catervas does this check itself, outside the agent program. So the levels apply in the same way to every agent program, such as Claude Code, Codex and Hermes.
