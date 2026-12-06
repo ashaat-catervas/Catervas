@@ -5,7 +5,7 @@ import { nextWake } from "@catervas/core";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
 import type { ProxyProps } from "../src/proxy.js";
 import { StandInBox, StandInRunner } from "./stand-in-box.js";
-import { agentSettings } from "./worker.js";
+import { agentSettings, workspaceCaps } from "./worker.js";
 
 type Answer = { status: number; body: any };
 const worker = (exports as unknown as { default: Fetcher }).default;
@@ -188,10 +188,16 @@ describe("loops on the cloud host", () => {
     expect((await call("ada", "POST", `/api/agents/${agentId}/loops/${loopId}/start`)).status).toBe(202);
     // The stand-in answers yes after each round, so the loop goes on until its two rounds are done and asks the person.
     const asking = await until(async () => {
-      const [loop] = (await call("ada", "GET", `/api/agents/${agentId}/loops`)).body as { state: string; run: { round: number; waitingFor: string | null } | null }[];
+      const [loop] = (await call("ada", "GET", `/api/agents/${agentId}/loops`)).body as {
+        state: string;
+        run: { round: number; waitingFor: string | null; rounds: { round: number; sessionId: string }[] } | null;
+      }[];
       return loop?.state === "asking" ? loop : null;
     }, 20_000);
     expect(asking.run).toMatchObject({ round: 2, waitingFor: "limit" });
+    // A new loop gives each round a new conversation of the same agent.
+    expect(asking.run!.rounds.map((each) => each.round)).toEqual([1, 2]);
+    expect(new Set(asking.run!.rounds.map((each) => each.sessionId)).size).toBe(2);
     const stopped = await call("ada", "POST", `/api/agents/${agentId}/loops/${loopId}/stop`, { now: true });
     expect(stopped.status, JSON.stringify(stopped.body)).toBe(200);
     await until(async () => (await call("ada", "GET", `/api/agents/${agentId}/loops`)).body[0].state === "stopped");
@@ -243,12 +249,13 @@ describe("the calendar on the cloud host", () => {
 
 // Since 2026-11-27 a new workspace in the cloud comes with its own agent and a Welcome page, as on a person's computer.
 describe("a new workspace on the cloud host", () => {
-  it("comes with its own agent, Claude Code named after it, and a Welcome page that names the agent", async () => {
+  // Since 5 December 2026 that agent runs Goose, the default agent program, when no program is asked for.
+  it("comes with its own agent, Goose named after it, and a Welcome page that names the agent", async () => {
     const made = await call("ada", "POST", "/api/groups", { name: `Acme ${++made_}`, firstAgent: true, welcomePage: true });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     const groupId = made.body.id as string;
     const agents = ((await call("ada", "GET", "/api/agents")).body as { name: string; group: { id: string } | null; harness: { id: string } }[]).filter((each) => each.group?.id === groupId);
-    expect(agents.map((each) => [each.name, each.harness.id])).toEqual([[`Acme ${made_}-agent`, "claude-code"]]);
+    expect(agents.map((each) => [each.name, each.harness.id])).toEqual([[`Acme ${made_}-agent`, "goose"]]);
     const welcome = (made.body.items as { id: string; name: string; kind: string }[]).find((item) => item.kind === "page" && item.name === "Welcome");
     expect(welcome).toBeDefined();
     const page = (await call("ada", "GET", `/api/items/${welcome!.id}`)).body;
@@ -364,6 +371,35 @@ describe("jobs on the cloud host", () => {
       return all[0]?.state === "done" ? all : null;
     });
     expect(runs[0]!.reports.map((report) => report.result)).toEqual(["done", "done"]);
+  });
+
+  // Card kcard_63d1d7a386: a run whose agent could not wake for a cap failed at once. Now it waits for a place.
+  it("waits while a cap keeps the agent asleep, and begins when a place frees", async () => {
+    const { groupId, agentId } = await workspace();
+    const space = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+    const filler = `filler-${agentId}`;
+    StandInBox.for(env.AGENTS.idFromName(filler).toString(), env.FILES).running = true;
+    workspaceCaps.workspace = 1;
+    try {
+      expect(await space.mayWake(filler)).toEqual({ allowed: true });
+      const made = await call("ada", "POST", `/api/groups/${groupId}/jobs`, job(agentId, [{ key: "first", kind: "task", title: "First", instructions: "Do the first part." }]));
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect((await call("ada", "POST", `/api/jobs/${made.body.id}/run`)).status).toBe(202);
+      const waiting = await until(async () => {
+        const all = (await call("ada", "GET", `/api/jobs/${made.body.id}/runs`)).body as { state: string; reason: string | null }[];
+        return all[0]?.reason?.includes("waits for a place to wake") ? all[0] : null;
+      });
+      expect(waiting.state).toBe("waiting");
+      expect((await call("ada", "GET", `/api/agents/${agentId}`)).body.asleep).toBe(true);
+      await space.containerSlept(filler);
+      const runs = await until(async () => {
+        const all = (await call("ada", "GET", `/api/jobs/${made.body.id}/runs`)).body as { state: string; reports: { result: string }[] }[];
+        return all[0]?.state === "done" ? all : null;
+      });
+      expect(runs[0]!.reports.map((report) => report.result)).toEqual(["done"]);
+    } finally {
+      delete workspaceCaps.workspace;
+    }
   });
 
   it("puts an Ask a person step to the person in the agent's chat, and goes on when they approve", async () => {
@@ -608,6 +644,12 @@ describe("the Inbox on the cloud host", () => {
     await allow(agentId, "notes.md");
     const answered = await until(async () => ((await call("bo", "GET", "/api/approvals")).body.answered as { by: { name: string }; choiceLabel: string }[])[0]);
     expect(answered).toMatchObject({ by: { name: "Ada" }, choiceLabel: "Allow" });
+    // The workspace's object holds the agent's answers and its view, so the Inbox is one call to it, not one call to
+    // each agent (scaling study, step 3).
+    const inbox = await runInDurableObject(env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId)), (instance) => instance.inbox());
+    expect(inbox.answeredBy).toContain(agentId);
+    expect(inbox.answered[0]).toMatchObject({ agentId, by: { name: "Ada" }, choiceLabel: "Allow" });
+    expect(inbox.views.find((view) => view.id === agentId)?.pendingPermissions).toEqual([]);
     socket.close();
   });
 });

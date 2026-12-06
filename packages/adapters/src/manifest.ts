@@ -77,6 +77,29 @@ export const HarnessManifest = z.object({
   keyEnvFor: z.array(z.object({ prefix: z.string(), env: z.string() })).default([]),
   /** A sentence telling a person where to get a key for this harness. */
   keyHelp: z.string().optional(),
+  /** Variables set beside a key. See HarnessAdapter.keyExtraEnv. */
+  keyExtraEnv: z.record(z.string(), z.string()).optional(),
+  /** The harness's own options that the dashboard does not show. See HarnessAdapter.hideOptions. */
+  hideOptions: z.array(z.string()).optional(),
+  /** The ways to sign in that Catervas offers itself. See HarnessAdapter.signIns. */
+  signIns: z
+    .array(
+      z.discriminatedUnion("via", [
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          description: z.string(),
+          via: z.literal("harness"),
+          request: z.object({ method: z.string(), params: z.record(z.string(), z.unknown()) }),
+          pageOrigin: z.string().url().startsWith("https://"),
+          signedInFile: z.string(),
+          env: z.record(z.string(), z.string()),
+          port: z.number().int().optional(),
+        }),
+        z.object({ id: z.string(), name: z.string(), description: z.string(), via: z.literal("openrouter") }),
+      ]),
+    )
+    .optional(),
   /** The harness's own option that decides whether it asks before acting, and the choice that makes it ask. */
   askMode: z
     .object({
@@ -86,6 +109,10 @@ export const HarnessManifest = z.object({
       neverAsks: z.array(z.string()).optional(),
     })
     .optional(),
+  /** Whether its answers are Claude's, for Visibility's route to Claude. See HarnessAdapter.answersAsClaude. */
+  answersAsClaude: z.boolean().optional(),
+  /** What a plain conversation adds to the harness's request to open it. See HarnessAdapter.plainMeta. */
+  plainMeta: z.record(z.string(), z.unknown()).optional(),
   /** The effort levels a job's run can be given. See HarnessAdapter.effort. */
   effort: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
   /** How the harness is told that it runs under Catervas. See HarnessAdapter.briefing. */
@@ -100,7 +127,24 @@ export const HarnessManifest = z.object({
    * shell command, as the harness's makers publish it, and the page that
    * explains it. The dashboard offers it with a button and runs nothing else.
    */
-  install: z.object({ command: z.string(), docs: z.string().url() }).optional(),
+  install: z
+    .union([
+      z.object({ command: z.string(), docs: z.string().url() }),
+      /**
+       * Or one program file in an archive the makers publish for each kind of computer, fixed to one version and
+       * checked against its SHA-256. Catervas writes the command that downloads it for this computer, so the person
+       * still sees exactly what runs. Keys are `<platform>-<arch>` as Node names them, such as `linux-x64` or
+       * `darwin-arm64`. A computer with no archive gets no install button.
+       */
+      z.object({
+        download: z.object({
+          binary: z.string().regex(/^[A-Za-z0-9._-]+$/),
+          assets: z.record(z.string(), z.object({ url: z.string().url().startsWith("https://"), sha256: z.string().regex(/^[0-9a-f]{64}$/) })),
+        }),
+        docs: z.string().url(),
+      }),
+    ])
+    .optional(),
 });
 export type HarnessManifest = z.infer<typeof HarnessManifest>;
 export type HarnessManifestInput = z.input<typeof HarnessManifest>;
@@ -149,6 +193,34 @@ function fillDefaults(file: string, defaults: Record<string, unknown>): void {
   fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
 }
 
+/**
+ * The command that downloads a harness's program for one kind of computer: the makers' archive for it, checked
+ * against its SHA-256 before anything is unpacked, then its one program file put in ~/.local/bin, where Catervas
+ * looks for programs. Null when the makers publish no archive for that computer.
+ */
+export function downloadCommand(download: { binary: string; assets: Record<string, { url: string; sha256: string }> }, platformArch: string): string | null {
+  const asset = download.assets[platformArch];
+  if (!asset) return null;
+  const check = platformArch.startsWith("darwin") ? "shasum -a 256 -c -" : "sha256sum -c -";
+  return [
+    "set -e",
+    'tmp="$(mktemp -d)"',
+    `curl -fsSL -o "$tmp/download.tar.gz" ${asset.url}`,
+    `(cd "$tmp" && echo "${asset.sha256}  download.tar.gz" | ${check})`,
+    'mkdir -p "$HOME/.local/bin"',
+    `tar -xzf "$tmp/download.tar.gz" -C "$HOME/.local/bin" ${download.binary}`,
+    `chmod +x "$HOME/.local/bin/${download.binary}"`,
+    'rm -rf "$tmp"',
+  ].join("\n");
+}
+
+function installFor(install: HarnessManifest["install"], platformArch: string): { command: string; docs: string } | undefined {
+  if (install === undefined) return undefined;
+  if ("command" in install) return install;
+  const command = downloadCommand(install.download, platformArch);
+  return command === null ? undefined : { command, docs: install.docs };
+}
+
 export function manifestAdapter(input: HarnessManifestInput): HarnessAdapter {
   const manifest = HarnessManifest.parse(input);
   return {
@@ -156,11 +228,16 @@ export function manifestAdapter(input: HarnessManifestInput): HarnessAdapter {
     displayName: manifest.displayName,
     protocol: manifest.protocol,
     unsupported: manifest.unsupported,
-    install: manifest.install,
+    install: installFor(manifest.install, `${process.platform}-${process.arch}`),
     keyEnv: manifest.keyEnv,
     keyEnvFor: manifest.keyEnvFor,
     keyHelp: manifest.keyHelp,
+    ...(manifest.keyExtraEnv && { keyExtraEnv: manifest.keyExtraEnv }),
+    ...(manifest.signIns && { signIns: manifest.signIns }),
+    ...(manifest.hideOptions && { hideOptions: manifest.hideOptions }),
     askMode: manifest.askMode,
+    ...(manifest.answersAsClaude && { answersAsClaude: true }),
+    ...(manifest.plainMeta && { plainMeta: manifest.plainMeta }),
     effort: manifest.effort,
     briefing: manifest.briefing,
     detect: (host) => detectBinary(manifest.binaries, manifest.versionArgs, host),

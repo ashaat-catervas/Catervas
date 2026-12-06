@@ -57,7 +57,24 @@ On the left you can change these items:
 
 On the right is the card's **activity**. The activity shows its comments and what changed on it, such as "moved it from To do to Doing". These items are in one timeline, with a heading for each day. Write a comment in the box at the bottom and press **Comment**, or Ctrl and Enter. The button at the top of the window hides the activity, so that the card can use the whole width.
 
-When a card is given to an agent, the card shows the agent's Cato. The colour of the Cato says which agent program the agent runs on. A mark says whether the agent is at work, waits for you or is stopped. **Open conversation** on the opened card takes you to that agent.
+When a card is given to an agent, the card shows the agent's Cato. The colour of the Cato says which agent program the agent runs on. A mark says whether the agent is at work, waits for you or is stopped.
+
+### What the agent does with the card
+
+When you give a card to an agent, Catervas opens a conversation of that agent for the card. The opened card then shows what the agent does in that conversation:
+
+| Shown as | Meaning |
+| --- | --- |
+| Waiting for your answer | The agent asked you something in the card's conversation. Answer it there or on **Waiting on you**. |
+| Working on it | The agent works on the card now, or waits for something that it started, such as a command. |
+| Stuck | The last reply did not finish, or the agent's program stopped with a problem. Open the conversation to see why. |
+| Finished | The card is in the column called **Done**, **Finished** or **Complete**. |
+| Replied, and waits for nothing | The agent answered, and nothing of the card waits on it. |
+| Not started | The agent has no conversation for the card yet. |
+
+Under this line, the card lists the agent's steps, when the agent made a list of them, with the steps that are done struck through. The card also names the newest pull request that the work led to, from the agent's comments on the card or from its conversation. Press **Open conversation** to open the card's conversation.
+
+The card shows this to the people who can read that agent's conversations. Catervas Cloud does not show it yet: there, the card shows the agent's own state.
 
 To delete a card, use the bin at the top of the opened card, or **Delete card** in its **⋯** menu. Its comments go with it, and so do its sub-cards. Catervas first says how many sub-cards will go.
 

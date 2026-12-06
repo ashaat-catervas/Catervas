@@ -194,11 +194,12 @@ const RUN_WORDS: Record<string, (n: number) => string> = {
  */
 export function replyCheckpoints(events: StoredEvent[], sessionId: string): ReplyCheckpoints {
   const own = events.filter((stored) => stored.sessionId === sessionId);
-  // The reply begins with the person's last message; its clock starts there.
+  // The reply begins with the person's last message; its clock starts there. A message sent into the agent's work
+  // is part of the reply it arrived in, and begins none of its own.
   let from = 0;
   for (let at = own.length - 1; at >= 0; at -= 1) {
     const { event } = own[at]!;
-    if (event.type === "message.delta" && event.role === "user") {
+    if (event.type === "message.delta" && event.role === "user" && !event.steer) {
       from = at;
       while (from > 0 && own[from - 1]!.event.type === "message.delta" && (own[from - 1]!.event as { role?: string }).role === "user") from -= 1;
       break;

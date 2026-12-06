@@ -36,6 +36,15 @@ describe("reading the formatting inside a line", () => {
     expect(parseInline("[click](javascript:alert(1))")[0]).toMatchObject({ kind: "text" });
   });
 
+  it("follows a link to a place in the dashboard inside the dashboard, and no other address without a scheme", () => {
+    expect(parseInline("[Open Visibility](/workspaces/grp_1/visibility)")).toEqual([
+      { kind: "link", href: "/workspaces/grp_1/visibility", children: [{ kind: "text", text: "Open Visibility" }], inside: true },
+    ]);
+    expect(parseInline("[x](//evil.example/workspaces/grp_1)")[0]).toMatchObject({ kind: "text" });
+    expect(parseInline("[x](/no-such-place/at-all)")[0]).toMatchObject({ kind: "text" });
+    expect(parseInline("[x](/api/groups)")[0]).toMatchObject({ kind: "text" });
+  });
+
   it("leaves underscores inside names alone", () => {
     expect(parseInline("the file my_long_name.txt")).toEqual([
       { kind: "text", text: "the file my_long_name.txt" },

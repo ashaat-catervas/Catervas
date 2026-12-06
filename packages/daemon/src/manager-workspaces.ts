@@ -1,4 +1,6 @@
 import { WorkspaceExports } from "./workspace-exports.js";
+import { Visibility } from "./visibility.js";
+import { VisibilityAi, type ClaudeAgentRoute } from "./visibility-ai.js";
 import type { ExportSource } from "./workspace-export.js";
 import { CardMoves } from "./kanban-moves.js";
 import fs from "node:fs";
@@ -128,6 +130,14 @@ export interface WorkspaceManagerOptions {
   notices?: ManagerOptions["notices"];
   /** Whether a workspace may do something, and what happened that costs money. */
   sockets: Pick<Sockets, "limits" | "usage">;
+  /** Google's Search Console service, which Visibility reads; a stand-in in the tests. */
+  searchConsoleUrl?: string;
+  /** OpenRouter, which Visibility asks AI questions through; a stand-in in the tests. */
+  openRouterUrl?: string;
+  /** This Catervas's own address, where OpenRouter's sign-in sends the browser back. Without it, no AI part. */
+  baseUrl?: () => string;
+  /** Visibility's route to Claude through a workspace's own agent. Without it, the route is not offered. */
+  claudeAgents?: ClaudeAgentRoute;
 }
 
 /**
@@ -159,6 +169,8 @@ export class WorkspaceManager {
   readonly cardMoves: CardMoves;
   /** Each workspace's export on a schedule into storage the company owns. */
   readonly exports: WorkspaceExports;
+  /** Each workspace's Visibility: how Google finds its site. */
+  readonly visibility: Visibility;
   /** The pictures of every workspace. */
   readonly files: WorkspaceFiles;
   /** Requests to agents about a design, sent from the design's own page. */
@@ -187,6 +199,22 @@ export class WorkspaceManager {
       followCard: (agentId, cardId, conversation) => this.notices.followCard(agentId, cardId, conversation),
     }, (groupId) => this.store.account.members(groupId).map((member) => ({ id: member.personId, name: member.name, role: member.role })));
     this.exports = new WorkspaceExports(this.store, this.vault, this.kanban, (groupId) => this.exportSource(groupId));
+    this.visibility = new Visibility(this.store, this.signIn, this.kanban, this.items, options.searchConsoleUrl);
+    if (options.baseUrl) {
+      const visibility = this.visibility;
+      visibility.ai = new VisibilityAi(
+        this.store,
+        this.vault,
+        this.kanban,
+        options.baseUrl,
+        (groupId) => visibility.brandOf(groupId),
+        options.openRouterUrl,
+        undefined,
+        undefined,
+        options.claudeAgents ?? null,
+        (groupId) => visibility.brandDocuments(groupId),
+      );
+    }
     this.cardMoves = new CardMoves(
       this.store,
       this.kanban,
@@ -240,6 +268,8 @@ export class WorkspaceManager {
       },
       options.jobs,
     );
+    // A card that lands in a column starts the jobs that wake for it (card kcard_716c18fa97).
+    this.kanban.on("landed", (landing) => this.jobs.onCardLanded(landing));
     this.jobBook = new JobBook(
       this.store,
       this.jobs,
@@ -349,6 +379,7 @@ export class WorkspaceManager {
       repositories: null,
       goal: NO_GOAL,
       kanban: DEFAULT_KANBAN_RULES,
+      access: {},
     };
     // A new workspace starts with no whiteboard; one is made only when asked for.
     this.store.saveGroup(spec);

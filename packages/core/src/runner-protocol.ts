@@ -61,9 +61,11 @@ export type RunnerRequest =
       method: "session.new";
       /**
        * `settings` are the agent's chosen harness options, applied to the new conversation. `conversation` is
-       * Catervas's own id for it, put in place of `CONVERSATION_PLACEHOLDER` in its connectors' headers.
+       * Catervas's own id for it, put in place of `CONVERSATION_PLACEHOLDER` in its connectors' headers. `plain`
+       * opens it with no connectors, no briefing and an empty folder of the runner's, and the answer then carries
+       * `plain: true`; a runner from before the word leaves it out.
        */
-      params: { cwd?: string; settings?: Record<string, string>; conversation?: string; extraServers?: McpServerSpec[] };
+      params: { cwd?: string; settings?: Record<string, string>; conversation?: string; extraServers?: McpServerSpec[]; plain?: boolean; plainMeta?: Record<string, unknown> };
     }
   | {
       method: "session.load";
@@ -74,10 +76,21 @@ export type RunnerRequest =
       params: { sessionId: string; cwd?: string; settings?: Record<string, string>; conversation?: string; extraServers?: McpServerSpec[] };
     }
   | { method: "session.prompt"; params: { sessionId: string; text: string } }
+  /**
+   * Give a conversation's turn that is going a message, which the harness reads at its next pause and works on
+   * without stopping. The answer's `outcome` is "injected" when the harness took it, "idle" when no turn was going
+   * (the message was not sent, so the caller sends it as an ordinary message), and "unsupported" when the harness
+   * has no way to take one. A runner from before this request refuses it.
+   */
+  | { method: "session.steer"; params: { sessionId: string; text: string } }
   | { method: "session.cancel"; params: { sessionId: string } }
   | { method: "session.setOption"; params: { sessionId: string; configId: string; value: string } }
   | { method: "permission.resolve"; params: { id: string; optionId: string | null } }
-  | { method: "harness.signIn"; params: { methodId: string } }
+  | {
+      method: "harness.signIn";
+      /** With `request`, the harness is sent that request instead of ACP's authenticate (see HarnessAdapter.signIns). */
+      params: { methodId: string; request?: { method: string; params: Record<string, unknown> } };
+    }
   | { method: "status"; params: Record<string, never> }
   | { method: "shutdown"; params: Record<string, never> };
 
@@ -97,7 +110,12 @@ export interface RunnerStatus {
   signInMethods: SignInMethod[];
   /** Whether the harness can pick up a conversation from before it was restarted. */
   canResume: boolean;
+  /** Whether the harness can read a message in the middle of a turn (session.steer). Missing from older runners. */
+  canSteer?: boolean;
 }
+
+/** What became of a message given to a turn that is going (session.steer). */
+export type SteerOutcome = "injected" | "idle" | "unsupported";
 
 export type RunnerFrame =
   | {

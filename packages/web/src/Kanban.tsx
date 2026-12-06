@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { PersonMark } from "./PersonMark";
-import { heldBy, holderWords, type Whose } from "./people";
+import { boardPeople, heldBy, holderWords, type Whose } from "./people";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { AgentView, GroupView, KanbanBoard, KanbanCardDetail, KanbanCardView, KanbanColumnView } from "@catervas/daemon";
 import { cardMatches, cardsIn, dropIndex, dueWords, heldWords, pageOf, today, type ShownPlace } from "./kanbanBoard";
@@ -53,6 +53,11 @@ export function KanbanView({ group, agents, layout = "board" }: { group: GroupVi
   const members = agents.filter((agent) => group.members.includes(agent.id));
   const [search, setSearch] = useState("");
   const [openCardId, setOpenCardId] = useState<string | null>(null);
+  // The command bar offers "Give this card to …" for the card open here (card kcard_39c9d2e84a).
+  useEffect(() => {
+    store.noteOpenCard(openCardId === null ? null : { groupId: group.id, cardId: openCardId });
+    return () => store.noteOpenCard(null);
+  }, [openCardId, group.id]);
   // A card opened that is on no page the board shows, such as an older one asked for from Waiting on you, read on its own.
   const [apart, setApart] = useState<KanbanCardView | null>(null);
   const [addingIn, setAddingIn] = useState<{ columnId: string; top: boolean } | null>(null);
@@ -68,7 +73,8 @@ export function KanbanView({ group, agents, layout = "board" }: { group: GroupVi
 
   // The search and the "whose cards" choice are answered by Catervas, which reads only the matching cards from the
   // disk, a moment after the person stops typing.
-  const shared = (board?.people ?? []).length > 1;
+  const boardsPeople = boardPeople(board, people[group.id]);
+  const shared = boardsPeople.length > 1;
   const held = shared ? heldWords(whose, you) : null;
   useEffect(() => {
     const timer = setTimeout(() => void store.filterKanban(group.id, search, held), 250);
@@ -162,7 +168,7 @@ export function KanbanView({ group, agents, layout = "board" }: { group: GroupVi
             [
               { key: "everyone", label: "Everyone's cards", value: "everyone" as Whose },
               { key: "me", label: "Given to me", value: "me" as Whose },
-              ...(board.people ?? [])
+              ...boardsPeople
                 .filter((person) => person.id !== you?.personId)
                 .map((person) => ({ key: person.id, label: `Given to ${person.name.split(" ")[0]}`, value: { personId: person.id } as Whose, person })),
               { key: "agents", label: "Given to agents", value: "agents" as Whose },
@@ -574,8 +580,9 @@ function CardRow({
   onOpen: (cardId: string) => void;
   onMove: (card: KanbanCardView, columnId: string, place: ShownPlace) => void;
 }) {
-  const shared = (board.people ?? []).length > 1;
-  const youId = useCatervas().people[group.id]?.you.personId ?? null;
+  const groupPeople = useCatervas().people[group.id];
+  const shared = boardPeople(board, groupPeople).length > 1;
+  const youId = groupPeople?.you.personId ?? null;
   const [menuAt, setMenuAt] = useState<{ top: number; left: number } | null>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const columnIndex = board.columns.findIndex((column) => column.id === card.columnId);

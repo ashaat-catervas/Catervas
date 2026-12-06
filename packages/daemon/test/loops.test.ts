@@ -108,7 +108,7 @@ describe("loops", () => {
   it("are kept apart from jobs: never listed as one, and never reached by the job routes", async () => {
     const agent = await client.createAgent({ approvals: "auto-all" });
     const loop = await make(agent, "done", "no");
-    expect(loop).toMatchObject({ state: "stopped", rounds: null, minutes: null, limits: { rounds: 20, minutes: 120, words: "20 rounds or 2 hours" }, effort: "agent" });
+    expect(loop).toMatchObject({ state: "stopped", rounds: null, minutes: null, limits: { rounds: 20, minutes: 120, words: "20 rounds or 2 hours" }, effort: "agent", conversations: "each" });
     expect(await client.call<unknown[]>("GET", `/api/agents/${agent.id}/jobs`)).toEqual([]);
     expect((await client.call<JobStatus[]>("GET", "/api/jobs")).some((each) => each.jobId === loop.id)).toBe(false);
     for (const [method, path] of [
@@ -132,9 +132,9 @@ describe("loops", () => {
     expect(await response.text()).toContain("Write what the agent does each round.");
   });
 
-  it("goes round after round in one conversation until the question is answered no", async () => {
+  it("goes round after round in one conversation until the question is answered no, when set to one conversation", async () => {
     const agent = await client.createAgent({ approvals: "auto-all" });
-    const loop = await make(agent, "done one round done", "count rounds-a 2");
+    const loop = await make(agent, "done one round done", "count rounds-a 2", { conversations: "one" });
     const started = await start(agent, loop);
     expect(["waiting", "running"]).toContain(started.state);
     const done = await waitLoop(agent, loop.id, stopped);
@@ -144,6 +144,74 @@ describe("loops", () => {
     const messages = await sent(agent.id, sessionId);
     expect(messages[0]).toContain(`This conversation is the loop "${loop.name}"`);
     expect(messages.filter((text) => /Round \d of the loop/.test(text)).map((text) => /Round (\d)/.exec(text)![1])).toEqual(["1", "1", "2", "2", "3", "3"]);
+    expect(done.last!.rounds).toEqual([]);
+  });
+
+  it("gives each round a new conversation of the same agent, in one run, and lists each round's conversation", async () => {
+    const agent = await client.createAgent({ approvals: "auto-all" });
+    const loop = await make(agent, "done one round done", "count rounds-each 2");
+    expect(loop.conversations).toBe("each");
+    const started = await start(agent, loop);
+    const done = await waitLoop(agent, loop.id, stopped);
+    expect(done.last).toMatchObject({ state: "done", round: 3 });
+    const rounds = done.last!.rounds;
+    expect(rounds.map((each) => each.round)).toEqual([1, 2, 3]);
+    expect(new Set(rounds.map((each) => each.sessionId)).size).toBe(3);
+    expect(done.last!.sessionId).toBe(rounds[2]!.sessionId);
+    // One run of the loop holds all three rounds.
+    expect(done.last!.id).toBe(started.run!.id);
+    const sessions = await client.call<{ id: string; title: string | null }[]>("GET", `/api/agents/${agent.id}/sessions`);
+    for (const { round, sessionId } of rounds) {
+      expect(sessions.find((each) => each.id === sessionId)?.title).toMatch(new RegExp(`^${loop.name}, round ${round} · \\d+ \\w+$`));
+      const messages = await sent(agent.id, sessionId);
+      expect(messages[0]).toContain(`This conversation is round ${round} of the loop "${loop.name}"`);
+      expect(messages[0]).toContain("on the board, in pages or in git");
+      // The round's work and its question, and nothing of another round.
+      expect(messages.map((text) => /Round (\d+) of the loop/.exec(text)?.[1])).toEqual([String(round), String(round)]);
+    }
+  });
+
+  it("counts its limit over all rounds when each has its own conversation, and the next round after go on is new too", async () => {
+    const agent = await client.createAgent({ approvals: "auto-all" });
+    const loop = await make(agent, "done", "count rounds-each-b 100", { rounds: 2 });
+    await start(agent, loop);
+    const asking = await waitLoop(agent, loop.id, (each) => each.state === "asking");
+    expect(asking.run).toMatchObject({ round: 2, waitingFor: "limit" });
+    expect(asking.run!.rounds.map((each) => each.round)).toEqual([1, 2]);
+    await answer(agent, "approve");
+    await waitLoop(agent, loop.id, (each) => each.state === "asking" && each.run!.round === 4);
+    await answer(agent, "reject");
+    const done = await waitLoop(agent, loop.id, stopped);
+    expect(done.last).toMatchObject({ state: "stopped", round: 4 });
+    expect(done.last!.rounds.map((each) => each.round)).toEqual([1, 2, 3, 4]);
+    expect(new Set(done.last!.rounds.map((each) => each.sessionId)).size).toBe(4);
+  });
+
+  it("tries a round that could not be done again in the same conversation, when each round has its own", async () => {
+    const agent = await client.createAgent({ approvals: "auto-all" });
+    const loop = await make(agent, "once door-each failed the door was locked", "no");
+    await start(agent, loop);
+    await waitLoop(agent, loop.id, (each) => each.state === "asking" && each.run?.waitingFor === "failed");
+    await answer(agent, "approve");
+    const done = await waitLoop(agent, loop.id, stopped);
+    expect(done.last).toMatchObject({ state: "done", round: 1 });
+    expect(done.last!.rounds).toHaveLength(1);
+    const messages = await sent(agent.id, done.last!.rounds[0]!.sessionId);
+    expect(messages.filter((text) => text.includes("Round 1 of the loop") && text.includes("Do the work"))).toHaveLength(2);
+  });
+
+  it("keeps one conversation for a loop made before the choice, and keeps the choice when a save leaves it out", async () => {
+    const agent = await client.createAgent({ approvals: "auto-all" });
+    const loop = await make(agent, "done", "no");
+    // A loop made before the choice has no row of choices.
+    const db = (client.daemon.manager as unknown as { store: { db: { prepare(sql: string): { run(...args: unknown[]): void } } } }).store.db;
+    db.prepare("DELETE FROM job_loop_choices WHERE job_id = ?").run(loop.id);
+    expect((await loopOf(agent, loop.id)).conversations).toBe("one");
+    const saved = await client.call<LoopView>("PUT", `/api/agents/${agent.id}/loops/${loop.id}`, { name: loop.name, work: loop.work, goOn: "Again?\nfake: no" });
+    expect(saved.conversations).toBe("one");
+    const each = await client.call<LoopView>("PUT", `/api/agents/${agent.id}/loops/${loop.id}`, { name: loop.name, work: loop.work, goOn: loop.goOn, conversations: "each" });
+    expect(each.conversations).toBe("each");
+    expect((await refused("PUT", `/api/agents/${agent.id}/loops/${loop.id}`, { name: loop.name, work: loop.work, goOn: loop.goOn, conversations: "some" })).status).toBe(400);
   });
 
   it("asks the person at its limit, goes on for as many rounds again when told to, and stops when told to", async () => {
@@ -354,13 +422,15 @@ describe("loops", () => {
     expect(saved.isError).toBeFalsy();
     expect(saved.content[0]!.text).toContain('Saved the loop \\"Clear the board\\" on your Loops tab, stopped.');
     const [loop] = await loopsOf(agent);
-    expect(loop).toMatchObject({ name: "Clear the board", goOn: "Are there still cards in To do?", state: "stopped" });
+    expect(loop).toMatchObject({ name: "Clear the board", goOn: "Are there still cards in To do?", state: "stopped", conversations: "each" });
     // The workspace's job list does not show it.
     expect(await client.call<unknown[]>("GET", `/api/groups/${group.id}/jobs`)).toEqual([]);
     const listed = JSON.parse((await tool("list_loops", {})).content[0]!.text);
     expect(listed.data[0]).toMatchObject({ loop_id: loop!.id, state: "stopped", limit: "20 rounds or 2 hours" });
     const changed = await tool("save_loop", { loop_id: loop!.id, name: "Clear the board", work: "Do one card.", go_on: "More cards?", rounds: 5 });
     expect(changed.content[0]!.text).toContain("after 5 rounds or 2 hours");
+    const one = await tool("save_loop", { loop_id: loop!.id, name: "Clear the board", work: "Do one card.", go_on: "More cards?", conversations: "one" });
+    expect(JSON.parse(one.content[0]!.text).data).toMatchObject({ conversations: "one" });
     // Deleting the agent deletes its loops, though its workspace kept them.
     await client.call("DELETE", `/api/agents/${agent.id}`);
     const store = (client.daemon.manager as unknown as { store: { getJob(id: string): unknown } }).store;

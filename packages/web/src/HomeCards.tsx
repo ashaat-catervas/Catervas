@@ -1,7 +1,9 @@
-import { Check, Clock, ExternalLink, Pin as PinIcon, PinOff, Plus, SlidersHorizontal } from "lucide-react";
+import { Check, ExternalLink, Pin as PinIcon, PinOff, Plus, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { AgentView, GroupView } from "@catervas/daemon";
 import { iconFor, toneFor } from "./itemIcon";
+import { PageMark } from "./PageTree";
+import { WaitingSymbol } from "./placeSymbols";
 import { pinLink, pinnableUrl, unpin, usePins } from "./pins";
 import { itemsOf } from "./workspaceItems";
 import { Panel, PanelEmpty } from "./Dashboard";
@@ -184,7 +186,7 @@ export function WaitingCard({ members, groupId = null, limit = 3 }: { members: A
   return (
     <Panel
       title="Waiting on you"
-      icon={<Clock size={14} aria-hidden />}
+      icon={<WaitingSymbol size={16} />}
       count={total}
       action={
         total > 0 ? (
@@ -321,7 +323,7 @@ export function PinnedCard({ group }: { group: GroupView }) {
                 <li key={`item-${pin.id}`} className="group/pin flex items-center border-t border-line first:border-t-0">
                   <button onClick={() => store.showItem(group.id, item.id)} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left hover:bg-hover">
                     <span className={`inline-flex size-6 shrink-0 items-center justify-center ${toneFor(item)}`}>
-                      <Icon size={14} aria-hidden />
+                      {item.kind === "page" ? <PageMark page={item} size={14} /> : <Icon size={14} aria-hidden />}
                     </span>
                     <span className="min-w-0 flex-1 truncate text-[13px]">{item.name}</span>
                   </button>

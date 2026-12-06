@@ -1,6 +1,6 @@
 # The one image every agent on Cloudflare starts from: Node, git, the GitHub command line, Docker, uv, Python with the office
 # skills' packages, LibreOffice, the runner's bundle,
-# the program that holds the container, Claude Code at a pinned version with its ACP helper, and every ready-made
+# the program that holds the container, Goose and Claude Code at pinned versions (Claude Code with its ACP helper), and every ready-made
 # skill. Build it with `node container/prepare.mjs`, which copies the runner's bundle and the skills in beside this
 # file first.
 FROM node:22-slim
@@ -42,6 +42,17 @@ ENV PATH=/opt/catervas/python/bin:$PATH
 RUN npm install -g --no-audit --no-fund docx@9.5.1 pptxgenjs@4.0.1 && npm cache clean --force
 ENV NODE_PATH=/usr/local/lib/node_modules
 RUN npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" && npm cache clean --force
+# Goose, the default agent program (owner, 5 December 2026): its ACP build, one program, from its makers' release,
+# checked against the SHA-256 that GitHub gives for each file. The same version as the installed product's.
+ARG GOOSE_VERSION=1.62.0
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) t=x86_64-unknown-linux-gnu s=c894594b7ed90d1b24961bc1194fbfab0154d284258cd56624d8b73e04b5446f ;; \
+      arm64) t=aarch64-unknown-linux-gnu s=d5d056dc69773299b4d027483c55b2df3061e2f05873bfcaaa224924ea9fa3f7 ;; \
+      *) echo "Goose has no build for this machine" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/goose.tar.gz "https://github.com/aaif-goose/goose/releases/download/v${GOOSE_VERSION}/goose-acp-${t}.tar.gz" \
+ && echo "${s}  /tmp/goose.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/goose.tar.gz -C /usr/local/bin goose-acp && chmod +x /usr/local/bin/goose-acp && rm /tmp/goose.tar.gz
 # The helper through which Catervas speaks to Claude Code, where the agent object's launch looks for it.
 RUN mkdir -p /opt/catervas/bridges/claude-agent-acp && cd /opt/catervas/bridges/claude-agent-acp \
  && npm init -y >/dev/null && npm install --no-audit --no-fund "@agentclientprotocol/claude-agent-acp@${CLAUDE_ACP_VERSION}" && npm cache clean --force

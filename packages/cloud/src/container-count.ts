@@ -2,6 +2,10 @@ import { DurableObject } from "cloudflare:workers";
 import type { AgentObject } from "./agent-object.js";
 
 const RUNNING = "running";
+/** The agents refused a place because the count was full, oldest first. Each is told when a place frees. */
+const WAITING = "waiting";
+/** How many waiting agents are told of one freed place. One takes it; the others are refused and wait on. */
+export const TOLD_OF_A_PLACE = 3;
 
 /** What the count needs of the deployment: the agents' objects, to ask whether a counted container still runs. */
 interface CountEnv {
@@ -9,9 +13,10 @@ interface CountEnv {
 }
 
 /**
- * One count, for the whole deployment, of the agents' containers that are awake. Cloudflare sets no upper limit
+ * A count of the agents' containers that are awake: `idFromName("all")` for the whole deployment, and
+ * `idFromName("organisation:<id>")` for each organisation, against `ORGANISATION_CONTAINER_CEILING`. Cloudflare sets no upper limit
  * on running containers in the mode that gives each agent a size of its own, so the ceiling is kept here, in our
- * own code: a workspace's object asks this object before a container wakes, and tells it when one sleeps. The
+ * own code: a workspace's object asks these objects before a container wakes, and tells it when one sleeps. The
  * number is the deployment's to give, as `CONTAINER_CEILING`.
  *
  * The count heals itself (scaling step 4, 4 December 2026). A container can stop without its slot being given back,
@@ -20,18 +25,60 @@ interface CountEnv {
  * that do not are given back before the answer.
  */
 export class ContainerCountObject extends DurableObject<CountEnv> {
-  /** Count this agent's container as awake, unless that would pass `most`. */
+  /**
+   * Count this agent's container as awake, unless that would pass `most`. A refused agent is put on the list of
+   * those waiting, in the same step as the refusal, so that a place freed a moment later is not missed.
+   */
   async take(agentId: string, most: number): Promise<{ allowed: boolean; running: number }> {
     let running = this.running();
     if (running.includes(agentId)) return { allowed: true, running: running.length };
     if (running.length >= most) running = await this.heal(running);
-    if (running.length >= most) return { allowed: false, running: running.length };
+    if (running.length >= most) {
+      if (!this.waitingList().includes(agentId)) this.ctx.storage.kv.put(WAITING, [...this.waitingList(), agentId]);
+      return { allowed: false, running: running.length };
+    }
     this.ctx.storage.kv.put(RUNNING, [...new Set([...this.running(), agentId])]);
+    this.leave(agentId);
     return { allowed: true, running: this.running().length };
   }
 
-  async give(agentId: string): Promise<void> {
-    this.ctx.storage.kv.put(RUNNING, this.running().filter((id) => id !== agentId));
+  /**
+   * The agent's container slept, stopped or died, or the agent is no longer waiting: it leaves the count and the
+   * list of those waiting. The first waiting agents are then told that a place is free, without waiting for them to
+   * wake. `quiet` is for a place given back because a later count refused the same waking: nothing was freed then,
+   * and telling the waiting agents would have two refused agents wake each other without end.
+   */
+  async give(agentId: string, quiet = false): Promise<void> {
+    const was = this.running();
+    this.ctx.storage.kv.put(RUNNING, was.filter((id) => id !== agentId));
+    this.leave(agentId);
+    if (!quiet && was.includes(agentId)) this.tellWaiting();
+  }
+
+  /** The agents waiting for a place, oldest first. */
+  async waiting(): Promise<string[]> {
+    return this.waitingList();
+  }
+
+  /** The agent no longer waits for a place, as when the message that wanted it awake was taken back. */
+  async stopWaiting(agentId: string): Promise<void> {
+    this.leave(agentId);
+    // It may have been told of a place it now leaves unused: the next ones are told instead.
+    this.tellWaiting();
+  }
+
+  private leave(agentId: string): void {
+    const waiting = this.waitingList();
+    if (waiting.includes(agentId)) this.ctx.storage.kv.put(WAITING, waiting.filter((id) => id !== agentId));
+  }
+
+  /** Tell the first waiting agents that a place is free. Each tries to wake; the one that wins leaves the list. */
+  private tellWaiting(): void {
+    const agents = this.env.AGENTS;
+    if (!agents) return;
+    for (const id of this.waitingList().slice(0, TOLD_OF_A_PLACE)) {
+      this.ctx.waitUntil(agents.get(agents.idFromName(id)).placeFreed().catch(() => undefined));
+    }
   }
 
   async awake(): Promise<string[]> {
@@ -64,5 +111,9 @@ export class ContainerCountObject extends DurableObject<CountEnv> {
 
   private running(): string[] {
     return this.ctx.storage.kv.get<string[]>(RUNNING) ?? [];
+  }
+
+  private waitingList(): string[] {
+    return this.ctx.storage.kv.get<string[]>(WAITING) ?? [];
   }
 }

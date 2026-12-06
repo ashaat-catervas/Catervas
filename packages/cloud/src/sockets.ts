@@ -26,7 +26,7 @@ export function containerCeiling(most: number, behind: Limits | CloudLimits = no
   return {
     async check(action) {
       if (action.kind === "container.wake" && action.running >= most) {
-        return { allowed: false, reason: `This workspace already has ${action.running} agents awake, which is as many as it may have at once. Stop one, or wait for one to go to sleep.` };
+        return { allowed: false, reason: `This workspace already has ${action.running} agents awake, which is as many as it may have at once. Stop one, or wait for one to go to sleep.`, full: "workspace" };
       }
       return (behind as CloudLimits).check(action);
     },

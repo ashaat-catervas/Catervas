@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadManifests, registerAdapter } from "@catervas/adapters";
+import { OpenRouterSignIn } from "./openrouter.js";
 import { catervasHome, daemonPaths, setting } from "@catervas/core";
 import { DockerRuntime, LocalRuntime } from "@catervas/runtimes";
 import { buildApi } from "./api.js";
@@ -76,6 +77,8 @@ export type { ConnectedPage, DeletedPage, PageConnections, PageContent, PageVers
 export type { PageChange, VersionInfo } from "./page-store.js";
 export type { KanbanAssignee, KanbanBoard, KanbanCardDetail, KanbanCardView, KanbanColumnView, KanbanComment, KanbanPlace } from "./kanban.js";
 export { KANBAN_PAGE_SIZE } from "./kanban.js";
+export type { AgentDraftView, MailboxSettings, MailboxView, MailLevel, MailListItem, MailListView, MailMessageView, MailTag } from "./email-sources.js";
+export type { MailAddress, MailAttachment, MailFolder, MailMessage, MailSummary } from "./outlook-mail.js";
 export type { PictureType, WorkspaceFileSummary } from "./files.js";
 export type { FieldInfo, RecordInfo, TableRead } from "./tables.js";
 export { WORKSPACE_CONNECTOR } from "./workspace-mcp.js";
@@ -147,6 +150,8 @@ export interface DaemonOptions {
   github?: { clientId?: string; webUrl?: string; apiUrl?: string; cloneUrl?: string };
   /** A stand-in for Google's sign-in and the app that signs in there, for tests. */
   google?: Partial<GoogleEndpoints> & { app?: GoogleClient | null };
+  /** A stand-in for OpenRouter, which Visibility asks AI questions through, for tests. */
+  openRouterUrl?: string;
   /** A stand-in for Microsoft's sign-in and the app that signs in there, for tests. */
   microsoft?: Partial<MicrosoftEndpoints> & { app?: MicrosoftClient | null };
   /**
@@ -154,6 +159,8 @@ export interface DaemonOptions {
    * Slack chat bridge, which is `slack`.
    */
   slackSignIn?: Partial<SlackEndpoints> & { app?: SlackClient | null };
+  /** A stand-in for OpenRouter's site, for tests of its sign-in. */
+  openRouterSite?: string;
   /** A stand-in for Discord, for tests. */
   discord?: SurfaceFactory;
   /** How each agent reaches its own Slack app. Tests pass a stand-in. */
@@ -236,7 +243,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     new URL("../assets/git-credential-catervas.mjs", import.meta.url),
   );
   const docker = (await DockerRuntime.available())
-    ? new DockerRuntime({ catervasHome: home, mounts: [credentialHelper] })
+    ? new DockerRuntime({ catervasHome: home, mounts: [credentialHelper, path.join(path.dirname(credentialHelper), "connector-gate.mjs")] })
     : null;
   let containerBaseUrl: string | null = null;
   // Harness descriptions the user or a third party has added, next to the built-in ones.
@@ -331,14 +338,20 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     library,
     vault,
     signIn: new ConnectorSignIn(vault, returnTo, { google, microsoft, slack: slackApp, ...(signInRelay && { relay: signInRelay }) }),
+    microsoft,
     github,
     cloneUrl: options.github?.cloneUrl ?? "https://github.com",
     credentialHelper,
     containerBaseUrl: () => containerBaseUrl,
     baseUrl,
+    ...(options.openRouterSite !== undefined && {
+      openRouter: new OpenRouterSignIn({ returnTo: () => `${baseUrl()}/api/openrouter/callback`, site: options.openRouterSite }),
+    }),
     loadTimeoutMs: options.loadTimeoutMs,
     jobs: options.jobs,
     notices: options.notices,
+    ...(googleEndpoints.serviceOrigin && { searchConsoleUrl: `${googleEndpoints.serviceOrigin}/webmasters/v3` }),
+    ...(options.openRouterUrl && { openRouterUrl: options.openRouterUrl }),
     limits: options.sockets?.limits,
     usage: options.sockets?.usage,
   });
@@ -416,6 +429,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   manager.jobs.boot();
   // Workspace exports on a schedule: Catervas looks once a minute for one whose time has come.
   manager.exports.start(options.exportCheckMs);
+  // Visibility reads each workspace's Search Console numbers again once a day, at the workspace's refresh time.
+  manager.visibility.start(options.exportCheckMs);
   // Notices that were waiting when Catervas went down are handed over now.
   manager.notices.boot();
 

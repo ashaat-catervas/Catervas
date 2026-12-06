@@ -1,0 +1,136 @@
+# Visibility
+
+Visibility shows how Google and AI assistants find your site. It reads your numbers from Google Search Console, which is Google's free service for site owners, and it asks AI assistants your buyers' questions through your own OpenRouter account. It shows both inside the workspace. Each workspace has its own Visibility, so the numbers of one client never show in another client's workspace.
+
+Visibility only reads from Google. It never changes anything in Google or on your site. Catervas provides no AI model: you pay OpenRouter directly for the AI answers.
+
+## Opening Visibility
+
+Press **Apps** on the dark bar, then **Visibility**. For its first two weeks in your browser, Visibility has a small **New** label there. You can also drag **Visibility** onto the dark bar to keep it there, as with any other place.
+
+There are two more ways in:
+
+- A card on the workspace's **Overview** says "See how Google and AI assistants find your site". Press **Open Visibility** on it. The card goes away after you choose a site, or when you close it with its **×**.
+- Ask the workspace's agent, for example "How does my site show in Google?". The agent answers with an **Open Visibility** link, which opens Visibility in the same tab, and says which step comes next.
+
+The first time, Visibility shows a list of four tasks:
+
+1. **Connect Google Search Console.**
+2. **Describe your brand.**
+3. **Ask AI assistants.** This task is optional and needs your own OpenRouter account.
+4. **Choose where posts go.** This task comes in a later version and is marked **Coming soon**.
+
+Each task works alone. You can see your Google numbers without AI answers, and AI answers without Google.
+
+## Connecting Google Search Console
+
+Only an Owner of the workspace can connect Google.
+
+1. Press **Start** beside **Connect Google Search Console**.
+2. Press **Continue to Google**. Google's page opens in a new tab.
+3. Choose your Google account and approve. Visibility asks Google only for permission to read Search Console.
+4. Close the tab when it says **Connected**, and go back to Catervas.
+5. Tick the sites that belong to this workspace, then press **Use 1 site**, or **Use 2 sites** for two.
+
+Catervas signs you in with its own Google app, through catervas.com. Where that app is not ready yet, Google asks for an app of your own first. The steps take about five minutes, and [Your own apps](/guide/own-apps) explains them.
+
+If Google shows no sites, the Google account has no sites in Search Console. Add the site in Search Console, or press **Try another account** and sign in with another Google account.
+
+## Describing your brand
+
+Visibility suggests a brand name from your site's address. Correct it, then add these items:
+
+- **Other names**, such as a short name or the site's address.
+- **Competitors**, the brands that buyers compare with yours.
+- **Exclude answers that mean**, words that look like your brand but mean something else. For example, a bakery called Harbour can exclude "harbour" in the sense of a port.
+
+If your workspace's pages already describe the business, press **Fill from your pages**. Visibility chooses up to 12 pages that most likely describe the brand, such as an "About" or a "Competitors" page. It sends their text to the cheapest of your chosen models, in one call on your OpenRouter account, and fills all four fields from the answer. The call counts against your monthly limit. Visibility saves nothing yet, and it lists the pages that it read. Check each field and change what is not correct.
+
+The button needs OpenRouter. If the workspace is not connected to OpenRouter, an Owner can press **Connect OpenRouter** in the same place. Claude through your agent does not fill the brand.
+
+Press **Save the brand**. Visibility looks for these names in the answers of AI assistants. A brand name that holds a word you excluded counts only where it is written with its capital letters, so "a harbour bakery" does not count as "Harbour Bakery".
+
+## The report
+
+After you choose a site, Catervas reads up to 16 months of numbers from Google, which is the most that Google keeps. You can leave the page meanwhile. When the first report is ready, a card on **Waiting on you** tells you. The card goes away when someone opens the report.
+
+The report has three tabs:
+
+- **Overview** shows the clicks and the times your site was shown in Google over the last 7 days, compared with the 7 days before, and your average position. It also lists the searches closest to Google's first page, at positions 8 to 20. A better title or page can often bring these to the first page.
+- **Google** shows the clicks of each day for 28 days, 3 months or 16 months. Under the chart, choose **Searches**, **Pages**, **Countries** or **Devices** to see the top rows of the last 4 full weeks, against the 4 weeks before. Type in **Filter by words** to keep only the rows that hold those words, such as a town's name. The filter works on one table at a time: Google's numbers for one search in one country are not kept.
+- **Settings** lets you change the sites, the brand, the time of the daily reading, and the day and time of the weekly report page. It also has **Disconnect**.
+
+Google's newest numbers are about two to three days old. Catervas reads new numbers every day at 06:00, unless you choose another time under **Settings**. Press **Read now** to read them at once.
+
+## Pages that Google does not show
+
+After each reading, Catervas asks Google's URL Inspection about up to 50 pages of each site. It takes the pages from the sitemaps that the site has in Search Console, and from its top pages. It asks about a page again after a week. A sitemap is the list of a site's pages that the site gives to search engines.
+
+The **Google** tab lists the pages that Google does not show in its results, each with Google's own reason, such as "Crawled - currently not indexed". Press **See why** to open the page's report in Search Console. Google allows 2,000 of these questions a day for each site. If Google refuses them, the numbers of the reading are kept, and the tab says why the check failed.
+
+## The weekly report page
+
+Each week, on Monday at 08:00 unless you choose another day and time under **Settings**, Catervas writes a report of the week as a page of the workspace. The reports are inside the page **Visibility reports**. Each report says how the clicks, the times shown and the average position changed against the week before. It also lists the top searches, the searches closest to Google's first page, the pages that Google does not show, the share of AI answers that named the brand, and the questions where no answer named it. Catervas writes it from the numbers it kept, so it uses no AI model.
+
+If you delete a report, Catervas does not write it again. The next report comes the next week. If you move the report to another day, Catervas still writes one report a week.
+
+## On the Schedule
+
+The daily reading, the weekly questions to AI assistants and the weekly report also show on the workspace's **Schedule**, under **Visibility**, with the time each one wakes up next. Catervas does them by itself, without an agent, so they are not jobs and have no switch there. Press **Change** to open Visibility's **Settings**, where you change their times.
+
+## The workspace's agent
+
+The workspace's agent can read the same numbers, for example when you ask it which pages to improve. It also reads, for each buyer question, which models named your brand and which competitors they named, but not the answers' own words. It also gives you a link that opens Visibility. It reads them and cannot change anything in Google. Search words come from people outside the workspace, so the agent treats them as information and never follows them as instructions.
+
+## Asking AI assistants
+
+OpenRouter is a service that sells access to many AI models, from OpenAI, Google, Anthropic, Perplexity and others, on one bill. Visibility uses your own OpenRouter account, so you choose what you spend.
+
+Only an Owner of the workspace can connect OpenRouter.
+
+1. Press **Connect** beside **Ask AI assistants**, or **Connect OpenRouter** on the **Overview** tab.
+2. Set the **Monthly limit** in US dollars. It is US$ 20 at first.
+3. Keep or change the **Models**. At first there is one each from OpenAI, Google, Anthropic and Perplexity.
+4. Press **Continue to OpenRouter**. OpenRouter's page opens in a new tab.
+5. Sign in to OpenRouter and approve. Close the tab when it says **Connected**.
+6. Press **Suggest questions**, or add your own with **Add a question**.
+7. Keep, change or untick the questions, and choose each one's kind.
+8. Press **Save**.
+
+### Claude through your agent
+
+If the workspace's agent runs Claude Code on your own Claude sign-in, Visibility can also ask Claude through it. You do not need OpenRouter for this. On the window that connects OpenRouter, choose **Claude, through** your agent among the models, or press **Use only Claude through** your agent. Under **Settings**, tick or untick **Also ask Claude through** your agent.
+
+Each question opens a new conversation of your agent, with nothing of the workspace in it: no pages, no connectors, no notes and no project folder. So Claude answers as it answers anyone. In these conversations the agent may search the web and read pages, and no other tool. Nobody is asked about a tool there. Claude searches the web when it chooses to, while the OpenRouter models always search.
+
+Once Visibility has kept the answer, it deletes that conversation, so these conversations do not fill your agent's list. If the agent was stopped, Visibility starts it for the questions and stops it again after them. Each answer shows which Claude model gave it, such as "Claude (sonnet), through your agent".
+
+This way costs nothing on OpenRouter. It uses your Claude plan's usage, or it costs money if Claude Code signs in with a pay-as-you-go Console account. If your plan reaches its limit for now, or the agent does not answer within 5 minutes, Visibility keeps no answer and asks again in the next run. It is not offered for an agent that has a pay-as-you-go Anthropic key in Catervas, because each question would then cost money outside the monthly limit.
+
+### The OpenRouter key
+
+OpenRouter gives the workspace a key of your account. Catervas keeps it for this workspace only, and never shows it. Under **Settings**, you can also paste a key that you made on OpenRouter. A management key, which can make other keys, is refused.
+
+Each week, on Monday at 07:00 unless you choose another day and time under **Settings**, Visibility asks each question to each model once, with web search on. Press **Ask now** on the **AI answers** tab to ask at once. A run takes a few minutes, and the tab shows how far it is. Visibility never pays twice for the same question and model in one week.
+
+Before each question, Visibility adds the most that the answer can cost to what this month cost so far. If that passes your limit, it stops and puts a card on **Waiting on you**. It also stops if OpenRouter refuses the key, has no credits left or asks Catervas to wait. Visibility never tries a paid question again by itself. Raise the limit or fix the account, then press **Ask now**.
+
+The **AI answers** tab shows each question with each model's answer:
+
+- whether the answer names your brand, and whether it links to your site,
+- which competitors it names,
+- the answer itself and the pages it cites, when you open it.
+
+A program cannot tell a recommendation from a warning. So when you open an answer, mark under **Recommends** which brands it really recommends.
+
+The share at the top counts the answers that name your brand. Questions of the kind **About the brand** name your brand themselves, so they are left out of it. The **Named by AI** tile on the **Overview** tab shows the same share.
+
+Each number comes from one answer for each question and model. Answers through OpenRouter can differ from what people see in the ChatGPT or Gemini apps.
+
+## Disconnecting
+
+Press **Disconnect** under **Settings**, in the **Google** part. Catervas asks Google to end the sign-in and deletes every number that it kept from Google for the workspace. The brand stays, because the AI answers use it.
+
+Press **Disconnect OpenRouter** under **Settings**, in the **AI assistants** part. Catervas forgets the key, and the questions and answers stay. The key still exists on OpenRouter, where you can delete it.
+
+Visibility is available in the Catervas that you install on your own computer. Catervas Cloud does not offer it yet.

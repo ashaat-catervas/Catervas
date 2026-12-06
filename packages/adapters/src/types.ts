@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentPaths, AgentSpec, HarnessOption, McpServerSpec, SignInMethod } from "@catervas/core";
+import type { AgentEvent, AgentPaths, AgentSpec, HarnessOption, McpServerSpec, SignInMethod, SteerOutcome } from "@catervas/core";
 import type { ContextSummary, ImportedConnector } from "./context.js";
 
 /**
@@ -127,6 +127,19 @@ export interface HarnessAdapter {
   keyEnvFor?: { prefix: string; env: string }[];
   /** A sentence telling a person where to get a key for this harness. */
   keyHelp?: string;
+  /** Variables set beside a key, such as Goose's GOOSE_PROVIDER, which says which service the key is for. */
+  keyExtraEnv?: Record<string, string>;
+  /**
+   * The ways to sign in that Catervas offers for this harness, in place of the ones the harness lists itself. Goose
+   * lists only "run goose configure", a terminal, so Catervas offers ChatGPT and OpenRouter instead (owner,
+   * 5 December 2026).
+   */
+  signIns?: HarnessSignIn[];
+  /**
+   * The harness's own options that the dashboard does not show. Goose offers a choice among 91 services, most of
+   * which have no sign-in in Catervas, so its service follows the sign-in instead.
+   */
+  hideOptions?: string[];
   /** The variable through which this harness accepts a key, for those who use one instead of signing in. */
   keyEnv?: string;
   /**
@@ -137,6 +150,18 @@ export interface HarnessAdapter {
    * without asking anyone, so the dashboard can warn when one is picked.
    */
   askMode?: { option: string; value: string; neverAsks?: string[] };
+  /**
+   * Whether its answers are Claude's, so that Visibility can ask Claude through an agent of this harness on the
+   * person's own subscription (owner, 5 December 2026). A key that starts with one of `keyEnvFor`'s prefixes is a
+   * subscription's sign-in; any other key pays as it goes, and the route is then not offered.
+   */
+  answersAsClaude?: boolean;
+  /**
+   * What a plain conversation adds to the harness's own request to open it, as ACP's `_meta`: for Claude Code, only
+   * its web tools and no setting sources, so that a page it reads cannot make it run a shell command or read a file,
+   * and no instructions or allow rules of the agent's profile are loaded.
+   */
+  plainMeta?: Record<string, unknown>;
   /**
    * The effort levels a job's run can be given, each with its plain name, in
    * order from least to most. The harness must offer the same values in its
@@ -182,6 +207,10 @@ export interface HarnessConnection {
     conversation?: string,
     /** Connectors this conversation alone is given, on top of the agent's, such as a job's own. */
     extraServers?: McpServerSpec[],
+    /** A plain conversation: no connectors and no system prompt of Catervas's. */
+    plain?: boolean,
+    /** For a plain conversation: the harness's own `_meta`, from the adapter's `plainMeta`. */
+    plainMeta?: Record<string, unknown>,
   ): Promise<{ sessionId: string; options: HarnessOption[] }>;
   /** Whether the harness can pick up a conversation from before it was restarted. */
   canResume(): boolean;
@@ -192,11 +221,20 @@ export interface HarnessConnection {
     settings: Record<string, string>,
     conversation?: string,
     extraServers?: McpServerSpec[],
+    plain?: boolean,
+    plainMeta?: Record<string, unknown>,
   ): Promise<{ sessionId: string; options: HarnessOption[] }>;
   /** Change one option in an open conversation, from its next message on. */
   setOption(sessionId: string, configId: string, value: string): Promise<HarnessOption[]>;
   /** Resolves when the turn has ended, however it ended. */
   prompt(sessionId: string, text: string): Promise<void>;
+  /** Whether the harness can read a message in the middle of a turn. */
+  canSteer(): boolean;
+  /**
+   * Give the turn that is going in a conversation a message, which the harness reads at its next pause and works
+   * on without stopping. "idle" means no turn was going and nothing was sent.
+   */
+  steer(sessionId: string, text: string): Promise<SteerOutcome>;
   cancel(sessionId: string): void;
   /** Answer a pending permission request. Returns false if it is not pending. */
   resolvePermission(id: string, optionId: string | null): boolean;
@@ -204,6 +242,33 @@ export interface HarnessConnection {
   /** The ways the harness offers to sign in to the account behind it. */
   signInMethods(): SignInMethod[];
   /** Sign in by one of those ways. Resolves once the harness says it is done. */
-  signIn(methodId: string): Promise<void>;
+  /** Sign in by one of the harness's ways, or, with `request`, by sending the harness that request of its own. */
+  signIn(methodId: string, request?: { method: string; params: Record<string, unknown> }): Promise<void>;
   close(reason: string): void;
 }
+
+/**
+ * A way to sign a harness in that Catervas offers itself. "harness": Catervas sends the harness one request and the
+ * harness runs the sign-in, opening a browser through the program in the BROWSER variable, which Catervas sets so
+ * that the sign-in page reaches the dashboard. "openrouter": Catervas runs OpenRouter's own sign-in and saves the key
+ * it gives as an account of this harness, which goes in through `keyEnv`.
+ */
+export type HarnessSignIn =
+  | {
+      id: string;
+      name: string;
+      description: string;
+      via: "harness";
+      /** The request, and its parameters, that make the harness run the sign-in. */
+      request: { method: string; params: Record<string, unknown> };
+      /** The only address the sign-in page may have, so that nothing else is shown to the person as a sign-in. */
+      pageOrigin: string;
+      /** A file inside the agent's profile ({{profile}}) that exists while the harness is signed in this way. */
+      signedInFile: string;
+      /** Variables set at start while that file exists and no key is given, such as the service to use. */
+      env: Record<string, string>;
+      /** A fixed port on the agent's own computer that the sign-in waits on, so that only one runs at a time. */
+      port?: number;
+    }
+  | { id: string; name: string; description: string; via: "openrouter" };
+

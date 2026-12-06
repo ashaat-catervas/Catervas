@@ -513,6 +513,29 @@ export class AgentData {
     });
   }
 
+  /**
+   * What a card's conversation says about the work, for the card itself (card kcard_4c5aa5ade1): the newest list of
+   * steps, how the newest reply ended, when the conversation last changed, and the texts that name a pull request,
+   * newest first: the agent's words, and the answers of its tools, where `gh pr create` prints the address.
+   */
+  cardWorkEvents(agentId: string, sessionId: string): { steps: StoredEvent | null; lastEnd: StoredEvent | null; lastTs: number | null; pullTexts: string[] } {
+    const newest = (type: string) =>
+      this.db
+        .prepare(`SELECT seq, session_id, ts, payload FROM events INDEXED BY events_session WHERE agent_id = ? AND session_id = ? AND type = ? ORDER BY seq DESC LIMIT 1`)
+        .get(agentId, sessionId, type) as EventRow | undefined;
+    const steps = newest("plan.update");
+    const lastEnd = newest("turn.end");
+    const last = this.db.prepare(`SELECT MAX(ts) AS ts FROM events INDEXED BY events_session WHERE agent_id = ? AND session_id = ?`).get(agentId, sessionId) as { ts: number | null };
+    const pulls = this.db
+      .prepare(
+        `SELECT payload FROM events INDEXED BY events_session
+         WHERE agent_id = ? AND session_id = ? AND type IN ('message.delta', 'tool.update') AND payload LIKE '%github.com/%/pull/%'
+         ORDER BY seq DESC LIMIT 50`,
+      )
+      .all(agentId, sessionId) as { payload: string }[];
+    return { steps: steps ? toEvent(steps) : null, lastEnd: lastEnd ? toEvent(lastEnd) : null, lastTs: last.ts ?? null, pullTexts: pulls.map((row) => row.payload) };
+  }
+
   /** The most recent events of one type, newest first. */
   recentEventsOfType(agentId: string, type: AgentEvent["type"], limit: number): StoredEvent[] {
     return (
@@ -534,6 +557,12 @@ export class AgentData {
       .prepare(`SELECT session_id FROM team_conversations WHERE agent_id = ? AND peer_id = ?`)
       .get(agentId, peerId) as { session_id: string } | undefined;
     return row?.session_id ?? null;
+  }
+
+  /** Whom a conversation of an agent is with, such as "card:<id>" for a card's conversation, or null for none. */
+  teamPeerOf(agentId: string, sessionId: string): string | null {
+    const row = this.db.prepare(`SELECT peer_id FROM team_conversations WHERE agent_id = ? AND session_id = ? LIMIT 1`).get(agentId, sessionId) as { peer_id: string } | undefined;
+    return row?.peer_id ?? null;
   }
 
   setTeamConversation(agentId: string, peerId: string, sessionId: string): void {

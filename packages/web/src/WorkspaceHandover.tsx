@@ -1,0 +1,70 @@
+import { useState } from "react";
+import type { GroupView } from "@catervas/daemon";
+import { store } from "./store";
+import { Button, FIELD } from "./ui";
+
+/**
+ * Hand the workspace over to its client when the work ends (card kcard_81607cadb1): first download the whole workspace
+ * as one zip file of ordinary files for the client, then close the workspace with its agents and sign-ins. Closing
+ * asks for the workspace's name, because nothing of it is kept after.
+ */
+export function WorkspaceHandover({ group }: { group: GroupView }) {
+  const [downloaded, setDownloaded] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const matches = typed.trim() === group.name;
+  return (
+    <ol className="max-w-prose list-decimal space-y-4 pl-5 text-[13px]">
+      <li className="space-y-2">
+        <p>
+          Download the whole workspace as one zip file for the client: its pages as Markdown, its spreadsheets as Excel files, its slides as
+          PowerPoint files, its board, whiteboards, jobs and files. It holds no key, password or sign-in.
+        </p>
+        <a
+          href={`/api/groups/${group.id}/export/download`}
+          download
+          onClick={() => setDownloaded(true)}
+          className="inline-flex h-8 items-center rounded-md border border-line px-3 font-medium hover:bg-hover"
+        >
+          Download for the client
+        </a>
+      </li>
+      <li className="space-y-2">
+        <p>
+          Close the workspace. Catervas deletes its agents with their folders, connectors, keys and sign-ins, and then the workspace with its
+          pages, board and files. Download the zip file first: nothing of the workspace is kept after.
+        </p>
+        {!closing ? (
+          <Button variant="danger" onClick={() => setClosing(true)}>
+            Close {group.name}…
+          </Button>
+        ) : (
+          <form
+            className="space-y-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!matches || busy) return;
+              setBusy(true);
+              void store.closeGroup(group.id).finally(() => setBusy(false));
+            }}
+          >
+            {!downloaded && <p className="text-fail-ink">You did not download the zip file in this window yet.</p>}
+            <label className="block">
+              <span className="text-ink-2">Type {group.name} to close it for good.</span>
+              <input className={`${FIELD} mt-1 w-full`} value={typed} onChange={(event) => setTyped(event.target.value)} aria-label="The workspace's name" />
+            </label>
+            <div className="flex gap-2">
+              <Button variant="danger" type="submit" disabled={!matches || busy}>
+                Close the workspace
+              </Button>
+              <Button variant="quiet" type="button" onClick={() => setClosing(false)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        )}
+      </li>
+    </ol>
+  );
+}

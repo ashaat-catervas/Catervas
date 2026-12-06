@@ -27,7 +27,7 @@ import {
 import type { Toolchain } from "@catervas/runtimes";
 import { createBackup, listBackups } from "./backup.js";
 import { catalogOffered, skillCatalogEntries } from "./catalog.js";
-import { kanbanPageQuery } from "./kanban.js";
+import { kanbanPageQuery, type KanbanBoard } from "./kanban.js";
 import { isAppProvider, type AppProvider, type OwnApps } from "./own-apps.js";
 import type { SignInRelay } from "./sign-in-relay.js";
 import { ECOSYSTEMS } from "./ecosystems.js";
@@ -37,7 +37,7 @@ import { MAX_RECORDING_BYTES, type Voice } from "./voice.js";
 import { FIRST_USES, type FirstUse, type FirstUseView } from "./first-use.js";
 import { runChecks } from "./doctor.js";
 import { securityHeaders } from "./security-headers.js";
-import { RouteTable, answerError, type RouteRequest } from "./routes.js";
+import { RouteTable, answerError, type RouteReply, type RouteRequest } from "./routes.js";
 import { accessOf } from "./access.js";
 import { Presence } from "./presence.js";
 import { serveOnFastify } from "./routes-fastify.js";
@@ -46,8 +46,8 @@ import { OwnerToken, StandInPeople, sameToken, sessionValueFor, type Call, type 
 import type { GitHub } from "./github.js";
 import { SkillInput, type Library } from "./library.js";
 import { CatervasError, type AgentManager, type AgentView, type BoardView, type GroupView } from "./manager.js";
-import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, DesignError, newDesign, refusalSentence, sizeFrom, type DesignChange } from "@catervas/core";
-import type { WorkspaceItem } from "./items.js";
+import { AccessChange, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, DesignError, newDesign, refusalSentence, sizeFrom, type DesignChange } from "@catervas/core";
+import type { WorkspaceItem, WorkspaceItemSummary } from "./items.js";
 import { downloadDisposition, isPicture, MAX_FILE_BYTES, tooLarge } from "./files.js";
 import { registerConnectorProxy } from "./proxy.js";
 import { registerWorkspaceMcp } from "./workspace-mcp.js";
@@ -105,6 +105,9 @@ const PromptBody = z
     uploads: z.array(z.string().max(64)).max(MAX_ATTACHMENTS).optional(),
   })
   .refine((body) => body.text.trim() !== "" || (body.uploads?.length ?? 0) > 0, { message: "Write a message first." });
+
+/** A message for a turn that is going. It carries no files: a message with files waits for the turn to end. */
+const SteerBody = z.object({ text: z.string().refine((text) => text.trim() !== "", { message: "Write a message first." }) });
 /** The name of a file being uploaded, given in the address because the body is the file itself. */
 const UploadQuery = z.object({ name: z.string().min(1).max(300) });
 const OptionBody = z.object({ value: z.string().min(1) });
@@ -220,6 +223,26 @@ const KanbanMoveCardsBody = z
   .refine((body) => body.wholeBoard === true || (body.cardIds ?? []).length > 0, "Choose the cards to move, or the whole board.");
 /** The person's answer to a card's question, or the note with which they mark an ordinary card done. */
 const KanbanAnswerBody = z.object({ choices: z.array(z.string().max(200)).max(20).optional(), text: z.string().max(20_000).optional() });
+const MailId = z.string().min(1).max(2000);
+const MailAddresses = z.array(z.string().max(320)).max(100);
+const MailIdBody = z.object({ id: MailId });
+const MailComposeBody = z.object({
+  to: MailAddresses.default([]),
+  cc: MailAddresses.optional(),
+  subject: z.string().max(400).optional(),
+  body: z.string().max(100_000).default(""),
+  replyTo: MailId.nullish(),
+  replyAll: z.boolean().optional(),
+  forward: MailId.nullish(),
+  send: z.boolean(),
+});
+const MailDraftChangeBody = z.object({ id: MailId, to: MailAddresses.optional(), cc: MailAddresses.optional(), subject: z.string().max(400).optional(), body: z.string().max(100_000).optional() });
+const MailMarkBody = z.object({ id: MailId, read: z.boolean().optional(), flagged: z.boolean().optional() });
+const MailSettingsBody = z.object({
+  off: z.array(z.string().min(1).max(200)).max(500).optional(),
+  level: z.enum(["read", "draft", "send"]).optional(),
+  folders: z.enum(["main", "all"]).optional(),
+});
 /** A new design: whether it is slides or a creative, and its page size. */
 const NewDesignBody = z.object({
   name: z.string().min(1).max(200),
@@ -324,7 +347,50 @@ function personOf(request: RouteRequest): { id: string } {
   return request.person;
 }
 
+/**
+ * The text of an event as the live stream sends it. Every open dashboard that follows the agent gets the same event,
+ * so its text is written once and kept with the event, instead of once for each dashboard.
+ */
+const eventFrames = new WeakMap<StoredEvent, string>();
+function eventFrame(agentId: string, stored: StoredEvent): string {
+  let frame = eventFrames.get(stored);
+  if (frame === undefined) {
+    frame = JSON.stringify({ type: "event", agentId, ...stored });
+    eventFrames.set(stored, frame);
+  }
+  return frame;
+}
+
 export async function buildApi(options: ApiOptions): Promise<Api> {
+  /**
+   * Each board's first page of each column since its last change, worked out when the first dashboard is told of the
+   * change and kept for the others. The board's answer is the same for every person.
+   */
+  const firstBoards = new Map<string, KanbanBoard>();
+  options.manager.kanban.on("changed", (groupId: string) => firstBoards.delete(groupId));
+  const firstBoardPage = (groupId: string): KanbanBoard | null => {
+    let board = firstBoards.get(groupId);
+    if (board === undefined) {
+      try {
+        board = options.manager.kanban.boardPage(groupId);
+      } catch {
+        // A board that can no longer be read, as when its workspace was just deleted, is read by nobody.
+        return null;
+      }
+      firstBoards.set(groupId, board);
+    }
+    return board;
+  };
+  /** Each changed item's sidebar entry, worked out once however many dashboards are told of the change. */
+  const sidebarEntries = new WeakMap<WorkspaceItem, WorkspaceItemSummary | null>();
+  const sidebarEntry = (item: WorkspaceItem): WorkspaceItemSummary | null => {
+    let entry = sidebarEntries.get(item);
+    if (entry === undefined) {
+      entry = options.manager.items.summaryOne(item.id);
+      sidebarEntries.set(item, entry);
+    }
+    return entry;
+  };
   const { manager, library, github, token } = options;
   // Who has which page open, as each dashboard says through the live stream.
   const presence = new Presence();
@@ -368,7 +434,10 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   // The sign-in return address is reached by the browser coming back from
   // another site, which carries no cookie; an unguessable one-time value
   // protects it instead.
-  const needsSignIn = (path: string) => path.startsWith("/api/") && !["/api/health", "/api/auth", "/api/oauth/callback"].includes(path);
+  const needsSignIn = (path: string) =>
+    path.startsWith("/api/") &&
+    !["/api/health", "/api/auth", "/api/oauth/callback", "/api/openrouter/callback"].includes(path) &&
+    !/^\/api\/visibility\/openrouter\/back\/[\w-]+$/.test(path);
   // Who made a call. A person seen for the first time is kept, and their invitations become memberships.
   const caller = async (headers: Record<string, string | string[] | undefined>): Promise<Person | null> => {
     const person = await identity.who(callOf(headers));
@@ -590,28 +659,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     "/api/oauth/callback",
     async (request, reply) => {
       const { code, state, error, iss } = request.query;
-      // Anything shown in this page is made safe first, so that no name or
-      // message can be read by the browser as markup.
-      const safe = (text: string) =>
-        text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
-      const page = (rawTitle: string, rawDetail: string) => {
-        const title = safe(rawTitle);
-        const detail = safe(rawDetail);
-        return reply
-          .type("text/html")
-          .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'")
-          .send(
-            `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>` +
-              // Brand kit v2 colours; this page is shown outside the dashboard, so it carries its own small style.
-              `<style>body{margin:0;background:#0C0E10;color:#E6E4DF;font:16px/1.5 system-ui,sans-serif}` +
-              `main{max-width:28rem;margin:18vh auto 0;padding:0 1.5rem}` +
-              `h1{font-size:1.6rem;letter-spacing:-.02em;margin:2rem 0 .5rem}p{color:#B5B8B9;margin:0}` +
-              `.brand{display:flex;align-items:center;gap:.6rem;font-weight:700;font-size:1.2rem;letter-spacing:-.02em}</style>` +
-              `<main><div class="brand"><svg aria-hidden="true" viewBox="0 0 100 100" height="22" width="22" fill="#E6E4DF">` +
-              `<path d="M0 11Q0 0 11 0L83 0Q92 0 92 9L92 10Q92 14 89.17 16.83L23.24 82.76Q19 87 13 87L9 87Q0 87 0 78ZM54 64Q54 54 64 54L90 54Q100 54 100 64L100 90Q100 100 90 100L64 100Q54 100 54 90Z"/></svg>Catervas</div>` +
-              `<h1>${title}</h1><p>${detail}</p></main>`,
-          );
-      };
+      const page = (title: string, detail: string) => signInResultPage(reply, title, detail);
       if (error !== undefined || code === undefined || state === undefined) {
         return page("Not connected", "The sign-in was not completed. You can close this tab and press Connect again.");
       }
@@ -623,6 +671,35 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       }
     },
   );
+
+  // Where OpenRouter sends the browser back after the person approves Visibility's key (visibility-ai.ts). Like the
+  // routes above, it carries no cookie; the one-time value in the path, made for one workspace, protects it.
+  routes.get<{ Params: { state: string }; Querystring: { code?: string } }>("/api/visibility/openrouter/back/:state", async (request, reply) => {
+    if (!manager.visibility.ai || !request.query.code) {
+      return signInResultPage(reply, "Not connected", "OpenRouter did not finish the sign-in. You can close this tab and press Connect OpenRouter again.");
+    }
+    try {
+      await manager.visibility.ai.completeSignIn(request.params.state, request.query.code);
+      return signInResultPage(reply, "Connected", "OpenRouter is connected to Visibility. You can close this tab.");
+    } catch (failure) {
+      return signInResultPage(reply, "Not connected", (failure as Error).message);
+    }
+  });
+
+  // Where OpenRouter sends the browser back to after the person approves (see openrouter.ts). Like the route above,
+  // it carries no cookie; the state, good once and for ten minutes, protects it, and the key is never shown.
+  routes.get<{ Querystring: { code?: string; state?: string } }>("/api/openrouter/callback", async (request, reply) => {
+    const { code, state } = request.query;
+    if (code === undefined || state === undefined) {
+      return signInResultPage(reply, "Not connected", "The sign-in was not completed. You can close this tab and try again.");
+    }
+    try {
+      const { agentName } = await manager.completeOpenRouterSignIn(state, code);
+      return signInResultPage(reply, "Connected", `${agentName} now uses your OpenRouter account. You can close this tab.`);
+    } catch (failure) {
+      return signInResultPage(reply, "Not connected", (failure as Error).message);
+    }
+  });
 
   // What one agent has been given. Each attachment is the agent's own copy.
   routes.post<{ Params: Params }>("/api/agents/:id/connectors", async (request, reply) => {
@@ -640,6 +717,14 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       request.params.name!,
       KeysBody.parse(request.body).secrets,
     ),
+  );
+  routes.get<{ Params: Params }>("/api/agents/:id/access", async (request) => manager.accessOf(request.params.id));
+  routes.put<{ Params: Params }>("/api/agents/:id/access/:name", async (request) =>
+    manager.setAccess(request.params.id, request.params.name!, AccessChange.parse(request.body)),
+  );
+  routes.get<{ Params: Params }>("/api/groups/:id/access", async (request) => manager.groupAccessOf(request.params.id));
+  routes.put<{ Params: Params }>("/api/groups/:id/access/:name", async (request) =>
+    manager.setGroupAccess(request.params.id, request.params.name!, AccessChange.parse(request.body)),
   );
   routes.get<{ Params: Params }>("/api/agents/:id/export", async (request) =>
     manager.exportAgent(request.params.id),
@@ -900,6 +985,19 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.deleteGroup(request.params.id);
     return reply.code(204).send();
   });
+  // The whole workspace as one zip file for its client, and closing it once it is handed over (card kcard_81607cadb1).
+  routes.get<{ Params: Params }>("/api/groups/:id/export/download", async (request, reply) => {
+    manager.group(request.params.id);
+    const { name, bytes } = await manager.exports.forClient(request.params.id);
+    return reply
+      .header("content-type", "application/zip")
+      .header("content-disposition", `attachment; filename="${name.replace(/[^\w.-]/g, "-")}"`)
+      .send(Buffer.from(bytes));
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/close", async (request, reply) => {
+    await manager.closeGroup(request.params.id);
+    return reply.code(204).send();
+  });
   routes.post<{ Params: Params }>("/api/groups/:id/connectors", async (request, reply) => {
     const body = AttachConnectorBody.parse(request.body);
     return reply
@@ -1072,13 +1170,98 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   routes.get<{ Params: Params }>("/api/groups/:id/kanban/cards/:card", async (request) => {
     const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
     manager.group(id);
-    return manager.kanban.card(id, card);
+    const detail = manager.kanban.card(id, card);
+    // What the agent does with the card, for a person who may read that agent's conversations (card kcard_4c5aa5ade1).
+    const work = detail.assignee?.kind === "agent" && seesAgent(request, detail.assignee.id) ? manager.cardWork(id, detail, detail.comments) : null;
+    return work ? { ...detail, work } : detail;
   });
   routes.patch<{ Params: Params }>("/api/groups/:id/kanban/cards/:card", async (request) => {
     const { revision, ...change } = KanbanCardChangeBody.parse(request.body);
     const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
     manager.group(id);
     return manager.kanban.changeCard(id, card, change, null, revision, null, personOf(request).id);
+  });
+  // Visibility (visibility.ts): how Google finds the workspace's site.
+  routes.get<{ Params: Params }>("/api/groups/:id/visibility", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.view(request.params.id);
+  });
+  routes.get<{ Params: Params; Querystring: { site?: string; range?: string } }>("/api/groups/:id/visibility/report", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.report(request.params.id, request.query.site ?? "", request.query.range);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/brand", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.saveBrand(request.params.id, request.body ?? {});
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/settings", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.saveSettings(request.params.id, request.body ?? {});
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/refresh", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.refresh(request.params.id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/connect", async (request) => {
+    manager.group(request.params.id);
+    return { url: await manager.visibility.connect(request.params.id, personOf(request).id) };
+  });
+  routes.delete<{ Params: Params }>("/api/groups/:id/visibility/connect", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.disconnect(request.params.id);
+  });
+  routes.get<{ Params: Params }>("/api/groups/:id/visibility/google-sites", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.googleSites(request.params.id);
+  });
+  // Visibility's AI answers (visibility-ai.ts), through the workspace's own OpenRouter account.
+  const ai = () => {
+    if (!manager.visibility.ai) throw new CatervasError(404, "This Catervas does not ask AI assistants for Visibility.");
+    return manager.visibility.ai;
+  };
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/openrouter", async (request) => {
+    manager.group(request.params.id);
+    return { url: ai().connect(request.params.id) };
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/openrouter", async (request) => {
+    manager.group(request.params.id);
+    return ai().pasteKey(request.params.id, request.body ?? {});
+  });
+  routes.delete<{ Params: Params }>("/api/groups/:id/visibility/openrouter", async (request) => {
+    manager.group(request.params.id);
+    return ai().disconnect(request.params.id);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/ai", async (request) => {
+    manager.group(request.params.id);
+    return ai().saveSettings(request.params.id, request.body ?? {});
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/questions", async (request) => {
+    manager.group(request.params.id);
+    return ai().saveQuestions(request.params.id, request.body ?? {});
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/questions/suggest", async (request) => {
+    manager.group(request.params.id);
+    return ai().suggestQuestions(request.params.id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/brand/suggest", async (request) => {
+    manager.group(request.params.id);
+    return ai().suggestBrand(request.params.id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/visibility/ask", async (request) => {
+    manager.group(request.params.id);
+    return ai().askNow(request.params.id);
+  });
+  routes.get<{ Params: Params; Querystring: { week?: string } }>("/api/groups/:id/visibility/answers", async (request) => {
+    manager.group(request.params.id);
+    return ai().report(request.params.id, request.query.week);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/answers/recommends", async (request) => {
+    manager.group(request.params.id);
+    return ai().markRecommends(request.params.id, request.body ?? {});
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/sites", async (request) => {
+    manager.group(request.params.id);
+    return manager.visibility.chooseSites(request.params.id, request.body ?? {});
   });
   // A workspace's export on a schedule into storage the company owns. Only an Owner sets it; agents have no tool for it.
   routes.get<{ Params: Params }>("/api/groups/:id/export", async (request) => {
@@ -1126,7 +1309,10 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/answer", async (request) => {
     const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
     manager.group(id);
-    return manager.kanban.answer(id, card, KanbanAnswerBody.parse(request.body), personOf(request).id);
+    const answered = manager.kanban.answer(id, card, KanbanAnswerBody.parse(request.body), personOf(request).id);
+    // A yes to an email an agent asked to send is carried out now: the answer says how it went.
+    const outcome = manager.mail.outcome(answered.id);
+    return outcome ? { ...answered, outcome: await outcome } : answered;
   });
   routes.delete<{ Params: Params }>("/api/groups/:id/kanban/cards/:card", async (request) => {
     const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
@@ -1147,6 +1333,74 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     const { id, card, fileId } = request.params as Required<Pick<Params, "id" | "card">> & { fileId: string };
     manager.group(id);
     return manager.kanban.detachFile(id, card, fileId, null, personOf(request).id);
+  });
+
+  // A workspace's mailbox: the Outlook account an Owner signed in to on its Email place. The workspace owns it, and
+  // everything but the short view needs an Owner (access.ts). What the person does here is done at once.
+  routes.get<{ Params: Params; Querystring: { fresh?: string } }>("/api/groups/:id/email", async (request) => {
+    manager.group(request.params.id);
+    return manager.mail.view(request.params.id, { fresh: request.query.fresh === "1" });
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/sign-in", async (request) => {
+    manager.group(request.params.id);
+    return { url: await manager.mail.begin(request.params.id) };
+  });
+  routes.delete<{ Params: Params }>("/api/groups/:id/email/sign-in", async (request) => {
+    manager.group(request.params.id);
+    return manager.mail.signOut(request.params.id);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/email/settings", async (request) => {
+    manager.group(request.params.id);
+    return manager.mail.setSettings(request.params.id, MailSettingsBody.parse(request.body));
+  });
+  routes.get<{ Params: Params; Querystring: { box?: string; unread?: string; agents?: string; search?: string; page?: string } }>(
+    "/api/groups/:id/email/messages",
+    async (request) => {
+      manager.group(request.params.id);
+      const query = request.query ?? {};
+      if (!query.box) throw new CatervasError(400, "Say which folder to list.");
+      return manager.mail.list(request.params.id, query.box, {
+        unread: query.unread === "1",
+        agents: query.agents === "1",
+        search: query.search,
+        page: query.page ?? null,
+      });
+    },
+  );
+  // An email is named in the body, as its id at Microsoft can hold any character.
+  routes.post<{ Params: Params }>("/api/groups/:id/email/message", async (request) => {
+    manager.group(request.params.id);
+    return manager.mail.message(request.params.id, MailIdBody.parse(request.body).id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/compose", async (request, reply) => {
+    manager.group(request.params.id);
+    return reply.code(201).send(await manager.mail.compose(request.params.id, MailComposeBody.parse(request.body)));
+  });
+  routes.patch<{ Params: Params }>("/api/groups/:id/email/drafts", async (request) => {
+    manager.group(request.params.id);
+    const { id, ...change } = MailDraftChangeBody.parse(request.body);
+    return manager.mail.changeDraft(request.params.id, id, change);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/drafts/send", async (request) => {
+    manager.group(request.params.id);
+    await manager.mail.sendDraft(request.params.id, MailIdBody.parse(request.body).id);
+    return { sent: true };
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/drafts/delete", async (request) => {
+    manager.group(request.params.id);
+    await manager.mail.deleteDraft(request.params.id, MailIdBody.parse(request.body).id);
+    return { deleted: true };
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/archive", async (request) => {
+    manager.group(request.params.id);
+    await manager.mail.archive(request.params.id, MailIdBody.parse(request.body).id);
+    return { archived: true };
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/mark", async (request) => {
+    manager.group(request.params.id);
+    const { id, ...change } = MailMarkBody.parse(request.body);
+    await manager.mail.mark(request.params.id, id, change);
+    return { marked: true };
   });
 
   // A workspace's folders, for sorting its spreadsheets, slides and creatives. Pages do not go in folders.
@@ -1221,6 +1475,13 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   routes.post<{ Params: Params }>("/api/agents/:id/harness/sign-in", async (request) =>
     manager.harnessSignIn(request.params.id, HarnessSignInBody.parse(request.body).methodId),
   );
+  // Sign-ins of Catervas's own (HarnessAdapter.signIns): OpenRouter's page to open, and leaving a harness's own sign-in.
+  routes.post<{ Params: Params }>("/api/agents/:id/harness/openrouter", async (request) =>
+    manager.beginOpenRouterSignIn(request.params.id),
+  );
+  routes.delete<{ Params: Params & { method: string } }>("/api/agents/:id/harness/sign-in/:method", async (request) =>
+    manager.signOutOfHarness(request.params.id, request.params.method),
+  );
   routes.put<{ Params: Params }>("/api/agents/:id/harness/key", async (request) =>
     manager.setHarnessKey(request.params.id, HarnessKeyBody.parse(request.body).key),
   );
@@ -1251,7 +1512,9 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
 
   routes.post<{ Params: Params }>("/api/agents/:id/sessions", async (request, reply) => {
     manager.refuseChatOfJobsOnly(request.params.id, null);
-    const session = await manager.newSession(request.params.id);
+    // { plain: true } opens a plain conversation, with nothing of the workspace in it (see SessionChoices.plain).
+    const plain = (request.body as { plain?: unknown } | undefined)?.plain === true;
+    const session = await manager.newSession(request.params.id, plain ? { plain: true } : {});
     return reply.code(201).send(session);
   });
 
@@ -1267,6 +1530,18 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       manager.refuseChatOfJobsOnly(request.params.id, request.params.session!);
       await manager.prompt(request.params.id, request.params.session!, body.text, { personId: personOf(request).id }, body.uploads);
       return reply.code(202).send({ ok: true });
+    },
+  );
+
+  // A message for the agent's turn that is going, which it reads at its next pause and works on without stopping.
+  // The answer says "steered", or "sent" when no turn was going and the message started the next reply.
+  routes.post<{ Params: Params }>(
+    "/api/agents/:id/sessions/:session/steer",
+    async (request, reply) => {
+      const body = SteerBody.parse(request.body);
+      manager.refuseChatOfJobsOnly(request.params.id, request.params.session!);
+      const outcome = await manager.steer(request.params.id, request.params.session!, body.text, { personId: personOf(request).id });
+      return reply.code(202).send({ ok: true, outcome });
     },
   );
 
@@ -1375,34 +1650,53 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   // after, so that it can read the history it wants through the route above.
   app.get("/api/stream", { websocket: true }, (socket, upgrade) => {
     // Each reader is sent only what its person may see: the workspaces they are in and the agents of those, and
-    // their own agents in no workspace. What they may see is asked afresh at each change, so a person removed
-    // from a workspace stops hearing of it at once.
+    // their own agents in no workspace. Whether they may see an agent is remembered for this reader until the agent
+    // or the people of a workspace change, which is asked afresh then, so a person removed from a workspace stops
+    // hearing of it at once. Before, it was asked for every event and every reader: one reply to 1,000 open
+    // dashboards read and parsed the agent 55,000 times (scaling study, step 5).
     const personId = personOfSocket(upgrade).id;
     const inGroup = (groupId: string | null) => groupId !== null && manager.people.roleIn(groupId, personId) !== undefined;
+    const sees = new Map<string, boolean>();
     const seesAgentId = (agentId: string) => {
-      const place = manager.rights.placeOfAgent(agentId);
-      return place !== null && manager.rights.may(personId, "converse", place);
+      let yes = sees.get(agentId);
+      if (yes === undefined) {
+        const place = manager.rights.placeOfAgent(agentId);
+        yes = place !== null && manager.rights.may(personId, "converse", place);
+        sees.set(agentId, yes);
+      }
+      return yes;
     };
     const subscribed = new Set<string>();
     const send = (message: unknown) => {
       if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
     };
     const onEvent = (agentId: string, stored: StoredEvent) => {
-      if (subscribed.has(agentId) && seesAgentId(agentId)) send({ type: "event", agentId, ...stored });
+      if (subscribed.has(agentId) && seesAgentId(agentId) && socket.readyState === socket.OPEN) socket.send(eventFrame(agentId, stored));
     };
     const onAgent = (agent: AgentView) => {
+      // A change to the agent, such as a move to another workspace, can change who may see it.
+      sees.delete(agent.id);
       if (seesAgentId(agent.id)) send({ type: "agent", agent });
     };
     // Only the id of a deleted agent is sent, to every reader, because whose it was is gone with it.
     const onRemoved = (agentId: string) => {
       subscribed.delete(agentId);
+      sees.delete(agentId);
       send({ type: "removed", agentId });
     };
     manager.on("event", onEvent);
     manager.on("agent", onAgent);
     manager.on("removed", onRemoved);
-    const onGroups = (groups: GroupView[]) => send({ type: "groups", groups: groups.filter((group) => inGroup(group.id)) });
+    const onGroups = (groups: GroupView[]) => {
+      sees.clear();
+      send({ type: "groups", groups: groups.filter((group) => inGroup(group.id)) });
+    };
     manager.on("groups", onGroups);
+    // What an agent does with a card changed: only the card's id is sent, and an open card reads its work again.
+    const onCardWork = (groupId: string, cardId: string, agentId: string) => {
+      if (inGroup(groupId) && seesAgentId(agentId)) send({ type: "cardWork", groupId, cardId });
+    };
+    manager.on("cardWork", onCardWork);
     const onBoard = (board: BoardView) => {
       if (board.groupId !== null ? inGroup(board.groupId) : board.scope.kind === "agent" && seesAgentId(board.scope.id)) send({ type: "board", board });
     };
@@ -1410,16 +1704,25 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     // A changed page, spreadsheet or design: only which one and its new revision. A page can hold up to 8 MB, and
     // sending it whole to every open dashboard of the workspace cost as much at 1000 dashboards as 1000 saves; only a
     // dashboard that has it open reads it again.
+    // The item's entry in the sidebar goes with it, worked out once for every dashboard, so that a save no longer
+    // sends the whole list of the workspace to each of them.
     const onItem = (item: WorkspaceItem) => {
-      if (inGroup(item.groupId)) send({ type: "itemChanged", groupId: item.groupId, id: item.id, revision: item.revision });
+      if (inGroup(item.groupId)) send({ type: "itemChanged", groupId: item.groupId, id: item.id, revision: item.revision, entry: sidebarEntry(item) });
     };
     manager.items.on("item", onItem);
-    // A change to a workspace's board of cards: the dashboard reads the pages it shows again. The board itself
-    // is not sent, because it can hold thousands of cards and the dashboard keeps only the pages it shows.
+    // A change to a workspace's board of cards comes with the board's first page of each column, worked out once for
+    // every dashboard: a dashboard that shows those keeps them, and only one that shows another page or a search
+    // reads its pages again. Before, every open dashboard read the board again after each change, so a card move
+    // cost 1,000 reads of the board at 1,000 open dashboards (scaling study, step 2).
     const onKanban = (groupId: string) => {
-      if (inGroup(groupId)) send({ type: "kanban", groupId });
+      if (inGroup(groupId)) send({ type: "kanban", groupId, board: firstBoardPage(groupId) });
     };
     manager.kanban.on("changed", onKanban);
+    // A change to a workspace's mailbox, by the person or an agent: the dashboard reads what it shows again.
+    const onMail = (groupId: string) => {
+      if (inGroup(groupId)) send({ type: "email", groupId });
+    };
+    manager.mail.on("changed", onMail);
     const onJobs = (jobs: JobStatus[]) =>
       send({ type: "jobs", jobs: jobs.filter((job) => (job.groupId ? inGroup(job.groupId) : job.agentId !== null && seesAgentId(job.agentId))) });
     manager.jobs.on("jobs", onJobs);
@@ -1430,6 +1733,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     // The people of a workspace changed: its people are sent them, and every reader its list of workspaces
     // again, so that a person who was removed loses the workspace at once and one who joined gains it.
     const onPeople = (groupId: string) => {
+      sees.clear();
       if (inGroup(groupId)) send({ type: "members", groupId, ...manager.people.members(groupId) });
       send({ type: "groups", groups: manager.groups().filter((group) => inGroup(group.id)) });
     };
@@ -1451,10 +1755,12 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       manager.off("board", onBoard);
       manager.items.off("item", onItem);
       manager.kanban.off("changed", onKanban);
+      manager.mail.off("changed", onMail);
       manager.jobs.off("jobs", onJobs);
       manager.notices.off("goal", onGoal);
       options.firstUse.off("changed", onFirstUse);
       manager.off("groups", onGroups);
+      manager.off("cardWork", onCardWork);
       manager.off("event", onEvent);
       manager.off("agent", onAgent);
       manager.off("removed", onRemoved);
@@ -1507,6 +1813,8 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.kanban,
     (agentId, secret, conversation) => manager.workspaceCaller(agentId, secret, conversation),
     manager.notices,
+    manager.visibility,
+    manager.mail,
   );
   await registerWhiteboardMcp(routes, manager.whiteboards, (agentId, secret) => manager.whiteboardCaller(agentId, secret));
   await registerJobsMcp(routes, manager.jobs, (agentId, secret) => manager.jobsCaller(agentId, secret), manager.loops);
@@ -1599,4 +1907,27 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       },
     });
   return { app, answer, routes: routes.routes.map((route) => ({ method: route.method, path: route.path })) };
+}
+
+// Anything shown in the page below is made safe first, so that no name or message can be read by the browser as markup.
+const safe = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+/** The small page a browser sees when it comes back from a sign-in on another site. */
+function signInResultPage(reply: RouteReply, rawTitle: string, rawDetail: string) {
+  const title = safe(rawTitle);
+  const detail = safe(rawDetail);
+  return reply
+    .type("text/html")
+    .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'")
+    .send(
+      `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>` +
+        // Brand kit v2 colours; this page is shown outside the dashboard, so it carries its own small style.
+        `<style>body{margin:0;background:#0C0E10;color:#E6E4DF;font:16px/1.5 system-ui,sans-serif}` +
+        `main{max-width:28rem;margin:18vh auto 0;padding:0 1.5rem}` +
+        `h1{font-size:1.6rem;letter-spacing:-.02em;margin:2rem 0 .5rem}p{color:#B5B8B9;margin:0}` +
+        `.brand{display:flex;align-items:center;gap:.6rem;font-weight:700;font-size:1.2rem;letter-spacing:-.02em}</style>` +
+        `<main><div class="brand"><svg aria-hidden="true" viewBox="0 0 100 100" height="22" width="22" fill="#E6E4DF">` +
+        `<path d="M0 11Q0 0 11 0L83 0Q92 0 92 9L92 10Q92 14 89.17 16.83L23.24 82.76Q19 87 13 87L9 87Q0 87 0 78ZM54 64Q54 54 64 54L90 54Q100 54 100 64L100 90Q100 100 90 100L64 100Q54 100 54 90Z"/></svg>Catervas</div>` +
+        `<h1>${title}</h1><p>${detail}</p></main>`,
+    );
 }

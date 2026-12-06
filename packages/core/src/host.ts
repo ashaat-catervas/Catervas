@@ -23,8 +23,18 @@ export interface HostOffers {
   jobs: boolean;
   /** Loops on an agent's Loops tab, which repeat a piece of work round after round, and their limits in Settings. */
   loops: boolean;
+  /**
+   * Each workspace's own mailbox, an Outlook account an Owner signs in to on the Email place: the person reads and
+   * writes email there, and the workspace's agents read it, write drafts and ask to send. The workspace owns the
+   * mailbox; a person cannot connect a private mailbox of their own (owner, 5 December 2026).
+   */
+  email: boolean;
   /** A workspace's export on a schedule into storage the company owns, which an Owner sets on the workspace's settings. */
   exports: boolean;
+  /** Levels of access to connectors: Denied, Ask or Always allow for each category of a connector's tools. */
+  connectorAccess: boolean;
+  /** Visibility under Apps: how Google finds a workspace's site, read from the workspace's Google Search Console. */
+  visibility: boolean;
   /** The first-use question and its checklist. */
   firstUse: boolean;
   /** This Catervas's own settings: backups and the health check. */
@@ -69,7 +79,10 @@ export const EVERYTHING_OFFERED: HostOffers = {
   voice: true,
   jobs: true,
   loops: true,
+  email: true,
   exports: true,
+  connectorAccess: true,
+  visibility: true,
   firstUse: true,
   settings: true,
   live: true,

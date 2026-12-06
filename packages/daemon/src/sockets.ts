@@ -44,8 +44,12 @@ export type Action =
   /** A picture of this many bytes is about to be kept for a workspace. */
   | { kind: "file.add"; groupId: string; bytes: number };
 
-/** The answer of Limits: yes, or no with a sentence for the person saying why. */
-export type Verdict = { allowed: true } | { allowed: false; reason: string };
+/**
+ * The answer of Limits: yes, or no with a sentence for the person saying why. `full` marks a no given only because
+ * as many agents are awake as a cap allows: in the workspace, its organisation or the whole deployment. Such an
+ * agent waits for a place and wakes by itself when one frees, where the host can tell it.
+ */
+export type Verdict = { allowed: true } | { allowed: false; reason: string; full?: "workspace" | "organisation" | "deployment" };
 
 /** May this workspace do this? */
 export interface Limits {

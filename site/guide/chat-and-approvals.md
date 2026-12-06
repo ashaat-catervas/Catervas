@@ -28,6 +28,19 @@ Until Catervas sends a waiting message, you can change it or remove it:
 
 The open dashboard page keeps the waiting messages. If you close or reload the page before Catervas sends them, the waiting messages are gone. The Stop button ends the current reply, and then Catervas sends the first waiting message at once. If the agent stops and starts again while messages wait, Catervas sends them when the agent is back. If the agent cannot continue their conversation after the restart, the first message starts a new conversation. The other messages follow it there, in the same order.
 
+### Sending a message into the agent's work
+
+You can also correct or guide the agent while it works, without stopping it. The agent reads your message at its next pause, for example after a step finishes. Then it continues the same work with your words in mind. Goose, Claude Code and Codex can do this. For other agent programs, the message waits for the end of the reply, as above.
+
+Claude Code reads the message at once. A command that still runs then continues in the background, and Claude Code goes on with the work when the command ends.
+
+To send a message into the agent's work:
+
+1. Write the message in the box while the agent works.
+2. Press **Send now**, or press Ctrl+Enter (Cmd+Enter on a Mac).
+
+A message that already waits above the box has a **Send now** arrow beside it, too. The chat shows the message at the place where the agent received it, with the words "Sent during the work" under it. A message with attached files always waits for the end of the reply. If the agent finishes before your message reaches it, Catervas sends the message as an ordinary message.
+
 ### Giving an agent a file
 
 You can attach a file to a message in two ways:
@@ -163,6 +176,18 @@ Some commands are useful only in the program's own terminal window, for example 
 
 When an agent waits for a result, its conversation shows the turning circle in the conversations menu, under **Working now**. The conversation itself also says so above the message box. If you do not want the agent to continue, press **Stop** there. You can still write to the agent while it waits.
 
+### When too many agents are awake in the cloud
+
+In Catervas Cloud, an agent sleeps after a few minutes without work, and your next message wakes it. The cloud lets only a limited number of agents be awake at the same time. There is a limit for each workspace and one for the whole cloud.
+
+If the limit is reached when you send a message, the agent stays asleep, and Catervas keeps your message. The conversation says one time that your message waits. When another agent goes to sleep, its place becomes free, and your agent wakes by itself. Then it answers each message that waited. You do not have to send the message again.
+
+A message waits for up to one hour. If no place becomes free in that time, the conversation says that the message was not given, and you can send it again. If you stop the conversation while the message waits, Catervas removes the message, and the agent stays asleep.
+
+A job or a notice from Catervas waits in the same way. A run of a job that cannot wake its agent waits, and its reason says so. The run begins when the agent wakes. If the agent does not wake within one hour, the run ends as **Skipped**.
+
+If you press **Wake up** while the limit is reached, Catervas refuses at once. Nothing waits in that case, so try again in a few minutes.
+
 ### The panel beside the chat
 
 When a conversation has content, a panel on the right of the chat shows the progress of the work. To fold a part at the top of the panel, click its name. The checkpoints card stays at the bottom of the panel, where you can always see it.
@@ -199,6 +224,8 @@ Each agent has one of three settings, in its Settings under **Safety**:
 | Allow everything | The agent never waits |
 
 A change takes effect the next time that the agent starts.
+
+The tools of connectors have their own levels, in the agent's Settings under **Access**. For an agent set to **Allow everything**, connector tools at **Ask** run with no question, and tools at **Denied** still refuse. The page [Connectors and skills](/guide/connectors-and-skills#levels-of-access) explains the levels.
 
 ## Questions and decisions for you
 
@@ -254,6 +281,7 @@ A new agent learns its modes when its first conversation opens. To choose a mode
 | --- | --- |
 | Claude Code | **Manual** asks before it makes changes. **Accept edits** changes files and does not ask, but still asks before it runs commands. **Plan** writes a plan and asks you to approve it before it changes anything. **Auto** lets Claude decide what needs a question. **Bypass permissions** never asks. |
 | Codex | **Read-only** asks before it changes a file or uses the internet. **Workspace access** changes files in the project folder and asks for anything outside it. **Auto review** asks only about actions that it thinks are unsafe. **Full access** never asks. |
+| Goose | **Approve** asks before every action. **Smart approve** asks only about actions that it thinks are risky. **Auto** never asks. An agent set to ask starts in **Approve**. |
 | Hermes | **Default** asks before it changes files. **Accept Edits** changes files in the project folder and does not ask. **Don't Ask** changes files and does not ask, except for files that it treats as sensitive. |
 
 The approvals setting above still applies in addition to the mode. A mode that never asks sends you nothing to answer. As a result, Catervas shows a warning under the message box when you choose such a mode.
@@ -357,7 +385,7 @@ Beside Terminal, the **Customize** tab holds everything that you can change abou
 
 **Instructions** shows the agent program's own instructions file, such as `CLAUDE.md` for Claude Code. The agent reads this file at the start of every conversation. Below it, **Add a file** makes another instructions file beside it. Type a name such as `RULES.md` and press **Add**. The new file shows as a card of its own, where you write it, save it, or delete it. If the name has no `.md` ending, Catervas adds it.
 
-Each file belongs to this agent only, so a change to it changes nothing for any other agent. Added files work with Claude Code, which reads every file in its rules folder as more instructions. Codex and Hermes read only their one instructions file, so the tab offers no added files for them. For now, an agent in the cloud has only its one instructions file.
+Each file belongs to this agent only, so a change to it changes nothing for any other agent. Added files work with Claude Code, which reads every file in its rules folder as more instructions. Codex, Goose and Hermes read only their one instructions file, so the tab offers no added files for them. For now, an agent in the cloud has only its one instructions file.
 
 Under **Safety**, in **Approvals**, you choose when the agent must ask you before it acts. The agent program's own settings file, with its other choices, is under **Agent program**.
 

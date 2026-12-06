@@ -36,7 +36,9 @@ const SIDEBAR = [
     text: "Plan and track work",
     items: [
       { text: "The board", link: "/guide/board", icon: "kanban" },
+      { text: "Email", link: "/guide/email", icon: "mail" },
       { text: "Loops", link: "/guide/loops", icon: "repeat" },
+      { text: "Visibility", link: "/guide/visibility", icon: "chart" },
       { text: "Pages and spreadsheets", link: "/guide/pages-and-spreadsheets", icon: "page" },
       { text: "Slides and creatives", link: "/guide/slides-and-creatives", icon: "slides" },
     ],
@@ -142,6 +144,13 @@ export default defineConfig({
   appearance: true,
   sitemap: { hostname: site },
   buildEnd: (config) => writeAgentFiles(config.srcDir, config.outDir),
+  // Each page names its one address, without .html, as cleanUrls serves it, so that search engines and
+  // AI assistants count /guide/board and /guide/board.html as one page.
+  transformPageData(pageData) {
+    const address = `${site}/${pageData.relativePath}`.replace(/(^|\/)index\.md$/, "$1").replace(/\.md$/, "");
+    pageData.frontmatter.head ??= [];
+    pageData.frontmatter.head.push(["link", { rel: "canonical", href: address }]);
+  },
 
   head: [
     ["link", { rel: "icon", type: "image/svg+xml", href: "/mark-on-white.svg", media: "(prefers-color-scheme: light)" }],

@@ -269,3 +269,16 @@ export function addAgentRefusal(people: Members | undefined, workspace: string):
   if (!people || people.you.role === "owner") return null;
   return `Only an Owner of ${workspace} can add agents to it. Ask an Owner to add the agent, or to make you an Owner.`;
 }
+
+/**
+ * The people a card of a workspace's board can be given to: the workspace's members, which the dashboard keeps, or
+ * the board's own list where it still sends one (the cloud). The installed Catervas leaves the people out of a board
+ * read a page at a time, because at 1,000 people the list made every read of the board long.
+ */
+export function boardPeople(
+  board: { people?: { id: string; name: string; role: Role }[] } | null | undefined,
+  members: Members | undefined,
+): { id: string; name: string; role: Role }[] {
+  if (members && members.members.length > 0) return members.members.map((member) => ({ id: member.personId, name: member.name, role: member.role }));
+  return board?.people ?? [];
+}

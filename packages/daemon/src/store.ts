@@ -998,6 +998,134 @@ const MIGRATIONS: string[] = [
   // 74 ms, growing with the history; with these each reads only the rows it needs.
   `CREATE INDEX IF NOT EXISTS events_type ON events(agent_id, type, seq);
    CREATE INDEX IF NOT EXISTS events_session_type ON events(agent_id, session_id, type, seq);`,
+  // A loop's choice of conversations (5 December 2026): "each" opens a new conversation of the same agent for every
+  // round, "one" keeps every round in one conversation. A loop with no row here keeps one conversation, as loops made
+  // before this step always had; the loop book writes a row for every loop it saves. A table of its own rather than
+  // a column of job_loops, so that the step can run again on a database that already has it.
+  `CREATE TABLE IF NOT EXISTS job_loop_choices (
+     job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+     conversations TEXT NOT NULL
+   );`,
+  // Visibility, the app that shows how Google finds a workspace's site (5 December 2026). Each workspace keeps its own
+  // settings and brand, the Search Console sites it chose, each site's daily totals, and the top searches and pages of
+  // each week. Only daily totals and top rows are kept, never every row Google has, so that a large site stays small.
+  `CREATE TABLE IF NOT EXISTS visibility_settings (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     brand TEXT NOT NULL DEFAULT '{}',
+     refresh_time TEXT NOT NULL DEFAULT '06:00',
+     connected_by TEXT,
+     created_at INTEGER NOT NULL,
+     last_attempt_at INTEGER,
+     last_success_at INTEGER,
+     last_error TEXT,
+     ready_card TEXT
+   );
+   CREATE TABLE IF NOT EXISTS visibility_sites (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     site_url TEXT NOT NULL,
+     permission TEXT NOT NULL,
+     added_at INTEGER NOT NULL,
+     imported_at INTEGER,
+     PRIMARY KEY (group_id, site_url)
+   );
+   CREATE TABLE IF NOT EXISTS visibility_days (
+     group_id TEXT NOT NULL,
+     site_url TEXT NOT NULL,
+     day TEXT NOT NULL,
+     clicks REAL NOT NULL,
+     impressions REAL NOT NULL,
+     position REAL NOT NULL,
+     PRIMARY KEY (group_id, site_url, day),
+     FOREIGN KEY (group_id, site_url) REFERENCES visibility_sites(group_id, site_url) ON DELETE CASCADE
+   );
+   CREATE TABLE IF NOT EXISTS visibility_weeks (
+     group_id TEXT NOT NULL,
+     site_url TEXT NOT NULL,
+     week TEXT NOT NULL,
+     dimension TEXT NOT NULL,
+     key TEXT NOT NULL,
+     clicks REAL NOT NULL,
+     impressions REAL NOT NULL,
+     position REAL NOT NULL,
+     PRIMARY KEY (group_id, site_url, week, dimension, key),
+     FOREIGN KEY (group_id, site_url) REFERENCES visibility_sites(group_id, site_url) ON DELETE CASCADE
+   );`,
+  // Visibility's weekly report page: the Monday of the last week it wrote, so that a report the person deleted is
+  // not written again, and the page that holds the reports.
+  `CREATE TABLE IF NOT EXISTS visibility_reports (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     week TEXT NOT NULL,
+     page_id TEXT
+   );`,
+  // Visibility's leftovers of Phase 1 (5 December 2026). The day and time of a workspace's weekly report, which the
+  // person chooses under Visibility's Settings; a workspace with no row keeps Monday at 08:00. And what Google's URL
+  // Inspection said about each page that Visibility checked: whether Google has it in its results, and why not.
+  `CREATE TABLE IF NOT EXISTS visibility_report_times (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     day INTEGER NOT NULL,
+     time TEXT NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS visibility_inspections (
+     group_id TEXT NOT NULL,
+     site_url TEXT NOT NULL,
+     page TEXT NOT NULL,
+     verdict TEXT NOT NULL,
+     coverage TEXT NOT NULL,
+     last_crawl TEXT,
+     link TEXT,
+     checked_at INTEGER NOT NULL,
+     PRIMARY KEY (group_id, site_url, page),
+     FOREIGN KEY (group_id, site_url) REFERENCES visibility_sites(group_id, site_url) ON DELETE CASCADE
+   );`,
+  // Visibility's Phase 2 (5 December 2026): asking AI assistants through the workspace's own OpenRouter account. The
+  // settings (models, monthly limit, the weekly day and time), the buyer questions, each answer of each week, and
+  // what each call cost, so that Visibility stops at the person's monthly limit. The OpenRouter key is in the vault.
+  `CREATE TABLE IF NOT EXISTS visibility_ai (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     models TEXT NOT NULL,
+     monthly_limit REAL NOT NULL,
+     ask_day INTEGER NOT NULL,
+     ask_time TEXT NOT NULL,
+     key_way TEXT,
+     created_at INTEGER NOT NULL,
+     last_week TEXT,
+     last_run_at INTEGER,
+     last_error TEXT,
+     stopped TEXT,
+     limit_card TEXT
+   );
+   CREATE TABLE IF NOT EXISTS visibility_questions (
+     id TEXT PRIMARY KEY,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     text TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     position INTEGER NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS visibility_questions_group ON visibility_questions(group_id, position);
+   CREATE TABLE IF NOT EXISTS visibility_answers (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     week TEXT NOT NULL,
+     question_id TEXT NOT NULL REFERENCES visibility_questions(id) ON DELETE CASCADE,
+     model TEXT NOT NULL,
+     asked_at INTEGER NOT NULL,
+     text TEXT NOT NULL,
+     citations TEXT NOT NULL,
+     named TEXT NOT NULL,
+     competitors TEXT NOT NULL,
+     linked INTEGER NOT NULL,
+     recommends TEXT,
+     cost REAL NOT NULL,
+     PRIMARY KEY (group_id, week, question_id, model)
+   );
+   CREATE TABLE IF NOT EXISTS visibility_spend (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     at INTEGER NOT NULL,
+     cost REAL NOT NULL,
+     estimated INTEGER NOT NULL,
+     what TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS visibility_spend_group ON visibility_spend(group_id, at);`,
   // Discord with one channel per workspace (owner, 2 December 2026): the channel of each workspace, and the thread
   // each chat started there has, so that a thread keeps its conversation across a restart.
   `CREATE TABLE IF NOT EXISTS discord_workspace_channels (
@@ -1372,7 +1500,14 @@ export type JobRunState = "waiting" | "running" | "asking" | "done" | "failed" |
  * What started a run: its schedule, a wake-up caught up on after Catervas was off, or a person pressing Run now.
  * "email" is only in the history of runs started before email left Catervas for its launch (29 November 2026).
  */
-export type JobRunTrigger = "schedule" | "catch-up" | "manual" | "email";
+export type JobRunTrigger = "schedule" | "catch-up" | "manual" | "email" | "card";
+
+/** The card that started a run of a job that wakes each time a card lands in a column (card kcard_716c18fa97). */
+export interface JobRunCard {
+  id: string;
+  title: string;
+  column: string;
+}
 
 /** The email that started a run of a job that woke for each email, kept in the history of such runs. */
 export interface JobRunEmail {
@@ -1410,6 +1545,8 @@ export interface JobStepReport {
 export interface JobRunProgress {
   /** For a run started by an email, that email. */
   email?: JobRunEmail | null;
+  /** For a run started by a card that landed in a column, that card. */
+  card?: JobRunCard | null;
   /** Which pass the run is on, from 1. A Repeat arrow starts the next one. */
   pass: number;
   /** The step being worked on or asked, or null before the first and after the last. */
@@ -1449,6 +1586,11 @@ export interface JobRunProgress {
   /** When the run began to wait for its agent to be free. */
   waitingSince: number | null;
   /**
+   * When the run began to wait for its agent to find a place to wake, because as many agents were awake as a cap
+   * allows, in the cloud. Left out while it does not wait for that.
+   */
+  placeWaitSince?: number;
+  /**
    * How hard the agent thinks in this run: the job's effort when the run was made, where the agent's harness
    * offers it, or null to run as the agent is set. Runs made before efforts could be chosen have none, and
    * were run at low effort.
@@ -1481,6 +1623,13 @@ export interface JobRunLoop {
    * is then carried on rather than begun again.
    */
   pause: { kind: "limit" | "failed"; stepId: string; midStep: boolean; summary: string } | null;
+  /**
+   * True when each round opens a new conversation of the agent, as the loop was set when the run was made. Absent or
+   * false: every round goes on in the run's one conversation, as for runs made before loops had the choice.
+   */
+  eachRound?: boolean;
+  /** The conversation of each round, in order, when each round has its own. A round opened again after a restart is listed again. */
+  roundSessions?: { round: number; sessionId: string }[];
 }
 
 export interface JobRunRecord {
@@ -1568,7 +1717,12 @@ export interface JobLoop {
   agentId: string;
   rounds: number | null;
   minutes: number | null;
+  /** Whether each round opens a new conversation of the agent ("each") or every round goes on in one ("one"). */
+  conversations: LoopConversations;
 }
+
+/** How a loop's rounds use conversations: a new one for each round, or one for all of them. */
+export type LoopConversations = "each" | "one";
 
 /**
  * What a job adds to its agent for its runs alone: a model of its own (null to use the agent's), and connectors and
@@ -1621,6 +1775,7 @@ export interface JobSqlRow {
   loop_agent: string | null;
   loop_rounds: number | null;
   loop_minutes: number | null;
+  loop_conversations: string | null;
 }
 
 /** A message between teammates, or one Catervas itself sent an agent about its team. */
@@ -1813,6 +1968,18 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   jobs: "workspace",
   job_extras: "workspace",
   job_loops: "workspace",
+  job_loop_choices: "workspace",
+  visibility_days: "workspace",
+  visibility_ai: "workspace",
+  visibility_answers: "workspace",
+  visibility_inspections: "workspace",
+  visibility_questions: "workspace",
+  visibility_spend: "workspace",
+  visibility_report_times: "workspace",
+  visibility_reports: "workspace",
+  visibility_settings: "workspace",
+  visibility_sites: "workspace",
+  visibility_weeks: "workspace",
   loop_templates: "workspace",
   // Catervas's own choices by name, such as the loop limits. Kept with the workspace data, as on one computer it
   // is one database; the cloud host does not offer loops, so its workspaces never read them.

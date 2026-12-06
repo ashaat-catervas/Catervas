@@ -21,8 +21,8 @@ import { refuseSecondAgent } from "../../daemon/src/one-agent.js";
 import { Accounts, type PlaceKind } from "./accounts.js";
 import { agentsFromMirror, mirrorSpec, type AgentMirror, type AgentsDoor } from "./agents-door.js";
 import type { AgentObject, Answer, CloudAgentView } from "./agent-object.js";
-import { withFirstReaders } from "./inbox.js";
-import type { ContainerCountObject } from "./container-count.js";
+import { withFirstReaders, type AnsweredApproval } from "./inbox.js";
+import { TOLD_OF_A_PLACE, type ContainerCountObject } from "./container-count.js";
 import { AlarmWakeups } from "./alarm-wakeups.js";
 import { cloudJobHost, jobClock, type LentConnector } from "./job-host.js";
 import { cloudJobConnector, cloudJobShelf } from "./ecosystems.js";
@@ -51,6 +51,13 @@ export interface CloudEnv {
   /** The one count of awake containers for the whole deployment, and the most that may be awake at once. */
   CONTAINER_COUNT?: DurableObjectNamespace<ContainerCountObject>;
   CONTAINER_CEILING?: string;
+  /**
+   * The most containers that may be awake at once in one workspace, and in one organisation across its workspaces,
+   * so that one busy workspace or company cannot make every other one wait. Left out, there is no such cap. The
+   * numbers are the deployment's to give (the owner chose 5 and 15 for the cloud, 4 December 2026).
+   */
+  WORKSPACE_CONTAINER_CEILING?: string;
+  ORGANISATION_CONTAINER_CEILING?: string;
   /** The key that locks every object's vault: 32 random bytes in base64, as a secret of the deployment. */
   VAULT_KEY?: string | { get(): Promise<string> };
   /**
@@ -63,6 +70,11 @@ export interface CloudEnv {
   GITHUB_API_URL?: string;
   /** "on" where a person may use their own Claude subscription, signed in inside an agent's container. */
   CLAUDE_SUBSCRIPTIONS?: string;
+  /**
+   * The agent programs new agents of the deployment may run, as harness ids separated by commas. Left out, Goose
+   * only (owner, 5 December 2026: "the cloud version can only have Goose for now"). Agents made earlier keep theirs.
+   */
+  CLOUD_PROGRAMS?: string;
   /**
    * "on" where the workspace's model key may be a Claude subscription token, made with `claude setup-token`, in place
    * of an API key. Staging only, for the owner's own internal testing, by the owner's decision of 2026-11-21.
@@ -85,7 +97,33 @@ export interface WorkspacePieces {
   agents: AgentsDoor;
   /** The prices of the models, which turn the tokens a call used into money. The deployment gives them. */
   prices: PriceTable;
+  /**
+   * The most containers awake at once in this workspace, and in its organisation. The built-in piece reads
+   * `WORKSPACE_CONTAINER_CEILING` and `ORGANISATION_CONTAINER_CEILING`; a cap left out does not apply.
+   */
+  containerCaps: { workspace?: number; organisation?: number };
+  /**
+   * The organisation a workspace belongs to, whose containers are counted together. The cloud has no organisations
+   * yet (their plan waits), so the built-in piece answers null and the organisation's cap does not apply.
+   */
+  organisationOf(groupId: string): Promise<string | null>;
 }
+
+/** A positive whole number from a deployment's setting, or nothing. */
+function settingNumber(value: string | undefined): number | undefined {
+  const number = Number(value);
+  return value !== undefined && value !== "" && Number.isInteger(number) && number > 0 ? number : undefined;
+}
+
+/**
+ * What a person reads when a waking is refused for a cap. `wakeRefusal` in `agent-object.ts` adds what happens next:
+ * that a message waits and the agent wakes by itself, or, for a waking that nothing waits on, to try again later.
+ */
+export const CAP_WORDS = {
+  workspace: (most: number) => `This workspace already has ${most} agents awake, which is as many as it may have at once.`,
+  organisation: (most: number) => `Your organisation already has ${most} agents awake across its workspaces, which is as many as it may have at once.`,
+  deployment: "Catervas in the cloud has as many agents awake as it may have at once just now.",
+};
 
 /** A notice for one person, shown in their Inbox, such as the warning that most of the spending limit is used. */
 export interface Notice {
@@ -152,7 +190,11 @@ export const PEOPLE_HEADER = "x-catervas-people";
 /** Where among the object's own values the people of the workspace, and the containers running, are kept. */
 const PEOPLE_KEY = "catervas.people";
 const RUNNING_KEY = "catervas.containers-running";
+/** The agents refused a waking for the workspace's cap, oldest first. Each is told when a place frees. */
+const WAITING_KEY = "catervas.containers-waiting";
 const AGENTS_KEY = "catervas.agents";
+/** The requests people answered lately, by agent, which each agent sends with its view, for the Inbox. */
+const ANSWERED_KEY = "catervas.answered.";
 /**
  * Where each agent's last view is kept, one key per agent, so that the list of agents is answered from here in one
  * call however many agents there are (scaling step 3, 3 December 2026). A key each, because the views of 1000 agents
@@ -193,6 +235,15 @@ interface AgentClaim {
   at: number;
 }
 
+/** What an open dashboard's connection keeps with it, through the object being put away: whose it is, and the agents whose chat it follows. */
+interface StreamAttachment {
+  personId?: string;
+  following?: string[];
+}
+
+/** The most agents one dashboard follows at once. */
+const MOST_FOLLOWED = 4;
+
 /**
  * One workspace's Durable Object: a small program with its own SQLite database, which costs nothing while it is
  * put away. It keeps the workspace part of the store, and over it the daemon's own board of cards, pages,
@@ -214,6 +265,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   private readonly accounts: Accounts;
   private readonly limits: CloudLimits;
   private readonly prices: PriceTable;
+  private readonly caps: WorkspacePieces["containerCaps"];
+  private readonly organisationOf: WorkspacePieces["organisationOf"];
   /** The workspace's secrets, sealed under the deployment's vault key. */
   private readonly vault: ObjectVault;
   /** The routes of Catervas's own tools for agents, made the first time an agent calls one. */
@@ -231,6 +284,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     const pieces = this.pieces();
     this.limits = pieces.limits;
     this.prices = pieces.prices;
+    this.caps = pieces.containerCaps;
+    this.organisationOf = pieces.organisationOf;
     this.vault = new ObjectVault(ctx.storage.kv, () => env.VAULT_KEY);
     this.accounts = new Accounts(env.ACCOUNTS);
     this.wakeups = new AlarmWakeups(() => this.workspace.store, {
@@ -285,6 +340,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         },
       ),
       prices: {},
+      containerCaps: { workspace: settingNumber(this.env.WORKSPACE_CONTAINER_CEILING), organisation: settingNumber(this.env.ORGANISATION_CONTAINER_CEILING) },
+      organisationOf: async () => null,
     };
   }
 
@@ -439,13 +496,16 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
    * that exists already, so it is never refused, even where a workspace made before the one-agent rule holds
    * several agents the person talks to.
    */
-  async agentChanged(agentId: string, mirror: AgentMirror | null, view?: CloudAgentView): Promise<void> {
+  async agentChanged(agentId: string, mirror: AgentMirror | null, view?: CloudAgentView, answered?: AnsweredApproval[]): Promise<void> {
     const all = { ...(this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {}) };
     if (mirror === null) delete all[agentId];
     else all[agentId] = mirror;
     this.ctx.storage.kv.put(AGENTS_KEY, all);
-    if (mirror === null) this.ctx.storage.kv.delete(VIEW_KEY + agentId);
-    else if (view) this.ctx.storage.kv.put(VIEW_KEY + agentId, view);
+    if (mirror === null) {
+      this.ctx.storage.kv.delete(VIEW_KEY + agentId);
+      this.ctx.storage.kv.delete(ANSWERED_KEY + agentId);
+    } else if (view) this.ctx.storage.kv.put(VIEW_KEY + agentId, view);
+    if (mirror !== null && answered) this.ctx.storage.kv.put(ANSWERED_KEY + agentId, answered);
     // The agent has told the workspace about itself as it was claimed, so it no longer needs to be noted.
     if (mirror === null || this.claims()[agentId]?.jobsOnly === (mirror.jobsOnly === true)) await this.releaseAgentClaim(agentId);
     // The notices' own rows name the agent, so the workspace's database keeps a row for each agent too:
@@ -471,6 +531,20 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   /** Keep the view of an agent the workspace knows, read by the Worker when the workspace did not hold it yet. */
   async keepAgentView(view: CloudAgentView): Promise<void> {
     if (view.id in (this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {})) this.ctx.storage.kv.put(VIEW_KEY + view.id, view);
+  }
+
+  /**
+   * What the Inbox shows for this workspace, from what its agents sent: each agent's last view, with what it waits
+   * on, and the requests people answered lately. The Worker then makes one call to each workspace, not one to each
+   * agent, one after another (scaling study, step 3). `answered` lists the agents that sent their answers.
+   */
+  async inbox(): Promise<{ views: CloudAgentView[]; answered: AnsweredApproval[]; answeredBy: string[] }> {
+    const kept = [...this.ctx.storage.kv.list<AnsweredApproval[]>({ prefix: ANSWERED_KEY })];
+    return {
+      views: await this.agentViews(),
+      answered: kept.flatMap(([, list]) => list),
+      answeredBy: kept.map(([key]) => key.slice(ANSWERED_KEY.length)),
+    };
   }
 
   async agentViews(): Promise<CloudAgentView[]> {
@@ -526,37 +600,123 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
 
   /**
    * May this agent's container wake? The limits socket is asked with the number of the workspace's containers
-   * running now; when it allows, the container is counted as running until `containerSlept`.
+   * running now; when it allows, the container is counted as running until `containerSlept`. Then come the caps, in
+   * order: this workspace's, its organisation's and the deployment's. A place taken in one count is given back when
+   * a later one refuses.
+   *
+   * A refusal for a cap is marked `full`, and the agent is put on the list of the count that refused, in the same
+   * step: this workspace's here, the organisation's or the deployment's in their own objects. When a place frees in
+   * that count, the agents on its list are told, and the agent wakes by itself (card kcard_63d1d7a386).
    */
   async mayWake(agentId: string): Promise<Verdict> {
     let running = this.running();
     if (running.includes(agentId)) return { allowed: true };
     const ask = () => this.limits.check({ kind: "container.wake", agentId, groupId: this.workspace.spec().id, running: running.length });
+    const most = this.caps.workspace;
+    const full = (list: string[]) => most !== undefined && list.length >= most;
     let verdict = await ask();
     // Refused for the number running: the count heals first, as the deployment's count does (container-count.ts),
     // since a container can have stopped without its place being given back.
-    if (!verdict.allowed && running.length > 0) {
+    if ((!verdict.allowed || full(running)) && running.length > 0) {
       running = await this.healRunning(running);
       verdict = await ask();
     }
-    if (!verdict.allowed) return verdict;
+    if (!verdict.allowed) {
+      if (verdict.full === "workspace") this.addWaiting(agentId);
+      return verdict;
+    }
+    if (full(running)) return this.workspaceFull(agentId, most!);
+    const organisation = await this.organisationCount();
+    if (organisation) {
+      const taken = await organisation.count.take(agentId, organisation.most);
+      if (!taken.allowed) return { allowed: false, reason: CAP_WORDS.organisation(organisation.most), full: "organisation" };
+    }
     const count = this.count();
     if (count) {
-      const most = Number(this.env.CONTAINER_CEILING);
-      const taken = await count.take(agentId, Number.isFinite(most) && most > 0 ? most : Number.POSITIVE_INFINITY);
+      const ceiling = Number(this.env.CONTAINER_CEILING);
+      const taken = await count.take(agentId, Number.isFinite(ceiling) && ceiling > 0 ? ceiling : Number.POSITIVE_INFINITY);
       if (!taken.allowed) {
-        return { allowed: false, reason: "Catervas in the cloud has as many agents awake as it may have at once just now. Your message is kept; try again in a few minutes." };
+        // Given back quietly: no place was freed, so nobody waiting is told.
+        await organisation?.count.give(agentId, true);
+        return { allowed: false, reason: CAP_WORDS.deployment, full: "deployment" };
       }
     }
-    // Asked again after the wait, so that two wakings at once are both counted.
-    this.ctx.storage.kv.put(RUNNING_KEY, [...new Set([...this.running(), agentId])]);
+    // Read again after the waits: two agents of this workspace that asked at the same moment both passed the check
+    // above, and only one of them may take the last place.
+    const now = this.running();
+    if (!now.includes(agentId) && full(now)) {
+      await organisation?.count.give(agentId, true);
+      await count?.give(agentId, true);
+      return this.workspaceFull(agentId, most!);
+    }
+    this.ctx.storage.kv.put(RUNNING_KEY, [...new Set([...now, agentId])]);
+    this.leaveWaiting(agentId);
     return verdict;
   }
 
-  /** An agent's container went to sleep, stopped or died. */
+  /** An agent's container went to sleep, stopped or died, or the agent was deleted. The agents waiting are told. */
   async containerSlept(agentId: string): Promise<void> {
-    this.ctx.storage.kv.put(RUNNING_KEY, this.running().filter((id) => id !== agentId));
+    const was = this.running();
+    this.ctx.storage.kv.put(RUNNING_KEY, was.filter((id) => id !== agentId));
+    this.leaveWaiting(agentId);
     await this.count()?.give(agentId);
+    await (await this.organisationCount())?.count.give(agentId);
+    if (was.includes(agentId)) this.tellWaiting();
+  }
+
+  /**
+   * The agent no longer waits for a place: what wanted it awake was taken back. It leaves every list it is on, and
+   * the next agents waiting are told in its stead, since it may have been told of a place it now leaves unused.
+   */
+  async stopWaiting(agentId: string): Promise<void> {
+    this.leaveWaiting(agentId);
+    this.tellWaiting();
+    await this.count()?.stopWaiting(agentId);
+    await (await this.organisationCount())?.count.stopWaiting(agentId);
+  }
+
+  /** The agents waiting for a place in this workspace, oldest first. */
+  async containersWaiting(): Promise<string[]> {
+    return this.waitingList();
+  }
+
+  /**
+   * Told by an agent's object that it woke after waiting for a place. What else waited for it, notices from Catervas
+   * and job runs, goes now, as on a person's own computer when an agent has just started. The agent was asleep until
+   * now, so no reply of a run can be open in it, and a run that lost its step is given it again.
+   */
+  async agentWokeAfterWaiting(agentId: string): Promise<void> {
+    if (!this.isAgent(agentId) || !this.workspace.specOrNull()) return;
+    this.workspace.notices.onStarted(agentId);
+    this.workspace.jobs.onStarted(agentId);
+  }
+
+  private workspaceFull(agentId: string, most: number): Verdict {
+    this.addWaiting(agentId);
+    return { allowed: false, reason: CAP_WORDS.workspace(most), full: "workspace" };
+  }
+
+  private waitingList(): string[] {
+    return this.ctx.storage.kv.get<string[]>(WAITING_KEY) ?? [];
+  }
+
+  private addWaiting(agentId: string): void {
+    const waiting = this.waitingList();
+    if (!waiting.includes(agentId)) this.ctx.storage.kv.put(WAITING_KEY, [...waiting, agentId]);
+  }
+
+  private leaveWaiting(agentId: string): void {
+    const waiting = this.waitingList();
+    if (waiting.includes(agentId)) this.ctx.storage.kv.put(WAITING_KEY, waiting.filter((id) => id !== agentId));
+  }
+
+  /** Tell the first agents waiting for a place in this workspace that one is free, without waiting for them to wake. */
+  private tellWaiting(): void {
+    const agents = this.env.AGENTS;
+    if (!agents) return;
+    for (const id of this.waitingList().slice(0, TOLD_OF_A_PLACE)) {
+      this.ctx.waitUntil(agents.get(agents.idFromName(id)).placeFreed().catch(() => undefined));
+    }
   }
 
   /** Give back the place of each agent counted as running whose container does not run. One that cannot be asked keeps it. */
@@ -798,8 +958,61 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     await this.settle();
   }
 
-  async webSocketMessage(): Promise<void> {
-    // A dashboard sends nothing but "ping", which Cloudflare answers itself.
+  /**
+   * A dashboard's message on its live connection. "ping" is answered by Cloudflare itself and never comes here. The
+   * one message that does is "subscribe": the dashboard follows an agent's chat, and from then on that agent's new
+   * events come over the connection, in the daemon's own words, so that it no longer asks for them every 1.5 seconds
+   * (scaling study, step 3). The dashboard reads once what came before, from the number in "subscribed".
+   */
+  async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const reply = (words: Record<string, unknown>) => {
+      try {
+        socket.send(JSON.stringify(words));
+      } catch {
+        // That dashboard went away.
+      }
+    };
+    let agentId: unknown;
+    try {
+      const parsed = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message)) as { type?: unknown; agentId?: unknown };
+      if (parsed?.type !== "subscribe") return;
+      agentId = parsed.agentId;
+    } catch {
+      return;
+    }
+    const attachment = (socket.deserializeAttachment() ?? {}) as StreamAttachment;
+    if (typeof agentId !== "string" || attachment.personId === undefined || !this.mayFollow(attachment.personId, agentId)) {
+      reply({ type: "error", error: "There is no such agent in this workspace." });
+      return;
+    }
+    // A few agents at once, the newest last: the open agent, and one a chat on the Schedule follows.
+    const following = [...(attachment.following ?? []).filter((each) => each !== agentId), agentId].slice(-MOST_FOLLOWED);
+    socket.serializeAttachment({ ...attachment, following } satisfies StreamAttachment);
+    const agents = this.env.AGENTS;
+    const from = agents ? await agents.get(agents.idFromName(agentId)).followChat().catch(() => null) : null;
+    reply({ type: "subscribed", agentId, ...(from !== null && { from }) });
+  }
+
+  /**
+   * New events of an agent, which its object sends while a dashboard follows its chat. Each goes only to the
+   * dashboards that follow that agent. Gives how many follow, so that the agent stops sending at none.
+   */
+  async agentEvents(agentId: string, events: StoredEvent[]): Promise<number> {
+    const followers = this.ctx.getWebSockets().filter((socket) => {
+      const attachment = (socket.deserializeAttachment() ?? {}) as StreamAttachment;
+      return attachment.personId !== undefined && (attachment.following ?? []).includes(agentId) && this.mayFollow(attachment.personId, agentId);
+    });
+    for (const socket of followers) {
+      for (const stored of events) {
+        try {
+          socket.send(JSON.stringify({ type: "event", agentId, ...stored }));
+        } catch {
+          // That dashboard went away; Cloudflare closes its connection.
+          break;
+        }
+      }
+    }
+    return followers.length;
   }
 
   async webSocketClose(socket: WebSocket, code: number): Promise<void> {
@@ -982,6 +1195,16 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     return this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {};
   }
 
+  /**
+   * Whether a person may follow an agent's chat over the workspace's connection. Anyone the connection was opened
+   * for may talk to the workspace's agents, as the rights table says for the chat's own route, so the agent need only
+   * be one of this workspace. Private agents will narrow this to their own person.
+   */
+  private mayFollow(personId: string, agentId: string): boolean {
+    const people = this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? [];
+    return this.isAgent(agentId) && people.some((person) => person.id === personId);
+  }
+
   private isAgent(agentId: string): boolean {
     return agentId in this.mirrors();
   }
@@ -1041,6 +1264,18 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   private count() {
     const namespace = this.env.CONTAINER_COUNT;
     return namespace ? namespace.get(namespace.idFromName("all")) : null;
+  }
+
+  /**
+   * The count of the awake containers of this workspace's organisation, kept in a count object of its own, and its
+   * cap. Null where the deployment sets no cap, has no count objects, or the workspace belongs to no organisation.
+   */
+  private async organisationCount() {
+    const namespace = this.env.CONTAINER_COUNT;
+    const most = this.caps.organisation;
+    if (!namespace || most === undefined) return null;
+    const organisationId = await this.organisationOf(this.workspace.spec().id);
+    return organisationId ? { count: namespace.get(namespace.idFromName(`organisation:${organisationId}`)), most } : null;
   }
 
   private running(): string[] {

@@ -181,10 +181,22 @@ export interface AgentView {
    * as it last listed them. Empty while the agent is stopped.
    */
   commands: SlashCommand[];
+  /**
+   * Whether a message can reach the agent in the middle of its work, which it reads at its next pause without
+   * stopping. Known while it runs; missing where a host does not offer it, as the cloud does not yet.
+   */
+  canSteer?: boolean;
   /** How the account behind the harness can be signed in to for this agent. */
   account: {
-    /** Ways the harness itself offers, while the agent is running. */
+    /**
+     * Ways the harness itself offers, while the agent is running; or, for a harness with sign-ins of Catervas's own
+     * (HarnessAdapter.signIns, such as Goose's ChatGPT and OpenRouter), those, at any time.
+     */
     methods: SignInMethod[];
+    /** A sign-in of Catervas's own that is under way: which, and the page to open once the harness has given it. */
+    signingIn: { id: string; page: string | null } | null;
+    /** A sign-in that the harness keeps itself and this agent has, such as ChatGPT for Goose. */
+    signedIn: { id: string; name: string } | null;
     /** Whether the harness accepts a key, and whether this agent has been given one of its own. */
     acceptsKey: boolean;
     hasKey: boolean;
@@ -201,8 +213,11 @@ export interface AgentView {
    * subscription, which that person signs in to inside the agent's computer. Never the sign-in itself.
    */
   modelAccount?: {
-    uses: "workspace-key" | "subscription";
+    /** The workspace's key, a person's Claude subscription, or, for an agent on Goose, a person's OpenRouter or ChatGPT. */
+    uses: "workspace-key" | "subscription" | "openrouter" | "chatgpt";
     person: { id: string; name: string } | null;
+    /** A ChatGPT sign-in under way inside the agent's container: the page to open once Goose has given it. */
+    chatgptSignIn?: { page: string | null } | null;
     /** Whether it is signed in now; null while it sleeps or when it is not known. */
     signedIn: boolean | null;
     email: string | null;
@@ -305,6 +320,8 @@ export interface Live {
   signInMethods: SignInMethod[];
   /** Whether the harness can pick up a conversation from before it was restarted. */
   canResume: boolean;
+  /** Whether the harness can read a message in the middle of a turn, as its runner said when it started. */
+  canSteer: boolean;
   /** Harness session id -> Catervas session id, for the current run. */
   sessions: Map<string, string | null>;
   /** Harness session ids of conversations deleted in this run. What the harness still says in them is dropped. */

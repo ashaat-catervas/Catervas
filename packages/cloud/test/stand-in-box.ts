@@ -131,11 +131,15 @@ export class StandInBox implements AgentBox {
           commands: this.commands,
           runner: this.runner !== null,
         } satisfies BoxStats);
-      case "/instructions":
-        // As the box program does: the instructions file in the home folder, read with GET and written with POST.
-        if ((init?.method ?? "GET") === "GET") return Response.json({ content: this.disk.home.get(INSTRUCTIONS_FILE) ?? "" });
-        this.disk.home.set(INSTRUCTIONS_FILE, String(body.content ?? ""));
+      case "/instructions": {
+        // As the box program does: the harness's instructions file in the home folder (Claude Code's or Goose's),
+        // read with GET and written with POST.
+        const file = (url.searchParams.get("file") ?? `~/${INSTRUCTIONS_FILE}`).replace(/^~\//, "");
+        if (![INSTRUCTIONS_FILE, ".goose/config/AGENTS.md"].includes(file)) return Response.json({ error: "That is not an instructions file." }, { status: 400 });
+        if ((init?.method ?? "GET") === "GET") return Response.json({ content: this.disk.home.get(file) ?? "" });
+        this.disk.home.set(file, String(body.content ?? ""));
         return Response.json({ ok: true });
+      }
       case "/launch":
         for (const file of (body.files as { path: string; content: string }[] | undefined) ?? []) this.disk.home.set(file.path.replace(/^~\//, ""), file.content);
         this.launches.push({ skills: (body.skills as string[] | undefined) ?? null, launch: body.launch as RunnerLaunch });
@@ -162,6 +166,20 @@ export class StandInBox implements AgentBox {
         this.claudeSignedIn = false;
         this.disk.home.delete(CLAUDE_SIGN_IN);
         return Response.json({ code: 0, out: "" });
+      // As the box program does for Goose's ChatGPT sign-in: the pages its BROWSER program was asked to open, and the
+      // return address passed on to it. The stand-in Goose (StandInRunner) waits for the return to finish.
+      case "/browser-pages":
+        return Response.json({ pages: [...this.browserPages] });
+      case "/browser-pages-clear":
+        this.browserPages = [];
+        return Response.json({ ok: true });
+      case "/sign-in-return": {
+        const given = String(body.path ?? "");
+        if (!/^\/auth\/callback\?/.test(given)) return Response.json({ error: "That is not a sign-in's return address." });
+        this.signInReturns.push(given);
+        this.finishSignIn?.(given);
+        return Response.json({ status: 200 });
+      }
       case "/stop-runner": {
         const stopped = this.runner !== null;
         this.runner?.gone();
@@ -180,6 +198,11 @@ export class StandInBox implements AgentBox {
 
   /** The turn ids the agent's object gave the box program, in order. */
   turns: string[] = [];
+  /** The pages the harness asked its BROWSER program to open, and the sign-in return addresses passed on to it. */
+  browserPages: string[] = [];
+  signInReturns: string[] = [];
+  /** Set while the stand-in Goose waits for its ChatGPT sign-in to come back. */
+  finishSignIn: ((path: string) => void) | null = null;
   private changedSinceSave = true;
 
   markChanged(): void {
@@ -491,6 +514,17 @@ export class StandInRunner {
       case "session.cancel":
         for (const resolve of this.waiting.values()) resolve(null);
         return {};
+      case "harness.signIn": {
+        // As Goose does for its ChatGPT sign-in: it opens the page through its BROWSER program (after a page elsewhere,
+        // which Catervas must not show), waits for the browser to come back to port 1455, keeps the sign-in in its own
+        // folder and answers.
+        if (frame.params.request?.method !== "_goose/unstable/providers/config/authenticate") throw new Error("Unknown sign-in method");
+        this.box.browserPages.push("https://elsewhere.example.com/not-a-sign-in", "https://auth.openai.com/oauth/authorize?state=stand-in");
+        await new Promise<string>((resolve) => (this.box.finishSignIn = resolve));
+        this.box.finishSignIn = null;
+        this.box.disk.home.set(".goose/config/chatgpt_codex/tokens.json", "{}");
+        return {};
+      }
       case "permission.resolve": {
         const resolve = this.waiting.get(frame.params.id);
         if (resolve) resolve(frame.params.optionId);

@@ -50,6 +50,7 @@ const TOOLS: readonly McpTool[] = [
         go_on: { type: "string", description: 'The yes-or-no question you answer after each round, where yes means there is more to do, such as "Are there still cards in To do?"' },
         rounds: { type: "integer", description: "How many rounds it goes before it asks the person whether to go on. Leave it out to follow Settings." },
         minutes: { type: "integer", description: "How many minutes of work before it asks the person whether to go on. Leave it out to follow Settings." },
+        conversations: { type: "string", enum: ["each", "one"], description: '"each" (the default for a new loop) gives each round a new conversation, "one" keeps all rounds in one. Leave it out to keep it.' },
       },
       required: ["name", "work", "go_on"],
     },
@@ -69,6 +70,7 @@ function loopForAgent(loop: LoopView): Record<string, unknown> {
     work: loop.work,
     go_on: loop.goOn,
     limit: loop.limits.words,
+    conversations: loop.conversations,
     own_limits: loop.rounds !== null || loop.minutes !== null ? { rounds: loop.rounds, minutes: loop.minutes } : "as in Settings",
     state: loop.state,
     ...(loop.run && { round: loop.run.round }),
@@ -103,6 +105,7 @@ export async function registerJobsMcp(
           goOn: args.go_on,
           ...(args.rounds !== undefined && { rounds: args.rounds }),
           ...(args.minutes !== undefined && { minutes: args.minutes }),
+          ...(args.conversations !== undefined && { conversations: args.conversations }),
         });
         const id = typeof args.loop_id === "string" && args.loop_id.trim() !== "" ? args.loop_id.trim() : null;
         const saved = id === null ? loops.create(agentId, input) : loops.save(agentId, id, input);

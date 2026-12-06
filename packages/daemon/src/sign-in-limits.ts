@@ -1,7 +1,9 @@
 import { CatervasError } from "./errors.js";
 import { CALENDAR_EVENTS_SCOPE, CALENDAR_READ_SCOPE } from "./google-calendar.js";
 import { OUTLOOK_PROFILE_SCOPE, OUTLOOK_READ_SCOPE, OUTLOOK_WRITE_SCOPE } from "./outlook-calendar.js";
+import { OUTLOOK_MAIL_SCOPE, OUTLOOK_SEND_SCOPE } from "./outlook-mail.js";
 import { SLACK_READ_SCOPES } from "./slack-messages.js";
+import { SEARCH_CONSOLE_SCOPE } from "./visibility.js";
 
 /*
  * What a sign-in may ask for and where it may go, after the security audit of 26 November 2026 (findings F2 and F3,
@@ -18,8 +20,8 @@ const PROVIDER_NAME: Record<Provider, string> = { google: "Google", microsoft: "
  * feature that needs another permission adds it here, where a reviewer sees it.
  */
 export const ALLOWED_SCOPES: Record<Provider, ReadonlySet<string>> = {
-  microsoft: new Set([OUTLOOK_PROFILE_SCOPE, OUTLOOK_READ_SCOPE, OUTLOOK_WRITE_SCOPE, "offline_access"]),
-  google: new Set([CALENDAR_READ_SCOPE, CALENDAR_EVENTS_SCOPE]),
+  microsoft: new Set([OUTLOOK_PROFILE_SCOPE, OUTLOOK_READ_SCOPE, OUTLOOK_WRITE_SCOPE, OUTLOOK_MAIL_SCOPE, OUTLOOK_SEND_SCOPE, "offline_access"]),
+  google: new Set([CALENDAR_READ_SCOPE, CALENDAR_EVENTS_SCOPE, SEARCH_CONSOLE_SCOPE]),
   slack: new Set<string>(SLACK_READ_SCOPES),
 };
 

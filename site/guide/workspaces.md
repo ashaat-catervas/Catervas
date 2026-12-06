@@ -18,7 +18,7 @@ A name can be up to 64 characters long. It can hold letters and digits of any la
 
 A new workspace comes with two things, so that you can begin at once:
 
-- **Its own agent**, named after the workspace with "-agent" at the end, such as "Acme-agent". This agent is the workspace's one agent that you talk to. Beside the workspace's name, **Its agent** asks which agent program the agent must use, such as Claude Code or Codex. It asks because you cannot change the program after Catervas makes the agent. At first it chooses the program of the agent that you made most recently, or Claude Code if you have none. Choose **No agent for now** to make the workspace empty and add its agent later.
+- **Its own agent**, named after the workspace with "-agent" at the end, such as "Acme-agent". This agent is the workspace's one agent that you talk to. Beside the workspace's name, **Its agent** asks which agent program the agent must use, such as Claude Code or Codex. It asks because you cannot change the program after Catervas makes the agent. At first it chooses the program of the agent that you made most recently, or Goose if you have none. Choose **No agent for now** to make the workspace empty and add its agent later.
 
   The agent runs in the same place (this computer or a container) as your most recent agent on the same program. It also uses the same saved sign-in as that agent. If you have no agent on that program, the new agent runs on this computer, and you sign it in yourself. Catervas leaves out marks that an agent's name cannot hold, such as `&` or brackets. So "R&D" gets "RD-agent". When the name is taken, Catervas adds a number, as in "Acme-agent-2".
 
@@ -34,11 +34,11 @@ Catervas shows one workspace at a time. To move to another workspace, open the s
 
 ### Arranging the dark bar
 
-At first the dark bar shows **Home**, **Waiting on you**, **Pages**, **Sheets and slides** and **Library**. The other places, **Board**, **Schedule** and **Whiteboards**, are behind **Apps**. **Apps** is the button under these places, with four small shapes in yellow, pink, blue and green. Press it and choose one.
+At first the dark bar shows **Home**, **Waiting on you**, **Pages**, **Sheets and slides** and **Library**. The other places, **Board**, **[Email](/guide/email)**, **Schedule**, **Whiteboards** and **[Visibility](/guide/visibility)**, are behind **Apps**. **Apps** is the button under these places, with four small shapes in yellow, pink, blue and green. Press it and choose one.
 
 Each place has a symbol in a colour of its own, so you can find it at a glance. The symbol of **Home** is a yellow house, and the symbol of **Waiting on you** is a pink clock. The symbol of **Pages** is a blue page. **Apps** stays lit while one of its places is open, so you can still see where you are.
 
-**Calendar** and **Email** will come soon. The **Apps** menu already lists them, in grey and marked **Coming soon**, but you cannot open them yet.
+**Calendar** will come soon. The **Apps** menu already lists it, in grey and marked **Coming soon**, but you cannot open it yet.
 
 You choose which places sit on the dark bar. To keep a place there, drag it from the **Apps** menu onto the dark bar. To put a place away, drag it from the dark bar onto **Apps**. Drag a place up or down to change the order. A line shows where it will land. You can also arrange the places without dragging:
 
@@ -66,6 +66,18 @@ The switcher lists your workspaces in the order that you set. To change it, open
 
 The sidebar is the list beside the dark bar. To give the page more room, press the button at the top right of the sidebar. You can also press Ctrl and the backslash key together (Cmd and backslash on a Mac). While the sidebar is hidden, a button at the far left of the top bar shows it again, and so do the same keys. Catervas remembers your choice in this browser. So the sidebar stays hidden after you reload the page, until you show it again.
 
+## Going anywhere, and doing common things, with Ctrl and K
+
+Press Ctrl and K together (Cmd and K on a Mac), or the search box at the top, to open the command bar. Type a few letters to go to an agent, a workspace, a page, a spreadsheet, slides or a screen such as Settings.
+
+In a workspace, the command bar also finds the cards of the workspace's board whose title or description holds the words that you typed. Choose a card to open it on the board. It also offers these actions:
+
+- **New card**, which makes a card with the words that you typed as its title, in the board's first column, and opens it.
+- **New page**, which makes a page with the words that you typed as its name, and opens it.
+- **Give this card to** the workspace's agent, while a card is open on the board.
+
+Use the up and down arrows and Enter to choose. Escape closes the command bar.
+
 ## Going back, and links to a screen
 
 Every screen of the dashboard has its own web address, which the browser shows in its address bar. These screens include an agent's chat and each of its tabs, and a workspace and each of its tabs. They also include a page, a whiteboard, Settings and Waiting on you. As a result, the browser's Back and Forward buttons move between the screens that you opened, in the order that you opened them. Back never takes you out of Catervas while there is a screen to go back to.
@@ -91,9 +103,9 @@ If an agent has no sets, its row says so, with **Add one**. **Add one** opens th
 
 **Home** on the dark bar on the left opens a workspace's Home, which starts on its **Overview**. The Overview opens with a greeting and a large message box in the middle of the page. Below them are a few cards that show at a glance how the workspace stands. On a wide screen the cards sit three in a row, and on a narrower screen two.
 
-The row of tabs across the top of a workspace's Home holds only **Overview**, **Board**, **Pages** and **Sheets and slides**. Every other tab is behind the **+** at the end of the row, such as **List**, **Schedule**, **Goal**, **Whiteboards**, **All files** and **Shared access**. When you choose one there, it joins the row and opens. It stays in the row until you choose it again under **Added to the row** in the same menu.
+The row of tabs across the top of a workspace's Home holds only **Overview**, **Board**, **Pages** and **Sheets and slides**. Every other tab is behind the **+** at the end of the row, such as **List**, **Email**, **Schedule**, **Goal**, **Whiteboards**, **All files** and **Shared access**. When you choose one there, it joins the row and opens. It stays in the row until you choose it again under **Added to the row** in the same menu.
 
-A tab that you open from another place shows in the row while it is open, even if you never added it. An example is **Schedule** from the sidebar. Catervas remembers the tabs that you added in this browser, for every workspace. The same menu lists **Calendar** and **Email** under **Coming soon**. You cannot add them yet.
+A tab that you open from another place shows in the row while it is open, even if you never added it. An example is **Schedule** from the sidebar. Catervas remembers the tabs that you added in this browser, for every workspace. The same menu lists **Calendar** under **Coming soon**. You cannot add it yet.
 
 To send a message to an agent from the Overview, do these steps:
 
@@ -117,7 +129,7 @@ Above the box, four choices say what you want the agent to do with your words:
 Home shows three cards:
 
 - **Waiting on you** shows the first three questions that the workspace's agents wait on, each with its answers. So you can say yes or no without opening the agent. **See all** opens **Waiting on you** on the dark bar, which lists every one.
-- **Pages, sheets and slides** shows the five newest pages, spreadsheets, slides and creatives in the workspace, newest first. Each one shows when it was made. Press one to open it, or press **Open all** to go to the **All files** tab.
+- **Pages, sheets and slides** shows the five newest pages, spreadsheets, slides and creatives in the workspace, newest first. Each one shows when it was made, and a page shows its own emoji when it has one. Press one to open it, or press **Open all** to go to the **All files** tab.
 
   **Sheets and slides** on the dark bar lists only the spreadsheets, slides and creatives. **Pages** on the dark bar opens a screen of every page. "Finding a page" in [Pages and spreadsheets](/guide/pages-and-spreadsheets) describes this screen.
 - **Coming up on the schedule** lists the workspace's jobs, soonest wake-up first, with how each last run went. Press one to open it on the **Schedule** tab. The section "Schedule" below describes this tab.
@@ -316,9 +328,19 @@ Changes wait in a bar at the bottom, **You changed this job**, until you press *
 
 **Earlier runs** lists the job's runs, newest first, with how each one ended, when, and how long it took. Press a run to open its conversation.
 
+### A job that wakes when a card lands in a column
+
+A job of a workspace can wake up each time a card lands in a column of the workspace's board, instead of on a schedule. A card lands in a column when someone makes it there or moves it there. For example, a job can read each new card in **To do** and write on it what the card needs.
+
+1. Open the job.
+2. Under **Wakes up**, choose **When a card lands in a column**.
+3. Choose the column.
+
+The first message of each run names the card, and the agent reads it before the first step. A card that the job's own agent puts in the column starts no run, so that one run cannot start the next one without end. If a run of the job still goes when a card lands, or if the job already started 20 runs in the last hour, the card starts no run, and the job's history says so. An agent can make such a job too, when you ask for one.
+
 ### A job that wakes when an email arrives
 
-Jobs that wake up for each email that arrives will come soon, together with the **Email** place. Until then, under **Wakes up**, the choice **When an email arrives** shows in grey. Every job wakes on the days and at the time that you choose.
+Jobs that wake up for each email that arrives will come soon. The **[Email](/guide/email)** place is already here, but a job cannot wake for its email yet. Until then, under **Wakes up**, the choice **When an email arrives** shows in grey. Every job wakes on the days and at the time that you choose.
 
 ### An agent that only runs jobs
 
@@ -398,6 +420,16 @@ A workspace can also hold pages and spreadsheets that you and its agent share. P
 - When you sign a workspace's connector in or out, or change its GitHub account, the change works at once for every agent in the workspace. This includes the agents that run now.
 - A new connector or a finished sign-in restarts the agents that run, without your help. A task in progress continues after the restart.
 - When you remove a connector, or add or remove a skill, the change takes effect the next time each agent starts. The page offers **Restart now** for the agents that run.
+
+## Handing a workspace over to the client
+
+When the work for a client ends, you can give the client everything in the workspace and then close the workspace. The steps are on the workspace's **Shared access** tab, behind **+**, under **Hand over to the client**, below **Export**.
+
+1. Press **Download for the client**. Catervas makes one zip file of the whole workspace: its pages as Markdown files, its spreadsheets as Excel files, its slides and creatives as PowerPoint files, and its board, whiteboards, jobs and files. The zip file holds no key, password or sign-in.
+2. Give the zip file to the client.
+3. Press **Close**, type the workspace's name, and press **Close the workspace**.
+
+Warning: Download the zip file before you close the workspace. Closing deletes the workspace's agents, with their folders, connectors, keys and sign-ins, and then the workspace itself. Catervas keeps nothing of it.
 
 ## Deleting a workspace
 

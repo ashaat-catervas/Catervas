@@ -8,6 +8,8 @@ import {
 } from "@catervas/core";
 import type { SqlDatabase, SqlValue } from "./sql.js";
 import type { ExportRecord, ExportSettings } from "./workspace-exports.js";
+import type { SearchDimension, SearchRow, VisibilityBrand, VisibilityInspection, VisibilityRecord, VisibilitySite } from "./visibility.js";
+import type { AiAnswer, AiQuestion, AiRecord } from "./visibility-ai.js";
 import type {
   BoardEntry,
   BoardRecord,
@@ -121,6 +123,61 @@ interface WorkspaceExportRow {
   last_folder: string | null;
   notice_card: string | null;
   created_at: number;
+}
+
+interface VisibilityRow {
+  group_id: string;
+  brand: string;
+  refresh_time: string;
+  connected_by: string | null;
+  created_at: number;
+  last_attempt_at: number | null;
+  last_success_at: number | null;
+  last_error: string | null;
+  ready_card: string | null;
+}
+
+function toVisibility(row: VisibilityRow): VisibilityRecord {
+  let brand: Partial<VisibilityBrand> = {};
+  try {
+    brand = JSON.parse(row.brand) as Partial<VisibilityBrand>;
+  } catch {
+    // Kept as empty: the person describes the brand again.
+  }
+  return {
+    groupId: row.group_id,
+    brand: { name: brand.name ?? "", otherNames: brand.otherNames ?? [], competitors: brand.competitors ?? [], exclude: brand.exclude ?? [] },
+    refreshTime: row.refresh_time,
+    connectedBy: row.connected_by,
+    createdAt: row.created_at,
+    lastAttemptAt: row.last_attempt_at,
+    lastSuccessAt: row.last_success_at,
+    lastError: row.last_error,
+    readyCard: row.ready_card,
+  };
+}
+
+function toAiRecord(row: Record<string, unknown>): AiRecord {
+  let models: string[] = [];
+  try {
+    models = (JSON.parse(row.models as string) as unknown[]).filter((each): each is string => typeof each === "string");
+  } catch {
+    // Kept as none: the person chooses the models again.
+  }
+  return {
+    groupId: row.group_id as string,
+    models,
+    monthlyLimit: row.monthly_limit as number,
+    askDay: row.ask_day as number,
+    askTime: row.ask_time as string,
+    keyWay: (row.key_way as AiRecord["keyWay"]) ?? null,
+    createdAt: row.created_at as number,
+    lastWeek: (row.last_week as string | null) ?? null,
+    lastRunAt: (row.last_run_at as number | null) ?? null,
+    lastError: (row.last_error as string | null) ?? null,
+    stopped: (row.stopped as AiRecord["stopped"]) ?? null,
+    limitCard: (row.limit_card as string | null) ?? null,
+  };
 }
 
 function toWorkspaceExport(row: WorkspaceExportRow): ExportRecord {
@@ -337,11 +394,12 @@ const JOB_COLUMNS = `SELECT jobs.id, jobs.owner_id, jobs.group_id, jobs.agent_id
           jobs.checked_at, jobs.version, jobs.created_at, jobs.updated_at,
           job_drawings.board_id AS board_id, boards.name AS board_name, boards.agent_id AS board_agent,
           job_extras.model AS extra_model, job_extras.connectors AS extra_connectors, job_extras.skills AS extra_skills,
-          job_loops.agent_id AS loop_agent, job_loops.rounds AS loop_rounds, job_loops.minutes AS loop_minutes
+          job_loops.agent_id AS loop_agent, job_loops.rounds AS loop_rounds, job_loops.minutes AS loop_minutes, job_loop_choices.conversations AS loop_conversations
    FROM jobs LEFT JOIN job_drawings ON job_drawings.job_id = jobs.id
    LEFT JOIN boards ON boards.id = job_drawings.board_id
    LEFT JOIN job_extras ON job_extras.job_id = jobs.id
-   LEFT JOIN job_loops ON job_loops.job_id = jobs.id`;
+   LEFT JOIN job_loops ON job_loops.job_id = jobs.id
+   LEFT JOIN job_loop_choices ON job_loop_choices.job_id = jobs.id`;
 
 function toJob(row: JobSqlRow): JobRow {
   return {
@@ -369,7 +427,7 @@ function toJob(row: JobSqlRow): JobRow {
       connectors: row.extra_connectors ? (JSON.parse(row.extra_connectors) as string[]) : [],
       skills: row.extra_skills ? (JSON.parse(row.extra_skills) as string[]) : [],
     },
-    loop: row.loop_agent === null ? null : { agentId: row.loop_agent, rounds: row.loop_rounds, minutes: row.loop_minutes },
+    loop: row.loop_agent === null ? null : { agentId: row.loop_agent, rounds: row.loop_rounds, minutes: row.loop_minutes, conversations: row.loop_conversations === "each" ? "each" : "one" },
   };
 }
 
@@ -504,6 +562,12 @@ export class WorkspaceData {
          ON CONFLICT(job_id) DO UPDATE SET agent_id = excluded.agent_id, rounds = excluded.rounds, minutes = excluded.minutes`,
       )
       .run(id, loop.agentId, loop.rounds, loop.minutes);
+    this.db
+      .prepare(
+        `INSERT INTO job_loop_choices (job_id, conversations) VALUES (?, ?)
+         ON CONFLICT(job_id) DO UPDATE SET conversations = excluded.conversations`,
+      )
+      .run(id, loop.conversations);
   }
 
   /** Delete the loops of an agent that is being deleted. Those of an agent in no workspace go with the agent anyway. */
@@ -1684,6 +1748,320 @@ export class WorkspaceData {
 
   setWorkspaceExportNotice(groupId: string, cardId: string | null): void {
     this.db.prepare(`UPDATE workspace_exports SET notice_card = ? WHERE group_id = ?`).run(cardId, groupId);
+  }
+
+  // Visibility (visibility.ts): a workspace's settings, its chosen Search Console sites and their numbers.
+
+  getVisibility(groupId: string): VisibilityRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM visibility_settings WHERE group_id = ?`).get(groupId) as VisibilityRow | undefined;
+    return row ? toVisibility(row) : undefined;
+  }
+
+  listVisibility(): VisibilityRecord[] {
+    return (this.db.prepare(`SELECT * FROM visibility_settings ORDER BY created_at`).all() as VisibilityRow[]).map(toVisibility);
+  }
+
+  /** Make a workspace's Visibility settings, or change the parts given. */
+  saveVisibility(groupId: string, change: { brand?: VisibilityBrand; refreshTime?: string; connectedBy?: string | null }, at: number): void {
+    this.db.prepare(`INSERT OR IGNORE INTO visibility_settings (group_id, created_at) VALUES (?, ?)`).run(groupId, at);
+    if (change.brand !== undefined) this.db.prepare(`UPDATE visibility_settings SET brand = ? WHERE group_id = ?`).run(JSON.stringify(change.brand), groupId);
+    if (change.refreshTime !== undefined) this.db.prepare(`UPDATE visibility_settings SET refresh_time = ? WHERE group_id = ?`).run(change.refreshTime, groupId);
+    if (change.connectedBy !== undefined) this.db.prepare(`UPDATE visibility_settings SET connected_by = ? WHERE group_id = ?`).run(change.connectedBy, groupId);
+  }
+
+  /**
+   * Forget a workspace's Google part of Visibility: its sites, every number kept for them and the state of its
+   * readings. The brand and the daily time stay, because asking AI assistants uses the brand without Google.
+   */
+  deleteVisibility(groupId: string): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM visibility_weeks WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_days WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_sites WHERE group_id = ?`).run(groupId);
+      this.db
+        .prepare(`UPDATE visibility_settings SET connected_by = NULL, last_attempt_at = NULL, last_success_at = NULL, last_error = NULL, ready_card = NULL WHERE group_id = ?`)
+        .run(groupId);
+      // The week of the last weekly page stays, so that the AI part does not write that week's page a second time.
+      this.db.prepare(`DELETE FROM visibility_report_times WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_inspections WHERE group_id = ?`).run(groupId);
+    });
+  }
+
+  /** How a refresh went: a success clears the last error. */
+  noteVisibilityRefresh(groupId: string, result: { at: number; ok: boolean; error: string | null }): void {
+    if (result.ok) {
+      this.db.prepare(`UPDATE visibility_settings SET last_attempt_at = ?, last_success_at = ?, last_error = NULL WHERE group_id = ?`).run(result.at, result.at, groupId);
+    } else {
+      this.db.prepare(`UPDATE visibility_settings SET last_attempt_at = ?, last_error = ? WHERE group_id = ?`).run(result.at, result.error, groupId);
+    }
+  }
+
+  setVisibilityCard(groupId: string, cardId: string | null): void {
+    this.db.prepare(`UPDATE visibility_settings SET ready_card = ? WHERE group_id = ?`).run(cardId, groupId);
+  }
+
+  visibilitySites(groupId: string): VisibilitySite[] {
+    const rows = this.db
+      .prepare(`SELECT site_url, permission, added_at, imported_at FROM visibility_sites WHERE group_id = ? ORDER BY added_at, site_url`)
+      .all(groupId) as { site_url: string; permission: string; added_at: number; imported_at: number | null }[];
+    return rows.map((row) => ({ siteUrl: row.site_url, permission: row.permission, addedAt: row.added_at, importedAt: row.imported_at }));
+  }
+
+  /** Keep exactly these sites for a workspace. A site left out goes, with every number kept for it. */
+  setVisibilitySites(groupId: string, sites: { siteUrl: string; permission: string }[], at: number): void {
+    this.db.transaction(() => {
+      const keep = new Set(sites.map((site) => site.siteUrl));
+      for (const old of this.visibilitySites(groupId)) {
+        if (keep.has(old.siteUrl)) continue;
+        this.db.prepare(`DELETE FROM visibility_inspections WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
+        this.db.prepare(`DELETE FROM visibility_weeks WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
+        this.db.prepare(`DELETE FROM visibility_days WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
+        this.db.prepare(`DELETE FROM visibility_sites WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
+      }
+      for (const site of sites) {
+        this.db
+          .prepare(
+            `INSERT INTO visibility_sites (group_id, site_url, permission, added_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT(group_id, site_url) DO UPDATE SET permission = excluded.permission`,
+          )
+          .run(groupId, site.siteUrl, site.permission, at);
+      }
+    });
+  }
+
+  noteVisibilityImport(groupId: string, siteUrl: string, at: number): void {
+    this.db.prepare(`UPDATE visibility_sites SET imported_at = ? WHERE group_id = ? AND site_url = ?`).run(at, groupId, siteUrl);
+  }
+
+  /** Keep a site's totals for each day given, in place of any kept for those days. */
+  putVisibilityDays(groupId: string, siteUrl: string, days: (SearchRow & { day: string })[]): void {
+    this.db.transaction(() => {
+      const put = this.db.prepare(
+        `INSERT INTO visibility_days (group_id, site_url, day, clicks, impressions, position) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(group_id, site_url, day) DO UPDATE SET clicks = excluded.clicks, impressions = excluded.impressions, position = excluded.position`,
+      );
+      for (const day of days) put.run(groupId, siteUrl, day.day, day.clicks, day.impressions, day.position);
+    });
+  }
+
+  visibilityDays(groupId: string, siteUrl: string, from: string, to: string): (SearchRow & { day: string })[] {
+    return this.db
+      .prepare(`SELECT day, clicks, impressions, position FROM visibility_days WHERE group_id = ? AND site_url = ? AND day >= ? AND day <= ? ORDER BY day`)
+      .all(groupId, siteUrl, from, to) as (SearchRow & { day: string })[];
+  }
+
+  /** The last day a site has totals for, or null before the first import. */
+  lastVisibilityDay(groupId: string, siteUrl: string): string | null {
+    const row = this.db.prepare(`SELECT MAX(day) AS day FROM visibility_days WHERE group_id = ? AND site_url = ?`).get(groupId, siteUrl) as { day: string | null };
+    return row.day;
+  }
+
+  /** Keep a week's top searches or pages for a site, in place of those kept for that week before. */
+  putVisibilityWeek(groupId: string, siteUrl: string, week: string, dimension: SearchDimension, rows: (SearchRow & { key: string })[]): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM visibility_weeks WHERE group_id = ? AND site_url = ? AND week = ? AND dimension = ?`).run(groupId, siteUrl, week, dimension);
+      const put = this.db.prepare(
+        `INSERT OR REPLACE INTO visibility_weeks (group_id, site_url, week, dimension, key, clicks, impressions, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const row of rows) put.run(groupId, siteUrl, week, dimension, row.key, row.clicks, row.impressions, row.position);
+    });
+  }
+
+  /** How many weeks a site has top rows of one kind for, such as countries, so that a kind added later is read in full once. */
+  visibilityWeeksOf(groupId: string, siteUrl: string, dimension: SearchDimension): number {
+    const row = this.db
+      .prepare(`SELECT COUNT(DISTINCT week) AS weeks FROM visibility_weeks WHERE group_id = ? AND site_url = ? AND dimension = ?`)
+      .get(groupId, siteUrl, dimension) as { weeks: number };
+    return row.weeks;
+  }
+
+  /** The day and time of a workspace's weekly report; Monday at 08:00 until the person changes it. */
+  visibilityReportTime(groupId: string): { day: number; time: string } {
+    const row = this.db.prepare(`SELECT day, time FROM visibility_report_times WHERE group_id = ?`).get(groupId) as { day: number; time: string } | undefined;
+    return row ?? { day: 1, time: "08:00" };
+  }
+
+  setVisibilityReportTime(groupId: string, day: number, time: string): void {
+    this.db
+      .prepare(`INSERT INTO visibility_report_times (group_id, day, time) VALUES (?, ?, ?) ON CONFLICT(group_id) DO UPDATE SET day = excluded.day, time = excluded.time`)
+      .run(groupId, day, time);
+  }
+
+  /** What Google's URL Inspection last said about each page of a site that Visibility checked. */
+  visibilityInspections(groupId: string, siteUrl: string): VisibilityInspection[] {
+    const rows = this.db
+      .prepare(`SELECT page, verdict, coverage, last_crawl, link, checked_at FROM visibility_inspections WHERE group_id = ? AND site_url = ? ORDER BY page`)
+      .all(groupId, siteUrl) as { page: string; verdict: string; coverage: string; last_crawl: string | null; link: string | null; checked_at: number }[];
+    return rows.map((row) => ({ page: row.page, verdict: row.verdict, coverage: row.coverage, lastCrawl: row.last_crawl, link: row.link, checkedAt: row.checked_at }));
+  }
+
+  putVisibilityInspection(groupId: string, siteUrl: string, inspection: VisibilityInspection): void {
+    this.db
+      .prepare(
+        `INSERT INTO visibility_inspections (group_id, site_url, page, verdict, coverage, last_crawl, link, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(group_id, site_url, page) DO UPDATE SET verdict = excluded.verdict, coverage = excluded.coverage, last_crawl = excluded.last_crawl,
+           link = excluded.link, checked_at = excluded.checked_at`,
+      )
+      .run(groupId, siteUrl, inspection.page, inspection.verdict, inspection.coverage, inspection.lastCrawl, inspection.link, inspection.checkedAt);
+  }
+
+  /** The Monday of the last week whose report Visibility wrote for a workspace, and the page that holds the reports. */
+  visibilityReportWeek(groupId: string): { week: string; pageId: string | null } | undefined {
+    const row = this.db.prepare(`SELECT week, page_id FROM visibility_reports WHERE group_id = ?`).get(groupId) as { week: string; page_id: string | null } | undefined;
+    return row ? { week: row.week, pageId: row.page_id } : undefined;
+  }
+
+  noteVisibilityReport(groupId: string, week: string, pageId: string | null): void {
+    this.db
+      .prepare(`INSERT INTO visibility_reports (group_id, week, page_id) VALUES (?, ?, ?) ON CONFLICT(group_id) DO UPDATE SET week = excluded.week, page_id = excluded.page_id`)
+      .run(groupId, week, pageId);
+  }
+
+  /**
+   * A site's top searches or pages over the weeks from one Monday to another, added together. The position is the
+   * average of the weeks' positions, each counted as often as it was shown.
+   */
+  visibilityTop(groupId: string, siteUrl: string, dimension: SearchDimension, fromWeek: string, toWeek: string, limit: number): (SearchRow & { key: string })[] {
+    return this.db
+      .prepare(
+        `SELECT key, SUM(clicks) AS clicks, SUM(impressions) AS impressions,
+                CASE WHEN SUM(impressions) > 0 THEN SUM(position * impressions) / SUM(impressions) ELSE AVG(position) END AS position
+           FROM visibility_weeks
+          WHERE group_id = ? AND site_url = ? AND dimension = ? AND week >= ? AND week <= ?
+          GROUP BY key ORDER BY clicks DESC, impressions DESC, key LIMIT ?`,
+      )
+      .all(groupId, siteUrl, dimension, fromWeek, toWeek, limit) as (SearchRow & { key: string })[];
+  }
+
+  // Visibility's AI answers (visibility-ai.ts): settings, buyer questions, answers and what each call cost.
+
+  getVisibilityAi(groupId: string): AiRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM visibility_ai WHERE group_id = ?`).get(groupId) as Record<string, unknown> | undefined;
+    return row ? toAiRecord(row) : undefined;
+  }
+
+  listVisibilityAi(): AiRecord[] {
+    return (this.db.prepare(`SELECT * FROM visibility_ai ORDER BY created_at`).all() as Record<string, unknown>[]).map(toAiRecord);
+  }
+
+  /** Make a workspace's AI settings with the defaults given, or change the parts given. */
+  saveVisibilityAi(groupId: string, defaults: { models: string[]; monthlyLimit: number; askDay: number; askTime: string }, change: Partial<Omit<AiRecord, "groupId" | "createdAt">>, at: number): void {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO visibility_ai (group_id, models, monthly_limit, ask_day, ask_time, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(groupId, JSON.stringify(defaults.models), defaults.monthlyLimit, defaults.askDay, defaults.askTime, at);
+    const columns: Record<string, string> = {
+      models: "models",
+      monthlyLimit: "monthly_limit",
+      askDay: "ask_day",
+      askTime: "ask_time",
+      keyWay: "key_way",
+      lastWeek: "last_week",
+      lastRunAt: "last_run_at",
+      lastError: "last_error",
+      stopped: "stopped",
+      limitCard: "limit_card",
+    };
+    for (const [name, value] of Object.entries(change)) {
+      const column = columns[name];
+      if (!column || value === undefined) continue;
+      this.db.prepare(`UPDATE visibility_ai SET ${column} = ? WHERE group_id = ?`).run(name === "models" ? JSON.stringify(value) : (value as string | number | null), groupId);
+    }
+  }
+
+  /** Forget a workspace's AI answers: settings, questions, answers and spending. */
+  deleteVisibilityAi(groupId: string): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM visibility_answers WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_questions WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_spend WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_ai WHERE group_id = ?`).run(groupId);
+    });
+  }
+
+  visibilityQuestions(groupId: string): AiQuestion[] {
+    return this.db.prepare(`SELECT id, text, kind FROM visibility_questions WHERE group_id = ? ORDER BY position, created_at`).all(groupId) as AiQuestion[];
+  }
+
+  /** Keep exactly these questions, in this order. A question left out goes, with its answers. */
+  setVisibilityQuestions(groupId: string, questions: AiQuestion[], at: number): void {
+    this.db.transaction(() => {
+      const keep = new Set(questions.map((question) => question.id));
+      for (const old of this.visibilityQuestions(groupId)) {
+        if (!keep.has(old.id)) this.db.prepare(`DELETE FROM visibility_questions WHERE id = ? AND group_id = ?`).run(old.id, groupId);
+      }
+      questions.forEach((question, position) => {
+        this.db
+          .prepare(
+            `INSERT INTO visibility_questions (id, group_id, text, kind, position, created_at) VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET text = excluded.text, kind = excluded.kind, position = excluded.position WHERE group_id = excluded.group_id`,
+          )
+          .run(question.id, groupId, question.text, question.kind, position, at);
+      });
+    });
+  }
+
+  putVisibilityAnswer(groupId: string, answer: AiAnswer): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO visibility_answers (group_id, week, question_id, model, asked_at, text, citations, named, competitors, linked, recommends, cost)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        groupId,
+        answer.week,
+        answer.questionId,
+        answer.model,
+        answer.askedAt,
+        answer.text,
+        JSON.stringify(answer.citations),
+        JSON.stringify(answer.named),
+        JSON.stringify(answer.competitors),
+        answer.linked ? 1 : 0,
+        answer.recommends === null ? null : JSON.stringify(answer.recommends),
+        answer.cost,
+      );
+  }
+
+  /** The answers of a workspace, of one week or of every week from one on. */
+  visibilityAnswers(groupId: string, fromWeek: string, toWeek = "9999"): AiAnswer[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM visibility_answers WHERE group_id = ? AND week >= ? AND week <= ? ORDER BY week, question_id, model`)
+      .all(groupId, fromWeek, toWeek) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      week: row.week as string,
+      questionId: row.question_id as string,
+      model: row.model as string,
+      askedAt: row.asked_at as number,
+      text: row.text as string,
+      citations: JSON.parse(row.citations as string) as AiAnswer["citations"],
+      named: JSON.parse(row.named as string) as string[],
+      competitors: JSON.parse(row.competitors as string) as string[],
+      linked: row.linked === 1,
+      recommends: row.recommends === null ? null : (JSON.parse(row.recommends as string) as string[]),
+      cost: row.cost as number,
+    }));
+  }
+
+  /** The weeks that have answers, newest first. */
+  visibilityAnswerWeeks(groupId: string): string[] {
+    return (this.db.prepare(`SELECT DISTINCT week FROM visibility_answers WHERE group_id = ? ORDER BY week DESC LIMIT 60`).all(groupId) as { week: string }[]).map((row) => row.week);
+  }
+
+  setVisibilityRecommends(groupId: string, week: string, questionId: string, model: string, recommends: string[]): boolean {
+    const result = this.db
+      .prepare(`UPDATE visibility_answers SET recommends = ? WHERE group_id = ? AND week = ? AND question_id = ? AND model = ?`)
+      .run(JSON.stringify(recommends), groupId, week, questionId, model);
+    return result.changes > 0;
+  }
+
+  noteVisibilitySpend(groupId: string, at: number, cost: number, estimated: boolean, what: string): void {
+    this.db.prepare(`INSERT INTO visibility_spend (group_id, at, cost, estimated, what) VALUES (?, ?, ?, ?, ?)`).run(groupId, at, cost, estimated ? 1 : 0, what);
+  }
+
+  /** What a workspace's AI calls cost since a moment, in US dollars. */
+  visibilitySpendSince(groupId: string, since: number): number {
+    const row = this.db.prepare(`SELECT COALESCE(SUM(cost), 0) AS cost FROM visibility_spend WHERE group_id = ? AND at >= ?`).get(groupId, since) as { cost: number };
+    return row.cost;
   }
 
   /** Keep the person who made a change to a card, or forget the last one when an agent made it. */

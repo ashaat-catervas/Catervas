@@ -2,7 +2,7 @@ import { choicesNotYet, conversationNote, plainRefusal, repeatsRefusal, subscrip
 
 /** The cloud's sentence for a message kept until a person signs the agent in to their Claude subscription again. */
 const KEPT_FOR_SIGN_IN = /Claude subscription, and that sign-in ends each time/;
-import { ArrowUp, Check, Plus, ChevronRight, CircleAlert, LoaderCircle, Mic, Pencil, Square, X, ArrowDown } from "lucide-react";
+import { ArrowUp, Check, Plus, ChevronRight, CircleAlert, CornerDownRight, LoaderCircle, Mic, Pencil, Square, X, ArrowDown } from "lucide-react";
 import { isJobQuestion, jobAnswerWords, jobQuestionParts } from "./jobAnswers";
 import { JobQuestion } from "./JobQuestion";
 import { ChatQuestions } from "./ChatQuestions";
@@ -521,6 +521,7 @@ function Item({
               <div className="rounded-lg bg-active px-3 py-2 whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{item.text}</div>
             )}
             <SentFiles files={item.files} />
+            {item.steered && <SteeredNote />}
           </div>
         );
       }
@@ -543,6 +544,14 @@ function Item({
               <summary className="cursor-pointer select-none hover:text-ink">The job's settings, sent with it</summary>
               <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.jobSettings}</p>
             </details>
+          </div>
+        );
+      }
+      if (item.steered) {
+        return (
+          <div className="ml-auto flex max-w-[85%] flex-col items-end gap-1">
+            <div className="rounded-lg bg-active px-3 py-2 whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{item.text}</div>
+            <SteeredNote />
           </div>
         );
       }
@@ -952,6 +961,18 @@ function Composer({
     });
   }
 
+  // While the agent works, a message can also go into its work now, where its program reads one at its next pause.
+  // A message with files always waits for the end, because only an ordinary message carries files.
+  const canSteerNow = later && agent.canSteer === true && canSend && attached.length === 0 && text.trim() !== "";
+
+  function steerNow() {
+    if (!canSteerNow || sessionId === null) return;
+    const message = text.trim();
+    setText("");
+    onRefusal(null);
+    void store.steer(agent.id, sessionId, message);
+  }
+
   function send() {
     if (!canSend) return;
     const message = text.trim();
@@ -1040,6 +1061,8 @@ function Composer({
         <WaitingList
           agentName={agent.name}
           messages={waiting}
+          canSteer={busy && agent.canSteer === true}
+          onSteer={(id) => store.steerWaiting(agent.id, sessionId, id)}
           onRemove={(id) => store.unwait(agent.id, sessionId, id)}
           onEdit={(id) => {
             const taken = store.unwait(agent.id, sessionId, id);
@@ -1130,7 +1153,9 @@ function Composer({
               ? agent.state !== "running"
                 ? `Message ${agent.name}. A message wakes it up…`
                 : later
-                ? `Write your next message. It is sent when ${agent.name} has finished…`
+                ? agent.canSteer === true
+                  ? `Message ${agent.name}. Send now, or it waits for the end…`
+                  : `Write your next message. It is sent when ${agent.name} has finished…`
                 : (agent.commands ?? []).length > 0
                 ? `Message ${agent.name}, or type / for commands…`
                 : `Message ${agent.name}…`
@@ -1171,7 +1196,9 @@ function Composer({
             }
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              send();
+              // Ctrl+Enter, or Cmd+Enter on a Mac, sends into the agent's work now; Enter alone waits for its end.
+              if ((event.ctrlKey || event.metaKey) && canSteerNow) steerNow();
+              else send();
             }
           }}
         />
@@ -1189,6 +1216,16 @@ function Composer({
           onClick={() => void store.cancel(agent.id, sessionId)}
         >
           <Square size={13} fill="currentColor" aria-hidden />
+        </Button>
+      )}
+        {canSteerNow && (
+        <Button
+          aria-label="Send now"
+          title={`Send it into ${agent.name}'s work now (Ctrl+Enter). ${agent.name} reads it at its next pause and goes on without stopping.`}
+          onClick={steerNow}
+        >
+          <CornerDownRight size={14} aria-hidden />
+          Send now
         </Button>
       )}
         {/* While the agent is busy, the Send button appears only once there is something to send. */}
@@ -1218,11 +1255,16 @@ function Composer({
 function WaitingList({
   agentName,
   messages,
+  canSteer,
+  onSteer,
   onRemove,
   onEdit,
 }: {
   agentName: string;
-  messages: { id: number; text: string }[];
+  messages: { id: number; text: string; attachments?: unknown[] }[];
+  /** Whether a message can go into the agent's work now, where its program reads one at its next pause. */
+  canSteer: boolean;
+  onSteer: (id: number) => void;
   onRemove: (id: number) => void;
   onEdit: (id: number) => void;
 }) {
@@ -1238,6 +1280,18 @@ function WaitingList({
             className="panel flex items-start gap-2 px-3 py-1.5 text-[13px] text-ink-2"
           >
             <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-words">{message.text}</span>
+            {/* A message with files waits for the end: only an ordinary message carries files. */}
+            {canSteer && (message.attachments?.length ?? 0) === 0 && message.text.trim() !== "" && (
+              <button
+                type="button"
+                className="shrink-0 rounded-md p-0.5 text-ink-3 hover:text-ink"
+                aria-label="Send this message now"
+                title={`Send it into ${agentName}'s work now. ${agentName} reads it at its next pause and goes on without stopping.`}
+                onClick={() => onSteer(message.id)}
+              >
+                <CornerDownRight size={13} aria-hidden />
+              </button>
+            )}
             <button
               type="button"
               className="shrink-0 rounded-md p-0.5 text-ink-3 hover:text-ink"
@@ -1261,6 +1315,11 @@ function WaitingList({
       </ul>
     </section>
   );
+}
+
+/** The line under a message that reached the agent in the middle of its work. */
+function SteeredNote() {
+  return <p className="px-1 text-[12px] text-ink-3">Sent during the work</p>;
 }
 
 /**

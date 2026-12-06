@@ -7,6 +7,19 @@ import { SLACK_INSTRUCTIONS, SLACK_TOOLS, callSlackTool, type SlackRequest } fro
 import type { AgentManager } from "./manager.js";
 import { signedInRequest } from "./signed-in-request.js";
 import { respond, type McpTool } from "./mcp-server.js";
+import { refusalAnswer, rpcMessages, toolCallOf, withTools, withToolsInStream, type ListedTool } from "./connector-gate.js";
+
+/** The header in which an agent program gives the conversation a request comes from. */
+const CONVERSATION_HEADER = "x-catervas-conversation";
+
+/** A signal that fires when the agent program gives up on a request before Catervas has answered it. */
+function givenUp(reply: { raw: { on(event: "close", listener: () => void): unknown; writableFinished: boolean } }): AbortSignal {
+  const controller = new AbortController();
+  reply.raw.on("close", () => {
+    if (!reply.raw.writableFinished) controller.abort();
+  });
+  return controller.signal;
+}
 
 /** Request headers worth passing on to a connector's service. Everything else stays behind. */
 const FORWARDED = ["accept", "content-type", "mcp-session-id", "mcp-protocol-version", "last-event-id"];
@@ -50,13 +63,28 @@ export async function registerConnectorProxy(
             message = undefined;
           }
           const served = ownService(own.provider, manager, agentId, connector, secret);
+          const conversation = request.headers[CONVERSATION_HEADER];
+          const signal = givenUp(reply);
           const { status, answer } = await respond(
             {
               name: connector,
               title: served.title,
               instructions: served.instructions,
-              tools: () => served.tools,
-              call: (_caller: null, name, args) => served.call(name, args),
+              // Catervas's own tools for these services only read, and say so.
+              tools: () =>
+                manager.connectorGate.list(
+                  agentId,
+                  connector,
+                  served.tools.map((tool) => ({ ...tool, annotations: { readOnlyHint: true } })),
+                ) as unknown as McpTool[],
+              call: async (_caller: null, name, args) => {
+                const checked = await manager.connectorGate.call(agentId, connector, name, args, {
+                  conversation: typeof conversation === "string" ? conversation : undefined,
+                  signal,
+                });
+                if (!checked.allowed) throw new CatervasError(403, checked.message);
+                return served.call(name, args);
+              },
             },
             null,
             message,
@@ -64,12 +92,32 @@ export async function registerConnectorProxy(
           return answer === undefined ? reply.code(status).send() : reply.code(status).send(answer);
         }
 
+        // Every tool call is checked against the person's levels of access before it is passed on.
+        const messages = request.method === "POST" ? rpcMessages(body) : null;
+        const calls = (messages ?? []).map(toolCallOf).filter((call) => call !== null);
+        if (calls.length > 0) {
+          manager.checkAgentSecret(agentId, secret);
+          if (messages!.length > 1) {
+            return reply
+              .code(400)
+              .send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Catervas passes on one tool call at a time." } });
+          }
+          const call = calls[0]!;
+          const conversation = request.headers[CONVERSATION_HEADER];
+          const checked = await manager.connectorGate.call(agentId, connector, call.name, call.args, {
+            conversation: typeof conversation === "string" ? conversation : undefined,
+            signal: givenUp(reply),
+          });
+          if (!checked.allowed) return reply.code(200).send(refusalAnswer(call.id, checked.message));
+        }
+        const lists = messages?.length === 1 && messages[0]!.method === "tools/list";
+
         const send = async (forceRenew: boolean) => {
-          const target = await manager.upstream(agentId, connector, secret, forceRenew);
+          const target = await manager.passOnTarget(agentId, connector, secret, forceRenew);
           try {
             return await fetch(target.url, {
               method: request.method,
-              headers: { ...headers, authorization: `Bearer ${target.accessToken}` },
+              headers: { ...headers, ...target.headers },
               body,
             });
           } catch {
@@ -86,7 +134,40 @@ export async function registerConnectorProxy(
           const value = response.headers.get(name);
           if (value !== null) reply.header(name, value);
         }
+        // A list of tools is read whole, so that Catervas keeps it and leaves out the tools of a Denied category.
+        if (lists && response.ok && response.body) {
+          const text = await response.text();
+          const change = (tools: ListedTool[]) => manager.connectorGate.list(agentId, connector, tools);
+          if ((response.headers.get("content-type") ?? "").includes("text/event-stream")) return reply.send(withToolsInStream(text, change));
+          try {
+            return reply.send(JSON.stringify(withTools(JSON.parse(text), change)));
+          } catch {
+            return reply.send(text);
+          }
+        }
         return reply.send(response.body ? Readable.fromWeb(response.body as never) : null);
+      },
+    );
+
+    // A connector that runs as a program on the computer is reached through assets/connector-gate.mjs, which asks
+    // here before each tool call and tells Catervas the tools the connector lists.
+    scope.post<{ Params: { agentId: string; connector: string } }>(
+      "/agent/:agentId/connector-gate/:connector",
+      async (request, reply) => {
+        const { agentId, connector } = request.params;
+        manager.checkAgentSecret(agentId, request.headers.authorization?.replace(/^Bearer\s+/i, ""));
+        const [message] = rpcMessages(request.body instanceof Buffer ? request.body : undefined) ?? [];
+        const asked = message as { call?: { name?: unknown; arguments?: unknown }; list?: { tools?: unknown } } | undefined;
+        if (asked?.call && typeof asked.call.name === "string") {
+          const checked = await manager.connectorGate.call(agentId, connector, asked.call.name, asked.call.arguments, {
+            signal: givenUp(reply),
+          });
+          return checked.allowed ? { allow: true } : { allow: false, message: checked.message };
+        }
+        if (asked?.list && Array.isArray(asked.list.tools)) {
+          return { tools: manager.connectorGate.list(agentId, connector, asked.list.tools as ListedTool[]) };
+        }
+        return reply.code(400).send({ error: "Catervas expected a tool call or a list of tools." });
       },
     );
   });
