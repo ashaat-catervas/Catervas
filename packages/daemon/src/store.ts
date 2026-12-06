@@ -1144,6 +1144,22 @@ const MIGRATIONS: string[] = [
      session_id TEXT
    );
    CREATE INDEX IF NOT EXISTS workspace_activity_group ON workspace_activity(group_id, id);`,
+  // What each workspace's agents spent on model use, by month, as the agent programs report it (card kcard_b5862c31bc,
+  // 6 December 2026), and the running total each conversation last reported, to work out each reply's part.
+  `CREATE TABLE IF NOT EXISTS workspace_spending (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     agent_id TEXT NOT NULL,
+     agent_name TEXT NOT NULL,
+     month TEXT NOT NULL,
+     usd REAL NOT NULL,
+     PRIMARY KEY (group_id, agent_id, month)
+   );
+   CREATE TABLE IF NOT EXISTS session_costs (
+     agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+     session_id TEXT NOT NULL,
+     total REAL NOT NULL,
+     PRIMARY KEY (agent_id, session_id)
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -2000,6 +2016,8 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   kanban_comments: "workspace",
   kanban_moves: "workspace",
   workspace_exports: "workspace",
+  workspace_spending: "workspace",
+  session_costs: "agent",
   workspace_activity: "workspace",
   kanban_sub_cards: "workspace",
   page_blocks: "workspace",

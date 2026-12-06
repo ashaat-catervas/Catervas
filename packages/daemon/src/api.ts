@@ -1143,6 +1143,10 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   // here is done by the owner, so `by` is null. The dashboard reads one page of each column at a time,
   // newest first, and the stream below tells every open dashboard that the board changed, so that it
   // reads the pages it shows again.
+  routes.get<{ Params: Params }>("/api/groups/:id/spending-by-month", async (request) => {
+    manager.group(request.params.id);
+    return manager.spending(request.params.id);
+  });
   // What the workspace's agents did, and as which account, newest first; "before" pages back through older entries.
   routes.get<{ Params: Params; Querystring: { before?: string } }>("/api/groups/:id/activity", async (request) => {
     manager.group(request.params.id);
@@ -1698,6 +1702,11 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       send({ type: "groups", groups: groups.filter((group) => inGroup(group.id)) });
     };
     manager.on("groups", onGroups);
+    // What a workspace's agents spent changed: the dashboard reads it again where it shows it.
+    const onSpending = (groupId: string) => {
+      if (inGroup(groupId)) send({ type: "spending", groupId });
+    };
+    manager.on("spending", onSpending);
     // An agent did something the workspace's record notes: the dashboard reads the record again if it shows it.
     const onActivity = (groupId: string) => {
       if (inGroup(groupId)) send({ type: "activity", groupId });
@@ -1771,6 +1780,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       manager.notices.off("goal", onGoal);
       options.firstUse.off("changed", onFirstUse);
       manager.off("groups", onGroups);
+      manager.off("spending", onSpending);
       manager.off("activity", onActivity);
       manager.off("cardWork", onCardWork);
       manager.off("event", onEvent);

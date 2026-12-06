@@ -63,6 +63,8 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     // Loops are kept and run by each workspace's object, beside its jobs. The limits every loop has unless it has its
     // own are not offered, as the rest of Settings is not: a loop has 20 rounds or 2 hours unless given its own.
     loops: Boolean(env.AGENTS),
+    // The cloud counts spending itself, through its proxy, on "Model and spending".
+    monthSpending: false,
     // The record of a workspace's agents' actions is kept by the installed Catervas only, for now.
     activity: false,
     // The Email place in the cloud is a piece of work of its own (card kcard_8cd3d55a6f).

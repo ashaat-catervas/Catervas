@@ -24,6 +24,11 @@ export interface HostOffers {
   /** Loops on an agent's Loops tab, which repeat a piece of work round after round, and their limits in Settings. */
   loops: boolean;
   /**
+   * What each workspace's agents spent on model use this month, as their programs report it, on the workspace's
+   * overview (card kcard_b5862c31bc). The cloud has its own spending limit and amounts on "Model and spending".
+   */
+  monthSpending: boolean;
+  /**
    * The record of what a workspace's agents did, and as which account, on the workspace's Activity tab. The cloud keeps
    * each agent's events in the agent's own object, so it does not offer the record yet.
    */
@@ -84,6 +89,7 @@ export const EVERYTHING_OFFERED: HostOffers = {
   voice: true,
   jobs: true,
   loops: true,
+  monthSpending: true,
   activity: true,
   email: true,
   exports: true,
