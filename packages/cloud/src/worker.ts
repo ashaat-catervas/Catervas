@@ -130,6 +130,15 @@ export function cloudHarnesses(env: { CLOUD_PROGRAMS?: string }): HarnessView[] 
   return ALL_CLOUD_HARNESSES.filter((harness) => allowed.includes(harness.id));
 }
 
+/** How many agents one workspace may have when the deployment sets no number of its own. */
+export const AGENTS_PER_WORKSPACE = 10;
+
+/** The most agents in one workspace, from the deployment's `AGENTS_PER_WORKSPACE`, or the default. */
+export function agentsPerWorkspace(env: Pick<CloudEnv, "AGENTS_PER_WORKSPACE">): number {
+  const set = Number(env.AGENTS_PER_WORKSPACE);
+  return Number.isInteger(set) && set > 0 ? set : AGENTS_PER_WORKSPACE;
+}
+
 /** The refusal of a program the deployment does not offer, naming those it does. */
 function notOffered(env: { CLOUD_PROGRAMS?: string }): CatervasError {
   return new CatervasError(400, `Agents in the cloud run ${cloudHarnesses(env).map((harness) => harness.name).join(" or ")} for now.`);
@@ -190,15 +199,6 @@ function cookiesOf(header: string | null): Record<string, string> {
  * A call to a route the daemon serves that the cloud host does not offer yet is answered "not offered yet"; one
  * to no route at all, "nothing at this address".
  */
-/** How many agents one workspace may have when the deployment sets no number of its own. */
-export const AGENTS_PER_WORKSPACE = 10;
-
-/** The most agents in one workspace, from the deployment's `AGENTS_PER_WORKSPACE`, or the default. */
-export function agentsPerWorkspace(env: Pick<CloudEnv, "AGENTS_PER_WORKSPACE">): number {
-  const set = Number(env.AGENTS_PER_WORKSPACE);
-  return Number.isInteger(set) && set > 0 ? set : AGENTS_PER_WORKSPACE;
-}
-
 export function cloudWorker(pieces: WorkerPieces): ExportedHandler<CloudEnv> {
   return {
     async fetch(request, env) {

@@ -51,6 +51,8 @@ export interface CloudEnv {
   /** The one count of awake containers for the whole deployment, and the most that may be awake at once. */
   CONTAINER_COUNT?: DurableObjectNamespace<ContainerCountObject>;
   CONTAINER_CEILING?: string;
+  /** The most agents one workspace may have. Left out, 10 (production plan, gap 11 of the cloud audit). */
+  AGENTS_PER_WORKSPACE?: string;
   /**
    * The most containers that may be awake at once in one workspace, and in one organisation across its workspaces,
    * so that one busy workspace or company cannot make every other one wait. Left out, there is no such cap. The
@@ -75,8 +77,6 @@ export interface CloudEnv {
    * only (owner, 5 December 2026: "the cloud version can only have Goose for now"). Agents made earlier keep theirs.
    */
   CLOUD_PROGRAMS?: string;
-  /** The most agents one workspace may have. Left out, 10 (production plan, gap 11 of the cloud audit). */
-  AGENTS_PER_WORKSPACE?: string;
   /**
    * "on" where the workspace's model key may be a Claude subscription token, made with `claude setup-token`, in place
    * of an API key. Staging only, for the owner's own internal testing, by the owner's decision of 2026-11-21.
