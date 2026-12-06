@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { catervasOpening, questionsInWords, readAttachmentNote, withoutWorkspaceNote, type PermissionOption, type StoredEvent } from "@catervas/core";
 import { givenFile, givenInstead, takeIncoming, type GivenEvent, type IncomingFile, type OutgoingFile } from "./bridge-files.js";
+import { deliver, deliveryNote, WaitingMessages, type Delivery } from "./bridge-steer.js";
 import { MESSAGE_LIMIT, channelName, oneLine, quoteMessage, shorten, splitMessage } from "./discord-format.js";
 import { CatervasError } from "./errors.js";
 import type { AgentManager, AgentView } from "./manager.js";
@@ -145,6 +146,8 @@ interface Channel {
   typedHere: string[];
   /** Messages from Discord are handled one at a time, in the order they came. */
   inbox: Promise<unknown>;
+  /** Messages typed while the agent worked, which its program could not take then: they go when the reply ends. */
+  waiting: WaitingMessages;
 }
 
 /** What is said back in answer to Discord must fit in one message too. */
@@ -166,6 +169,7 @@ function newChannel(kind: Channel["kind"], fields: { agentId: string | null; gro
     approvalTimers: new Map(),
     typedHere: [],
     inbox: Promise.resolve(),
+    waiting: new WaitingMessages(),
   };
 }
 
@@ -601,6 +605,8 @@ export class DiscordLink {
   /** An event of the conversation this place shows, or of no conversation. */
   private onChannelEvent(channel: Channel, stored: StoredEvent): void {
     const { event, sessionId } = stored;
+    // The messages that waited for the end of this reply go now, after the events of the reply itself.
+    if (event.type === "turn.end" && channel.waiting.waitsFor(sessionId)) setTimeout(() => this.sendWaiting(channel), 0);
     // An agent's channel follows whichever conversation was written in last. A thread follows only its own.
     if (event.type === "message.delta" && event.role === "user") {
       if (channel.kind === "agent" && channel.sessionId !== sessionId) {
@@ -883,22 +889,17 @@ export class DiscordLink {
     const { ids, refused } = await takeIncoming(this.manager, agentId, files, "Discord");
     const refusals = refused.length === 0 ? null : refused.join("\n");
     if (text.trim() === "" && ids.length === 0) return refusals;
-    const send = async (sessionId: string) => {
+    const send = async (sessionId: string): Promise<Delivery> => {
       if (channel.sessionId !== sessionId) this.finishDraft(channel);
       if (channel.kind === "thread" && channel.sessionId !== sessionId) this.store.setDiscordThread(channel.channelId, agentId, sessionId);
       channel.sessionId = sessionId;
-      channel.typedHere.push(text.trim());
-      try {
-        await this.manager.prompt(agentId, sessionId, text, undefined, ids);
-      } catch (error) {
-        channel.typedHere.splice(channel.typedHere.indexOf(text.trim()), 1);
-        throw error;
-      }
+      return this.deliverHere(channel, agentId, sessionId, text, ids);
     };
+    let delivery: Delivery = "sent";
     try {
       const sessionId = await this.sessionFor(channel, agentId);
       try {
-        await send(sessionId);
+        delivery = await send(sessionId);
       } catch (error) {
         // A conversation from before a restart that could not be picked up
         // again after all: the message starts a new one instead of being lost.
@@ -908,12 +909,50 @@ export class DiscordLink {
         this.post(channel, {
           content: "-# The earlier conversation could not be picked up again, so this message begins a new one.",
         });
-        await send((await this.manager.newSession(agentId)).id);
+        delivery = await send((await this.manager.newSession(agentId)).id);
       }
-      return refusals;
+      const note = deliveryNote(delivery, agent.name);
+      return [note === null ? null : `-# ${note}`, refusals].filter((line) => line !== null).join("\n") || null;
     } catch (error) {
       return (error as Error).message;
     }
+  }
+
+  /**
+   * Hand a message from Discord to the agent: into its work while it is busy, where its program can take one, or
+   * else kept until the reply ends. What was typed here is noted, so that it is not shown here a second time.
+   */
+  private async deliverHere(channel: Channel, agentId: string, sessionId: string, text: string, ids: readonly string[]): Promise<Delivery> {
+    channel.typedHere.push(text.trim());
+    let delivery: Delivery;
+    try {
+      delivery = await deliver(this.manager, agentId, sessionId, text, ids);
+    } catch (error) {
+      channel.typedHere.splice(channel.typedHere.indexOf(text.trim()), 1);
+      throw error;
+    }
+    if (delivery !== "waits") return delivery;
+    channel.typedHere.splice(channel.typedHere.indexOf(text.trim()), 1);
+    channel.waiting.add(sessionId, text, ids);
+    // The reply may have ended while the message was on its way.
+    if (!this.manager.busyIn(agentId, sessionId)) setTimeout(() => this.sendWaiting(channel), 0);
+    return "waits";
+  }
+
+  /** Send the messages that waited for the end of the agent's reply, as one, in the order they came. */
+  private sendWaiting(channel: Channel): void {
+    const handled = channel.inbox.then(async () => {
+      const agentId = channel.agentId;
+      if (agentId === null || this.channels.get(channel.channelId) !== channel) return;
+      const taken = channel.waiting.take();
+      if (!taken) return;
+      try {
+        await this.deliverHere(channel, agentId, taken.sessionId, taken.text, taken.uploads);
+      } catch (error) {
+        this.post(channel, { content: fitReply(`The waiting message did not reach ${channel.name}: ${(error as Error).message}`) });
+      }
+    });
+    channel.inbox = handled.catch(() => undefined);
   }
 
   private async onButton(input: {

@@ -161,6 +161,35 @@ describe("talking to an agent from Discord", () => {
     expect(await discord.command("docs", "new")).toContain("new conversation");
     expect(await count()).toBe(before + 1);
   });
+
+  it("sends a message typed while the agent works into its work, or keeps it until the reply ends", async () => {
+    const steady = await client.createAgent({ name: "Steady" });
+    await shows("steady", "This channel belongs to **Steady**");
+    const firstStep = async (agent: AgentView, channel: string, steps: number) => {
+      const before = (await client.events(agent.id)).length;
+      await discord.say(channel, `steerable ${steps} 300`);
+      await client.waitForEvents(agent.id, (all) => all.slice(before).some((stored) => stored.event.type === "tool.update" && stored.event.status === "ok"));
+    };
+    await firstStep(steady, "steady", 5);
+    expect(await discord.say("steady", "skip the rest")).toBe("-# Sent into Steady's work. Steady reads it at the next pause.");
+    await shows("steady", "steered: skip the rest");
+    await shows("steady", "done after");
+    expect(discord.texts("steady").some((text) => text.includes("skip the rest") && !text.includes("steered: skip the rest"))).toBe(false);
+
+    // An agent whose program cannot read a message during its work gets it once the reply has ended.
+    const made = await client.createAgent({ name: "Patient" });
+    const fake = path.join(agentPaths(made.id, home).home, ".fake");
+    fs.mkdirSync(fake, { recursive: true });
+    fs.writeFileSync(path.join(fake, "no-steer"), "");
+    await client.call("POST", `/api/agents/${made.id}/restart`);
+    const patient = await client.waitForAgent(made.id, (each) => each.state === "running" && each.canSteer === false);
+    await shows("patient", "This channel belongs to **Patient**");
+    await firstStep(patient, "patient", 3);
+    expect(await discord.say("patient", "after the steps")).toBe("-# Patient is still working, so this message waits and goes when the reply ends.");
+    await shows("patient", "echo: after the steps");
+    const texts = discord.texts("patient");
+    expect(texts.findIndex((text) => text.includes("done after 3 steps"))).toBeLessThan(texts.findIndex((text) => text.includes("echo: after the steps")));
+  });
 });
 
 describe("answering an agent's question from Discord", () => {

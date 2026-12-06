@@ -11,6 +11,9 @@ function lastActive(session: ListedSession): number {
 
 export const UNTITLED = "New conversation";
 
+/** How many finished conversations the menu lists before "Show older". */
+export const NEWEST_SHOWN = 20;
+
 /** Whether the agent is still busy in a conversation: working in it, or waiting there for the person's answer. */
 export function isWorking(session: Pick<SessionView, "status">): boolean {
   return session.status === "working" || session.status === "waiting";
@@ -23,22 +26,28 @@ export function isWorking(session: Pick<SessionView, "status">): boolean {
  * begun yesterday and written in today goes at the top of Today. A
  * conversation shows once, so one at the top is not repeated below. Words in
  * the search box keep only the conversations whose title holds them.
+ *
+ * Below the busy ones, only the newest 20 finished conversations show, unless
+ * the person asked for older ones or searches: a search looks through all of
+ * them. `older` counts the finished conversations left out.
  */
 export function conversationGroups<T extends ListedSession>(
   sessions: T[],
   query: string,
   now: Date,
-): { working: T[]; bands: { band: (typeof BANDS)[number]; items: T[] }[] } {
+  showOlder = false,
+): { working: T[]; bands: { band: (typeof BANDS)[number]; items: T[] }[]; older: number } {
   const wanted = query.trim().toLowerCase();
   const shown = [...sessions]
     .sort((a, b) => b.createdAt - a.createdAt)
     .filter((session) => wanted === "" || (session.title ?? UNTITLED).toLowerCase().includes(wanted));
   const working = shown.filter(isWorking);
-  const rest = shown.filter((session) => !isWorking(session)).sort((a, b) => lastActive(b) - lastActive(a));
+  const finished = shown.filter((session) => !isWorking(session)).sort((a, b) => lastActive(b) - lastActive(a));
+  const rest = showOlder || wanted !== "" ? finished : finished.slice(0, NEWEST_SHOWN);
   const bands = BANDS.map((band) => ({ band, items: rest.filter((session) => bandOf(lastActive(session), now) === band) })).filter(
     (group) => group.items.length > 0,
   );
-  return { working, bands };
+  return { working, bands, older: finished.length - rest.length };
 }
 
 /**
