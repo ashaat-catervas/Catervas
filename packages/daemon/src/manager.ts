@@ -62,6 +62,7 @@ import {
   type AccessView,
   type SignInMethod,
   type SlashCommand,
+  type SteerOutcome,
   type StoredEvent,
   type ToolKind,
   type UpdateAgentInput,
@@ -74,6 +75,9 @@ import {
   connectorTool,
   type ActivityPage,
   type WorkspaceActivity,
+  cardWorkState,
+  pullRequestsIn,
+  type CardWork,
 } from "@catervas/core";
 import type { AgentTerminal, AgentUsage, RuntimeDriver } from "@catervas/runtimes";
 import { CatervasError } from "./errors.js";
@@ -89,7 +93,7 @@ import { WorkspaceFiles } from "./files.js";
 import { WELCOME_PAGE_EMOJI, WELCOME_PAGE_NAME, welcomePageMarkdown } from "./welcome-page.js";
 import { createKnowledgeBase, DecisionsRecorder } from "./knowledge-base.js";
 import { WorkspaceItems, type DeletedPage, type FolderSummary, type WorkspaceItemSummary } from "./items.js";
-import { Kanban } from "./kanban.js";
+import { Kanban, type KanbanCardView, type KanbanComment } from "./kanban.js";
 import type { GoogleApp } from "./google.js";
 import type { MicrosoftApp } from "./microsoft.js";
 import { overviewSources, WORKSPACE_CONNECTOR, type WorkspaceCaller } from "./workspace-mcp.js";
@@ -264,6 +268,8 @@ interface ManagerEvents {
   board: [view: BoardView];
   /** An agent of a workspace did something that the workspace's record notes (card kcard_0ccf1ad774). */
   activity: [groupId: string];
+  /** What the agent does with a card changed, so that an open card reads its work again (card kcard_4c5aa5ade1). */
+  cardWork: [groupId: string, cardId: string, agentId: string];
 }
 
 /** What adding an ecosystem gave an agent, and what became of its instructions. */
@@ -490,7 +496,12 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       searchConsoleUrl: options.searchConsoleUrl,
       openRouterUrl: options.openRouterUrl,
       baseUrl: options.baseUrl,
-      claudeAgents: { route: (groupId) => this.claudeRoute(groupId), ask: (agentId, text, timeoutMs) => this.askPlain(agentId, text, timeoutMs) },
+      claudeAgents: {
+        route: (groupId) => this.claudeRoute(groupId),
+        ask: (agentId, text, timeoutMs) => this.askPlain(agentId, text, timeoutMs),
+        wake: (agentId) => this.wakeForPlain(agentId),
+        rest: (agentId) => this.restAfterPlain(agentId),
+      },
       host: {
         emit: (event: "groups" | "board", view: GroupView[] | BoardView) => this.emit(event as "groups", view as GroupView[]),
         record: (agentId) => this.record(agentId),
@@ -1357,6 +1368,17 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   deleteGroup(id: string): void {
     this.workspaces.deleteGroup(id);
     this.mail.forget(id);
+  }
+
+  /**
+   * Close a workspace when its work ends and it is handed to the client (card kcard_81607cadb1): delete each of its
+   * agents, with their folders, connectors, keys and sign-ins, then the workspace itself with its own sign-ins. The
+   * person downloads the workspace for the client first; nothing of it is kept after.
+   */
+  async closeGroup(id: string): Promise<void> {
+    this.workspaces.groupSpec(id);
+    for (const member of this.workspaces.members(id)) await this.destroy(member.id);
+    this.deleteGroup(id);
   }
 
   groupSpec(id: string): GroupSpec {
@@ -3356,6 +3378,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
           : [];
         this.liveState(id).signInMethods = methods;
         this.liveState(id).canResume = status.canResume === true;
+        this.liveState(id).canSteer = status.canSteer === true;
         // A harness given a key still has to be told to use it: some only pick
         // the key up when their "key" way of signing in is chosen.
         const keyMethod = methods.find((method) => /key/i.test(method.id));
@@ -3597,6 +3620,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
             ? status.signInMethods
             : [];
           this.liveState(spec.id).canResume = status.canResume === true;
+          this.liveState(spec.id).canSteer = status.canSteer === true;
           this.setState(spec.id, "running");
           // A message Catervas still owed when it went down, in the middle of a restart.
           this.carryOn(spec.id);
@@ -3705,6 +3729,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   private readonly sessionConnectors = new Map<string, { jobId: string; names: string[] }>();
   /** Plain conversations of this run of Catervas, by Catervas's id, and the tool requests refused in them. */
   private readonly plainSessions = new Set<string>();
+  /** The model each plain conversation opened with, as the harness named it, such as "haiku". */
+  private readonly plainModels = new Map<string, string>();
   private readonly plainRefused = new Set<string>();
 
   /**
@@ -3824,7 +3850,11 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     };
     this.store.insertSession(session, record.spec.ownerId);
     this.liveState(agentId).sessions.set(harnessSessionId, session.id);
-    if (choices.plain) this.plainSessions.add(session.id);
+    if (choices.plain) {
+      this.plainSessions.add(session.id);
+      const model = Array.isArray(options) ? options.find((option) => option.category === "model")?.value : undefined;
+      if (typeof model === "string" && model !== "") this.plainModels.set(session.id, model);
+    }
     return this.views.sessionView(record, session);
   }
 
@@ -3944,6 +3974,53 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   }
 
   /**
+   * Give a message to the agent's turn that is going in a conversation, which it reads at its next pause, such as
+   * after a tool has finished, and works on without stopping (owner, 5 December 2026). The turn stays one turn: the
+   * conversation is busy until the steered work is over too, so a waiting message, a job's next step or a notice
+   * still waits for its end. When the turn ended on the way, the message is sent as an ordinary one, and the answer
+   * says "sent". A harness that cannot steer is refused, and the dashboard keeps the message waiting instead.
+   */
+  async steer(agentId: string, sessionId: string, text: string, author?: { personId: string }): Promise<"steered" | "sent"> {
+    const record = this.record(agentId);
+    const stored = this.store.getSession(agentId, sessionId);
+    if (!stored) throw new CatervasError(404, "There is no conversation with that id.");
+    const live = this.liveState(agentId);
+    if (record.state !== "running" || stored.epoch !== record.epoch || !live.busy.has(sessionId)) {
+      // Nothing is going in it, so the message starts the next reply as any message does.
+      await this.prompt(agentId, sessionId, text, author);
+      return "sent";
+    }
+    if (!live.canSteer) {
+      throw new CatervasError(409, `${record.spec.name}'s agent program cannot read a message in the middle of its work. The message waits until it has finished.`);
+    }
+    if (text.trim() === "") throw new CatervasError(400, "Write a message to send.");
+    let sent = text;
+    const shared = author ? this.sharedWith(record, author.personId) : null;
+    if (author && shared) {
+      sent = personLine(shared.name, shared.role) + text;
+      this.append(agentId, sessionId, { type: "message.author", personId: author.personId, name: shared.name });
+    }
+    let answer: { outcome?: SteerOutcome } | undefined;
+    try {
+      answer = await this.client(agentId).request("session.steer", { sessionId: stored.harnessSessionId, text: sent });
+    } catch (error) {
+      // The program refused the message, such as Goose in the moment before it tells which turn is going.
+      if (error instanceof RequestRefused) throw new CatervasError(409, `The message did not reach ${record.spec.name}: ${(error as Error).message}`);
+      throw error;
+    }
+    if (answer?.outcome === "injected") return "steered";
+    if (answer?.outcome === "idle") {
+      // The turn ended while the message was on its way, so nothing was sent: it starts the next reply instead.
+      await this.prompt(agentId, sessionId, text, author);
+      return "sent";
+    }
+    // "unsupported", or a runner from before steering, which answers nothing for a request it does not know.
+    live.canSteer = false;
+    this.changed(agentId);
+    throw new CatervasError(409, `${record.spec.name}'s agent program cannot read a message in the middle of its work. The message waits until it has finished.`);
+  }
+
+  /**
    * Hand the agent Catervas's notices as one message, and note their numbers as accepted once the agent's runner
    * has taken it. A hand-over of only numbers accepted before is ignored, so that a notice engine that went down
    * after the agent took the message, and before it wrote that down, can safely hand it over again. A message
@@ -3982,36 +4059,62 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
    * usage limit or a lost sign-in makes Claude Code's bridge fail the reply (claude-agent-acp 0.102.0). At the time
    * limit, the reply is stopped and refused too.
    */
-  async askPlain(agentId: string, text: string, timeoutMs: number): Promise<string> {
+  async askPlain(agentId: string, text: string, timeoutMs: number): Promise<{ text: string; model: string | null }> {
     if (this.get(agentId).state !== "running") await this.start(agentId);
     const session = await this.newSession(agentId, { plain: true, effort: "low" });
-    return new Promise<string>((resolve, reject) => {
-      let reply = "";
-      let failure: string | null = null;
-      const done = (error: Error | null, answer?: string) => {
-        clearTimeout(timer);
-        this.off("event", listen);
-        if (error) reject(error);
-        else resolve(answer!);
-      };
-      const listen = (eventAgent: string, stored: StoredEvent) => {
-        if (eventAgent !== agentId || stored.sessionId !== session.id) return;
-        const { event } = stored;
-        if (event.type === "message.delta" && event.role === "assistant") reply += event.text;
-        else if (event.type === "error") failure = event.message;
-        else if (event.type === "turn.end") {
-          if (failure !== null || event.reason !== "done") done(new CatervasError(502, `The agent did not answer: ${(failure ?? event.reason).slice(0, 300)}`));
-          else if (reply.trim() === "") done(new CatervasError(502, "The agent gave an empty answer."));
-          else done(null, reply);
-        }
-      };
-      const timer = setTimeout(() => {
-        done(new CatervasError(504, `The agent did not answer within ${Math.round(timeoutMs / 60_000)} minutes, so its reply was stopped.`));
-        void this.cancel(agentId, session.id).catch(() => undefined);
-      }, timeoutMs);
-      this.on("event", listen);
-      this.prompt(agentId, session.id, text).catch((error: Error) => done(error));
-    });
+    const model = this.plainModels.get(session.id) ?? null;
+    try {
+      const reply = await new Promise<string>((resolve, reject) => {
+        let words = "";
+        let failure: string | null = null;
+        const done = (error: Error | null, answer?: string) => {
+          clearTimeout(timer);
+          this.off("event", listen);
+          if (error) reject(error);
+          else resolve(answer!);
+        };
+        const listen = (eventAgent: string, stored: StoredEvent) => {
+          if (eventAgent !== agentId || stored.sessionId !== session.id) return;
+          const { event } = stored;
+          if (event.type === "message.delta" && event.role === "assistant") words += event.text;
+          else if (event.type === "error") failure = event.message;
+          else if (event.type === "turn.end") {
+            if (failure !== null || event.reason !== "done") done(new CatervasError(502, `The agent did not answer: ${(failure ?? event.reason).slice(0, 300)}`));
+            else if (words.trim() === "") done(new CatervasError(502, "The agent gave an empty answer."));
+            else done(null, words);
+          }
+        };
+        const timer = setTimeout(() => {
+          done(new CatervasError(504, `The agent did not answer within ${Math.round(timeoutMs / 60_000)} minutes, so its reply was stopped.`));
+        }, timeoutMs);
+        this.on("event", listen);
+        this.prompt(agentId, session.id, text).catch((error: Error) => done(error));
+      });
+      return { text: reply, model };
+    } finally {
+      // The answer is kept where it was asked for, such as Visibility. The conversation itself goes, so that one
+      // conversation for each question does not fill the agent's list and push the person's own chats down.
+      this.plainModels.delete(session.id);
+      await this.deleteSession(agentId, session.id).catch(() => undefined);
+      this.plainSessions.delete(session.id);
+    }
+  }
+
+  /** Start an agent for a series of plain questions. True when it was stopped, so that it is stopped again after. */
+  async wakeForPlain(agentId: string): Promise<boolean> {
+    if (this.get(agentId).state === "running") return false;
+    await this.start(agentId);
+    return true;
+  }
+
+  /**
+   * Stop an agent that was started only for plain questions, once they are done, unless something else uses it
+   * now: a reply under way in another conversation, or a job's run.
+   */
+  async restAfterPlain(agentId: string): Promise<void> {
+    const live = this.live.get(agentId);
+    if (!live || live.busy.size > 0 || this.jobs.runsFor(agentId)) return;
+    await this.stop(agentId).catch(() => undefined);
   }
 
   /** Stop a reply because the person asked. The turn is theirs to start again, so it is never carried on. */
@@ -4273,6 +4376,63 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   }
 
   /** The questions each agent asked inside its chats that still wait, worked out again after each change to them. */
+  /**
+   * What the agent a card is given to does with the card now, its steps and the pull request it led to, for the card
+   * itself (card kcard_4c5aa5ade1). The card's conversation is the one Catervas opened for it when it gave the card to
+   * the agent. A card worked on from another conversation, such as a loop's, has none, so it says "not started" until
+   * it is given to the agent. Null for a card given to a person or to nobody, or to an agent that is gone.
+   */
+  cardWork(groupId: string, card: KanbanCardView, comments: KanbanComment[]): CardWork | null {
+    const assignee = card.assignee;
+    if (assignee?.kind !== "agent") return null;
+    const record = this.store.getAgent(assignee.id);
+    if (!record || record.spec.group?.groupId !== groupId) return null;
+    const agentId = record.spec.id;
+    const stored = this.store.teamConversation(agentId, `card:${card.id}`);
+    const sessionId = stored !== null && this.store.getSession(agentId, stored) ? stored : null;
+    const events = sessionId !== null ? this.store.cardWorkEvents(agentId, sessionId) : null;
+    const running = record.state === "running";
+    const live = running ? this.liveState(agentId) : null;
+    const asking =
+      sessionId !== null &&
+      ((live !== null && [...live.permissions.values()].some((permission) => permission.sessionId === sessionId)) ||
+        this.chatQuestions(agentId).some((question) => question.sessionId === sessionId));
+    const busy = sessionId !== null && live !== null && (live.busy.has(sessionId) || waitingSessions(live, Date.now()).includes(sessionId));
+    const end = events?.lastEnd?.event.type === "turn.end" ? events.lastEnd.event.reason : null;
+    const state = cardWorkState({
+      hasConversation: sessionId !== null,
+      asking,
+      busy,
+      agentFailed: record.state === "error",
+      lastEnd: end,
+      cardDone: this.kanban.isFinishedColumn(groupId, card.columnId),
+    });
+    const steps = events?.steps?.event.type === "plan.update" ? events.steps.event.steps : [];
+    // The pull request: the agent's own comments on the card first, as the board's rules ask it to name it there, newest first.
+    const fromComments = [...comments].reverse().flatMap((comment) => (comment.author?.id === agentId ? pullRequestsIn(comment.body).reverse() : []));
+    const fromConversation = (events?.pullTexts ?? []).flatMap((text) => pullRequestsIn(text).reverse());
+    return {
+      state,
+      agent: { id: agentId, name: record.spec.name },
+      sessionId,
+      steps,
+      pullRequest: fromComments[0] ?? fromConversation[0] ?? null,
+      lastActive: events?.lastTs ?? null,
+    };
+  }
+
+  /** The kinds of event that change what a card's work shows: its state, its steps or its pull request. */
+  private static readonly CARD_WORK_EVENTS = new Set(["turn.start", "turn.end", "permission.request", "permission.resolved", "question.asked", "question.answered", "plan.update"]);
+
+  /** An event in a card's conversation tells open cards to read the card's work again. */
+  private tellCardWork(agentId: string, stored: StoredEvent): void {
+    if (stored.sessionId === null || !AgentManager.CARD_WORK_EVENTS.has(stored.event.type)) return;
+    const peer = this.store.teamPeerOf(agentId, stored.sessionId);
+    if (peer === null || !peer.startsWith("card:")) return;
+    const groupId = this.store.getAgent(agentId)?.spec.group?.groupId;
+    if (groupId) this.emit("cardWork", groupId, peer.slice("card:".length), agentId);
+  }
+
   private openChatQuestions = new Map<string, OpenChatQuestion[]>();
 
   /**
@@ -4329,6 +4489,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       permissions: new Map(),
       signInMethods: [],
       canResume: false,
+      canSteer: false,
       sessions: new Map(),
       deleted: new Set(),
       ackPending: false,
@@ -4494,6 +4655,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.emit("event", agentId, stored);
     if (activityChanged) this.changed(agentId);
     this.jobs.onEvent(agentId, stored);
+    this.tellCardWork(agentId, stored);
     const news = turnNews(stored);
     if (news) this.notices.onEvent(agentId, news);
     this.allowCatervasTool(agentId, stored);

@@ -21,6 +21,7 @@ import type {
   JobRunView,
   JobStatus,
   KanbanBoard,
+  KanbanCardView,
   KanbanCardDetail,
   PageChange,
   PageConnections,
@@ -157,6 +158,8 @@ export interface State {
   kanban: Record<string, KanbanBoard>;
   /** How many times each workspace's record of its agents' actions changed, so that an open Activity tab reads it again. */
   activityChanges: Record<string, number>;
+  /** How many times the work of each card changed, by the card's id, so that an open card reads it again. */
+  cardWorkChanges: Record<string, number>;
   /** How many times each workspace's mailbox changed, so that the Email place reads it again. */
   emailChanges: Record<string, number>;
   /**
@@ -166,6 +169,8 @@ export interface State {
   mailChecks: Record<string, number>;
   /** A card to open on its board as soon as the board is shown, as Waiting on you asks; null when none. */
   cardToOpen: { groupId: string; cardId: string } | null;
+  /** The card open in its window on a board now, for the command bar's "Give this card to …"; null when none is. */
+  openCard: { groupId: string; cardId: string } | null;
   /** "board" is one of a workspace's whiteboards: `selectedBoardId`, in the selected group. */
   page: "home" | "waiting" | "agents" | "groups" | "board" | "library" | "discord" | "voice" | "settings" | "item" | "deleted";
   /** The tab of the open agent's page. Each agent opens on its chat, unless it was opened for another tab. */
@@ -329,9 +334,11 @@ class Store {
     openAgentJob: null,
     kanban: {},
     activityChanges: {},
+    cardWorkChanges: {},
     emailChanges: {},
     mailChecks: {},
     cardToOpen: null,
+    openCard: null,
     selectedBoardId: null,
     boards: {},
     jobStatuses: [],
@@ -1196,6 +1203,10 @@ class Store {
           this.keepKanban(board);
         } else void this.loadKanban(groupId, true);
       }
+    } else if (message.type === "cardWork") {
+      // What an agent does with a card changed: an open card reads its work again; nothing else is read.
+      const cardId = message.cardId as string;
+      this.set({ cardWorkChanges: { ...this.state.cardWorkChanges, [cardId]: (this.state.cardWorkChanges[cardId] ?? 0) + 1 } });
     } else if (message.type === "email") {
       this.emailChanged(message.groupId as string);
     } else if (message.type === "activity") {
@@ -1753,6 +1764,33 @@ class Store {
     const message: WaitingMessage = { id: this.nextWaitingId++, text, ...(attachments.length > 0 && { attachments }) };
     this.set({ waiting: { ...this.state.waiting, [key]: [...(this.state.waiting[key] ?? []), message] } });
     this.sendWaiting(agentId, sessionId);
+  }
+
+  /**
+   * Send a message into the agent's work now, where its program can read one in the middle of a turn: the agent
+   * reads it at its next pause and goes on without stopping. A message the daemon refuses, as for a program that
+   * cannot, waits for the end of the turn instead, at the front of the waiting messages. When the turn had already
+   * ended, the daemon sent it as an ordinary message, and the waiting messages wait for the reply to it.
+   */
+  async steer(agentId: string, sessionId: string, text: string): Promise<void> {
+    const key = `${agentId} ${sessionId}`;
+    const answer = await this.attempt(() =>
+      call<{ outcome: "steered" | "sent" }>("POST", `/api/agents/${agentId}/sessions/${sessionId}/steer`, { text }),
+    );
+    if (answer === undefined) {
+      const message: WaitingMessage = { id: this.nextWaitingId++, text };
+      this.setWaiting(key, [message, ...(this.state.waiting[key] ?? [])]);
+      this.sendWaiting(agentId, sessionId);
+      return;
+    }
+    if (answer.outcome === "sent") this.sentAt.set(key, lastSeq(this.state.events[agentId] ?? []));
+    this.pollNow();
+  }
+
+  /** Send a waiting message into the agent's work now, out of its turn in the list. */
+  steerWaiting(agentId: string, sessionId: string, id: number): void {
+    const taken = this.unwait(agentId, sessionId, id);
+    if (taken !== null) void this.steer(agentId, sessionId, taken.text);
   }
 
   /** Take a waiting message back, so that it is never sent. Gives its words, for editing. */
@@ -2440,6 +2478,35 @@ class Store {
   openBoardCard(groupId: string, cardId: string): void {
     this.set({ cardToOpen: { groupId, cardId } });
     this.showGroup(groupId, "board");
+  }
+
+  /** Make a card in the first column of a workspace's board and open it, as the command bar's "New card" does. */
+  async addCardAndOpen(groupId: string, title: string): Promise<void> {
+    if (!this.state.kanban[groupId]) await this.loadKanban(groupId);
+    const first = this.state.kanban[groupId]?.columns[0];
+    if (!first) return;
+    const made = await this.addKanbanCard(groupId, { title, columnId: first.id });
+    if (made) this.openBoardCard(groupId, made.id);
+  }
+
+  /** A board opened a card in its window, or closed it with null. */
+  noteOpenCard(card: { groupId: string; cardId: string } | null): void {
+    const now = this.state.openCard;
+    if (now?.groupId === card?.groupId && now?.cardId === card?.cardId) return;
+    this.set({ openCard: card });
+  }
+
+  /**
+   * The top-level cards of a workspace's board whose title or description holds the words, for the command bar. The
+   * board the dashboard shows is left as it is.
+   */
+  async searchCards(groupId: string, words: string): Promise<KanbanCardView[]> {
+    try {
+      const board = await call<KanbanBoard>("GET", `/api/groups/${groupId}/kanban?${new URLSearchParams({ search: words.slice(0, 200) })}`);
+      return board.cards.filter((card) => card.parentId === null);
+    } catch {
+      return [];
+    }
   }
 
   /** The board has opened the card it was asked to open. */
@@ -3629,6 +3696,11 @@ class Store {
   /** Delete a group. Catervas refuses while the group still has agents in it. */
   async removeGroup(groupId: string): Promise<void> {
     await this.attempt(() => call("DELETE", `/api/groups/${groupId}`));
+  }
+
+  /** Close a workspace that was handed over to its client: its agents, with their sign-ins, and then the workspace go. */
+  async closeGroup(groupId: string): Promise<void> {
+    await this.attempt(() => call("POST", `/api/groups/${groupId}/close`));
   }
 
   private async reloadLibrary(): Promise<void> {

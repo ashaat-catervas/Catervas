@@ -135,6 +135,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/agents/:id/sessions": at("agent", "converse"),
   "DELETE /api/agents/:id/sessions/:session": at("agent", "converse"),
   "POST /api/agents/:id/sessions/:session/prompt": at("agent", "converse"),
+  "POST /api/agents/:id/sessions/:session/steer": at("agent", "converse"),
   "POST /api/agents/:id/uploads": at("agent", "converse"),
   "POST /api/agents/:id/sessions/:session/cancel": at("agent", "converse"),
   "GET /api/agents/:id/sessions/:session/history": at("agent", "converse"),
@@ -187,6 +188,10 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   // A workspace and its people.
   "PATCH /api/groups/:id": at("group", "settings"),
   "DELETE /api/groups/:id": at("group", "delete-workspace"),
+  // Handing a workspace over to its client when the work ends (card kcard_81607cadb1): the whole workspace as one
+  // file, and closing it with its agents and sign-ins. Both are for whoever may delete the workspace.
+  "GET /api/groups/:id/export/download": at("group", "delete-workspace"),
+  "POST /api/groups/:id/close": at("group", "delete-workspace"),
   // Which repositories the workspace's agents work on is a setting of the workspace, like its GitHub account.
   "GET /api/groups/:id/repositories": at("group", "converse"),
   "PUT /api/groups/:id/repositories": at("group", "settings"),
@@ -283,6 +288,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "PUT /api/groups/:id/visibility/ai": at("group", "manage-connections"),
   "PUT /api/groups/:id/visibility/questions": at("group", "write"),
   "POST /api/groups/:id/visibility/questions/suggest": at("group", "write"),
+  "POST /api/groups/:id/visibility/brand/suggest": at("group", "write"),
   "POST /api/groups/:id/visibility/ask": at("group", "write"),
   "GET /api/groups/:id/visibility/answers": at("group", "write"),
   "PUT /api/groups/:id/visibility/answers/recommends": at("group", "write"),

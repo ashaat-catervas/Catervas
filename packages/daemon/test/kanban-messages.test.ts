@@ -177,3 +177,55 @@ describe("each card in a conversation of its own, by the owner's request of 2026
     expect(await whereNotice(space.ada.id, "Start with the largest one.")).toBe(first);
   });
 });
+
+// Card kcard_4c5aa5ade1: the card given to an agent shows what the agent does with it, its steps and its pull request.
+describe("the agent's work, shown on its card", () => {
+  const card = (space: Workspace, body: Record<string, unknown>) =>
+    client.call<KanbanCardDetail>("POST", `/api/groups/${space.group.id}/kanban/cards`, body);
+  const read = (space: Workspace, id: string) => client.call<KanbanCardDetail>("GET", `/api/groups/${space.group.id}/kanban/cards/${id}`);
+  const until = async (check: () => Promise<boolean>) => {
+    const end = Date.now() + 10_000;
+    while (!(await check())) {
+      if (Date.now() > end) throw new Error("timed out");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+
+  it("says what the agent does in the card's conversation, lists its steps and names the pull request it led to", async () => {
+    const space = await makeWorkspace();
+    const made = await card(space, { title: "Fix the checkout page", assignee: space.ada.id });
+    const sessionId = await whereNotice(space.ada.id, "Fix the checkout page");
+    await until(async () => (await read(space, made.id)).work?.state === "idle");
+    const first = (await read(space, made.id)).work!;
+    expect(first).toMatchObject({ agent: { id: space.ada.id }, sessionId, steps: [], pullRequest: null });
+
+    await client.ask(space.ada.id, sessionId, "plan-steps [x] Find the fault | [>] Fix it | Open a pull request");
+    expect((await read(space, made.id)).work!.steps).toEqual([
+      { text: "Find the fault", status: "done" },
+      { text: "Fix it", status: "in_progress" },
+      { text: "Open a pull request", status: "pending" },
+    ]);
+    // The stand-in says back what it is told, as an agent says the address that `gh pr create` printed.
+    await client.ask(space.ada.id, sessionId, "Opened https://github.com/acme/shop/pull/7 and then https://github.com/acme/shop/pull/12");
+    expect((await read(space, made.id)).work!.pullRequest).toBe("https://github.com/acme/shop/pull/12");
+
+    // A reply under way in the card's conversation is work on the card.
+    await client.prompt(space.ada.id, sessionId, "stream 30 20");
+    await until(async () => (await read(space, made.id)).work?.state === "working");
+    await until(async () => (await read(space, made.id)).work?.state === "idle");
+
+    // In the board's finished column the card's work is finished.
+    const board = await client.call<{ columns: { id: string; name: string }[] }>("GET", `/api/groups/${space.group.id}/kanban`);
+    const done = board.columns.find((column) => /done/i.test(column.name))!;
+    await client.call("POST", `/api/groups/${space.group.id}/kanban/cards/${made.id}/move`, { columnId: done.id, index: 0 });
+    expect((await read(space, made.id)).work!.state).toBe("finished");
+  });
+
+  it("says that the work has not started where the agent has no conversation for the card, and shows nothing for a card of nobody", async () => {
+    const space = await makeWorkspace({ tellAssignee: false });
+    const quiet = await card(space, { title: "Not told to Ada", assignee: space.ada.id });
+    expect((await read(space, quiet.id)).work).toMatchObject({ state: "not-started", sessionId: null });
+    const nobody = await card(space, { title: "For nobody" });
+    expect((await read(space, nobody.id)).work).toBeUndefined();
+  });
+});

@@ -68,6 +68,21 @@ const TIMEOUT_MS = 30_000;
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 /** The page that holds the weekly reports, made once at the top level of the workspace. */
 export const REPORTS_PAGE = "Visibility reports";
+/**
+ * How much of the workspace's pages goes to the model that describes the brand: at most this many pages, this many
+ * characters of each and this many in all. 30,000 characters stay under the 12,000 tokens a call is counted as.
+ */
+const BRAND_PAGES = 12;
+const BRAND_PAGE_CHARACTERS = 6000;
+const BRAND_CHARACTERS = 30_000;
+/** Words in a page's name or text that make it more likely to describe the brand, its offer and its competitors. */
+const BRAND_WORDS = ["brand", "about", "company", "business", "product", "service", "offer", "position", "message", "competitor", "rival", "alternative", "market", "customer", "audience", "pricing", "website", "mission"];
+
+/** The workspace's pages that most likely describe the brand, as text for a model, and which pages they are. */
+export interface BrandDocuments {
+  pages: { id: string; path: string }[];
+  text: string;
+}
 
 /** The kinds of top rows kept for each week: searches, pages, countries and devices. */
 export type SearchDimension = "query" | "page" | "country" | "device";
@@ -329,7 +344,7 @@ export class Visibility {
     private readonly signIn: Pick<ConnectorSignIn, "begin" | "isSignedIn" | "hasLapsed" | "accessToken" | "signOut" | "route">,
     private readonly kanban: Pick<Kanban, "addCard" | "removeCard">,
     /** The workspace's pages, where the weekly report is written. */
-    private readonly items: Pick<WorkspaceItems, "summaries" | "createPage"> | null,
+    private readonly items: Pick<WorkspaceItems, "summaries" | "createPage" | "pageTexts"> | null,
     /** Google's Search Console service; a stand-in in the tests. */
     private readonly serviceUrl: string = SEARCH_CONSOLE_URL,
     private readonly now: () => number = Date.now,
@@ -389,6 +404,45 @@ export class Visibility {
     for (const name of brand?.otherNames ?? []) if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(name.trim())) hosts.add(name.trim().toLowerCase().replace(/^www\./, ""));
     const searches = sites[0] ? this.build(groupId, sites[0].siteUrl, "28d").queries.map((row) => row.key) : [];
     return { brand, hosts: [...hosts], searches };
+  }
+
+  /**
+   * The workspace's pages that most likely describe the brand, for the model that fills the brand step: pages whose
+   * name holds a word such as "brand", "about" or "competitors" first, then pages whose text holds such words, then the
+   * most recently changed. Visibility's own reports and empty pages are left out, and the text is cut to a size that
+   * keeps the call's cost inside its worst case.
+   */
+  brandDocuments(groupId: string): BrandDocuments {
+    if (!this.items) return { pages: [], text: "" };
+    const { brand, hosts } = this.brandOf(groupId);
+    const words = [...BRAND_WORDS, ...hosts.map((host) => host.split(".")[0]!), ...(brand ? [brand.name, ...brand.competitors] : [])]
+      .map((word) => word.toLowerCase())
+      .filter((word) => word.length >= 3);
+    const count = (text: string) => {
+      const lower = text.toLowerCase();
+      return words.reduce((sum, word) => sum + Math.min(lower.split(word).length - 1, 10), 0);
+    };
+    const all = this.items.pageTexts(groupId);
+    // The weekly reports sit inside one page, found by the id Visibility kept, or by its name when none was kept.
+    const holderId = this.store.visibilityReportWeek(groupId)?.pageId;
+    const holder = all.find((page) => page.id === holderId)?.path ?? REPORTS_PAGE;
+    const ranked = all
+      .filter((page) => page.path !== holder && !page.path.startsWith(`${holder}/`))
+      .map((page) => ({ ...page, markdown: page.markdown.trim() }))
+      .filter((page) => /\p{L}/u.test(page.markdown))
+      .map((page) => ({ page, score: count(page.name) * 20 + count(page.markdown) }))
+      .sort((a, b) => b.score - a.score || b.page.changedAt - a.page.changedAt);
+    const pages: BrandDocuments["pages"] = [];
+    const parts: string[] = [];
+    let left = BRAND_CHARACTERS;
+    for (const { page } of ranked) {
+      if (pages.length >= BRAND_PAGES || left < 500) break;
+      const body = page.markdown.slice(0, Math.min(BRAND_PAGE_CHARACTERS, left));
+      parts.push(`--- Page: ${page.path} ---\n${body}`);
+      pages.push({ id: page.id, path: page.path });
+      left -= body.length;
+    }
+    return { pages, text: parts.join("\n\n") };
   }
 
   /** The weekly report's timer. Its next wake-up skips a week whose report was written already, as when the day moved. */

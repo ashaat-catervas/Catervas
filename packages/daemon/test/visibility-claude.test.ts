@@ -48,13 +48,33 @@ describe("asking Claude through the workspace's agent", () => {
     const report = await client.call<AiReport>("GET", `/api/groups/${group.id}/visibility/answers`);
     expect(report.answers).toBe(2);
     const answers = report.questions.flatMap((question) => question.answers);
-    expect(answers.every((answer) => answer.model === CLAUDE_AGENT && answer.cost === 0)).toBe(true);
+    // Each answer carries the model the agent used, so that a change of model shows beside the answers.
+    expect(answers.map((answer) => [answer.model, answer.cost])).toEqual([[`${CLAUDE_AGENT}:small`, 0], [`${CLAUDE_AGENT}:small`, 0]]);
     expect(report.questions[0]!.answers[0]).toMatchObject({ text: "echo: Is Harbour Bakery good for bread?", named: ["Harbour Bakery"] });
-    // Each question went to a plain conversation of its own, with nothing of the workspace in what was sent.
-    const sent = (await client.events(agent.id)).filter((stored) => stored.event.type === "message.delta" && stored.event.role === "user");
-    expect(new Set(sent.map((stored) => stored.sessionId)).size).toBe(2);
-    expect(sent.map((stored) => (stored.event as { text: string }).text).join("")).not.toContain("<catervas-workspace>");
+    // Each question went to a plain conversation of its own, which was deleted once its answer was kept, so the
+    // agent's list of conversations holds none of them.
+    const sessions = await client.call<{ id: string }[]>("GET", `/api/agents/${agent.id}/sessions`);
+    expect(sessions).toEqual([]);
     expect((await view(group.id)).ai!.spentThisMonth).toBe(0);
+    // Asking again in the same week asks nothing more.
+    const eventsBefore = (await client.events(agent.id)).length;
+    await ai().askAndWait(group.id);
+    expect((await client.events(agent.id)).length).toBe(eventsBefore);
+  });
+
+  it("starts a stopped agent for the questions, and stops it again after them", async () => {
+    const { group, agent } = await workspace("Stopped agent", ["Where is the best bakery?"]);
+    await client.call("POST", `/api/agents/${agent.id}/stop`, {});
+    await client.waitForAgent(agent.id, (seen) => seen.state === "stopped");
+    await ai().askAndWait(group.id);
+    expect((await client.call<AiReport>("GET", `/api/groups/${group.id}/visibility/answers`)).answers).toBe(1);
+    await client.waitForAgent(agent.id, (seen) => seen.state === "stopped");
+    // An agent that was running stays running.
+    await client.call("POST", `/api/agents/${agent.id}/start`, {});
+    await client.waitForAgent(agent.id, (seen) => seen.state === "running");
+    await client.call("PUT", `/api/groups/${group.id}/visibility/questions`, { questions: [{ text: "Where is the best bakery?", kind: "buying" }, { text: "Any cake shop?", kind: "buying" }] });
+    await ai().askAndWait(group.id);
+    expect((await client.agent(agent.id)).state).toBe("running");
   });
 
   it("keeps no answer when the reply fails, as at the subscription's usage limit, and stops asking for that run", async () => {

@@ -44,6 +44,10 @@ Visibility suggests a brand name from your site's address. Correct it, then add 
 - **Competitors**, the brands that buyers compare with yours.
 - **Exclude answers that mean**, words that look like your brand but mean something else. For example, a bakery called Harbour can exclude "harbour" in the sense of a port.
 
+If your workspace's pages already describe the business, press **Fill from your pages**. Visibility chooses up to 12 pages that most likely describe the brand, such as an "About" or a "Competitors" page. It sends their text to the cheapest of your chosen models, in one call on your OpenRouter account, and fills all four fields from the answer. The call counts against your monthly limit. Visibility saves nothing yet, and it lists the pages that it read. Check each field and change what is not correct.
+
+The button needs OpenRouter. If the workspace is not connected to OpenRouter, an Owner can press **Connect OpenRouter** in the same place. Claude through your agent does not fill the brand.
+
 Press **Save the brand**. Visibility looks for these names in the answers of AI assistants. A brand name that holds a word you excluded counts only where it is written with its capital letters, so "a harbour bakery" does not count as "Harbour Bakery".
 
 ## The report
@@ -97,7 +101,9 @@ Only an Owner of the workspace can connect OpenRouter.
 
 If the workspace's agent runs Claude Code on your own Claude sign-in, Visibility can also ask Claude through it. You do not need OpenRouter for this. On the window that connects OpenRouter, choose **Claude, through** your agent among the models, or press **Use only Claude through** your agent. Under **Settings**, tick or untick **Also ask Claude through** your agent.
 
-Each question opens a new conversation of your agent, with nothing of the workspace in it: no pages, no connectors, no notes and no project folder. So Claude answers as it answers anyone. In these conversations the agent may search the web and read pages, and no other tool. Nobody is asked about a tool there. Claude searches the web when it chooses to, while the OpenRouter models always search. The conversations show in the agent's list of conversations.
+Each question opens a new conversation of your agent, with nothing of the workspace in it: no pages, no connectors, no notes and no project folder. So Claude answers as it answers anyone. In these conversations the agent may search the web and read pages, and no other tool. Nobody is asked about a tool there. Claude searches the web when it chooses to, while the OpenRouter models always search.
+
+Once Visibility has kept the answer, it deletes that conversation, so these conversations do not fill your agent's list. If the agent was stopped, Visibility starts it for the questions and stops it again after them. Each answer shows which Claude model gave it, such as "Claude (sonnet), through your agent".
 
 This way costs nothing on OpenRouter. It uses your Claude plan's usage, or it costs money if Claude Code signs in with a pay-as-you-go Console account. If your plan reaches its limit for now, or the agent does not answer within 5 minutes, Visibility keeps no answer and asks again in the next run. It is not offered for an agent that has a pay-as-you-go Anthropic key in Catervas, because each question would then cost money outside the monthly limit.
 

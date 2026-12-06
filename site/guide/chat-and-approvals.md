@@ -28,6 +28,19 @@ Until Catervas sends a waiting message, you can change it or remove it:
 
 The open dashboard page keeps the waiting messages. If you close or reload the page before Catervas sends them, the waiting messages are gone. The Stop button ends the current reply, and then Catervas sends the first waiting message at once. If the agent stops and starts again while messages wait, Catervas sends them when the agent is back. If the agent cannot continue their conversation after the restart, the first message starts a new conversation. The other messages follow it there, in the same order.
 
+### Sending a message into the agent's work
+
+You can also correct or guide the agent while it works, without stopping it. The agent reads your message at its next pause, for example after a step finishes. Then it continues the same work with your words in mind. Goose, Claude Code and Codex can do this. For other agent programs, the message waits for the end of the reply, as above.
+
+Claude Code reads the message at once. A command that still runs then continues in the background, and Claude Code goes on with the work when the command ends.
+
+To send a message into the agent's work:
+
+1. Write the message in the box while the agent works.
+2. Press **Send now**, or press Ctrl+Enter (Cmd+Enter on a Mac).
+
+A message that already waits above the box has a **Send now** arrow beside it, too. The chat shows the message at the place where the agent received it, with the words "Sent during the work" under it. A message with attached files always waits for the end of the reply. If the agent finishes before your message reaches it, Catervas sends the message as an ordinary message.
+
 ### Giving an agent a file
 
 You can attach a file to a message in two ways:

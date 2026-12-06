@@ -1,4 +1,6 @@
-import { FileText, MessagesSquare, Moon, Play, Search, Settings as SettingsIcon, Settings2, Sheet, Square, Sun, Layers, Mic, RotateCw } from "lucide-react";
+import { FileText, MessagesSquare, Moon, Play, Plus, Search, Settings as SettingsIcon, Settings2, Sheet, Square, Sun, Layers, Mic, RotateCw, UserCheck } from "lucide-react";
+import type { KanbanCardView } from "@catervas/daemon";
+import { chatAgentsIn } from "./goal";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createElement } from "react";
 import { iconFor, toneFor } from "./itemIcon";
@@ -10,7 +12,8 @@ import { setThemeChoice, useThemeChoice } from "./theme";
 import { Seal, StatusDot, statusOf } from "./ui";
 import { foldersOf, itemsOf } from "./workspaceItems";
 import { openDirectory } from "./Directory";
-import { HomeSymbol, LibrarySymbol, WaitingSymbol } from "./placeSymbols";
+import { BoardSymbol, HomeSymbol, LibrarySymbol, WaitingSymbol } from "./placeSymbols";
+import { commandWorkspace, newThingTitle } from "./commandActions";
 
 interface Entry {
   id: string;
@@ -20,13 +23,13 @@ interface Entry {
   /** Where it is, shown quietly after the label. */
   where?: string;
   icon: ReactNode;
-  section: "Go to" | "Agents" | "Workspaces" | ItemSection | "Actions";
+  section: "Go to" | "Agents" | "Workspaces" | ItemSection | "Cards" | "Actions";
   /** Shown only once something has been typed, so the empty list stays short. */
   onlyWhenSearching?: boolean;
   run: () => void;
 }
 
-const SECTIONS: Entry["section"][] = ["Agents", "Go to", "Workspaces", "Pages", "Spreadsheets, slides and creatives", "Actions"];
+const SECTIONS: Entry["section"][] = ["Agents", "Go to", "Workspaces", "Pages", "Spreadsheets, slides and creatives", "Cards", "Actions"];
 
 /** The command bar: type to go to any screen, agent, workspace or page, or to start and stop agents. */
 export function CommandBar({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -35,6 +38,28 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
   const [active, setActive] = useState(0);
   const state = useCatervas();
   const theme = useThemeChoice();
+  // The workspace the bar acts in: the one open on screen, or the only one there is (card kcard_39c9d2e84a).
+  const here = commandWorkspace(state);
+  // The cards of that workspace's board whose title or description holds what was typed, read from Catervas a moment
+  // after the typing stops, so that the board on screen is left as it is.
+  const [cardHits, setCardHits] = useState<{ words: string; cards: KanbanCardView[] }>({ words: "", cards: [] });
+  useEffect(() => {
+    const words = query.trim();
+    if (!open || here === null || words.length < 2) {
+      setCardHits({ words: "", cards: [] });
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => {
+      void store.searchCards(here, words).then((cards) => {
+        if (current) setCardHits({ words, cards: cards.slice(0, 8) });
+      });
+    }, 150);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [open, query, here]);
 
   useEffect(() => {
     const element = dialog.current;
@@ -178,6 +203,62 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         });
       }
     }
+    // Cards of the workspace on screen, found by Catervas: what was typed already matched them there.
+    const hereGroup = state.groups.find((group) => group.id === here);
+    const columnName = (card: KanbanCardView) => state.kanban[here ?? ""]?.columns.find((column) => column.id === card.columnId)?.name;
+    for (const card of cardHits.cards) {
+      list.push({
+        id: `card-${card.id}`,
+        label: card.title,
+        also: cardHits.words,
+        where: [hereGroup?.name, columnName(card)].filter(Boolean).join(" · "),
+        icon: <BoardSymbol size={15} />,
+        section: "Cards",
+        onlyWhenSearching: true,
+        run: () => store.openBoardCard(here!, card.id),
+      });
+    }
+    // Common actions in the workspace on screen: a new card or page with the words typed as its name, and giving the
+    // card open on the board to the workspace's agent.
+    const title = newThingTitle(query);
+    if (hereGroup && title !== null) {
+      list.push(
+        {
+          id: "new-card",
+          label: `New card: ${title}`,
+          also: "make add card task board",
+          where: hereGroup.name,
+          icon: <Plus size={14} />,
+          section: "Actions",
+          onlyWhenSearching: true,
+          run: () => void store.addCardAndOpen(hereGroup.id, title),
+        },
+        {
+          id: "new-page",
+          label: `New page: ${title}`,
+          also: "make add page note",
+          where: hereGroup.name,
+          icon: <FileText size={14} />,
+          section: "Actions",
+          onlyWhenSearching: true,
+          run: () => void store.createItem(hereGroup.id, "page", title),
+        },
+      );
+    }
+    const open = state.openCard;
+    const agent = open ? chatAgentsIn(open.groupId, state.agents)[0] : undefined;
+    const openCard = open ? state.kanban[open.groupId]?.cards.find((card) => card.id === open.cardId) : undefined;
+    if (open && agent && !(openCard?.assignee?.kind === "agent" && openCard.assignee.id === agent.id)) {
+      list.push({
+        id: "give-card",
+        label: `Give this card to ${agent.name}`,
+        also: `assign hand card agent ${openCard?.title ?? ""}`,
+        where: openCard?.title,
+        icon: <UserCheck size={14} />,
+        section: "Actions",
+        run: () => void store.changeKanbanCard(open.groupId, open.cardId, { assignee: agent.id }),
+      });
+    }
     const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
     list.push({
       id: "theme",
@@ -189,7 +270,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
       run: () => setThemeChoice(dark ? "light" : "dark"),
     });
     return list;
-  }, [state.agents, state.groups, theme]);
+  }, [state.agents, state.groups, state.kanban, state.openCard, theme, here, cardHits, query]);
 
   const searching = query.trim() !== "";
   const shown = entries.filter((entry) => (searching ? matchesQuery(entry, query) : !entry.onlyWhenSearching));
@@ -235,7 +316,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
             aria-expanded
             aria-controls="command-results"
             aria-activedescendant={ordered[pick] ? `command-${ordered[pick].id}` : undefined}
-            placeholder="Go to an agent, workspace or page…"
+            placeholder="Go to an agent, workspace, page or card, or make one…"
             spellCheck={false}
             autoComplete="off"
             className="bare h-12 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-ink-3"
