@@ -43,6 +43,8 @@ A message that already waits above the box has a **Send now** arrow beside it, t
 
 A message that you write in Discord or Slack while the agent works goes into the work in the same way, when the agent program can read it. Otherwise, the message waits for the end of the reply.
 
+An agent in Catervas Cloud reads a message during its work in the same way.
+
 ### Giving an agent a file
 
 You can attach a file to a message in two ways:
