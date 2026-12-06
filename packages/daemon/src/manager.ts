@@ -59,6 +59,9 @@ import {
   ConnectorAccess,
   EMPTY_ACCESS,
   applyAccessChange,
+  categoriesOf,
+  decide,
+  levelFor,
   connectorAccessView,
   type AccessChange,
   type AccessView,
@@ -106,7 +109,7 @@ import type { LoopBook } from "./loop-book.js";
 import { JOB_QUESTION, JOB_RUN_EFFORT, JOBS_CONNECTOR, JobRunner, type JobLimits, type SessionChoices } from "./job-runs.js";
 import { refuseSecondAgent } from "./one-agent.js";
 import { Notices, chatAgentOf, turnNews, type NoticeCaller, type NoticeLimits } from "./notices.js";
-import { JobBook, type JobOwner } from "./job-book.js";
+import { JobBook, type JobAccessNeed, type JobOwner } from "./job-book.js";
 import { syncSkills, type Library } from "./library.js";
 import { CATALOG } from "./catalog.js";
 import { ConnectorGate, type GateAnswer, type GateQuestion } from "./connector-gate.js";
@@ -557,6 +560,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         modelChoices: (agentId) => this.modelChoices(agentId),
         jobShelf: () => this.jobShelf(),
         jobMissingKeys: (jobId, name) => this.jobMissingKeys(jobId, name),
+        jobAccessNeeds: (jobId, runnerId) => this.jobAccessNeeds(jobId, runnerId),
         lendJobSkills: (agentId, runId, names) => this.lendJobSkills(agentId, runId, names),
         takeBackJobSkills: (agentId, runId) => this.takeBackJobSkills(agentId, runId),
         forgetJobKeys: (jobId) => this.vault.removePrefix(`agent/${jobId}/`),
@@ -2886,6 +2890,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   /** Ask the person about one connector tool call at Ask, with the three answers the spec names. */
   private async askAboutTool(question: GateQuestion, signal: AbortSignal | undefined): Promise<GateAnswer> {
     const name = this.store.getAgent(question.agentId)?.spec.name ?? "The agent";
+    this.noteJobAccessAsk(question);
     const text = [
       `${name} wants to use "${question.tool}" (${question.category}) in ${question.title}.`,
       ...(question.details ? [question.details] : []),
@@ -2904,6 +2909,39 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     );
     if (choice === null) return "withdrawn";
     return choice === "always" ? "always" : choice === "allow" ? "once" : "refuse";
+  }
+
+  /**
+   * When the question comes from a run of a job, keep its connector and category with the job, so that the job's
+   * screen can say that a run waits for the person there. The conversation is found as `askOwnerChoice` finds it.
+   */
+  private noteJobAccessAsk(question: GateQuestion): void {
+    const { agentId } = question;
+    const sessionId =
+      question.conversation !== undefined && this.store.getSession(agentId, question.conversation)
+        ? question.conversation
+        : ([...this.liveState(agentId).busy].pop() ?? null);
+    if (sessionId === null) return;
+    const jobId = this.jobs.jobOfSession(agentId, sessionId);
+    // A loop is kept as a job too, but it has no job screen to show the line on.
+    if (jobId === null || this.store.getJob(jobId)?.loop !== null) return;
+    this.store.noteJobAccessAsk(jobId, question.connector, question.category, Date.now());
+  }
+
+  /**
+   * The categories a job's runs had to ask about that would still be asked about now, for the agent that runs it:
+   * one the person since set to Always allow or Denied, or a connector the agent no longer has, is left out, and so
+   * is everything for an agent set to Allow everything, which is never asked.
+   */
+  jobAccessNeeds(jobId: string, runnerId: string): JobAccessNeed[] {
+    return this.store.jobAccessAsks(jobId).flatMap(({ connector, category: name }) => {
+      const subject = this.gateSubject(runnerId, connector);
+      if (!subject) return [];
+      const category = categoriesOf(connector, subject.held).find((each) => each.name === name);
+      if (!category) return [];
+      const { level } = levelFor(category, subject.own, subject.workspace);
+      return decide(level, subject.spec.approvals) === "ask" ? [{ connector, title: subject.title, category: name }] : [];
+    });
   }
 
   /** The connector as an agent uses it, for the check of its tool calls. */
