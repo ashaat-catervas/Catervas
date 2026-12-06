@@ -207,7 +207,8 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
               </p>
               <p>
                 2. ChatGPT then sends your browser to a page that does not open, at an address that starts with
-                "http://localhost:1455". Copy that whole address from the address bar, and paste it here.
+                "http://localhost:1455". This is expected: that page is meant for the agent's computer, not yours. Copy
+                that whole address from the address bar, and paste it here within 5 minutes of opening the sign-in page.
               </p>
               <form
                 className="flex items-center gap-2"
@@ -232,7 +233,7 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
                   Send
                 </Button>
               </form>
-              {sent && <p role="status" className="text-ink-2">Sent. {agent.name} starts again on your ChatGPT plan in a moment.</p>}
+              {sent && <p role="status" className="text-ink-2">Signed in. {agent.name} starts again on your ChatGPT plan in a moment.</p>}
             </>
           ) : (
             <p role="status" className="text-ink-2">Waking {agent.name} and getting the ChatGPT sign-in page…</p>

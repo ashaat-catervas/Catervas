@@ -71,9 +71,9 @@ To use your ChatGPT plan:
 1. Press **Sign in with ChatGPT**. Catervas wakes the agent, which takes a few seconds.
 2. Press **Open the ChatGPT sign-in page**, and sign in there.
 3. Copy the address of the page that ChatGPT then shows. The page does not open, and its address starts with `http://localhost:1455`.
-4. Paste the address into Catervas, and press **Send**.
+4. Paste the address into Catervas within 5 minutes of opening the sign-in page, and press **Send**. Catervas then says whether the sign-in worked.
 
-ChatGPT sends your browser to your own computer, not to the agent's computer in the cloud. This is why you paste the address. Catervas then passes the address on to Goose, and the agent starts again on your ChatGPT plan. **Use the workspace's key instead** leaves either account.
+ChatGPT sends your browser to your own computer, not to the agent's computer in the cloud. So the page cannot open, and that is expected. This is why you paste the address. Goose waits only 5 minutes for it, and each address works only once. If the time passed, start the sign-in again. Catervas then passes the address on to Goose, and the agent starts again on your ChatGPT plan. **Use the workspace's key instead** leaves either account.
 
 The workspace's spending limit does not apply to an agent on your own OpenRouter account or ChatGPT plan. You pay OpenRouter or OpenAI directly.
 
