@@ -72,6 +72,15 @@ async function standInServices(input: string | URL | Request, init?: RequestInit
     return json({ data: ids.map((id) => ({ type: "model", id, display_name: id })), has_more: false });
   }
   if (url.host === "api.github.test" && url.pathname === "/user") return json({ login: "ada-on-github" });
+  // The repositories the stand-in account reaches through Catervas's GitHub app, and that app's installation.
+  if (url.host === "api.github.test" && url.pathname === "/user/repos") {
+    return json([
+      { full_name: "Ada/Site", private: false },
+      { full_name: "ada/api", private: true },
+      { full_name: "acme/docs", private: false },
+    ]);
+  }
+  if (url.host === "api.github.test" && url.pathname === "/user/installations") return json({ installations: [{ app_slug: "catervas" }] });
   // OpenRouter's key exchange: a key for the code "good-code" with any secret, which the test checks separately.
   if (url.host === "openrouter.test" && url.pathname === "/api/v1/auth/keys" && request.method === "POST") {
     const asked = (await request.json()) as { code: string; code_verifier: string; code_challenge_method: string };
