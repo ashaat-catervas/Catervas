@@ -4,7 +4,7 @@ import { VisibilitySymbol } from "./placeSymbols";
 import { countryName, deviceName } from "./countries";
 import { AiAnswersTab, AiSettings, ConnectAi, NamedByAiTile, QuestionsStep } from "./VisibilityAi";
 import { FixesTab, TopFixes } from "./VisibilityFixes";
-import { BlogDraftsTab, DraftLimits } from "./VisibilityDrafts";
+import { BlogDraftsTab, DraftLimits, PublishSettings } from "./VisibilityDrafts";
 import { call, CLAUDE_AGENT, when, type AiReport, type AiView } from "./visibilityApi";
 import type { GroupView } from "@catervas/daemon";
 import { mayManagePeople, type Members } from "./people";
@@ -1035,6 +1035,7 @@ function SettingsTab({
           <AiSettings ai={view.ai} base={base} owner={owner} onChange={() => void onReload()} onStep={onStep} onProblem={onProblem} />,
         )}
       {section("Drafts", <DraftLimits base={base} owner={owner} onProblem={onProblem} />)}
+      {section("Where posts go", <PublishSettings base={base} groupId={decodeURIComponent(base.split("/")[3] ?? "")} owner={owner} onProblem={onProblem} />)}
       {section(
         "Schedule",
         <>

@@ -705,6 +705,8 @@ export class Visibility {
   async tick(): Promise<void> {
     // The AI part runs on its own, so that a workspace without Google still gets its answers (each task works alone).
     await this.ai?.tick().catch(() => undefined);
+    // Posts whose pull request waits for a merge (Phase 3, part 3).
+    await this.drafts?.tick().catch(() => undefined);
     for (const record of this.store.listVisibility()) {
       try {
         this.writeWeekly(record);

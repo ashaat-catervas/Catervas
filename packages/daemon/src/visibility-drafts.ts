@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CatervasError } from "./errors.js";
 import type { WorkspaceItems } from "./items.js";
+import type { GitHub } from "./github.js";
 import type { Kanban } from "./kanban.js";
 import { newId } from "./names.js";
 import type { Store } from "./store.js";
@@ -23,7 +24,7 @@ import type { VisibilityFix } from "./visibility-fixes.js";
  */
 
 export type DraftKind = "blog" | "change";
-export type DraftState = "asked" | "draft" | "approved" | "rejected";
+export type DraftState = "asked" | "draft" | "approved" | "rejected" | "in-review" | "published";
 
 export interface VisibilityDraftRecord {
   id: string;
@@ -48,6 +49,38 @@ export interface VisibilityDraftRecord {
   writtenAt: number | null;
   changedBy: string | null;
   changedAt: number | null;
+  /** Publish as a GitHub pull request (part 3): the repository, the pull request, and the post's address once merged. */
+  prRepo?: string | null;
+  prNumber?: number | null;
+  prUrl?: string | null;
+  liveUrl?: string | null;
+  /** The person who pressed Publish, who is the post's author. */
+  publishedBy?: string | null;
+  publishedAt?: number | null;
+  /** When GitHub was last asked whether the pull request was merged. */
+  checkedAt?: number | null;
+  /** Why the draft came back, such as a pull request closed without a merge. */
+  note?: string | null;
+}
+
+/** Where a workspace's blog posts go when a person presses Publish. */
+export interface PublishingSettings {
+  way: "github" | null;
+  /** "owner/name" of one of the workspace's repositories. */
+  repo: string | null;
+  /** The folder of the posts in the repository, such as "content/blog"; empty for the top. */
+  folder: string | null;
+  /** The branch the pull request goes into; null for the repository's default branch. */
+  base: string | null;
+  /** The address the site gives its posts, such as https://example.com/blog/, to which the post's address is added. */
+  postsUrl: string | null;
+}
+
+/** What Publish needs of GitHub and of the workspace's GitHub account. */
+export interface DraftPublisher {
+  github: Pick<GitHub, "openFilePullRequest" | "pullRequestState" | "repositories">;
+  /** The workspace's GitHub account and its chosen repositories (null: every one the account reaches), or null without one. */
+  accountOf(groupId: string): { accountId: string; repositories: string[] | null } | null;
 }
 
 export interface DraftChecks {
@@ -66,6 +99,7 @@ export interface VisibilityDraft extends Omit<VisibilityDraftRecord, "groupId"> 
 
 export interface DraftsView {
   limits: { perDay: number; waiting: number };
+  publishing: PublishingSettings & { githubConnected: boolean };
   /** Blog drafts asked for today, on this computer's clock, and drafts that wait for a person's choice. */
   blogToday: number;
   waitingNow: number;
@@ -91,6 +125,23 @@ export const DraftLimitsInput = z.object({
   perDay: z.number().int().min(0).max(10),
   waiting: z.number().int().min(1).max(20),
 });
+const FOLDER = /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/;
+export const PublishingInput = z.object({
+  way: z.enum(["github"]).nullable(),
+  repo: z.string().trim().regex(/^[\w.-]+\/[\w.-]+$/, "Choose one of the workspace's repositories.").nullable().default(null),
+  folder: z
+    .string()
+    .trim()
+    .transform((value) => value.replace(/^\/+|\/+$/g, ""))
+    .refine((value) => value === "" || (FOLDER.test(value) && !value.split("/").includes("..") && !value.split("/").includes(".")), "Write the folder as names joined by /, such as content/blog.")
+    .default(""),
+  base: z.string().trim().max(200).regex(/^[\w./-]*$/, "That does not look like a branch name.").default(""),
+  postsUrl: z.union([z.literal(""), z.string().trim().url("Write the address of your posts in full, such as https://example.com/blog/.").regex(/^https?:\/\//, "The address of your posts starts with https://.")]).default(""),
+});
+
+/** How often GitHub is asked whether a post's pull request was merged. */
+export const PR_CHECK_MS = 10 * 60_000;
+
 export const SaveDraftInput = z.object({
   draft: z.string().trim().min(1),
   title: z.string().trim().min(1).max(120),
@@ -173,7 +224,114 @@ export class VisibilityDrafts {
     /** The agent the person talks to in the workspace, who drafts; null when the workspace has none. */
     private readonly chatAgent: (groupId: string) => { id: string; name: string } | null,
     private readonly now: () => number = Date.now,
+    /** GitHub, for Publish; null where the host cannot publish. */
+    private readonly publisher: DraftPublisher | null = null,
   ) {}
+
+  publishing(groupId: string): PublishingSettings {
+    return this.store.visibilityPublishing(groupId);
+  }
+
+  /** Choose where blog posts go. A repository must be one the workspace's GitHub account may use. */
+  async savePublishing(groupId: string, body: unknown): Promise<DraftsView> {
+    const input = PublishingInput.parse(body);
+    if (input.way === "github") {
+      if (!input.repo) throw new CatervasError(400, "Choose the repository that holds your site.");
+      const account = this.publisher?.accountOf(groupId);
+      if (!this.publisher || !account) throw new CatervasError(400, "Connect GitHub to the workspace first, with the GitHub button at the top of the workspace.");
+      const allowed = account.repositories ?? (await this.publisher.github.repositories(account.accountId)).map((repo) => repo.fullName);
+      if (!allowed.some((repo) => repo.toLowerCase() === input.repo!.toLowerCase())) {
+        throw new CatervasError(400, `${input.repo} is not one of the workspace's repositories. Connect it with the GitHub button at the top of the workspace first.`);
+      }
+    }
+    this.store.setVisibilityPublishing(
+      groupId,
+      { way: input.way, repo: input.way ? input.repo : null, folder: input.folder || null, base: input.base || null, postsUrl: input.postsUrl || null },
+    );
+    return this.view(groupId);
+  }
+
+  /**
+   * A person presses Publish on a blog draft. With the GitHub way, Visibility opens a pull request that adds the post
+   * as one Markdown file, under the workspace's GitHub account, and names the person as the author. It never merges.
+   */
+  async publish(groupId: string, draftId: string, person: string): Promise<DraftsView> {
+    const record = this.record(groupId, draftId);
+    if (record.kind !== "blog") throw new CatervasError(400, "Only a blog post is published. Approve a drafted change instead.");
+    if (record.state !== "draft") throw new CatervasError(400, record.state === "in-review" ? "This post already has a pull request." : "Only a written draft can be published.");
+    const settings = this.publishing(groupId);
+    if (settings.way !== "github" || !settings.repo) throw new CatervasError(400, "Choose where posts go first, under Settings in Visibility.");
+    const account = this.publisher?.accountOf(groupId);
+    if (!this.publisher || !account) throw new CatervasError(400, "Connect GitHub to the workspace first, with the GitHub button at the top of the workspace.");
+    if (account.repositories !== null && !account.repositories.some((repo) => repo.toLowerCase() === settings.repo!.toLowerCase())) {
+      throw new CatervasError(400, `${settings.repo} is no longer one of the workspace's repositories. Connect it again, or choose another under Settings.`);
+    }
+    if (!record.pageId || !this.items.summaries(groupId).some((item) => item.id === record.pageId)) throw new CatervasError(400, "The page of this draft was deleted. Bring it back from Deleted pages first.");
+    if (!SLUG.test(record.slug)) throw new CatervasError(400, "Give the post an address first, with Change the title and address.");
+    const markdown = this.items.readPage(groupId, record.pageId).markdown.trim();
+    const day = new Date(this.now());
+    const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+    const file = [
+      "---",
+      `title: ${JSON.stringify(record.title)}`,
+      `description: ${JSON.stringify(record.description)}`,
+      `date: ${date}`,
+      `author: ${JSON.stringify(person)}`,
+      `slug: ${record.slug}`,
+      "---",
+      "",
+      markdown,
+      "",
+    ].join("\n");
+    const path = `${settings.folder ? `${settings.folder}/` : ""}${record.slug}.md`;
+    const branch = `visibility/${record.slug}-${String(this.now()).slice(-8)}`;
+    const opened = await this.publisher.github.openFilePullRequest(account.accountId, settings.repo, {
+      base: settings.base,
+      branch,
+      path,
+      content: file,
+      message: `Add the blog post "${record.title}"`,
+      title: `Blog post: ${record.title}`,
+      body: [
+        `${person} pressed Publish on this post in Visibility, in Catervas, and is its author. The workspace's GitHub account opened this pull request for them.`,
+        "",
+        `The post answers: "${record.fix.subject}".`,
+        "",
+        "Merge it to put the post live. Catervas never merges it.",
+      ].join("\n"),
+    });
+    const at = this.now();
+    const changed: VisibilityDraftRecord = { ...record, state: "in-review", prRepo: settings.repo, prNumber: opened.number, prUrl: opened.url, publishedBy: person, publishedAt: at, checkedAt: at, note: null, changedBy: person, changedAt: at };
+    this.store.putVisibilityDraft(changed);
+    this.markFix(groupId, changed, "approved", person);
+    return this.view(groupId);
+  }
+
+  /**
+   * Ask GitHub about each post in review, at most every ten minutes: merged makes it published and its fix done, and
+   * closed without a merge makes it a draft again, with a note.
+   */
+  async tick(): Promise<void> {
+    if (!this.publisher) return;
+    for (const draft of this.store.visibilityDraftsInReview()) {
+      if (!draft.prRepo || !draft.prNumber || (draft.checkedAt ?? 0) + PR_CHECK_MS > this.now()) continue;
+      const account = this.publisher.accountOf(draft.groupId);
+      if (!account) continue;
+      const state = await this.publisher.github.pullRequestState(account.accountId, draft.prRepo, draft.prNumber).catch(() => null);
+      const at = this.now();
+      if (state === "merged") {
+        const postsUrl = this.publishing(draft.groupId).postsUrl;
+        const published: VisibilityDraftRecord = { ...draft, state: "published", checkedAt: at, liveUrl: postsUrl ? `${postsUrl.replace(/\/+$/, "")}/${draft.slug}` : null };
+        this.store.putVisibilityDraft(published);
+        this.markFix(draft.groupId, published, "shipped", draft.publishedBy ?? "Owner");
+      } else if (state === "closed") {
+        this.store.putVisibilityDraft({ ...draft, state: "draft", checkedAt: at, note: `The pull request was closed without a merge, ${new Date(at).toISOString().slice(0, 10)}. The post is a draft again.` });
+        this.markFix(draft.groupId, draft, "drafted", draft.writtenBy ?? "the agent");
+      } else {
+        this.store.putVisibilityDraft({ ...draft, checkedAt: at });
+      }
+    }
+  }
 
   limits(groupId: string): { perDay: number; waiting: number } {
     return this.store.visibilityDraftLimits(groupId) ?? DEFAULT_DRAFT_LIMITS;
@@ -192,6 +350,7 @@ export class VisibilityDrafts {
     });
     return {
       limits: this.limits(groupId),
+      publishing: { ...this.publishing(groupId), githubConnected: this.publisher?.accountOf(groupId) != null },
       blogToday: records.filter((draft) => draft.kind === "blog" && localDay(draft.askedAt) === today).length,
       waitingNow: records.filter((draft) => draft.state === "asked" || draft.state === "draft").length,
       drafts,
@@ -314,6 +473,7 @@ export class VisibilityDrafts {
     }
     if (state === "draft" && (record.state !== "rejected" || record.pageId === null)) throw new CatervasError(400, "Only a rejected draft that the agent wrote can be opened again.");
     if (state === "rejected" && record.state === "rejected") return this.view(groupId);
+    if (record.state === "in-review" || record.state === "published") throw new CatervasError(400, "This post has a pull request. Close it on GitHub to make the post a draft again.");
     const changed = { ...record, state, changedBy: by, changedAt: this.now() };
     this.store.putVisibilityDraft(changed);
     this.markFix(groupId, changed, state === "approved" ? "approved" : state === "draft" ? "drafted" : "new", by);
@@ -347,7 +507,7 @@ export class VisibilityDrafts {
    * Keep the fix's state in step with its draft. A fix someone marked done or rejected keeps that choice, and a
    * draft that goes back to "new" drops the kept state, so the fix is open again.
    */
-  private markFix(groupId: string, draft: VisibilityDraftRecord, state: "drafted" | "approved" | "new", by: string): void {
+  private markFix(groupId: string, draft: VisibilityDraftRecord, state: "drafted" | "approved" | "new" | "shipped", by: string): void {
     const kept = this.store.visibilityFixes(groupId).find((fix) => fix.id === draft.fixId);
     if (kept && (kept.state === "shipped" || kept.state === "rejected")) return;
     if (state === "new") {

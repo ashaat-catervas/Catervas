@@ -282,6 +282,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/groups/:id/visibility/fixes/:fix/draft": at("group", "write"),
   "GET /api/groups/:id/visibility/drafts": at("group", "write"),
   "PUT /api/groups/:id/visibility/drafts/limits": at("group", "manage-connections"),
+  "PUT /api/groups/:id/visibility/publishing": at("group", "manage-connections"),
+  "POST /api/groups/:id/visibility/drafts/:draft/publish": at("group", "write"),
   "PUT /api/groups/:id/visibility/drafts/:draft/state": at("group", "write"),
   "PUT /api/groups/:id/visibility/drafts/:draft": at("group", "write"),
   "DELETE /api/groups/:id/visibility/drafts/:draft": at("group", "write"),
