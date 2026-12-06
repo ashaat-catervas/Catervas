@@ -149,6 +149,15 @@ export function cloudHarnesses(env: { CLOUD_PROGRAMS?: string }): HarnessView[] 
   return ALL_CLOUD_HARNESSES.filter((harness) => allowed.includes(harness.id));
 }
 
+/** How many agents one workspace may have when the deployment sets no number of its own. */
+export const AGENTS_PER_WORKSPACE = 10;
+
+/** The most agents in one workspace, from the deployment's `AGENTS_PER_WORKSPACE`, or the default. */
+export function agentsPerWorkspace(env: Pick<CloudEnv, "AGENTS_PER_WORKSPACE">): number {
+  const set = Number(env.AGENTS_PER_WORKSPACE);
+  return Number.isInteger(set) && set > 0 ? set : AGENTS_PER_WORKSPACE;
+}
+
 /** The refusal of a program the deployment does not offer, naming those it does. */
 function notOffered(env: { CLOUD_PROGRAMS?: string }): CatervasError {
   return new CatervasError(400, `Agents in the cloud run ${cloudHarnesses(env).map((harness) => harness.name).join(" or ")} for now.`);
@@ -565,6 +574,11 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       const input = CreateAgentInput.parse(call.body);
       if (!input.groupId) throw new CatervasError(400, "In the cloud every agent is made in a workspace. Say which one.");
       await role(input.groupId, "manage-agents");
+      // A cap on agents in one workspace, so that one Owner cannot make agents without end (gap 11 of the cloud audit).
+      const most = agentsPerWorkspace(env);
+      if ((await accounts.agentsOf(input.groupId)).length >= most) {
+        throw new CatervasError(409, `This workspace has ${most} agents, the most that one workspace can have in the cloud. Delete an agent to make another.`);
+      }
       return reply.code(201).send(await makeAgent!(input.groupId, input));
     });
     /** The workspace of an agent, checking that the caller holds the right there. */

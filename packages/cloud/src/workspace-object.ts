@@ -51,6 +51,8 @@ export interface CloudEnv {
   /** The one count of awake containers for the whole deployment, and the most that may be awake at once. */
   CONTAINER_COUNT?: DurableObjectNamespace<ContainerCountObject>;
   CONTAINER_CEILING?: string;
+  /** The most agents one workspace may have. Left out, 10 (production plan, gap 11 of the cloud audit). */
+  AGENTS_PER_WORKSPACE?: string;
   /**
    * The most containers that may be awake at once in one workspace, and in one organisation across its workspaces,
    * so that one busy workspace or company cannot make every other one wait. Left out, there is no such cap. The
