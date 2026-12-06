@@ -3,6 +3,7 @@ import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
 import { PERSON_HEADER } from "../src/workspace-object.js";
+import { ANOTHER_SITE, fromAnotherSite } from "../src/worker.js";
 
 type Answer = { status: number; body: any };
 
@@ -35,6 +36,22 @@ async function workspace() {
 }
 
 describe("the Worker", () => {
+  // Gap 8 of the cloud audit: the Worker never looked at which site a request came from.
+  it("refuses a change or a live connection from a page on another site, and passes its own pages and programs", async () => {
+    const at = (method: string, headers: Record<string, string>) => new Request("https://catervas.test/api/groups", { method, headers });
+    expect(fromAnotherSite(at("POST", { origin: "https://hostile.example" }))).toBe(true);
+    expect(fromAnotherSite(at("DELETE", { origin: "null" }))).toBe(true);
+    expect(fromAnotherSite(at("GET", { upgrade: "websocket", origin: "https://hostile.example" }))).toBe(true);
+    expect(fromAnotherSite(at("POST", { "sec-fetch-site": "cross-site" }))).toBe(true);
+    expect(fromAnotherSite(at("POST", { origin: "https://catervas.test" }))).toBe(false);
+    expect(fromAnotherSite(at("GET", { upgrade: "websocket", origin: "https://catervas.test" }))).toBe(false);
+    expect(fromAnotherSite(at("POST", {}))).toBe(false);
+    expect(fromAnotherSite(at("GET", { origin: "https://hostile.example" }))).toBe(false);
+    const refused = await call("ada", "POST", "/api/groups", { name: "From a hostile page" }, { origin: "https://hostile.example" });
+    expect(refused).toEqual({ status: 403, body: { error: ANOTHER_SITE } });
+    expect((await call("ada", "POST", "/api/groups", { name: `From its own page ${++made}` }, { origin: "https://catervas.test" })).status).toBe(201);
+  });
+
   it("checks only the caller in a workspace of 1500 people, and its object keeps the whole list", async () => {
     const id = await workspace();
     // Bo signs in once, so the invitation becomes a membership.
