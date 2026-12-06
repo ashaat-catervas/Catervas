@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AiReport } from "../src/visibility-ai.js";
 import { aiFixes, fixId, googleFixes, mergeFixes, NEAR_FIXES_PER_SITE, pathOf, type KeptFix } from "../src/visibility-fixes.js";
+import { checkDraft } from "../src/visibility-drafts.js";
 
 /* Visibility's fixes are worked out from numbers already kept, so these tests need no stand-in service. */
 
@@ -83,5 +84,21 @@ describe("joining the fixes with people's choices", () => {
     expect(fixId("near-first-page", SITE, " Sourdough ")).toBe(fixId("near-first-page", SITE, "sourdough"));
     expect(fixId("near-first-page", SITE, "sourdough")).not.toBe(fixId("near-first-page", "https://other.com/", "sourdough"));
     expect(pathOf("https://harbourbakery.com")).toBe("/");
+  });
+});
+
+describe("the checks a program can do on a draft", () => {
+  const kinds = "rye spelt barley oat wheat corn millet sorghum teff quinoa buckwheat emmer einkorn kamut durum rice chestnut almond hazel walnut".split(" ");
+  const long = kinds.map((kind) => `Our ${kind} loaf is baked before dawn and sold warm at the counter each morning.`).join(" ").repeat(2);
+  it("checks the title, the description and the address of a blog post only", () => {
+    const blog = checkDraft({ kind: "blog", title: "x".repeat(61), description: "", slug: "" }, long, []);
+    expect(blog.problems).toEqual(["The title has 61 characters. Google shows about 60 in its results.", "The description for search results is empty.", "The post has no address."]);
+    expect(checkDraft({ kind: "change", title: "x".repeat(61), description: "", slug: "" }, "Change the title of /menu.", []).problems).toEqual([]);
+  });
+
+  it("finds a near copy of another page, and lists the sentences with numbers, quotations and claims", () => {
+    const checks = checkDraft({ kind: "blog", title: "Bread", description: "d".repeat(80), slug: "bread" }, `${long}\n\nWe sold 2,000 loaves. "Best in town," says a review. The crust is dark.`, [{ name: "About us", markdown: long }]);
+    expect(checks.problems).toEqual([expect.stringMatching(/^9\d% of the draft is the same as the page "About us"\.$/)]);
+    expect(checks.facts).toEqual(["We sold 2,000 loaves.", '"Best in town," says a review.']);
   });
 });

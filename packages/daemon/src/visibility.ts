@@ -7,6 +7,7 @@ import type { ConnectorSignIn } from "./oauth.js";
 import type { Store } from "./store.js";
 import { onSite, type AiReport, type AiView, type VisibilityAi } from "./visibility-ai.js";
 import { aiFixes, FixChoiceInput, googleFixes, mergeFixes, type VisibilityFix } from "./visibility-fixes.js";
+import type { VisibilityDrafts } from "./visibility-drafts.js";
 
 /*
  * Visibility: how Google finds a workspace's site (owner, 5 December 2026; the plan is the page "Search and AI
@@ -340,6 +341,8 @@ export class Visibility {
   private readonly inspectionErrors = new Map<string, string>();
   /** The AI part (visibility-ai.ts), which the workspace manager gives once it is made. */
   ai: VisibilityAi | null = null;
+  /** The drafts the workspace's agent writes for the fixes (visibility-drafts.ts), which the workspace manager gives. */
+  drafts: VisibilityDrafts | null = null;
 
   constructor(
     private readonly store: Store,
@@ -615,6 +618,12 @@ export class Visibility {
       ...(ai && { ai }),
       ...(fixes.length > 0 && { fixes }),
     };
+  }
+
+  /** The agent hands back a draft it was asked for on a card (save_visibility_draft). */
+  saveDraft(caller: { groupId: string; agentName: string }, args: unknown): unknown {
+    if (!this.drafts) throw new CatervasError(404, "This Catervas keeps no drafts for Visibility.");
+    return this.drafts.save(caller, args);
   }
 
   /** The open fixes, best first, for the agent: what to do and why, without the answers' own words. */

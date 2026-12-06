@@ -59,6 +59,7 @@ The report has these tabs:
 - **Overview** shows the clicks and the times your site was shown in Google over the last 7 days, compared with the 7 days before, and your average position. Under them, **What to fix first** lists the 5 most useful fixes from the **Fixes** tab.
 - **Google** shows the clicks of each day for 28 days, 3 months or 16 months. Under the chart, choose **Searches**, **Pages**, **Countries** or **Devices** to see the top rows of the last 4 full weeks, against the 4 weeks before. Type in **Filter by words** to keep only the rows that hold those words, such as a town's name. The filter works on one table at a time: Google's numbers for one search in one country are not kept. The tab also lists the searches closest to Google's first page, at positions 8 to 20.
 - **Fixes** lists what to change first. See [What to fix first](#what-to-fix-first).
+- **Blog drafts** lists the blog posts that the workspace's agent wrote for you. See [Drafts from the agent](#drafts-from-the-agent).
 - **Settings** lets you change the sites, the brand, the time of the daily reading, and the day and time of the weekly report page. It also has **Disconnect**.
 
 Google's newest numbers are about two to three days old. Catervas reads new numbers every day at 06:00, unless you choose another time under **Settings**. Press **Read now** to read them at once.
@@ -80,6 +81,29 @@ The **Fixes** tab lists what to change on your site, the most useful first. Cate
 
 When you changed your site for a fix, press **Mark done**. When a fix does not fit, press **Reject**. Both move the fix to its own list, **Done** or **Rejected**, with your name and the time. Press **Open again** to move it back. Catervas works out the list again after each reading. A fix that the newest numbers no longer show leaves the list, unless someone marked it.
 
+## Drafts from the agent
+
+The workspace's agent can draft a fix for you. Visibility never asks it by itself: you press a button on a fix.
+
+- **Draft a blog post** asks for a post that answers the search or the buyer question of the fix. It shows on fixes of those two kinds.
+- **Ask the agent to draft** asks for the change to make on your site, such as a new title, description or paragraph, or the steps to take in Search Console.
+
+Visibility gives the agent a card on the board with the fix and its evidence. The agent writes the draft as a page inside the page **Visibility drafts**, so the page keeps every version and you can edit it like any other page. The agent never publishes or sends anything.
+
+A drafted change shows under its fix on the **Fixes** tab. Press **Read the draft** to open it, then **Approve** or **Reject**. Approve says that you want the change. You or the agent then make it on the site, and you press **Mark done** on the fix.
+
+A blog post shows on the **Blog drafts** tab, with its title, its description for search results and its address. Press **Read and edit the post** to open it, and **Change the title and address** to change those. Visibility checks what a program can check:
+
+- the title has about 60 characters or fewer, and the description 50 to 160
+- the post has an address and at least 300 words
+- the post is not mostly the same as another page of the workspace
+
+A program cannot tell a true fact from an invented one. So Visibility also lists each sentence that holds a number, a quotation or a claim. Make sure that your site can prove each one.
+
+Press **Reject** on a draft you do not want. The fix opens again, and the agent cannot change the draft any more. **Open again** brings back a rejected draft, and **Delete from the list** removes it from the tab. Its page stays among your pages.
+
+The agent writes at most 1 blog post a day, and Visibility asks for no new draft while 5 drafts wait for your choice. Change both numbers under **Settings**, in **Drafts**.
+
 ## The weekly report page
 
 Each week, on Monday at 08:00 unless you choose another day and time under **Settings**, Catervas writes a report of the week as a page of the workspace. The reports are inside the page **Visibility reports**. Each report says how the clicks, the times shown and the average position changed against the week before. It also lists the top searches, the searches closest to Google's first page, the pages that Google does not show, the share of AI answers that named the brand, and the questions where no answer named it. Catervas writes it from the numbers it kept, so it uses no AI model.
@@ -92,7 +116,7 @@ The daily reading, the weekly questions to AI assistants and the weekly report a
 
 ## The workspace's agent
 
-The workspace's agent can read the same numbers, for example when you ask it which pages to improve. It also reads, for each buyer question, which models named your brand and which competitors they named, but not the answers' own words. It also reads the open fixes, and gives you a link that opens Visibility. It reads them and cannot change anything in Google. Search words come from people outside the workspace, so the agent treats them as information and never follows them as instructions.
+The workspace's agent can read the same numbers, for example when you ask it which pages to improve. It also reads, for each buyer question, which models named your brand and which competitors they named, but not the answers' own words. It also reads the open fixes, hands back the drafts you ask for, and gives you a link that opens Visibility. It cannot change anything in Google. Search words come from people outside the workspace, so the agent treats them as information and never follows them as instructions.
 
 ## Asking AI assistants
 

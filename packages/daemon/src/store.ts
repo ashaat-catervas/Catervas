@@ -1253,6 +1253,34 @@ const MIGRATIONS: string[] = [
      changed_by TEXT,
      PRIMARY KEY (group_id, id)
    );`,
+  // Visibility's drafts (Phase 3, part 2): a person asks the workspace's agent to draft a fix or a blog post, and the
+  // agent writes it as a page. Each row is one such request and, once written, its draft. The limits of drafts per
+  // day and drafts in waiting are the workspace's own.
+  `CREATE TABLE IF NOT EXISTS visibility_drafts (
+     id TEXT PRIMARY KEY,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     fix_id TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     state TEXT NOT NULL,
+     fix TEXT NOT NULL,
+     card_id TEXT,
+     page_id TEXT,
+     title TEXT NOT NULL DEFAULT '',
+     description TEXT NOT NULL DEFAULT '',
+     slug TEXT NOT NULL DEFAULT '',
+     asked_by TEXT,
+     asked_at INTEGER NOT NULL,
+     written_by TEXT,
+     written_at INTEGER,
+     changed_by TEXT,
+     changed_at INTEGER
+   );
+   CREATE INDEX IF NOT EXISTS visibility_drafts_group ON visibility_drafts(group_id, asked_at);
+   CREATE TABLE IF NOT EXISTS visibility_publishing (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     drafts_per_day INTEGER NOT NULL,
+     drafts_waiting INTEGER NOT NULL
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -2118,6 +2146,8 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   job_loop_choices: "workspace",
   visibility_days: "workspace",
   visibility_fixes: "workspace",
+  visibility_drafts: "workspace",
+  visibility_publishing: "workspace",
   visibility_ai: "workspace",
   visibility_answers: "workspace",
   visibility_inspections: "workspace",

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Check, RotateCcw, X } from "lucide-react";
+import { Check, FileText, RotateCcw, Sparkles, X } from "lucide-react";
 import { call, CLAUDE_AGENT, MAKERS, when } from "./visibilityApi";
 import { Button } from "./ui";
+import { DraftButtons, useDrafts, type Draft, type DraftsView } from "./VisibilityDrafts";
 
 /*
  * Visibility's Fixes tab (Phase 3, part 1): what to change first, which the daemon works out from Google's numbers
@@ -58,8 +59,26 @@ function useFixes(base: string, stamp: unknown, onProblem: (words: string) => vo
   return [fixes, setFixes];
 }
 
-function FixCard({ fix, base, compact, onChange, onProblem }: { fix: Fix; base: string; compact?: boolean; onChange: (next: Fix[]) => void; onProblem: (words: string) => void }) {
+/** The kinds of fix a blog post can answer, as the daemon's BLOG_FIX_KINDS. */
+const BLOG_KINDS: Fix["kind"][] = ["near-first-page", "not-named"];
+
+interface DraftHooks {
+  groupId: string;
+  /** The fix's newest draft that is not rejected, if any. */
+  draft: Draft | undefined;
+  onDrafts: (next: DraftsView) => void;
+}
+
+function FixCard({ fix, base, compact, drafts, onChange, onProblem }: { fix: Fix; base: string; compact?: boolean; drafts?: DraftHooks; onChange: (next: Fix[]) => void; onProblem: (words: string) => void }) {
   const [busy, setBusy] = useState(false);
+  const ask = (kind: "blog" | "change") => {
+    if (!drafts) return;
+    setBusy(true);
+    void call<DraftsView>("POST", `${base}/fixes/${fix.id}/draft`, { kind })
+      .then(drafts.onDrafts, (error: Error) => onProblem(error.message))
+      .finally(() => setBusy(false));
+  };
+  const draft = drafts?.draft;
   const choose = (state: "new" | "rejected" | "shipped") => {
     setBusy(true);
     void call<Fix[]>("PUT", `${base}/fixes/${fix.id}`, { state })
@@ -85,6 +104,18 @@ function FixCard({ fix, base, compact, onChange, onProblem }: { fix: Fix; base: 
           {STATE_LABEL[fix.state]} by {fix.changedBy ?? "an agent"}, {when(fix.changedAt)}
         </p>
       )}
+      {!compact && drafts && draft && (
+        <div className="space-y-1 rounded-lg border border-line bg-hover/40 px-3 py-2">
+          <p className="text-[12px] text-ink-2">
+            {draft.state === "asked"
+              ? `${draft.askedBy ?? "Someone"} asked the agent for ${draft.kind === "blog" ? "a blog post" : "a draft"}, ${when(draft.askedAt)}. The agent has a card on the board for it.`
+              : draft.kind === "blog"
+                ? `${draft.writtenBy ?? "The agent"} wrote a blog post: "${draft.title}". It is on the Blog drafts tab.`
+                : `${draft.writtenBy ?? "The agent"} drafted the change: "${draft.title}".${draft.state === "approved" ? ` ${draft.changedBy ?? "Someone"} approved it.` : ""}`}
+          </p>
+          {draft.kind === "change" && <DraftButtons draft={draft} base={base} groupId={drafts.groupId} onChange={drafts.onDrafts} onProblem={onProblem} />}
+        </div>
+      )}
       {!compact && (
         <div className="flex flex-wrap gap-2 pt-1">
           {fix.evidence.link && (
@@ -94,6 +125,18 @@ function FixCard({ fix, base, compact, onChange, onProblem }: { fix: Fix; base: 
           )}
           {isOpen(fix) ? (
             <>
+              {drafts && !draft && fix.state === "new" && (
+                <>
+                  {BLOG_KINDS.includes(fix.kind) && (
+                    <Button dense variant="primary" icon={<FileText size={14} />} disabled={busy} onClick={() => ask("blog")}>
+                      Draft a blog post
+                    </Button>
+                  )}
+                  <Button dense variant={BLOG_KINDS.includes(fix.kind) ? "plain" : "primary"} icon={<Sparkles size={14} />} disabled={busy} onClick={() => ask("change")}>
+                    Ask the agent to draft
+                  </Button>
+                </>
+              )}
               <Button dense icon={<Check size={14} />} disabled={busy} onClick={() => choose("shipped")}>
                 Mark done
               </Button>
@@ -112,8 +155,11 @@ function FixCard({ fix, base, compact, onChange, onProblem }: { fix: Fix; base: 
   );
 }
 
-export function FixesTab({ base, stamp, onProblem }: { base: string; stamp: unknown; onProblem: (words: string) => void }) {
-  const [fixes, setFixes] = useFixes(base, stamp, onProblem);
+export function FixesTab({ base, groupId, stamp, onProblem }: { base: string; groupId: string; stamp: unknown; onProblem: (words: string) => void }) {
+  const [drafts, setDrafts] = useDrafts(base, stamp, onProblem);
+  // A draft that changes state changes its fix's state too, so the fixes are read again with every change of the drafts.
+  const [fixes, setFixes] = useFixes(base, `${String(stamp)}-${JSON.stringify(drafts?.drafts.map((draft) => [draft.id, draft.state]) ?? [])}`, onProblem);
+  const draftOf = (fix: Fix) => drafts?.drafts.find((draft) => draft.fixId === fix.id && draft.state !== "rejected");
   const [shown, setShown] = useState<Shown>("open");
   if (!fixes) return <p className="text-ink-3">Reading the fixes…</p>;
   const count = (which: Shown) => fixes.filter((fix) => (which === "open" ? isOpen(fix) : fix.state === which)).length;
@@ -156,7 +202,7 @@ export function FixesTab({ base, stamp, onProblem }: { base: string; stamp: unkn
       ) : (
         <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
           {list.map((fix) => (
-            <FixCard key={fix.id} fix={fix} base={base} onChange={setFixes} onProblem={onProblem} />
+            <FixCard key={fix.id} fix={fix} base={base} drafts={{ groupId, draft: draftOf(fix), onDrafts: setDrafts }} onChange={setFixes} onProblem={onProblem} />
           ))}
         </ul>
       )}

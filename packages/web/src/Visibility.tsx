@@ -4,6 +4,7 @@ import { VisibilitySymbol } from "./placeSymbols";
 import { countryName, deviceName } from "./countries";
 import { AiAnswersTab, AiSettings, ConnectAi, NamedByAiTile, QuestionsStep } from "./VisibilityAi";
 import { FixesTab, TopFixes } from "./VisibilityFixes";
+import { BlogDraftsTab, DraftLimits } from "./VisibilityDrafts";
 import { call, CLAUDE_AGENT, when, type AiReport, type AiView } from "./visibilityApi";
 import type { GroupView } from "@catervas/daemon";
 import { mayManagePeople, type Members } from "./people";
@@ -97,7 +98,7 @@ interface Report {
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-type Tab = "overview" | "google" | "ai" | "fixes" | "settings";
+type Tab = "overview" | "google" | "ai" | "fixes" | "drafts" | "settings";
 type Step = "list" | "connect" | "sites" | "brand" | "ai" | "questions";
 type Range = "28d" | "3m" | "16m";
 
@@ -227,6 +228,7 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
                 ["google", "Google"],
                 ...(view.ai ? ([["ai", "AI answers"]] as const) : []),
                 ["fixes", "Fixes"],
+                ["drafts", "Blog drafts"],
                 ["settings", "Settings"],
               ] as const
             ).map(([id, label]) => (
@@ -242,7 +244,9 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
             ))}
           </nav>
           {tab === "fixes" ? (
-            <FixesTab base={base} stamp={`${view.refresh.lastSuccessAt}-${view.ai?.lastRunAt}`} onProblem={setProblem} />
+            <FixesTab base={base} groupId={group.id} stamp={`${view.refresh.lastSuccessAt}-${view.ai?.lastRunAt}`} onProblem={setProblem} />
+          ) : tab === "drafts" ? (
+            <BlogDraftsTab base={base} groupId={group.id} stamp={view.refresh.lastSuccessAt} onProblem={setProblem} />
           ) : tab === "settings" ? (
             <SettingsTab view={view} base={base} owner={owner} onChange={take} onReload={load} onStep={setStep} onProblem={setProblem} />
           ) : tab === "ai" && view.ai ? (
@@ -1030,6 +1034,7 @@ function SettingsTab({
           "AI assistants",
           <AiSettings ai={view.ai} base={base} owner={owner} onChange={() => void onReload()} onStep={onStep} onProblem={onProblem} />,
         )}
+      {section("Drafts", <DraftLimits base={base} owner={owner} onProblem={onProblem} />)}
       {section(
         "Schedule",
         <>
