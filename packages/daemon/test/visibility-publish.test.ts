@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startDaemon, type GitHubAccount, type GroupView, type SignInAttempt } from "../src/index.js";
 import type { Store } from "../src/store.js";
@@ -87,7 +89,7 @@ describe("publishing a blog post as a GitHub pull request", () => {
     await expect(client.call("PUT", `${base()}/publishing`, { way: "github", repo: "ana/other", folder: "content/blog" })).rejects.toMatchObject({ status: 400 });
     await expect(client.call("PUT", `${base()}/publishing`, { way: "github", repo: "ana/site", folder: "../etc" })).rejects.toMatchObject({ status: 400 });
     const saved = await client.call<DraftsView>("PUT", `${base()}/publishing`, { way: "github", repo: "ana/site", folder: "/content/blog/", postsUrl: "https://harbourbakery.com/blog/" });
-    expect(saved.publishing).toEqual({ way: "github", repo: "ana/site", folder: "content/blog", base: null, postsUrl: "https://harbourbakery.com/blog/", githubConnected: true });
+    expect(saved.publishing).toEqual({ way: "github", repo: "ana/site", folder: "content/blog", base: null, postsUrl: "https://harbourbakery.com/blog/", githubConnected: true, wordpressSite: null });
   });
 
   it("opens one pull request with the post as a Markdown file, naming the person who pressed Publish, and never merges", async () => {
@@ -146,5 +148,114 @@ describe("publishing a blog post as a GitHub pull request", () => {
     await expect(client.call("POST", `${base()}/drafts/${refused.id}/publish`)).rejects.toMatchObject({ message: expect.stringContaining("GitHub said: Resource not accessible by integration") });
     github.publishRefusal = null;
     expect(store().visibilityDraft(group.id, refused.id)!.state).toBe("draft");
+  });
+});
+
+/*
+ * A stand-in WordPress, as its REST reference describes it: the index that names the page approving applications, the
+ * signed-in user with Basic authentication by application password, and new posts. "ana" may publish; "carl" is a
+ * Contributor, whom WordPress refuses with rest_cannot_publish.
+ */
+class FakeWordPress {
+  private server = http.createServer((request, response) => void this.handle(request, response));
+  origin = "";
+  posts: { author: string; title: string; content: string; excerpt: string; slug: string; status: string }[] = [];
+  private readonly passwords = new Map([["ana", "abcd efgh ijkl mnop qrst uvwx"], ["carl", "zzzz yyyy xxxx wwww vvvv uuuu"]]);
+
+  async start() {
+    await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
+    this.origin = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+  }
+
+  stop() {
+    return new Promise<void>((resolve) => this.server.close(() => resolve()));
+  }
+
+  private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
+    let text = "";
+    for await (const chunk of request) text += chunk;
+    const json = (status: number, data: unknown) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(data));
+    };
+    const url = new URL(request.url ?? "/", this.origin);
+    if (url.pathname === "/wp-json/") return json(200, { name: "Harbour", authentication: { "application-passwords": { endpoints: { authorization: `${this.origin}/wp-admin/authorize-application.php` } } } });
+    const [user, password] = Buffer.from((request.headers.authorization ?? "").replace(/^Basic /, ""), "base64").toString().split(":");
+    const known = user !== undefined && this.passwords.get(user)?.replace(/ /g, "") === password;
+    if (!known) return json(401, { code: "incorrect_password", message: "The provided password is an invalid application password." });
+    if (url.pathname === "/wp-json/wp/v2/users/me") {
+      return json(200, user === "ana" ? { id: 1, name: "Ana Baker", roles: ["administrator"], capabilities: { publish_posts: true } } : { id: 2, name: "Carl", roles: ["contributor"], capabilities: { publish_posts: false } });
+    }
+    if (url.pathname === "/wp-json/wp/v2/posts" && request.method === "POST") {
+      if (user !== "ana") return json(403, { code: "rest_cannot_publish", message: "Sorry, you are not allowed to publish posts in this post type." });
+      const post = JSON.parse(text);
+      this.posts.push({ author: user!, ...post });
+      return json(201, { id: 10 + this.posts.length, link: `${this.origin}/${post.slug}/` });
+    }
+    json(404, { code: "rest_no_route", message: "No route was found matching the URL and request method." });
+  }
+}
+
+describe("publishing a blog post to WordPress, with each person's own account", () => {
+  let wordpress: FakeWordPress;
+  beforeAll(async () => {
+    wordpress = new FakeWordPress();
+    await wordpress.start();
+  });
+  afterAll(() => wordpress.stop());
+
+  it("refuses an address of a private network, and a site without application passwords", async () => {
+    await expect(client.call("PUT", `${base()}/publishing`, { way: "wordpress", siteUrl: "http://10.0.0.5" })).rejects.toMatchObject({ status: 400 });
+    await expect(client.call("PUT", `${base()}/publishing`, { way: "wordpress", siteUrl: "http://example.com" })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("https://") });
+    await expect(client.call("PUT", `${base()}/publishing`, { way: "wordpress", siteUrl: `${wordpress.origin}/nothing-here` })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("connects a person through WordPress's page that approves applications, and never shows the password", async () => {
+    const saved = await client.call<DraftsView>("PUT", `${base()}/publishing`, { way: "wordpress", siteUrl: `${wordpress.origin}/` });
+    expect(saved.publishing).toMatchObject({ way: "wordpress", repo: null, wordpressSite: wordpress.origin });
+    const { url } = await client.call<{ url: string }>("POST", `${base()}/wordpress/connect`);
+    const page = new URL(url);
+    expect(page.origin + page.pathname).toBe(`${wordpress.origin}/wp-admin/authorize-application.php`);
+    expect(page.searchParams.get("app_name")).toBe("Catervas Visibility");
+    const back = page.searchParams.get("success_url")!;
+    expect(back).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\/visibility\/wordpress\/back\/[\w-]{20,}$/);
+    expect(page.searchParams.get("reject_url")).toBe(`${back}?rejected=1`);
+    // WordPress sends the browser back, without Catervas's sign-in, with the password in the address. Catervas sends it
+    // on at once to the same address without the password.
+    const first = await fetch(`${back}?site_url=${encodeURIComponent(wordpress.origin)}&user_login=ana&password=${encodeURIComponent("abcd efgh ijkl mnop qrst uvwx")}`, { redirect: "manual" });
+    expect(first.status).toBe(303);
+    expect(first.headers.get("location")).toBe(new URL(back).pathname);
+    const shown = await fetch(new URL(first.headers.get("location")!, back));
+    expect(await shown.text()).toContain("WordPress is connected as Ana Baker");
+    // The state is good once.
+    expect(await (await fetch(`${back}?user_login=ana&password=x`)).text()).toContain("too old or was used already");
+    const view = await client.call<{ me: { name: string; canPublish: boolean } | null }>("GET", `${base()}/wordpress`);
+    expect(view.me).toMatchObject({ name: "Ana Baker", canPublish: true });
+    expect(JSON.stringify(view)).not.toContain("abcd");
+  });
+
+  it("publishes as the person who pressed Publish, as HTML with every text escaped, and the post is live at once", async () => {
+    const post = draft("vdraft_wordpress1", "wordpress-post");
+    const page = client.daemon.manager.items.readPage(group.id, post.pageId!);
+    client.daemon.manager.items.writePage(group.id, page.item.id, "Fresh bread <script>alert(1)</script> daily.\n\n## Hours\n\n- Open at **7**\n- [Map](javascript:alert(1)) and [site](https://harbourbakery.com)", "Baker");
+    const view = await client.call<DraftsView>("POST", `${base()}/drafts/${post.id}/publish`);
+    expect(view.drafts.find((each) => each.id === post.id)).toMatchObject({ state: "published", publishedBy: "Owner", liveUrl: `${wordpress.origin}/wordpress-post/` });
+    const [sent] = wordpress.posts;
+    expect(sent).toMatchObject({ author: "ana", status: "publish", slug: "wordpress-post", excerpt: post.description });
+    expect(sent!.content).toBe(
+      '<p>Fresh bread &lt;script&gt;alert(1)&lt;/script&gt; daily.</p>\n<h2>Hours</h2>\n<ul><li>Open at <strong>7</strong></li><li><a href="#">Map</a> and <a href="https://harbourbakery.com">site</a></li></ul>',
+    );
+  });
+
+  it("says plainly that a Contributor can only send posts for review, and keeps the draft", async () => {
+    await client.call("PUT", `${base()}/wordpress/account`, { user: "carl", password: "zzzz yyyy xxxx wwww vvvv uuuu" });
+    const post = draft("vdraft_wordpress2", "contributor-post");
+    await expect(client.call("POST", `${base()}/drafts/${post.id}/publish`)).rejects.toMatchObject({ status: 400, message: expect.stringContaining("Your account is a Contributor") });
+    expect(store().visibilityDraft(group.id, post.id)!.state).toBe("draft");
+    // A wrong pasted password is refused before it is kept; Disconnect forgets the account.
+    await expect(client.call("PUT", `${base()}/wordpress/account`, { user: "ana", password: "wrong wrong wrong wrong" })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("no longer accepts") });
+    const after = await client.call<{ me: unknown }>("DELETE", `${base()}/wordpress/account`);
+    expect(after.me).toBeNull();
+    await expect(client.call("POST", `${base()}/drafts/${post.id}/publish`)).rejects.toMatchObject({ message: expect.stringContaining("Connect your own WordPress account first") });
   });
 });

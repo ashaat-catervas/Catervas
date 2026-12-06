@@ -1304,6 +1304,23 @@ const MIGRATIONS: string[] = [
      checked_at INTEGER,
      note TEXT
    );`,
+  // Visibility's Publish to WordPress (Phase 3, part 4): the workspace's WordPress site, and each person's own account
+  // on it. The application password itself is in the vault, under the person's name in that workspace.
+  `CREATE TABLE IF NOT EXISTS visibility_wordpress_sites (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     site_url TEXT NOT NULL,
+     authorization_url TEXT NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS visibility_wordpress_people (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     person_id TEXT NOT NULL,
+     name TEXT NOT NULL,
+     user_login TEXT NOT NULL,
+     roles TEXT NOT NULL,
+     can_publish INTEGER NOT NULL,
+     connected_at INTEGER NOT NULL,
+     PRIMARY KEY (group_id, person_id)
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -2173,6 +2190,8 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   visibility_publishing: "workspace",
   visibility_publish_ways: "workspace",
   visibility_draft_posts: "workspace",
+  visibility_wordpress_sites: "workspace",
+  visibility_wordpress_people: "workspace",
   visibility_ai: "workspace",
   visibility_answers: "workspace",
   visibility_inspections: "workspace",

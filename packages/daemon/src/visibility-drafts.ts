@@ -6,6 +6,7 @@ import type { Kanban } from "./kanban.js";
 import { newId } from "./names.js";
 import type { Store } from "./store.js";
 import type { VisibilityFix } from "./visibility-fixes.js";
+import type { VisibilityWordPress } from "./visibility-wordpress.js";
 
 /**
  * Visibility's drafts (Phase 3, part 2). A person presses "Ask the agent to draft" or "Draft a blog post" on a fix,
@@ -65,7 +66,7 @@ export interface VisibilityDraftRecord {
 
 /** Where a workspace's blog posts go when a person presses Publish. */
 export interface PublishingSettings {
-  way: "github" | null;
+  way: "github" | "wordpress" | null;
   /** "owner/name" of one of the workspace's repositories. */
   repo: string | null;
   /** The folder of the posts in the repository, such as "content/blog"; empty for the top. */
@@ -99,7 +100,7 @@ export interface VisibilityDraft extends Omit<VisibilityDraftRecord, "groupId"> 
 
 export interface DraftsView {
   limits: { perDay: number; waiting: number };
-  publishing: PublishingSettings & { githubConnected: boolean };
+  publishing: PublishingSettings & { githubConnected: boolean; wordpressSite: string | null };
   /** Blog drafts asked for today, on this computer's clock, and drafts that wait for a person's choice. */
   blogToday: number;
   waitingNow: number;
@@ -127,7 +128,8 @@ export const DraftLimitsInput = z.object({
 });
 const FOLDER = /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/;
 export const PublishingInput = z.object({
-  way: z.enum(["github"]).nullable(),
+  way: z.enum(["github", "wordpress"]).nullable(),
+  siteUrl: z.string().trim().max(500).default(""),
   repo: z.string().trim().regex(/^[\w.-]+\/[\w.-]+$/, "Choose one of the workspace's repositories.").nullable().default(null),
   folder: z
     .string()
@@ -226,7 +228,14 @@ export class VisibilityDrafts {
     private readonly now: () => number = Date.now,
     /** GitHub, for Publish; null where the host cannot publish. */
     private readonly publisher: DraftPublisher | null = null,
+    /** Each person's WordPress account, for Publish to WordPress (part 4); null where the host cannot publish there. */
+    private readonly wordpress: VisibilityWordPress | null = null,
   ) {}
+
+  /** Each person's WordPress account, for the routes; null where the host cannot publish there. */
+  wordpressOf(): VisibilityWordPress | null {
+    return this.wordpress;
+  }
 
   publishing(groupId: string): PublishingSettings {
     return this.store.visibilityPublishing(groupId);
@@ -235,6 +244,11 @@ export class VisibilityDrafts {
   /** Choose where blog posts go. A repository must be one the workspace's GitHub account may use. */
   async savePublishing(groupId: string, body: unknown): Promise<DraftsView> {
     const input = PublishingInput.parse(body);
+    if (input.way === "wordpress") {
+      if (!this.wordpress) throw new CatervasError(400, "This Catervas cannot publish to WordPress.");
+      if (input.siteUrl === "") throw new CatervasError(400, "Write the address of your WordPress site.");
+      await this.wordpress.setSite(groupId, input.siteUrl);
+    }
     if (input.way === "github") {
       if (!input.repo) throw new CatervasError(400, "Choose the repository that holds your site.");
       const account = this.publisher?.accountOf(groupId);
@@ -246,7 +260,7 @@ export class VisibilityDrafts {
     }
     this.store.setVisibilityPublishing(
       groupId,
-      { way: input.way, repo: input.way ? input.repo : null, folder: input.folder || null, base: input.base || null, postsUrl: input.postsUrl || null },
+      { way: input.way, repo: input.way === "github" ? input.repo : null, folder: input.folder || null, base: input.base || null, postsUrl: input.postsUrl || null },
     );
     return this.view(groupId);
   }
@@ -255,11 +269,13 @@ export class VisibilityDrafts {
    * A person presses Publish on a blog draft. With the GitHub way, Visibility opens a pull request that adds the post
    * as one Markdown file, under the workspace's GitHub account, and names the person as the author. It never merges.
    */
-  async publish(groupId: string, draftId: string, person: string): Promise<DraftsView> {
+  async publish(groupId: string, draftId: string, who: { id: string; name: string }): Promise<DraftsView> {
+    const person = who.name;
     const record = this.record(groupId, draftId);
     if (record.kind !== "blog") throw new CatervasError(400, "Only a blog post is published. Approve a drafted change instead.");
     if (record.state !== "draft") throw new CatervasError(400, record.state === "in-review" ? "This post already has a pull request." : "Only a written draft can be published.");
     const settings = this.publishing(groupId);
+    if (settings.way === "wordpress") return this.publishToWordPress(groupId, record, who);
     if (settings.way !== "github" || !settings.repo) throw new CatervasError(400, "Choose where posts go first, under Settings in Visibility.");
     const account = this.publisher?.accountOf(groupId);
     if (!this.publisher || !account) throw new CatervasError(400, "Connect GitHub to the workspace first, with the GitHub button at the top of the workspace.");
@@ -308,6 +324,23 @@ export class VisibilityDrafts {
   }
 
   /**
+   * Publish to WordPress with the account of the person who pressed Publish, so that WordPress names them as the
+   * author. The post is live at once; a refusal leaves the draft as it was and says WordPress's reason.
+   */
+  private async publishToWordPress(groupId: string, record: VisibilityDraftRecord, who: { id: string; name: string }): Promise<DraftsView> {
+    if (!this.wordpress) throw new CatervasError(400, "This Catervas cannot publish to WordPress.");
+    if (!record.pageId || !this.items.summaries(groupId).some((item) => item.id === record.pageId)) throw new CatervasError(400, "The page of this draft was deleted. Bring it back from Deleted pages first.");
+    if (!SLUG.test(record.slug)) throw new CatervasError(400, "Give the post an address first, with Change the title and address.");
+    const markdown = this.items.readPage(groupId, record.pageId).markdown.trim();
+    const made = await this.wordpress.publish(groupId, who.id, { title: record.title, description: record.description, slug: record.slug, markdown });
+    const at = this.now();
+    const published: VisibilityDraftRecord = { ...record, state: "published", liveUrl: made.link, publishedBy: who.name, publishedAt: at, note: null, changedBy: who.name, changedAt: at };
+    this.store.putVisibilityDraft(published);
+    this.markFix(groupId, published, "shipped", who.name);
+    return this.view(groupId);
+  }
+
+  /**
    * Ask GitHub about each post in review, at most every ten minutes: merged makes it published and its fix done, and
    * closed without a merge makes it a draft again, with a note.
    */
@@ -350,7 +383,7 @@ export class VisibilityDrafts {
     });
     return {
       limits: this.limits(groupId),
-      publishing: { ...this.publishing(groupId), githubConnected: this.publisher?.accountOf(groupId) != null },
+      publishing: { ...this.publishing(groupId), githubConnected: this.publisher?.accountOf(groupId) != null, wordpressSite: this.store.visibilityWordPressSite(groupId)?.siteUrl ?? null },
       blogToday: records.filter((draft) => draft.kind === "blog" && localDay(draft.askedAt) === today).length,
       waitingNow: records.filter((draft) => draft.state === "asked" || draft.state === "draft").length,
       drafts,

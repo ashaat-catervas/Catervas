@@ -69,6 +69,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/oauth/callback": open,
   "GET /api/openrouter/callback": open,
   "GET /api/visibility/openrouter/back/:state": open,
+  "GET /api/visibility/wordpress/back/:state": open,
 
   // What any signed-in person may read: what Catervas offers, and the lists cut to what they may see.
   "GET /api/harnesses": signedIn,
@@ -283,6 +284,10 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/groups/:id/visibility/drafts": at("group", "write"),
   "PUT /api/groups/:id/visibility/drafts/limits": at("group", "manage-connections"),
   "PUT /api/groups/:id/visibility/publishing": at("group", "manage-connections"),
+  "GET /api/groups/:id/visibility/wordpress": at("group", "write"),
+  "POST /api/groups/:id/visibility/wordpress/connect": at("group", "write"),
+  "PUT /api/groups/:id/visibility/wordpress/account": at("group", "write"),
+  "DELETE /api/groups/:id/visibility/wordpress/account": at("group", "write"),
   "POST /api/groups/:id/visibility/drafts/:draft/publish": at("group", "write"),
   "PUT /api/groups/:id/visibility/drafts/:draft/state": at("group", "write"),
   "PUT /api/groups/:id/visibility/drafts/:draft": at("group", "write"),
