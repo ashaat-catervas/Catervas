@@ -1,12 +1,13 @@
 import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
 import { Check, ChevronRight, ListChecks, X } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import type { FirstUseChoice, HarnessView } from "@catervas/daemon";
+import { PROJECT_SYMBOLS } from "./projectSymbols";
 import {
   CHOICES,
   checklistShown,
-  choiceForWords,
   choiceOf,
+  type Choice,
   newlyDone,
   offerSuggestion,
   stepsFor,
@@ -19,102 +20,131 @@ import { openDirectory } from "./Directory";
 import { suggestedWhere } from "./where";
 
 /**
- * The question asked the first time someone opens Catervas: what they want it
- * to help with first. The answer picks a checklist. Words typed instead of a
- * choice pick the closest checklist, and Catervas keeps them on this computer,
- * where Settings shows them and lets the person change or remove them.
+ * The question asked the first time someone opens Catervas (owner, 6 December 2026): the name of their first project,
+ * then its kind. Answering makes the project's workspace, with its agent where the host makes one, and the kind picks
+ * the checklist on the workspace's Home. Both parts sit on one screen, so the browser's Back button never leaves a
+ * half-answered question. Asked again from Settings or the checklist, once a workspace exists, only the kind is asked.
+ * For "Something else" the person may describe the project in their own words; Catervas keeps them, and Settings
+ * shows them and lets the person change or remove them.
  */
 export function FirstUseQuestion({ again = false }: { again?: boolean }) {
+  const { groups, firstUse } = useCatervas();
+  // A workspace is made here only while there is none: a second project is made from the switcher, as every later one is.
+  const needsName = groups.length === 0;
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<FirstUseChoice | null>(again ? (firstUse?.use ?? null) : null);
   const [words, setWords] = useState("");
-  const [guess, setGuess] = useState<FirstUseChoice | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [workspaceProgram, setWorkspaceProgram] = useWorkspaceProgram();
+  const nameId = useId();
   const wordsId = useId();
+  const ready = kind !== null && (!needsName || name.trim() !== "");
 
-  function choose(use: FirstUseChoice, own: string | null = null) {
-    void store.changeFirstUse({ use, words: own, asked: true, hidden: false });
-    store.showPage("home");
+  async function answer() {
+    if (!ready || busy) return;
+    setBusy(true);
+    try {
+      // The kind is saved before the workspace is made, so the workspace's Home opens with its checklist. The
+      // question counts as answered only once the workspace exists, so a refused name keeps the person here.
+      const own = kind === "other" ? words.trim() : "";
+      await store.changeFirstUse({ use: kind, ...(own && { words: own }), hidden: false });
+      if (needsName) {
+        const { withAgent, program } = programFor(workspaceProgram);
+        if (!(await store.createGroup(name.trim(), withAgent, program))) return;
+      }
+      await store.changeFirstUse({ asked: true });
+      const groupId = store.snapshot().selectedGroupId;
+      if (needsName && groupId) store.showGroup(groupId, "overview");
+      else store.showPage("home");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
-    <main className="fade-in flex h-full flex-col items-center overflow-y-auto px-4 py-[8vh] md:px-6">
-      <div className="stagger w-full max-w-2xl">
+    <main className="fade-in flex h-full flex-col items-center overflow-y-auto px-4 py-[7vh] md:px-6">
+      <form
+        className="stagger w-full max-w-2xl"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void answer();
+        }}
+      >
         {!again && <LogoLockup size={48} className="mb-10" arrive />}
         <h1 className="text-[28px] leading-tight font-bold text-balance md:text-[34px]">
-          What would you like Catervas to help with first?
+          {needsName ? "Set up your first project" : "What kind of project is it?"}
         </h1>
         <p className="mt-3 max-w-[36rem] text-[15px] leading-relaxed text-ink-2">
-          Pick the closest one. Catervas then gives you a short checklist that takes you to your first finished piece
-          of work. You can change your answer later in Settings.
+          {needsName
+            ? "Every project gets its own workspace and its own agent. Nothing from one project reaches another, so give each product or client a project of its own."
+            : "Catervas gives you a short checklist for this kind of project, which takes you to your first finished piece of work."}
         </p>
 
-        <ul className="mt-7 grid gap-2 sm:grid-cols-2">
-          {CHOICES.map((choice) => (
-            <li key={choice.id}>
-              <button
-                type="button"
-                onClick={() => choose(choice.id)}
-                className={`flex h-full w-full items-start gap-3 rounded-lg border bg-raised px-4 py-3 text-left transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus ${
-                  guess === choice.id ? "border-line-strong" : "border-line-mid"
-                }`}
-              >
-                <span aria-hidden className="text-[20px] leading-6">
-                  {choice.emoji}
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-[14px] font-semibold">{choice.title}</span>
-                  <span className="mt-0.5 block text-[13px] text-pretty text-ink-2">{choice.line}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-
-        <form
-          className="mt-6"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (words.trim()) setGuess(choiceForWords(words));
-          }}
-        >
-          <label htmlFor={wordsId} className="block text-[13px] font-medium">
-            Or say it in your own words
-          </label>
-          <div className="mt-1.5 flex gap-2">
-            <input
-              id={wordsId}
-              className={`${FIELD} min-w-0 flex-1`}
-              value={words}
-              maxLength={300}
-              placeholder="For example: help me answer customer emails faster"
-              onChange={(event) => {
-                setWords(event.target.value);
-                setGuess(null);
-              }}
-            />
-            <Button type="submit" disabled={words.trim() === ""}>
-              Continue
-            </Button>
-          </div>
-          <p className="mt-1 text-[12px] text-ink-3">
-            Catervas keeps your words on this computer, to remember what you want it for. They are never sent anywhere,
-            and you can change or remove them in Settings.
-          </p>
-        </form>
-
-        {guess && (
-          <div role="status" className="pop-in mt-4 rounded-lg border border-line-mid bg-sunken px-4 py-3">
-            <p className="text-[13px]">
-              We picked the checklist for <b className="font-semibold">{choiceOf(guess).title}</b>. Not
-              right? Choose another above.
-            </p>
-            <div className="mt-2.5 flex gap-2">
-              <Button variant="primary" onClick={() => choose(guess, words.trim())}>
-                Use this checklist
-              </Button>
+        {needsName && (
+          <section className="mt-8" aria-labelledby={`${nameId}-label`}>
+            <PartHeading number={1} done={name.trim() !== ""} id={`${nameId}-label`}>
+              What is the project called?
+            </PartHeading>
+            <div className="mt-2.5 pl-8">
+              <label htmlFor={nameId} className="sr-only">
+                The project's name
+              </label>
+              <input
+                id={nameId}
+                className={`${FIELD} h-10 w-full max-w-md text-[15px]`}
+                value={name}
+                maxLength={60}
+                autoFocus
+                autoComplete="off"
+                placeholder="For example: Acme Studio, or Habit Tracker"
+                onChange={(event) => setName(event.target.value)}
+              />
+              <p className="mt-1.5 text-[12px] text-ink-3">Use the name of one product or one client. You can rename it later.</p>
             </div>
-          </div>
+          </section>
         )}
 
-        <div className="mt-8 flex items-center gap-1">
+        <fieldset className={needsName ? "mt-8" : "mt-7"}>
+          {needsName ? (
+            <legend className="contents">
+              <PartHeading number={2} done={kind !== null}>
+                What kind of project is it?
+              </PartHeading>
+            </legend>
+          ) : (
+            <legend className="sr-only">The kind of project</legend>
+          )}
+          {needsName && (
+            <p className="mt-1 pl-8 text-[13px] text-ink-2">Catervas uses this to give you a short checklist to your first finished piece of work.</p>
+          )}
+          <div className={`mt-3 grid gap-2 sm:grid-cols-2 ${needsName ? "sm:pl-8" : ""}`}>
+            {CHOICES.map((choice) => (
+              <KindCard key={choice.id} choice={choice} chosen={kind === choice.id} onChoose={() => setKind(choice.id)} />
+            ))}
+          </div>
+          {kind === "other" && (
+            <div className={`pop-in mt-3 ${needsName ? "sm:pl-8" : ""}`}>
+              <label htmlFor={wordsId} className="block text-[13px] font-medium">
+                Describe the project in a few words <span className="font-normal text-ink-3">(you can leave this empty)</span>
+              </label>
+              <input
+                id={wordsId}
+                className={`${FIELD} mt-1.5 w-full`}
+                value={words}
+                maxLength={300}
+                placeholder="For example: a podcast about local history"
+                onChange={(event) => setWords(event.target.value)}
+              />
+              <p className="mt-1 text-[12px] text-ink-3">Catervas keeps these words to remember what the project is for. You can change or remove them in Settings.</p>
+            </div>
+          )}
+        </fieldset>
+
+        <div className={`mt-8 flex flex-wrap items-center gap-x-3 gap-y-2 ${needsName ? "sm:pl-8" : ""}`}>
+          {needsName && <WorkspaceProgram value={workspaceProgram} onChange={setWorkspaceProgram} />}
+          <Button type="submit" variant="primary" disabled={!ready || busy} aria-busy={busy}>
+            {needsName ? (busy ? "Making the workspace…" : "Make the workspace") : "Use this checklist"}
+          </Button>
           {again ? (
             <Button variant="quiet" onClick={() => store.askFirstUse(false)}>
               Cancel
@@ -131,8 +161,59 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
             </Button>
           )}
         </div>
-      </div>
+        {needsName && (
+          <p className="mt-3 text-[12px] text-ink-3 sm:pl-8">
+            Each later product or client gets a new workspace, from the switcher at the top left.
+          </p>
+        )}
+      </form>
     </main>
+  );
+}
+
+/** The number of a part of the question, ticked once that part is answered, and its question. */
+function PartHeading({ number, done, id, children }: { number: number; done: boolean; id?: string; children: ReactNode }) {
+  return (
+    <h2 id={id} className="flex items-center gap-3 text-[16px] font-semibold">
+      <span
+        aria-hidden
+        className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold transition-colors ${
+          done ? "bg-run text-canvas" : "border border-ink text-ink"
+        }`}
+      >
+        {done ? <Check size={12} strokeWidth={3} /> : number}
+      </span>
+      {children}
+    </h2>
+  );
+}
+
+/** One kind of project, as a choice that looks like a card: its symbol, its name and one line on what it suits. */
+function KindCard({ choice, chosen, onChoose }: { choice: Choice; chosen: boolean; onChoose: () => void }) {
+  const Symbol = PROJECT_SYMBOLS[choice.id];
+  return (
+    <label
+      className={`relative flex h-full cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition-[border-color,background-color,box-shadow] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus ${
+        chosen ? "border-ink bg-raised shadow-[0_0_0_1px_var(--color-ink)]" : "border-line-mid bg-raised hover:border-line-strong hover:bg-hover"
+      }`}
+    >
+      <input type="radio" name="first-use-kind" value={choice.id} checked={chosen} onChange={onChoose} className="sr-only" />
+      <span aria-hidden className="inline-flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-sunken">
+        <Symbol size={28} />
+      </span>
+      <span className="min-w-0 pr-5">
+        <span className="block text-[14px] font-semibold">{choice.title}</span>
+        <span className="mt-0.5 block text-[13px] leading-snug text-pretty text-ink-2">{choice.line}</span>
+      </span>
+      <span
+        aria-hidden
+        className={`absolute top-2.5 right-2.5 inline-flex size-4 items-center justify-center rounded-full transition-opacity ${
+          chosen ? "bg-ink text-canvas opacity-100" : "opacity-0"
+        }`}
+      >
+        <Check size={10} strokeWidth={3.5} />
+      </span>
+    </label>
   );
 }
 
@@ -207,6 +288,7 @@ export function Checklist() {
   const done = steps.filter((step) => step.done).length;
   const next = steps.find((step) => !step.done) ?? null;
   const choice = choiceOf(firstUse.use);
+  const KindSymbol = PROJECT_SYMBOLS[firstUse.use];
 
   return (
     <section aria-labelledby="first-steps" className="panel pop-in overflow-hidden">
@@ -216,8 +298,9 @@ export function Checklist() {
           <h2 id="first-steps" className="text-[14px] font-semibold">
             First steps · {done} of {steps.length}
           </h2>
-          <p className="text-[12px] text-ink-3">
-            {choice.emoji} {choice.title}.{" "}
+          <p className="flex flex-wrap items-center gap-x-1.5 text-[12px] text-ink-3">
+            <KindSymbol size={14} className="shrink-0" />
+            <span>{choice.title}.</span>
             <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => store.askFirstUse(true)}>
               Choose another
             </button>
@@ -462,7 +545,7 @@ export function FirstUseInvite() {
     <p className="text-[13px] text-ink-2">
       Want a checklist to get started?{" "}
       <button type="button" className="font-medium text-ink underline underline-offset-2" onClick={() => store.askFirstUse(true)}>
-        Answer one question
+        Set up your first project
       </button>
     </p>
   );

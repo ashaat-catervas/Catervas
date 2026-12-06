@@ -65,9 +65,9 @@ describe("the Worker", () => {
 
       // The onboarding is Dee's own: the question waits, and Dee's answer is not Ada's.
       expect((await call("dee", "GET", "/api/first-use")).body).toMatchObject({ asked: false, use: null, replies: {} });
-      expect((await call("dee", "PUT", "/api/first-use", { use: "explore", asked: true })).body).toMatchObject({ asked: true, use: "explore" });
-      expect((await call("dee", "GET", "/api/first-use")).body).toMatchObject({ asked: true, use: "explore" });
-      expect((await call("ada", "GET", "/api/first-use")).body.use).not.toBe("explore");
+      expect((await call("dee", "PUT", "/api/first-use", { use: "other", asked: true })).body).toMatchObject({ asked: true, use: "other" });
+      expect((await call("dee", "GET", "/api/first-use")).body).toMatchObject({ asked: true, use: "other" });
+      expect((await call("ada", "GET", "/api/first-use")).body.use).not.toBe("other");
 
       // Dee makes their own workspace, and then joins Ada's when Ada adds them.
       expect((await call("dee", "POST", "/api/groups", { name: `Dee's own ${++made}` })).status).toBe(201);

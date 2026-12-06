@@ -4,7 +4,7 @@ description: Five steps from nothing to the first task done by your own agent. E
 
 # Quick start
 
-This page takes you from nothing to the first task done by your agent, in five steps. The first time takes about 30 minutes. Each step links to a page with more detail.
+This page takes you from nothing to the first task done by your agent, in four steps. The first time takes about 30 minutes. Each step links to a page with more detail.
 
 ## Before you start
 
@@ -33,27 +33,22 @@ Warning: Do not share the dashboard link. It holds a secret that lets your brows
 
 Read more in [Install Catervas](/guide/getting-started).
 
-## 2. Answer the first question
+## 2. Set up your first project
 
-The dashboard asks **What would you like Catervas to help with first?** Choose the closest answer, or type it in your own words.
+A workspace holds the work for one project, such as one product or one client. Its agent works only there.
 
-**You see:** a checklist called **First steps** at the top of your workspace's Home. The checklist leads you through the next steps.
+1. Under **What is the project called?**, type the name of one product or one client.
+2. Under **What kind of project is it?**, choose the closest kind, such as **Software product** or **Client work**.
+3. Next to **Its agent**, choose the agent program, such as Goose.
+4. Press **Make the workspace**.
 
-## 3. Make a workspace and its agent
+**You see:** the new workspace's Home, with its agent in the list beside the dark bar. A checklist called **First steps** leads you through the next steps.
 
-A workspace holds the work for one project. Its agent works only there.
-
-1. On the checklist, press **Make it** at the step **Make a workspace**.
-2. At the step **Add an agent to it**, press **Add an agent**.
-3. Press **Start an agent** next to the agent program that you want, such as Claude Code.
-4. Choose where the agent runs. **In a container** needs Docker. **On this computer** starts at once.
-5. If Catervas offers to copy your own setup of that program, choose **Bring it over** or **Start fresh**.
-
-**You see:** the agent in the list beside the dark bar, with its Cato beside its name.
+If the checklist shows the step **Add an agent to it**, press **Add an agent**. Then choose the agent program and where the agent runs.
 
 Read more in [Your first agent](/guide/first-agent) and [Where agents run](/guide/where-agents-run).
 
-## 4. Sign the agent in
+## 3. Sign the agent in
 
 The agent program needs your own AI account or key.
 
@@ -64,7 +59,7 @@ The agent program needs your own AI account or key.
 
 Read more in [Signing an agent in](/guide/signing-in).
 
-## 5. Give the agent its first task
+## 4. Give the agent its first task
 
 1. Open the agent, or use the message box on the workspace's Home.
 2. Type a task, such as "Write a page that lists the tasks of this project". Then press Enter.

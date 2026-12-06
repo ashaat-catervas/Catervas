@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FirstUseView } from "../src/index.js";
+import { FirstUse } from "../src/first-use.js";
 import { boot, Client, tempHome } from "./helpers.js";
 
 let home: string;
@@ -25,13 +26,14 @@ describe("the first-use question and its checklist", () => {
     expect(await view()).toEqual({ use: null, words: null, asked: false, hidden: false, ticks: {}, replies: {} });
   });
 
-  it("refuses a use it does not offer", async () => {
+  it("refuses a kind of project it does not offer, and an answer to the earlier question", async () => {
     await expect(change({ use: "gardening" })).rejects.toThrow();
+    await expect(change({ use: "writing" })).rejects.toThrow();
     await expect(change({ words: "x".repeat(301) })).rejects.toThrow();
   });
 
   it("keeps the person's own words until they change or remove them", async () => {
-    expect((await change({ use: "writing", words: "  help me with my thesis  " })).words).toBe("help me with my thesis");
+    expect((await change({ use: "research", words: "  help me with my thesis  " })).words).toBe("help me with my thesis");
     expect((await view()).words).toBe("help me with my thesis");
     expect((await change({ words: "summaries for my thesis" })).words).toBe("summaries for my thesis");
     expect((await change({ words: "   " })).words).toBeNull();
@@ -40,7 +42,7 @@ describe("the first-use question and its checklist", () => {
   });
 
   it("keeps the first time a step was seen done, and starts again for a new answer", async () => {
-    await change({ use: "tools", asked: true });
+    await change({ use: "business", asked: true });
     const first = await change({ ticked: ["workspace"] });
     const firstTime = first.ticks.workspace!;
     expect(firstTime).toBeGreaterThan(0);
@@ -48,11 +50,11 @@ describe("the first-use question and its checklist", () => {
     expect(again.ticks.workspace).toBe(firstTime);
     expect(again.ticks.agent).toBeGreaterThanOrEqual(firstTime);
     await expect(change({ ticked: ["Not a step!"] })).rejects.toThrow();
-    expect((await change({ use: "schedule" })).ticks).toEqual({});
+    expect((await change({ use: "marketing" })).ticks).toEqual({});
   });
 
   it("records when an agent finishes a reply while there is a checklist, and stops when it is hidden", async () => {
-    await change({ use: "explore", asked: true, hidden: false });
+    await change({ use: "other", asked: true, hidden: false });
     const agent = await client.createAgent();
     const session = await client.newSession(agent.id);
     await client.ask(agent.id, session.id, "hello");
@@ -63,5 +65,25 @@ describe("the first-use question and its checklist", () => {
     await change({ ticked: ["later"] });
     await client.ask(agent.id, session.id, "hello again");
     expect((await view()).replies[agent.id]).toBe(replied);
+  });
+});
+
+describe("an answer kept from the earlier question", () => {
+  // Until 6 December 2026 the question asked for a kind of work. Each earlier answer now counts as the kind of
+  // project with the same steps, so a checklist under way keeps its ticks.
+  function kept(use: string): FirstUseView {
+    const saved = new Map([["first-use", JSON.stringify({ use, asked: true, ticks: { workspace: 1, page: 2 } })]]);
+    const vault = { get: (key: string) => saved.get(key) ?? null, set: (key: string, value: string) => saved.set(key, value) };
+    return new FirstUse(vault as never).view();
+  }
+
+  it("counts as the kind of project that took its place", () => {
+    expect(kept("writing").use).toBe("research");
+    expect(kept("tools").use).toBe("business");
+    expect(kept("schedule").use).toBe("marketing");
+    expect(kept("explore").use).toBe("other");
+    expect(kept("software").use).toBe("software");
+    expect(kept("team").use).toBeNull();
+    expect(kept("writing").ticks).toEqual({ workspace: 1, page: 2 });
   });
 });
