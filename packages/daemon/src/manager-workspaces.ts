@@ -215,6 +215,14 @@ export class WorkspaceManager {
           const agent = chatAgentOf(this.members(groupId));
           return agent ? { id: agent.id, name: agent.name } : null;
         },
+        undefined,
+        {
+          github: this.github,
+          accountOf: (groupId) => {
+            const spec = this.store.listGroups().find((group) => group.spec.id === groupId)?.spec;
+            return spec?.github ? { accountId: spec.github.accountId, repositories: spec.repositories ?? null } : null;
+          },
+        },
       );
     }
     if (options.baseUrl) {

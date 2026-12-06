@@ -1281,6 +1281,29 @@ const MIGRATIONS: string[] = [
      drafts_per_day INTEGER NOT NULL,
      drafts_waiting INTEGER NOT NULL
    );`,
+  // Visibility's Publish (Phase 3, part 3): where a workspace's blog posts go, and each draft's pull request and live
+  // address. "way" is "github" or NULL; WordPress comes in part 4. Tables of their own rather than new columns, so
+  // that the step can run twice, as the tests of older databases run late steps again.
+  `CREATE TABLE IF NOT EXISTS visibility_publish_ways (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     way TEXT,
+     repo TEXT,
+     folder TEXT,
+     base TEXT,
+     posts_url TEXT
+   );
+   CREATE TABLE IF NOT EXISTS visibility_draft_posts (
+     draft_id TEXT PRIMARY KEY REFERENCES visibility_drafts(id) ON DELETE CASCADE,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     pr_repo TEXT,
+     pr_number INTEGER,
+     pr_url TEXT,
+     live_url TEXT,
+     published_by TEXT,
+     published_at INTEGER,
+     checked_at INTEGER,
+     note TEXT
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -2148,6 +2171,8 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   visibility_fixes: "workspace",
   visibility_drafts: "workspace",
   visibility_publishing: "workspace",
+  visibility_publish_ways: "workspace",
+  visibility_draft_posts: "workspace",
   visibility_ai: "workspace",
   visibility_answers: "workspace",
   visibility_inspections: "workspace",

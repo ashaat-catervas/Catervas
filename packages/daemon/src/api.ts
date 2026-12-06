@@ -1230,6 +1230,14 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.group(request.params.id);
     return drafts().view(request.params.id);
   });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/publishing", async (request) => {
+    manager.group(request.params.id);
+    return drafts().savePublishing(request.params.id, request.body ?? {});
+  });
+  routes.post<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft/publish", async (request) => {
+    manager.group(request.params.id);
+    return drafts().publish(request.params.id, request.params.draft, whoAsks(request).name);
+  });
   routes.put<{ Params: Params }>("/api/groups/:id/visibility/drafts/limits", async (request) => {
     manager.group(request.params.id);
     return drafts().saveLimits(request.params.id, request.body ?? {});

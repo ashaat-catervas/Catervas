@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ExternalLink, Pencil, RotateCcw, Trash2, X } from "lucide-react";
+import { Check, ExternalLink, GitPullRequest, Pencil, RotateCcw, Send, Trash2, X } from "lucide-react";
 import { call, when } from "./visibilityApi";
 import { store } from "./store";
 import { Button, FIELD } from "./ui";
@@ -13,7 +13,7 @@ export interface Draft {
   id: string;
   fixId: string;
   kind: "blog" | "change";
-  state: "asked" | "draft" | "approved" | "rejected";
+  state: "asked" | "draft" | "approved" | "rejected" | "in-review" | "published";
   fix: { kind: string; subject: string; title: string; why: string };
   cardId: string | null;
   pageId: string | null;
@@ -28,16 +28,33 @@ export interface Draft {
   changedAt: number | null;
   checks: { problems: string[]; facts: string[]; words: number } | null;
   pageGone: boolean;
+  prRepo?: string | null;
+  prNumber?: number | null;
+  prUrl?: string | null;
+  liveUrl?: string | null;
+  publishedBy?: string | null;
+  publishedAt?: number | null;
+  note?: string | null;
+}
+
+export interface Publishing {
+  way: "github" | null;
+  repo: string | null;
+  folder: string | null;
+  base: string | null;
+  postsUrl: string | null;
+  githubConnected: boolean;
 }
 
 export interface DraftsView {
   limits: { perDay: number; waiting: number };
+  publishing: Publishing;
   blogToday: number;
   waitingNow: number;
   drafts: Draft[];
 }
 
-const STATE_LABEL: Record<Draft["state"], string> = { asked: "Asked the agent", draft: "Draft", approved: "Approved", rejected: "Rejected" };
+const STATE_LABEL: Record<Draft["state"], string> = { asked: "Asked the agent", draft: "Draft", approved: "Approved", rejected: "Rejected", "in-review": "In review", published: "Published" };
 
 /** Read the drafts, again whenever `stamp` changes. */
 export function useDrafts(base: string, stamp: unknown, onProblem: (words: string) => void): [DraftsView | null, (next: DraftsView) => void] {
@@ -164,8 +181,15 @@ function DetailsForm({ draft, base, onChange, onCancel, onProblem }: { draft: Dr
   );
 }
 
-function BlogDraft({ draft, base, groupId, onChange, onProblem }: { draft: Draft; base: string; groupId: string; onChange: (next: DraftsView) => void; onProblem: (words: string) => void }) {
+function BlogDraft({ draft, base, groupId, publishing, onChange, onProblem }: { draft: Draft; base: string; groupId: string; publishing: Publishing; onChange: (next: DraftsView) => void; onProblem: (words: string) => void }) {
   const [editing, setEditing] = useState(false);
+  const [publishingNow, setPublishingNow] = useState(false);
+  const publish = () => {
+    setPublishingNow(true);
+    void call<DraftsView>("POST", `${base}/drafts/${draft.id}/publish`)
+      .then(onChange, (error: Error) => onProblem(error.message))
+      .finally(() => setPublishingNow(false));
+  };
   return (
     <li className="space-y-1.5 px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -185,9 +209,28 @@ function BlogDraft({ draft, base, groupId, onChange, onProblem }: { draft: Draft
             {draft.checks ? `${draft.checks.words} words · ` : ""}
             Written by {draft.writtenBy ?? "the agent"}
             {draft.writtenAt ? `, ${when(draft.writtenAt)}` : ""}
-            {draft.changedAt && draft.state !== "draft" ? ` · ${STATE_LABEL[draft.state]} by ${draft.changedBy ?? "someone"}, ${when(draft.changedAt)}` : ""}
+            {draft.changedAt && (draft.state === "approved" || draft.state === "rejected") ? ` · ${STATE_LABEL[draft.state]} by ${draft.changedBy ?? "someone"}, ${when(draft.changedAt)}` : ""}
           </p>
           {draft.pageGone && <p className="text-[12px] text-fail-ink">Someone deleted the page of this draft. Bring it back from Deleted pages, or reject the draft.</p>}
+          {draft.note && draft.state === "draft" && <p className="text-[12px] text-ink-2">{draft.note}</p>}
+          {(draft.state === "in-review" || draft.state === "published") && (
+            <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-ink-2">
+              <GitPullRequest size={13} />
+              {draft.state === "in-review"
+                ? `${draft.publishedBy ?? "Someone"} pressed Publish${draft.publishedAt ? `, ${when(draft.publishedAt)}` : ""}. The post goes live when someone merges the pull request.`
+                : `Published by ${draft.publishedBy ?? "someone"}.`}
+              {draft.prUrl && (
+                <a className="font-medium text-[var(--color-focus)] underline-offset-2 hover:underline" href={draft.prUrl} target="_blank" rel="noreferrer">
+                  Pull request {draft.prNumber ? `#${draft.prNumber}` : ""}
+                </a>
+              )}
+              {draft.liveUrl && (
+                <a className="font-medium text-[var(--color-focus)] underline-offset-2 hover:underline" href={draft.liveUrl} target="_blank" rel="noreferrer">
+                  Open the post
+                </a>
+              )}
+            </p>
+          )}
           {draft.checks && draft.state !== "rejected" && <DraftChecks checks={draft.checks} />}
         </>
       )}
@@ -195,6 +238,11 @@ function BlogDraft({ draft, base, groupId, onChange, onProblem }: { draft: Draft
         <DetailsForm draft={draft} base={base} onChange={onChange} onCancel={() => setEditing(false)} onProblem={onProblem} />
       ) : (
         <div className="flex flex-wrap items-center gap-2">
+          {draft.state === "draft" && publishing.way === "github" && (
+            <Button dense variant="primary" icon={<Send size={14} />} className="mt-1" disabled={publishingNow} onClick={publish}>
+              {publishingNow ? "Opening the pull request…" : "Publish"}
+            </Button>
+          )}
           <DraftButtons draft={draft} base={base} groupId={groupId} onChange={onChange} onProblem={onProblem} />
           {draft.state === "draft" && (
             <Button dense icon={<Pencil size={14} />} className="mt-1" onClick={() => setEditing(true)}>
@@ -216,15 +264,17 @@ export function BlogDraftsTab({ base, groupId, stamp, onProblem }: { base: strin
   return (
     <div className="space-y-3">
       <p className="text-ink-3">
-        Press Draft a blog post on a fix, and the workspace's agent writes the post as a page. Read it, change it like any page, then reject it or keep it. The agent writes at most{" "}
+        Press Draft a blog post on a fix, and the workspace's agent writes the post as a page. Read it, change it like any page, then publish or reject it. The agent writes at most{" "}
         {view.limits.perDay} {view.limits.perDay === 1 ? "post" : "posts"} a day, and none while {view.limits.waiting} drafts wait for your choice.
       </p>
+      {view.publishing.way === null && <p className="rounded-lg bg-hover px-3 py-2 text-ink-2">To publish a post, choose where posts go under Settings, in Where posts go.</p>}
+      {view.publishing.way === "github" && <p className="text-ink-3">Publish opens a pull request on {view.publishing.repo} with the post. You are named as its author. The post goes live when someone merges the pull request.</p>}
       {open.length === 0 ? (
         <p className="rounded-xl border border-line bg-panel p-4 text-ink-3">No blog drafts yet. Open the Fixes tab and press Draft a blog post on a search or a buyer question.</p>
       ) : (
         <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
           {open.map((draft) => (
-            <BlogDraft key={draft.id} draft={draft} base={base} groupId={groupId} onChange={setView} onProblem={onProblem} />
+            <BlogDraft key={draft.id} draft={draft} base={base} groupId={groupId} publishing={view.publishing} onChange={setView} onProblem={onProblem} />
           ))}
         </ul>
       )}
@@ -233,12 +283,95 @@ export function BlogDraftsTab({ base, groupId, stamp, onProblem }: { base: strin
           <summary className="cursor-pointer font-medium text-ink-2">Rejected ({rejected.length})</summary>
           <ul className="mt-2 divide-y divide-line rounded-xl border border-line bg-panel">
             {rejected.map((draft) => (
-              <BlogDraft key={draft.id} draft={draft} base={base} groupId={groupId} onChange={setView} onProblem={onProblem} />
+              <BlogDraft key={draft.id} draft={draft} base={base} groupId={groupId} publishing={view.publishing} onChange={setView} onProblem={onProblem} />
             ))}
           </ul>
         </details>
       )}
     </div>
+  );
+}
+
+/** Where blog posts go, under Settings: by hand, or a GitHub pull request on one of the workspace's repositories. */
+export function PublishSettings({ base, groupId, owner, onProblem }: { base: string; groupId: string; owner: boolean; onProblem: (words: string) => void }) {
+  const [view, setView] = useDrafts(base, null, onProblem);
+  const [repos, setRepos] = useState<string[] | null>(null);
+  const [form, setForm] = useState<{ way: "github" | null; repo: string; folder: string; base: string; postsUrl: string } | null>(null);
+  useEffect(() => {
+    void call<{ account: { id: string } | null; chosen: boolean; repositories: { fullName: string; status: string }[] }>("GET", `/api/groups/${groupId}/repositories`).then(
+      async (found) => {
+        if (!found.account) return setRepos([]);
+        if (found.chosen) return setRepos(found.repositories.filter((repo) => repo.status === "connected").map((repo) => repo.fullName));
+        const all = await call<{ fullName: string }[]>("GET", `/api/github/accounts/${found.account.id}/repositories`).catch(() => []);
+        setRepos(all.map((repo) => repo.fullName));
+      },
+      () => setRepos([]),
+    );
+  }, [groupId]);
+  if (!view) return null;
+  const now = form ?? { way: view.publishing.way, repo: view.publishing.repo ?? "", folder: view.publishing.folder ?? "", base: view.publishing.base ?? "", postsUrl: view.publishing.postsUrl ?? "" };
+  const set = (change: Partial<typeof now>) => setForm({ ...now, ...change });
+  const save = () =>
+    void call<DraftsView>("PUT", `${base}/publishing`, { ...now, repo: now.way ? now.repo : null }).then((next) => {
+      setView(next);
+      setForm(null);
+    }, (error: Error) => onProblem(error.message));
+  return (
+    <>
+      <p className="text-ink-2">Publish does the same thing for every post of this workspace. The person who presses Publish is the post's author.</p>
+      <div className="space-y-1.5">
+        {(
+          [
+            [null, "By hand", "Publish is not shown. Copy a post from its page to your site yourself."],
+            ["github", "A GitHub pull request", "Publish adds the post to your site's repository in a pull request. It goes live when someone merges it."],
+          ] as const
+        ).map(([way, label, words]) => (
+          <label key={label} className="flex items-start gap-2">
+            <input type="radio" className="mt-1" disabled={!owner} checked={now.way === way} onChange={() => set({ way })} />
+            <span>
+              <span className="font-medium text-ink">{label}</span>
+              <span className="block text-[12px] text-ink-3">{words}</span>
+            </span>
+          </label>
+        ))}
+        <p className="pl-6 text-[12px] text-ink-3">WordPress comes in a later step.</p>
+      </div>
+      {now.way === "github" &&
+        (!view.publishing.githubConnected ? (
+          <p className="rounded-lg bg-hover px-3 py-2 text-ink-2">Connect GitHub to this workspace first, with the GitHub button at the top of the workspace.</p>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="block">
+              <span className="text-[12px] text-ink-3">Repository of your site</span>
+              <select className={`${FIELD} block w-full`} disabled={!owner} value={now.repo} onChange={(event) => set({ repo: event.target.value })}>
+                <option value="">Choose…</option>
+                {(repos ?? []).map((repo) => (
+                  <option key={repo} value={repo}>
+                    {repo}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-[12px] text-ink-3">Folder of the posts, such as content/blog</span>
+              <input className={`${FIELD} block w-full`} disabled={!owner} value={now.folder} onChange={(event) => set({ folder: event.target.value })} />
+            </label>
+            <label className="block">
+              <span className="text-[12px] text-ink-3">Branch that takes the pull request (empty: the main branch)</span>
+              <input className={`${FIELD} block w-full`} disabled={!owner} value={now.base} onChange={(event) => set({ base: event.target.value })} />
+            </label>
+            <label className="block">
+              <span className="text-[12px] text-ink-3">Address of your posts, such as https://example.com/blog/</span>
+              <input className={`${FIELD} block w-full`} disabled={!owner} value={now.postsUrl} onChange={(event) => set({ postsUrl: event.target.value })} />
+            </label>
+          </div>
+        ))}
+      {owner && (
+        <Button variant="plain" disabled={form === null} onClick={save}>
+          Save where posts go
+        </Button>
+      )}
+    </>
   );
 }
 

@@ -59,7 +59,7 @@ The report has these tabs:
 - **Overview** shows the clicks and the times your site was shown in Google over the last 7 days, compared with the 7 days before, and your average position. Under them, **What to fix first** lists the 5 most useful fixes from the **Fixes** tab.
 - **Google** shows the clicks of each day for 28 days, 3 months or 16 months. Under the chart, choose **Searches**, **Pages**, **Countries** or **Devices** to see the top rows of the last 4 full weeks, against the 4 weeks before. Type in **Filter by words** to keep only the rows that hold those words, such as a town's name. The filter works on one table at a time: Google's numbers for one search in one country are not kept. The tab also lists the searches closest to Google's first page, at positions 8 to 20.
 - **Fixes** lists what to change first. See [What to fix first](#what-to-fix-first).
-- **Blog drafts** lists the blog posts that the workspace's agent wrote for you. See [Drafts from the agent](#drafts-from-the-agent).
+- **Blog drafts** lists the blog posts that the workspace's agent wrote for you, and publishes them. See [Drafts from the agent](#drafts-from-the-agent) and [Publishing a blog post](#publishing-a-blog-post).
 - **Settings** lets you change the sites, the brand, the time of the daily reading, and the day and time of the weekly report page. It also has **Disconnect**.
 
 Google's newest numbers are about two to three days old. Catervas reads new numbers every day at 06:00, unless you choose another time under **Settings**. Press **Read now** to read them at once.
@@ -98,11 +98,24 @@ A blog post shows on the **Blog drafts** tab, with its title, its description fo
 - the post has an address and at least 300 words
 - the post is not mostly the same as another page of the workspace
 
-A program cannot tell a true fact from an invented one. So Visibility also lists each sentence that holds a number, a quotation or a claim. Make sure that your site can prove each one.
+A program cannot tell a true fact from an invented one. So Visibility also lists each sentence that holds a number, a quotation or a claim. Make sure that your site can prove each one before you publish.
 
 Press **Reject** on a draft you do not want. The fix opens again, and the agent cannot change the draft any more. **Open again** brings back a rejected draft, and **Delete from the list** removes it from the tab. Its page stays among your pages.
 
 The agent writes at most 1 blog post a day, and Visibility asks for no new draft while 5 drafts wait for your choice. Change both numbers under **Settings**, in **Drafts**.
+
+## Publishing a blog post
+
+Under **Settings**, in **Where posts go**, choose what **Publish** does for every post of the workspace:
+
+- **By hand** shows no **Publish** button. You copy a post from its page to your site yourself.
+- **A GitHub pull request** adds the post to your site's repository. Choose the repository, the folder of the posts, the branch that takes the pull request, and the address of your posts on the web. The repository must be one of the workspace's own. Connect GitHub and the repository first, with the GitHub button at the top of the workspace.
+
+WordPress comes in a later step.
+
+Press **Publish** on a blog draft. Visibility turns the post into one Markdown file, with its title, description, date, author and address at the top, and opens a pull request with it under the workspace's GitHub account. The person who pressed **Publish** is the author, named in the file and in the pull request. The draft is then **In review**, with a link to the pull request.
+
+Visibility never merges. The post goes live when someone merges the pull request on GitHub. Visibility asks GitHub about it every 10 minutes. After the merge, the draft is **Published**, with a link to the post, and its fix is done. If someone closes the pull request without a merge, the post becomes a draft again. If GitHub refuses the pull request, the draft stays a draft, and Visibility shows GitHub's reason.
 
 ## The weekly report page
 

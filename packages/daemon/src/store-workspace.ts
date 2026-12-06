@@ -2165,19 +2165,27 @@ export class WorkspaceData {
 
   /** Visibility's drafts of a workspace, newest asked first. */
   visibilityDrafts(groupId: string): VisibilityDraftRecord[] {
-    return (this.db.prepare(`SELECT * FROM visibility_drafts WHERE group_id = ? ORDER BY asked_at DESC, id`).all(groupId) as Record<string, unknown>[]).map(toDraftRecord);
+    return (this.db.prepare(`${DRAFT_SELECT} WHERE d.group_id = ? ORDER BY d.asked_at DESC, d.id`).all(groupId) as Record<string, unknown>[]).map(toDraftRecord);
+  }
+
+  /** Every workspace's posts whose pull request waits for a merge. */
+  visibilityDraftsInReview(): VisibilityDraftRecord[] {
+    return (this.db.prepare(`${DRAFT_SELECT} WHERE d.state = 'in-review' ORDER BY p.checked_at`).all() as Record<string, unknown>[]).map(toDraftRecord);
   }
 
   visibilityDraft(groupId: string, id: string): VisibilityDraftRecord | undefined {
-    const row = this.db.prepare(`SELECT * FROM visibility_drafts WHERE group_id = ? AND id = ?`).get(groupId, id) as Record<string, unknown> | undefined;
+    const row = this.db.prepare(`${DRAFT_SELECT} WHERE d.group_id = ? AND d.id = ?`).get(groupId, id) as Record<string, unknown> | undefined;
     return row ? toDraftRecord(row) : undefined;
   }
 
   putVisibilityDraft(draft: VisibilityDraftRecord): void {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO visibility_drafts (id, group_id, fix_id, kind, state, fix, card_id, page_id, title, description, slug, asked_by, asked_at, written_by, written_at, changed_by, changed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO visibility_drafts (id, group_id, fix_id, kind, state, fix, card_id, page_id, title, description, slug, asked_by, asked_at, written_by, written_at, changed_by, changed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET fix_id = excluded.fix_id, kind = excluded.kind, state = excluded.state, fix = excluded.fix, card_id = excluded.card_id,
+           page_id = excluded.page_id, title = excluded.title, description = excluded.description, slug = excluded.slug, asked_by = excluded.asked_by,
+           asked_at = excluded.asked_at, written_by = excluded.written_by, written_at = excluded.written_at, changed_by = excluded.changed_by, changed_at = excluded.changed_at`,
       )
       .run(
         draft.id,
@@ -2198,9 +2206,20 @@ export class WorkspaceData {
         draft.changedBy,
         draft.changedAt,
       );
+    // What Publish added, kept beside the draft: written only once a draft has any of it.
+    if (draft.prRepo || draft.prUrl || draft.liveUrl || draft.publishedBy || draft.checkedAt || draft.note) {
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO visibility_draft_posts (draft_id, group_id, pr_repo, pr_number, pr_url, live_url, published_by, published_at, checked_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(draft.id, draft.groupId, draft.prRepo ?? null, draft.prNumber ?? null, draft.prUrl ?? null, draft.liveUrl ?? null, draft.publishedBy ?? null, draft.publishedAt ?? null, draft.checkedAt ?? null, draft.note ?? null);
+    } else {
+      this.db.prepare(`DELETE FROM visibility_draft_posts WHERE draft_id = ?`).run(draft.id);
+    }
   }
 
   deleteVisibilityDraft(groupId: string, id: string): void {
+    this.db.prepare(`DELETE FROM visibility_draft_posts WHERE group_id = ? AND draft_id = ?`).run(groupId, id);
     this.db.prepare(`DELETE FROM visibility_drafts WHERE group_id = ? AND id = ?`).run(groupId, id);
   }
 
@@ -2208,6 +2227,20 @@ export class WorkspaceData {
   visibilityDraftLimits(groupId: string): { perDay: number; waiting: number } | undefined {
     const row = this.db.prepare(`SELECT drafts_per_day, drafts_waiting FROM visibility_publishing WHERE group_id = ?`).get(groupId) as { drafts_per_day: number; drafts_waiting: number } | undefined;
     return row ? { perDay: row.drafts_per_day, waiting: row.drafts_waiting } : undefined;
+  }
+
+  /** Where a workspace's blog posts go when a person presses Publish, as Visibility's Settings keep it. */
+  visibilityPublishing(groupId: string): { way: "github" | null; repo: string | null; folder: string | null; base: string | null; postsUrl: string | null } {
+    const row = this.db.prepare(`SELECT way, repo, folder, base, posts_url FROM visibility_publish_ways WHERE group_id = ?`).get(groupId) as
+      | { way: string | null; repo: string | null; folder: string | null; base: string | null; posts_url: string | null }
+      | undefined;
+    return { way: row?.way === "github" ? "github" : null, repo: row?.repo ?? null, folder: row?.folder ?? null, base: row?.base ?? null, postsUrl: row?.posts_url ?? null };
+  }
+
+  setVisibilityPublishing(groupId: string, settings: { way: "github" | null; repo: string | null; folder: string | null; base: string | null; postsUrl: string | null }): void {
+    this.db
+      .prepare(`INSERT OR REPLACE INTO visibility_publish_ways (group_id, way, repo, folder, base, posts_url) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(groupId, settings.way, settings.repo, settings.folder, settings.base, settings.postsUrl);
   }
 
   setVisibilityDraftLimits(groupId: string, limits: { perDay: number; waiting: number }): void {
@@ -3056,6 +3089,10 @@ export class WorkspaceData {
   }
 }
 
+/** A draft with what Publish added beside it, if anything. */
+const DRAFT_SELECT = `SELECT d.*, p.pr_repo, p.pr_number, p.pr_url, p.live_url, p.published_by, p.published_at, p.checked_at, p.note
+  FROM visibility_drafts d LEFT JOIN visibility_draft_posts p ON p.draft_id = d.id`;
+
 function toDraftRecord(row: Record<string, unknown>): VisibilityDraftRecord {
   return {
     id: row.id as string,
@@ -3075,6 +3112,14 @@ function toDraftRecord(row: Record<string, unknown>): VisibilityDraftRecord {
     writtenAt: (row.written_at as number | null) ?? null,
     changedBy: (row.changed_by as string | null) ?? null,
     changedAt: (row.changed_at as number | null) ?? null,
+    prRepo: (row.pr_repo as string | null) ?? null,
+    prNumber: (row.pr_number as number | null) ?? null,
+    prUrl: (row.pr_url as string | null) ?? null,
+    liveUrl: (row.live_url as string | null) ?? null,
+    publishedBy: (row.published_by as string | null) ?? null,
+    publishedAt: (row.published_at as number | null) ?? null,
+    checkedAt: (row.checked_at as number | null) ?? null,
+    note: (row.note as string | null) ?? null,
   };
 }
 
