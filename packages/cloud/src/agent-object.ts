@@ -20,6 +20,7 @@ import { WHITEBOARD_CONNECTOR } from "../../daemon/src/whiteboard-mcp.js";
 import { BOX_KEY_ENV, CloudflareBox, nextSize, SIZES, type AgentBox, type BoxSize } from "./agent-box.js";
 import { AgentSaves, type SaveKind } from "./agent-files.js";
 import { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
+import { cappedNextSize } from "./agent-box.js";
 import { RunnerLink, RunnerRefused } from "./runner-link.js";
 import type { CloudLimits } from "./sockets.js";
 import { modelHeaders, PROXIED, STAND_INS, standInFor, TOOLS_HOST, type ProxyProps } from "./proxy.js";
@@ -134,7 +135,16 @@ export interface AgentTimings {
   waitRetryMs?: number;
   /** How long the agent waits for a place before what waited for it is given up. One hour if left out. */
   waitLimitMs?: number;
+  /**
+   * The longest an agent stays awake after the last message it was given, whatever runs inside, an open terminal
+   * too. Four hours if left out. Without it, a program left running in the background kept an agent awake for ever
+   * (gap 1 of the cloud audit).
+   */
+  longestAwakeMs?: number;
 }
+
+/** The longest awake time after the last message, where the timings name none. */
+export const LONGEST_AWAKE_MS = 4 * 60 * 60 * 1000;
 
 export const AGENT_TIMINGS: AgentTimings = { lookMs: 30_000, idleMs: 180_000, projectSaveMs: 600_000, bootMs: 90_000, stopMs: 30_000, signedInIdleMs: 1_800_000 };
 
@@ -417,6 +427,8 @@ const K = {
   projectSaved: "agent.project-saved",
   homeSaved: "agent.home-saved",
   awakeSince: "agent.awake-since",
+  /** When the agent was last given a message, by a person, a job or a loop. */
+  lastMessage: "agent.last-message",
   destroying: "agent.destroying",
   failedSaves: "agent.failed-saves",
   diskWarned: "agent.disk-warned",
@@ -1881,6 +1893,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       }
       this.stillWorkingTries = 0;
       this.kv(K.inbox, this.inbox().filter((each) => each.id !== next.id));
+      this.kv(K.lastMessage, Date.now());
     }
   }
 
@@ -2518,6 +2531,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
       await this.raiseSize();
       return;
     }
+    // However busy, an agent sleeps once it was given no message for the longest awake time.
+    const longest = this.made.timings.longestAwakeMs ?? LONGEST_AWAKE_MS;
+    const asked = Math.max(this.get<number>(K.lastMessage) ?? 0, this.get<number>(K.awakeSince) ?? now);
+    if (!waitingMessages && now - asked >= longest) {
+      const hours = Math.round((longest / 3_600_000) * 10) / 10;
+      this.note("error", { message: `Catervas put the agent to sleep, because nobody gave it a message for ${hours} hours. What was running inside stopped. A new message wakes it.` });
+      await this.sleep("longest awake time");
+      return;
+    }
     if (!idle) this.kv(K.idleSince, null);
     else if (this.get<number | null>(K.idleSince) == null) this.kv(K.idleSince, Math.max(now, this.get<number>(K.lastEvent) ?? 0));
     const idleMs = await this.idleTime();
@@ -2842,7 +2864,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.kv(K.oomSeen, stats.oomKills);
       // The conversation to tell is the one in the middle of a reply, or else the last one the agent worked in.
       const during = this.busy()[0] ?? this.store.recentEventsOfType(this.agentId(), "turn.end", 1)[0]?.sessionId ?? null;
-      const next = nextSize(this.size());
+      // The agent moves itself up only as far as the deployment's cap, so that using memory on purpose cannot take it
+      // to the largest size (gap 1 of the cloud audit).
+      const next = cappedNextSize(this.size(), this.env.AGENT_SIZE_CAP);
       this.note("raw", { harness: "catervas", payload: { kind: "ran-out-of-memory", size: this.size(), next, during } });
       if (next) this.kv(K.raise, { to: next, sessionId: during });
     }

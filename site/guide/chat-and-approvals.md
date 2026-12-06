@@ -184,7 +184,7 @@ When an agent waits for a result, its conversation shows the turning circle in t
 
 ### When too many agents are awake in the cloud
 
-In Catervas Cloud, an agent sleeps after a few minutes without work, and your next message wakes it. The cloud lets only a limited number of agents be awake at the same time. There is a limit for each workspace and one for the whole cloud.
+In Catervas Cloud, an agent sleeps after a few minutes without work, and your next message wakes it. An agent also sleeps when nobody gave it a message for 4 hours, even if a program still runs inside it. That program then stops. After the agent runs out of memory, Catervas gives it a larger computer, but only up to a limit. The cloud lets only a limited number of agents be awake at the same time. There is a limit for each workspace and one for the whole cloud.
 
 If the limit is reached when you send a message, the agent stays asleep, and Catervas keeps your message. The conversation says one time that your message waits. When another agent goes to sleep, its place becomes free, and your agent wakes by itself. Then it answers each message that waited. You do not have to send the message again.
 
