@@ -28,6 +28,7 @@
 //   listen                start a small web server on PORT and reply with the port
 //   listen-with-helper    the same, plus a helper port outside the agent's block, as
 //                         dev tools open for a debugger; replies "<PORT> <helper port>"
+//   plan-steps <a> | <b>  report a list of steps, as a harness's plan does; "[x] a" is done and "[>] a" under way
 //   remember <words>      keep the words as part of this conversation
 //   recall                reply with everything this conversation was told to remember
 //   spawn                 start a long-lived child process and reply with its pid
@@ -1177,6 +1178,20 @@ async function runPrompt(sessionId, text) {
     case "spawn": {
       const child = spawn("sleep", ["600"], { stdio: "ignore" });
       say(sessionId, String(child.pid));
+      return "end_turn";
+    }
+    case "plan-steps": {
+      const entries = rest
+        .join(" ")
+        .split("|")
+        .map((each) => each.trim())
+        .filter(Boolean)
+        .map((each) => {
+          const status = each.startsWith("[x]") ? "completed" : each.startsWith("[>]") ? "in_progress" : "pending";
+          return { content: each.replace(/^\[[x>]\]\s*/, ""), status, priority: "medium" };
+        });
+      update(sessionId, { sessionUpdate: "plan", entries });
+      say(sessionId, "steps noted");
       return "end_turn";
     }
     case "remember":

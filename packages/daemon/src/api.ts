@@ -1154,7 +1154,10 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   routes.get<{ Params: Params }>("/api/groups/:id/kanban/cards/:card", async (request) => {
     const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
     manager.group(id);
-    return manager.kanban.card(id, card);
+    const detail = manager.kanban.card(id, card);
+    // What the agent does with the card, for a person who may read that agent's conversations (card kcard_4c5aa5ade1).
+    const work = detail.assignee?.kind === "agent" && seesAgent(request, detail.assignee.id) ? manager.cardWork(id, detail, detail.comments) : null;
+    return work ? { ...detail, work } : detail;
   });
   routes.patch<{ Params: Params }>("/api/groups/:id/kanban/cards/:card", async (request) => {
     const { revision, ...change } = KanbanCardChangeBody.parse(request.body);
@@ -1657,6 +1660,11 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       send({ type: "groups", groups: groups.filter((group) => inGroup(group.id)) });
     };
     manager.on("groups", onGroups);
+    // What an agent does with a card changed: only the card's id is sent, and an open card reads its work again.
+    const onCardWork = (groupId: string, cardId: string, agentId: string) => {
+      if (inGroup(groupId) && seesAgentId(agentId)) send({ type: "cardWork", groupId, cardId });
+    };
+    manager.on("cardWork", onCardWork);
     const onBoard = (board: BoardView) => {
       if (board.groupId !== null ? inGroup(board.groupId) : board.scope.kind === "agent" && seesAgentId(board.scope.id)) send({ type: "board", board });
     };
@@ -1720,6 +1728,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       manager.notices.off("goal", onGoal);
       options.firstUse.off("changed", onFirstUse);
       manager.off("groups", onGroups);
+      manager.off("cardWork", onCardWork);
       manager.off("event", onEvent);
       manager.off("agent", onAgent);
       manager.off("removed", onRemoved);

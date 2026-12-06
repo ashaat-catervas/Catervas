@@ -70,6 +70,9 @@ import {
   conversationOverview,
   type ConversationOverview,
   writesNotion,
+  cardWorkState,
+  pullRequestsIn,
+  type CardWork,
 } from "@catervas/core";
 import type { AgentTerminal, AgentUsage, RuntimeDriver } from "@catervas/runtimes";
 import { CatervasError } from "./errors.js";
@@ -85,7 +88,7 @@ import { WorkspaceFiles } from "./files.js";
 import { WELCOME_PAGE_EMOJI, WELCOME_PAGE_NAME, welcomePageMarkdown } from "./welcome-page.js";
 import { createKnowledgeBase, DecisionsRecorder } from "./knowledge-base.js";
 import { WorkspaceItems, type DeletedPage, type FolderSummary, type WorkspaceItemSummary } from "./items.js";
-import { Kanban } from "./kanban.js";
+import { Kanban, type KanbanCardView, type KanbanComment } from "./kanban.js";
 import type { GoogleApp } from "./google.js";
 import type { MicrosoftApp } from "./microsoft.js";
 import { overviewSources, WORKSPACE_CONNECTOR, type WorkspaceCaller } from "./workspace-mcp.js";
@@ -258,6 +261,8 @@ interface ManagerEvents {
   removed: [agentId: string];
   /** Sent whenever a whiteboard is saved, so every open dashboard shows the latest. */
   board: [view: BoardView];
+  /** What the agent does with a card changed, so that an open card reads its work again (card kcard_4c5aa5ade1). */
+  cardWork: [groupId: string, cardId: string, agentId: string];
 }
 
 /** What adding an ecosystem gave an agent, and what became of its instructions. */
@@ -4182,6 +4187,63 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   }
 
   /** The questions each agent asked inside its chats that still wait, worked out again after each change to them. */
+  /**
+   * What the agent a card is given to does with the card now, its steps and the pull request it led to, for the card
+   * itself (card kcard_4c5aa5ade1). The card's conversation is the one Catervas opened for it when it gave the card to
+   * the agent. A card worked on from another conversation, such as a loop's, has none, so it says "not started" until
+   * it is given to the agent. Null for a card given to a person or to nobody, or to an agent that is gone.
+   */
+  cardWork(groupId: string, card: KanbanCardView, comments: KanbanComment[]): CardWork | null {
+    const assignee = card.assignee;
+    if (assignee?.kind !== "agent") return null;
+    const record = this.store.getAgent(assignee.id);
+    if (!record || record.spec.group?.groupId !== groupId) return null;
+    const agentId = record.spec.id;
+    const stored = this.store.teamConversation(agentId, `card:${card.id}`);
+    const sessionId = stored !== null && this.store.getSession(agentId, stored) ? stored : null;
+    const events = sessionId !== null ? this.store.cardWorkEvents(agentId, sessionId) : null;
+    const running = record.state === "running";
+    const live = running ? this.liveState(agentId) : null;
+    const asking =
+      sessionId !== null &&
+      ((live !== null && [...live.permissions.values()].some((permission) => permission.sessionId === sessionId)) ||
+        this.chatQuestions(agentId).some((question) => question.sessionId === sessionId));
+    const busy = sessionId !== null && live !== null && (live.busy.has(sessionId) || waitingSessions(live, Date.now()).includes(sessionId));
+    const end = events?.lastEnd?.event.type === "turn.end" ? events.lastEnd.event.reason : null;
+    const state = cardWorkState({
+      hasConversation: sessionId !== null,
+      asking,
+      busy,
+      agentFailed: record.state === "error",
+      lastEnd: end,
+      cardDone: this.kanban.isFinishedColumn(groupId, card.columnId),
+    });
+    const steps = events?.steps?.event.type === "plan.update" ? events.steps.event.steps : [];
+    // The pull request: the agent's own comments on the card first, as the board's rules ask it to name it there, newest first.
+    const fromComments = [...comments].reverse().flatMap((comment) => (comment.author?.id === agentId ? pullRequestsIn(comment.body).reverse() : []));
+    const fromConversation = (events?.pullTexts ?? []).flatMap((text) => pullRequestsIn(text).reverse());
+    return {
+      state,
+      agent: { id: agentId, name: record.spec.name },
+      sessionId,
+      steps,
+      pullRequest: fromComments[0] ?? fromConversation[0] ?? null,
+      lastActive: events?.lastTs ?? null,
+    };
+  }
+
+  /** The kinds of event that change what a card's work shows: its state, its steps or its pull request. */
+  private static readonly CARD_WORK_EVENTS = new Set(["turn.start", "turn.end", "permission.request", "permission.resolved", "question.asked", "question.answered", "plan.update"]);
+
+  /** An event in a card's conversation tells open cards to read the card's work again. */
+  private tellCardWork(agentId: string, stored: StoredEvent): void {
+    if (stored.sessionId === null || !AgentManager.CARD_WORK_EVENTS.has(stored.event.type)) return;
+    const peer = this.store.teamPeerOf(agentId, stored.sessionId);
+    if (peer === null || !peer.startsWith("card:")) return;
+    const groupId = this.store.getAgent(agentId)?.spec.group?.groupId;
+    if (groupId) this.emit("cardWork", groupId, peer.slice("card:".length), agentId);
+  }
+
   private openChatQuestions = new Map<string, OpenChatQuestion[]>();
 
   /**
@@ -4402,6 +4464,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.emit("event", agentId, stored);
     if (activityChanged) this.changed(agentId);
     this.jobs.onEvent(agentId, stored);
+    this.tellCardWork(agentId, stored);
     const news = turnNews(stored);
     if (news) this.notices.onEvent(agentId, news);
     this.allowCatervasTool(agentId, stored);

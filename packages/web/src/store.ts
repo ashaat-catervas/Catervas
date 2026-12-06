@@ -155,6 +155,8 @@ export interface State {
   openAgentJob: { agentId: string; jobId: string } | null;
   /** Each workspace's board of cards ("Board"), by the workspace's id, once it has been opened. */
   kanban: Record<string, KanbanBoard>;
+  /** How many times the work of each card changed, by the card's id, so that an open card reads it again. */
+  cardWorkChanges: Record<string, number>;
   /** How many times each workspace's mailbox changed, so that the Email place reads it again. */
   emailChanges: Record<string, number>;
   /**
@@ -326,6 +328,7 @@ class Store {
     openJobId: null,
     openAgentJob: null,
     kanban: {},
+    cardWorkChanges: {},
     emailChanges: {},
     mailChecks: {},
     cardToOpen: null,
@@ -1193,6 +1196,10 @@ class Store {
           this.keepKanban(board);
         } else void this.loadKanban(groupId, true);
       }
+    } else if (message.type === "cardWork") {
+      // What an agent does with a card changed: an open card reads its work again; nothing else is read.
+      const cardId = message.cardId as string;
+      this.set({ cardWorkChanges: { ...this.state.cardWorkChanges, [cardId]: (this.state.cardWorkChanges[cardId] ?? 0) + 1 } });
     } else if (message.type === "email") {
       this.emailChanged(message.groupId as string);
     } else if (message.type === "presence") {
