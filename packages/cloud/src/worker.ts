@@ -209,6 +209,29 @@ function cookiesOf(header: string | null): Record<string, string> {
  * A call to a route the daemon serves that the cloud host does not offer yet is answered "not offered yet"; one
  * to no route at all, "nothing at this address".
  */
+export const ANOTHER_SITE = "Catervas refused this request because it came from a page on another site.";
+
+/**
+ * Whether a request that changes something, or opens a live connection, came from a page on another site. A browser
+ * sends its cookies, the sign-in among them, with such a request too, so without this check a hostile page could open
+ * an agent's terminal or start an agent for a person who is signed in. A browser always says where such a request
+ * comes from, in `Origin`; a request with neither `Origin` nor `Sec-Fetch-Site` comes from a program, such as our
+ * own checks, which a page cannot be. Reading with GET passes, as do the sign-in pages that another site sends back.
+ */
+export function fromAnotherSite(request: Request): boolean {
+  const method = request.method.toUpperCase();
+  const live = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+  if (!live && (method === "GET" || method === "HEAD" || method === "OPTIONS")) return false;
+  const origin = request.headers.get("origin");
+  if (origin === null) return request.headers.get("sec-fetch-site") === "cross-site";
+  try {
+    return new URL(origin).host !== new URL(request.url).host;
+  } catch {
+    // "null", from a sandboxed page or a file, is another site too.
+    return true;
+  }
+}
+
 export function cloudWorker(pieces: WorkerPieces): ExportedHandler<CloudEnv> {
   return {
     async fetch(request, env) {
@@ -221,6 +244,8 @@ async function answer(pieces: WorkerPieces, request: Request, env: CloudEnv): Pr
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/api/")) return Response.json({ error: "There is nothing at this address." }, { status: 404 });
   if (url.pathname === "/api/health") return Response.json({ ok: true });
+  // A page on another site that a signed-in person visits must not act for them (gap 8 of the cloud audit).
+  if (fromAnotherSite(request)) return Response.json({ error: ANOTHER_SITE }, { status: 403 });
   const accounts = new Accounts(env.ACCOUNTS);
   // Headers of Catervas's own, which only the Worker writes, are never taken from the caller.
   const clean = new Headers(request.headers);
