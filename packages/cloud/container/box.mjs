@@ -50,6 +50,11 @@ const RUNNER = process.env.CATERVAS_RUNNER ?? "/opt/catervas/runner.cjs";
 const FILES = process.env.CATERVAS_FILES ?? "http://files.internal";
 const IMAGE = process.env.CATERVAS_IMAGE ?? "unknown";
 const PORT = Number(process.env.CATERVAS_BOX_PORT ?? 8080);
+// The key the agent's object gave this container at start, which every call must carry, so that nothing else that
+// reaches this port, such as another agent's container, can command it (gap 12 of the cloud audit). It is taken out
+// of the settings, so that the programs this one starts, the agent among them, do not inherit it.
+const BOX_KEY = process.env.CATERVAS_BOX_KEY ?? "";
+delete process.env.CATERVAS_BOX_KEY;
 
 /**
  * Always left out of the home folder: download stores and caches, which are large and fetched again, and Claude
@@ -687,6 +692,7 @@ const server = http
     };
     try {
       if (url.pathname === "/health") return send({ ok: true, image: IMAGE });
+      if (BOX_KEY && request.headers["x-catervas-box-key"] !== BOX_KEY) return send({ error: "This call does not carry the box key." }, 403);
       if (url.pathname === "/stats") return send(stats());
       if (url.pathname === "/ports") return send({ ports: listeningPorts() });
       if (url.pathname === "/file" && request.method === "GET") {
@@ -745,6 +751,7 @@ const server = http
   .listen(PORT, () => log(`up on ${PORT}, image ${IMAGE}`));
 startDocker();
 server.on("upgrade", (request, socket) => {
+  if (BOX_KEY && request.headers["x-catervas-box-key"] !== BOX_KEY) return socket.destroy();
   if (new URL(request.url, "http://box").pathname === "/terminal") return openTerminal(request, socket);
   socket.destroy();
 });

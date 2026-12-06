@@ -17,7 +17,7 @@ import { turnNews } from "../../daemon/src/notices.js";
 import { isFinishStep, JOBS_CONNECTOR } from "../../daemon/src/job-runs.js";
 import { WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
 import { WHITEBOARD_CONNECTOR } from "../../daemon/src/whiteboard-mcp.js";
-import { CloudflareBox, nextSize, SIZES, type AgentBox, type BoxSize } from "./agent-box.js";
+import { BOX_KEY_ENV, CloudflareBox, nextSize, SIZES, type AgentBox, type BoxSize } from "./agent-box.js";
 import { AgentSaves, type SaveKind } from "./agent-files.js";
 import { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
 import { RunnerLink, RunnerRefused } from "./runner-link.js";
@@ -392,6 +392,11 @@ export interface CloudAgentView {
   updatedAt: number;
 }
 
+/** A new key for the program that holds an agent's container: 32 random bytes in hex. */
+function newBoxKey(): string {
+  return [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 const K = {
   inbox: "agent.inbox",
   /** What a job lent each of its run's conversations: the job's model and connectors, by Catervas's id for it. */
@@ -433,6 +438,8 @@ const K = {
   instructions: "agent.instructions",
   modelAccount: "agent.model-account",
   claudeSignIn: "agent.claude-sign-in",
+  /** The key the program holding the running container asks for (gap 12 of the cloud audit). */
+  boxKey: "agent.box-key",
   /** An OpenRouter sign-in under way: its state, the secret behind its challenge, and when it ends. */
   openRouterSignIn: "agent.openrouter-sign-in",
   /** A ChatGPT sign-in under way inside the container: the page Goose gave, and who started it. */
@@ -586,6 +593,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
     this.store = new Store(objectSql(ctx.storage));
     this.made = this.pieces();
     this.box = this.made.box;
+    // An object started again while its container runs needs the key that container was given.
+    this.box?.useKey(this.get<string>(K.boxKey) ?? null);
     this.driver = this.box ? new CloudflareDriver(this.box, this.made.timings.bootMs) : null;
     this.routes = this.agentRoutes();
     this.vault = new ObjectVault(ctx.storage.kv, () => env.VAULT_KEY);
@@ -2180,10 +2189,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.kv(K.oomSeen, 0);
       // A sign-in to Claude lives only in the container, so a new container starts signed out.
       this.kv(K.claudeSignIn, null);
+      // A new key for each start, so that nothing but this object can command the program that holds the container,
+      // not even another agent's container that could reach its port.
+      const boxKey = newBoxKey();
+      this.kv(K.boxKey, boxKey);
+      this.box.useKey(boxKey);
       await this.box.start({
         size: this.size(),
         // The image's version is given at start, because Cloudflare builds an image with no settings of its own.
-        env: { ...(await this.startEnv(record.spec)), CATERVAS_AGENT: agentId, CATERVAS_IMAGE: this.made.imageVersion },
+        env: { ...(await this.startEnv(record.spec)), CATERVAS_AGENT: agentId, CATERVAS_IMAGE: this.made.imageVersion, [BOX_KEY_ENV]: boxKey },
         labels: { "catervas-agent": agentId },
         snapshot: fromSnapshot,
         internet: !(await this.internet()).locked,
