@@ -482,10 +482,15 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     ...(pieces.firstOwner && { mayInviteToCloud: firstOwner }),
     workspaces: await accounts.workspacesOf(person.id),
   }));
-  table.get("/api/groups", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).view())));
+  // A workspace whose object a delete or a close emptied before it stopped is left out, rather than failing the list.
+  table.get("/api/groups", async () =>
+    (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).listedView()))).filter((view) => view !== null),
+  );
   // How every job of the caller's workspaces stands, for the Jobs screen.
   table.get("/api/jobs", async () => (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).jobStatuses()))).flat());
-  table.get("/api/goals", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).goalView())));
+  table.get("/api/goals", async () =>
+    (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).listedGoal()))).filter((goal) => goal !== null),
+  );
   /** Make an agent in a workspace, for a caller already checked: Claude Code, in a container of its own. */
   const makeAgent = env.AGENTS
     ? async (groupId: string, input: Pick<CreateAgentInput, "name" | "harness" | "settings" | "approvals" | "jobsOnly">): Promise<CloudAgentView> => {

@@ -492,6 +492,34 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     return this.workspace.view();
   }
 
+  /**
+   * The workspace for the list of every workspace, or null when this object holds none. A delete or a close empties
+   * the object before the account database forgets the workspace, so when one stops between the two, the account
+   * database still names a workspace that is gone. The list leaves it out, rather than failing for every person in
+   * it, until the delete or the close is asked again (card kcard_5d718d3e25).
+   */
+  async listedView(): Promise<GroupView | null> {
+    return this.holdsWorkspace() ? this.workspace.view() : null;
+  }
+
+  /** The workspace's goal for the list of every workspace's goal, or null when this object holds no workspace. */
+  async listedGoal(): Promise<GoalView | null> {
+    return this.holdsWorkspace() ? this.goalView() : null;
+  }
+
+  /**
+   * Does this object hold a workspace? Not when it was emptied: in a new run its tables are made again and hold no
+   * workspace, and in the run that emptied it the tables are gone.
+   */
+  private holdsWorkspace(): boolean {
+    try {
+      return this.workspace.specOrNull() !== null;
+    } catch (error) {
+      if (/no such table/.test(String(error))) return false;
+      throw error;
+    }
+  }
+
   /** How each of the workspace's jobs stands, for the Jobs screen. */
   async jobStatuses(): Promise<JobStatus[]> {
     return this.workspace.specOrNull() ? this.workspace.jobs.statuses() : [];

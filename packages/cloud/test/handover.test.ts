@@ -142,4 +142,32 @@ describe("handing a workspace over to its client, in the cloud", () => {
     const row = await env.ACCOUNTS.prepare(`SELECT COUNT(*) AS n FROM agents WHERE id = ?`).bind(agent).first<{ n: number }>();
     expect(row?.n).toBe(0);
   });
+
+  // Card kcard_5d718d3e25: until the close is asked again, the lists leave the emptied workspace out, rather than
+  // failing for every person in it.
+  it("leaves a workspace emptied by a close that stopped halfway out of the lists", async () => {
+    const kept = (await call("ada", "POST", "/api/groups", { name: `Kept ${++made}` })).body.id as string;
+    const { group, agent } = await workspace();
+    await env.AGENTS.get(env.AGENTS.idFromName(agent)).forget();
+    await env.WORKSPACES.get(env.WORKSPACES.idFromName(group)).forget();
+    expect(await env.ACCOUNTS.prepare(`SELECT id FROM workspaces WHERE id = ?`).bind(group).first()).not.toBeNull();
+
+    for (const who of ["ada", "bo"]) {
+      const listed = await call(who, "GET", "/api/groups");
+      expect(listed.status).toBe(200);
+      expect(listed.body.map((each: { id: string }) => each.id)).not.toContain(group);
+      const goals = await call(who, "GET", "/api/goals");
+      expect(goals.status).toBe(200);
+      expect(goals.body.map((each: { groupId: string }) => each.groupId)).not.toContain(group);
+    }
+    expect((await call("ada", "GET", "/api/groups")).body.map((each: { id: string }) => each.id)).toContain(kept);
+    expect((await call("ada", "GET", "/api/goals")).body.map((each: { groupId: string }) => each.groupId)).toContain(kept);
+    // The object itself answers that it holds no workspace to list.
+    await runInDurableObject(env.WORKSPACES.get(env.WORKSPACES.idFromName(group)), async (instance) => {
+      expect(await (instance as unknown as { listedView(): Promise<unknown> }).listedView()).toBeNull();
+    });
+
+    expect((await call("ada", "POST", `/api/groups/${group}/close`)).status).toBe(204);
+    expect(await env.ACCOUNTS.prepare(`SELECT id FROM workspaces WHERE id = ?`).bind(group).first()).toBeNull();
+  });
 });
