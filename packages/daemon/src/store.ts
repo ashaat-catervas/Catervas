@@ -1160,6 +1160,17 @@ const MIGRATIONS: string[] = [
      total REAL NOT NULL,
      PRIMARY KEY (agent_id, session_id)
    );`,
+  // Discord with one channel per workspace (owner, 2 December 2026): the channel of each workspace, and the thread
+  // each chat started there has, so that a thread keeps its conversation across a restart.
+  `CREATE TABLE IF NOT EXISTS discord_workspace_channels (
+     group_id TEXT PRIMARY KEY,
+     channel_id TEXT NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS discord_threads (
+     thread_id TEXT PRIMARY KEY,
+     agent_id TEXT NOT NULL,
+     session_id TEXT NOT NULL
+   );`,
   // Email with a workspace's own domains, in the person's own Cloudflare account (owner, 5 December 2026). A
   // receiver is the receiving program Catervas placed in one Cloudflare account for one workspace; a domain is one
   // name that receives mail through it; an alias is one address on a domain, with the Cloudflare rule Catervas made
@@ -2022,6 +2033,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   agent_team: "agent",
   design_conversations: "agent",
   discord_channels: "agent",
+  discord_threads: "agent",
   events: "agent",
   interrupted_turns: "agent",
   session_activity: "agent",
@@ -2030,6 +2042,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   team_conversations: "agent",
   // Workspace data.
   boards: "workspace",
+  discord_workspace_channels: "workspace",
   calendar_events: "workspace",
   calendar_pending_writes: "workspace",
   email_activity: "workspace",

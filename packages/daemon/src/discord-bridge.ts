@@ -25,8 +25,18 @@ export interface DiscordServer {
 export interface SurfaceHandlers {
   /** The servers the bot is in have changed: it was invited somewhere, removed, or a server changed owner or name. */
   servers(servers: DiscordServer[]): void;
-  /** A message typed in a channel, with the files attached to it. */
-  message(input: { channelId: string; authorId: string; text: string; files: IncomingFile[] }): Promise<string | null>;
+  /**
+   * A message typed in a channel or a thread, with the files attached to it. `tagged` is true when it mentions the
+   * bot, whose mention is already taken out of `text`.
+   */
+  message(input: {
+    channelId: string;
+    messageId: string;
+    authorId: string;
+    text: string;
+    tagged: boolean;
+    files: IncomingFile[];
+  }): Promise<string | null>;
   button(input: { channelId: string; authorId: string; buttonId: string }): Promise<string | null>;
   command(input: { channelId: string; authorId: string; name: string }): Promise<string>;
 }
@@ -44,8 +54,13 @@ export interface Surface {
    * buttons and commands from other servers are never passed on.
    */
   choose(serverId: string | null): Promise<void>;
-  /** Make sure an agent's channel exists, creating it if needed, and return its id. */
-  ensureChannel(name: string, existingId: string | null): Promise<string>;
+  /** Make sure a channel exists, creating it if needed, and return its id. `topic` says what the channel is for. */
+  ensureChannel(name: string, existingId: string | null, topic: string): Promise<string>;
+  /**
+   * Open a thread from a message in a channel and return the thread's id. Messages, edits and files then go to the
+   * thread's id as to a channel's. Fails with a sentence fit to show when Discord refuses.
+   */
+  startThread(channelId: string, messageId: string, name: string): Promise<string>;
   renameChannel(channelId: string, name: string): Promise<void>;
   /** Post a message and return its id. */
   send(channelId: string, message: Outgoing): Promise<string>;
@@ -75,7 +90,7 @@ export const COMMANDS: { name: string; description: string }[] = [
   { name: "stop", description: "Stop this channel's agent" },
   { name: "restart", description: "Restart this channel's agent" },
   { name: "new", description: "Begin a new conversation with this channel's agent" },
-  { name: "cancel", description: "Stop the reply this channel's agent is writing" },
+  { name: "cancel", description: "Stop the reply this channel's agent or thread's chat is writing" },
 ];
 
 const TOKEN_KEY = "discord/token";
@@ -98,12 +113,23 @@ interface Draft {
   shown: string;
 }
 
-/** What Catervas keeps about one agent's channel while Discord is connected. */
+/**
+ * What Catervas keeps about one place in Discord while Discord is connected. There are three kinds:
+ * - "agent": the channel of an agent in no workspace. It follows the conversation written in last.
+ * - "workspace": the channel of a workspace (owner, 2 December 2026). A message that tags the bot starts a new chat
+ *   in a thread of its own. The channel itself follows no conversation; it shows questions that belong to no thread.
+ * - "thread": one chat started in a workspace's channel. It follows only its own conversation.
+ */
 interface Channel {
-  agentId: string;
+  kind: "agent" | "workspace" | "thread";
+  /** The agent it talks to: for a workspace's channel, the workspace's agent, or null while it has none. */
+  agentId: string | null;
+  /** The workspace, for a workspace's channel. */
+  groupId: string | null;
+  /** The agent's name, or for a workspace's channel the workspace's name. */
   name: string;
   channelId: string;
-  /** The conversation this channel is following. */
+  /** The conversation this place is following. */
   sessionId: string | null;
   draft: Draft;
   timer: NodeJS.Timeout | null;
@@ -114,7 +140,7 @@ interface Channel {
    * already been told about it, and a line that is waiting to be written.
    */
   tools: Map<string, { name: string; written: boolean; timer: NodeJS.Timeout | null }>;
-  approvals: Map<string, { messageId: string; tool: string; options: PermissionOption[] }>;
+  approvals: Map<string, { messageId: string; agentName: string; tool: string; options: PermissionOption[] }>;
   approvalTimers: Map<string, NodeJS.Timeout>;
   /** Messages typed in Discord, which must not be shown there a second time. */
   typedHere: string[];
@@ -130,6 +156,33 @@ function fitReply<T extends string | null>(text: T): T {
 }
 
 const emptyDraft = (): Draft => ({ messageId: null, text: "", shown: "" });
+
+function newChannel(kind: Channel["kind"], fields: { agentId: string | null; groupId: string | null; name: string; channelId: string; sessionId: string | null }): Channel {
+  return {
+    kind,
+    ...fields,
+    draft: emptyDraft(),
+    timer: null,
+    queue: Promise.resolve(),
+    tools: new Map(),
+    approvals: new Map(),
+    approvalTimers: new Map(),
+    typedHere: [],
+    inbox: Promise.resolve(),
+    waiting: new WaitingMessages(),
+  };
+}
+
+/** The words that tell the person how to start a chat in a workspace's channel. */
+function howToStart(botName: string): string {
+  return `To start a new chat, write a message here that tags @${botName}. Each chat gets a thread of its own, and you go on in that thread.`;
+}
+
+/** A thread's name: the start of the message that began the chat. */
+function threadName(text: string): string {
+  const words = oneLine(text, 90).trim();
+  return words === "" ? "New chat" : words;
+}
 
 /** A button's id. It can be worked out again after a restart, so old buttons keep working. */
 function buttonId(agentId: string, permissionId: string, index: number): string {
@@ -154,9 +207,10 @@ function describe(agent: AgentView): string {
 }
 
 /**
- * Carries conversations between Discord and agents. Each agent gets its own
- * channel in the owner's Discord server: what is typed there goes to the agent,
- * and what the agent says, does and asks comes back.
+ * Carries conversations between Discord and agents. Each workspace gets a channel in the owner's Discord server,
+ * where a message that tags the bot starts a chat with the workspace's agent in a thread of its own. An agent in no
+ * workspace gets a channel of its own. What is typed goes to the agent, and what the agent says, does and asks comes
+ * back.
  */
 export class DiscordLink {
   private surface: Surface | null = null;
@@ -168,11 +222,14 @@ export class DiscordLink {
     inviteUrl: null,
     problem: null,
   };
+  /** Every place Catervas talks in, by its Discord id: agents' channels, workspaces' channels and chats' threads. */
   private readonly channels = new Map<string, Channel>();
   /** Setting up one agent's channel never overlaps with setting it up again. */
   private readonly syncing = new Map<string, Promise<void>>();
   /** Channels are made one at a time across all agents, so that the shared group is made only once. */
   private channelWork: Promise<unknown> = Promise.resolve();
+  /** The agents of workspaces whose place in Discord is set up since Discord was last connected. */
+  private readonly settled = new Set<string>();
 
   constructor(
     private readonly manager: AgentManager,
@@ -300,81 +357,178 @@ export class DiscordLink {
   }
 
   private leave(): void {
-    for (const channel of this.channels.values()) {
-      if (channel.timer) clearTimeout(channel.timer);
-      for (const timer of channel.approvalTimers.values()) clearTimeout(timer);
-      for (const tool of channel.tools.values()) if (tool.timer) clearTimeout(tool.timer);
-    }
+    for (const channel of this.channels.values()) this.stopTimers(channel);
     this.channels.clear();
+    this.settled.clear();
     this.server = null;
   }
 
-  private forget(agentId: string): void {
-    const channel = this.channels.get(agentId);
-    if (channel) {
-      if (channel.timer) clearTimeout(channel.timer);
-      for (const timer of channel.approvalTimers.values()) clearTimeout(timer);
-      for (const tool of channel.tools.values()) if (tool.timer) clearTimeout(tool.timer);
-      this.post(channel, { content: `-# ${channel.name} was deleted in Catervas. This channel is no longer connected to anything.` });
-      this.channels.delete(agentId);
-    }
-    this.store.deleteDiscordChannel(agentId);
+  private stopTimers(channel: Channel): void {
+    if (channel.timer) clearTimeout(channel.timer);
+    for (const timer of channel.approvalTimers.values()) clearTimeout(timer);
+    for (const tool of channel.tools.values()) if (tool.timer) clearTimeout(tool.timer);
   }
 
-  /** Make sure an agent has its channel, under its current name. */
+  /** The channel of an agent in no workspace. */
+  private agentChannel(agentId: string): Channel | null {
+    for (const channel of this.channels.values()) if (channel.kind === "agent" && channel.agentId === agentId) return channel;
+    return null;
+  }
+
+  private workspaceChannel(groupId: string): Channel | null {
+    for (const channel of this.channels.values()) if (channel.kind === "workspace" && channel.groupId === groupId) return channel;
+    return null;
+  }
+
+  /** The thread of one conversation, if a chat in Discord began it. */
+  private threadOf(agentId: string, sessionId: string): Channel | null {
+    for (const channel of this.channels.values()) {
+      if (channel.kind === "thread" && channel.agentId === agentId && channel.sessionId === sessionId) return channel;
+    }
+    return null;
+  }
+
+  /** Where a question or a note of an agent goes when no thread follows its conversation. */
+  private homeOf(agentId: string): Channel | null {
+    const own = this.agentChannel(agentId);
+    if (own) return own;
+    const group = this.manager.list().find((agent) => agent.id === agentId)?.group;
+    return group ? this.workspaceChannel(group.id) : null;
+  }
+
+  /** The workspace's agent, which a tag of the bot in the workspace's channel talks to. */
+  private workspaceAgent(groupId: string): AgentView | null {
+    return this.manager.list().find((agent) => agent.group?.id === groupId && !agent.jobsOnly) ?? null;
+  }
+
+  private forget(agentId: string): void {
+    for (const [id, channel] of [...this.channels]) {
+      if (channel.agentId !== agentId) continue;
+      if (channel.kind === "workspace") {
+        // The workspace stays; it may get another agent.
+        channel.agentId = null;
+        continue;
+      }
+      this.stopTimers(channel);
+      this.post(channel, { content: `-# ${channel.name} was deleted in Catervas. This ${channel.kind === "thread" ? "thread" : "channel"} is no longer connected to anything.` });
+      this.channels.delete(id);
+    }
+    this.store.deleteDiscordChannel(agentId);
+    this.store.deleteDiscordThreads(agentId);
+    this.settled.delete(agentId);
+  }
+
+  /** Make sure an agent has its place in Discord: its workspace's channel, or else its own channel, under its current name. */
   private sync(agent: AgentView): Promise<void> {
     const previous = this.syncing.get(agent.id) ?? Promise.resolve();
     const next = previous.then(async () => {
       const surface = this.surface;
       if (!surface || !this.server) return;
-      const wanted = channelName(agent.name);
-      const known = this.channels.get(agent.id);
       try {
-        if (known) {
-          if (known.name !== agent.name) {
-            known.name = agent.name;
-            await surface.renameChannel(known.channelId, wanted);
-          }
-          return;
-        }
-        const saved = this.store.discordChannels().get(agent.id) ?? null;
-        const channelId = await this.oneChannelAtATime(() => surface.ensureChannel(wanted, saved));
-        // The agent may have been deleted, or Discord disconnected, in the meantime.
-        if (this.surface !== surface || !this.manager.list().some((each) => each.id === agent.id)) {
-          return;
-        }
-        if (channelId !== saved) this.store.setDiscordChannel(agent.id, channelId);
-        const channel: Channel = {
-          agentId: agent.id,
-          name: agent.name,
-          channelId,
-          sessionId: null,
-          draft: emptyDraft(),
-          timer: null,
-          queue: Promise.resolve(),
-          tools: new Map(),
-          approvals: new Map(),
-          approvalTimers: new Map(),
-          typedHere: [],
-          inbox: Promise.resolve(),
-          waiting: new WaitingMessages(),
-        };
-        this.channels.set(agent.id, channel);
-        if (saved === null) {
-          this.post(channel, {
-            content: `This channel belongs to **${agent.name}**. What you write here goes to that agent, and its replies come back here.`,
-          });
-        }
-        // Questions that were already waiting are asked again here.
-        for (const permission of agent.pendingPermissions) {
-          this.askApproval(channel, permission.id, permission.tool, permission.options);
-        }
+        if (agent.group) await this.syncWorkspace(surface, agent, agent.group);
+        else await this.syncOwn(surface, agent);
       } catch (error) {
-        this.problem(`The channel for ${agent.name} could not be set up: ${(error as Error).message}`);
+        this.problem(`The channel for ${agent.group?.name ?? agent.name} could not be set up: ${(error as Error).message}`);
       }
     });
     this.syncing.set(agent.id, next);
     return next;
+  }
+
+  private async syncOwn(surface: Surface, agent: AgentView): Promise<void> {
+    const wanted = channelName(agent.name);
+    const known = this.agentChannel(agent.id);
+    if (known) {
+      if (known.name !== agent.name) {
+        known.name = agent.name;
+        await surface.renameChannel(known.channelId, wanted);
+      }
+      return;
+    }
+    const saved = this.store.discordChannels().get(agent.id) ?? null;
+    const channelId = await this.oneChannelAtATime(() =>
+      surface.ensureChannel(wanted, saved, "An agent run by Catervas. Write here to talk to it."),
+    );
+    // The agent may have been deleted, or Discord disconnected, in the meantime.
+    if (this.surface !== surface || !this.manager.list().some((each) => each.id === agent.id)) return;
+    if (channelId !== saved) this.store.setDiscordChannel(agent.id, channelId);
+    const channel = newChannel("agent", { agentId: agent.id, groupId: null, name: agent.name, channelId, sessionId: null });
+    this.channels.set(channelId, channel);
+    if (saved === null) {
+      this.post(channel, {
+        content: `This channel belongs to **${agent.name}**. What you write here goes to that agent, and its replies come back here.`,
+      });
+    }
+    // Questions that were already waiting are asked again here.
+    for (const permission of agent.pendingPermissions) {
+      this.askApproval(channel, agent.id, permission.id, permission.tool, permission.options);
+    }
+  }
+
+  private async syncWorkspace(surface: Surface, agent: AgentView, group: { id: string; name: string }): Promise<void> {
+    let channel = this.workspaceChannel(group.id);
+    /** True when this agent's place in Discord is set up now, after a connection or a restart, rather than again. */
+    let fresh = false;
+    if (channel) {
+      if (channel.name !== group.name) {
+        channel.name = group.name;
+        await surface.renameChannel(channel.channelId, channelName(group.name));
+      }
+    } else {
+      const saved = this.store.discordWorkspaceChannels().get(group.id) ?? null;
+      const channelId = await this.oneChannelAtATime(() =>
+        surface.ensureChannel(channelName(group.name), saved, "A workspace run by Catervas. Tag the bot here to start a chat with its agent."),
+      );
+      if (this.surface !== surface) return;
+      // Another agent of the same workspace may have set the channel up in the meantime.
+      channel = this.workspaceChannel(group.id);
+      if (!channel) {
+        if (channelId !== saved) this.store.setDiscordWorkspaceChannel(group.id, channelId);
+        channel = newChannel("workspace", { agentId: null, groupId: group.id, name: group.name, channelId, sessionId: null });
+        this.channels.set(channelId, channel);
+        if (saved === null) {
+          this.post(channel, {
+            content: `This channel belongs to the workspace **${group.name}**. ${howToStart(this.current.botName ?? "the bot")}`,
+          });
+        }
+      }
+    }
+    channel.agentId = this.workspaceAgent(group.id)?.id ?? null;
+    // The threads of chats begun here before a restart keep their conversations.
+    if (!this.settled.has(agent.id)) {
+      this.settled.add(agent.id);
+      fresh = true;
+    }
+    for (const thread of this.store.discordThreads()) {
+      if (thread.agentId !== agent.id || this.channels.has(thread.threadId)) continue;
+      this.channels.set(
+        thread.threadId,
+        newChannel("thread", { agentId: agent.id, groupId: group.id, name: agent.name, channelId: thread.threadId, sessionId: thread.sessionId }),
+      );
+    }
+    // An agent that had a channel of its own before it talked through its workspace's channel says where it went.
+    const old = this.store.discordChannels().get(agent.id);
+    if (old !== undefined) {
+      this.store.deleteDiscordChannel(agent.id);
+      const moved = channel;
+      this.enqueueOn(surface, async () => {
+        await surface.send(old, {
+          content: `-# ${agent.name} now talks in its workspace's channel, <#${moved.channelId}>. Tag the bot there to start a chat. This channel is no longer connected to anything.`,
+        });
+      });
+    }
+    // Questions that were already waiting are asked again, in their chat's thread or in the workspace's channel.
+    if (!fresh) return;
+    for (const permission of agent.pendingPermissions) {
+      const place = (permission.sessionId === null ? null : this.threadOf(agent.id, permission.sessionId)) ?? channel;
+      this.askApproval(place, agent.id, permission.id, permission.tool, permission.options);
+    }
+  }
+
+  /** A write to Discord that belongs to no place Catervas keeps, such as a last line in an old channel. */
+  private enqueueOn(surface: Surface, task: () => Promise<void>): void {
+    this.channelWork = this.channelWork.then(task).catch(() => undefined);
+    void surface;
   }
 
   private oneChannelAtATime<T>(work: () => Promise<T>): Promise<T> {
@@ -390,17 +544,33 @@ export class DiscordLink {
   // ---- from agents to Discord -------------------------------------------
 
   private onEvent(agentId: string, stored: StoredEvent): void {
-    const channel = this.channels.get(agentId);
-    if (!channel) return;
     const { event, sessionId } = stored;
-
-    // The messages that waited for the end of this reply go now, after the events of the reply itself.
-    if (event.type === "turn.end" && channel.waiting.waitsFor(sessionId)) setTimeout(() => this.sendWaiting(channel), 0);
-
-    // A question from the agent is shown whichever conversation it comes from,
-    // because the agent cannot go on until it is answered.
+    // A question from the agent is shown whichever conversation it comes from, because the agent cannot go on until
+    // it is answered: in the thread of its chat, or else in the agent's or the workspace's channel.
     if (event.type === "permission.request") {
-      // The question itself says what the call is, so no separate line is written for it.
+      const channel = (sessionId === null ? null : this.threadOf(agentId, sessionId)) ?? this.homeOf(agentId);
+      if (channel) this.onQuestion(channel, agentId, event);
+      return;
+    }
+    if (event.type === "permission.resolved") {
+      for (const channel of this.channels.values()) {
+        if (channel.approvalTimers.has(event.id) || channel.approvals.has(event.id)) this.onAnswered(channel, event);
+      }
+      return;
+    }
+    const own = this.agentChannel(agentId);
+    if (own) this.onChannelEvent(own, stored);
+    // In a workspace, only a conversation begun in Discord has a thread; the rest stay in the dashboard.
+    const thread = sessionId === null ? null : this.threadOf(agentId, sessionId);
+    if (thread) this.onChannelEvent(thread, stored);
+    else if (!own && sessionId === null) {
+      const home = this.homeOf(agentId);
+      if (home) this.onChannelEvent(home, stored);
+    }
+  }
+
+  private onQuestion(channel: Channel, agentId: string, event: Extract<StoredEvent["event"], { type: "permission.request" }>): void {
+    // The question itself says what the call is, so no separate line is written for it.
       const tool = event.toolCallId === undefined ? undefined : channel.tools.get(event.toolCallId);
       if (tool) {
         if (tool.timer) clearTimeout(tool.timer);
@@ -409,13 +579,13 @@ export class DiscordLink {
       }
       const timer = setTimeout(() => {
         channel.approvalTimers.delete(event.id);
-        this.askApproval(channel, event.id, event.tool, event.options);
+        this.askApproval(channel, agentId, event.id, event.tool, event.options);
       }, APPROVAL_DELAY_MS);
-      channel.approvalTimers.set(event.id, timer);
-      return;
-    }
-    if (event.type === "permission.resolved") {
-      const timer = channel.approvalTimers.get(event.id);
+    channel.approvalTimers.set(event.id, timer);
+  }
+
+  private onAnswered(channel: Channel, event: Extract<StoredEvent["event"], { type: "permission.resolved" }>): void {
+    const timer = channel.approvalTimers.get(event.id);
       if (timer) {
         clearTimeout(timer);
         channel.approvalTimers.delete(event.id);
@@ -427,15 +597,19 @@ export class DiscordLink {
         channel.approvals.delete(event.id);
         const chosen = asked.options.find((option) => option.id === event.choice);
         await surface.edit(channel.channelId, asked.messageId, {
-          content: `**${shorten(channel.name, "…", 200)} asked to use:** ${asked.tool}\n-# ${chosen ? `Answered: ${chosen.label}` : "No longer waiting for an answer."}`,
+          content: `**${shorten(asked.agentName, "…", 200)} asked to use:** ${asked.tool}\n-# ${chosen ? `Answered: ${chosen.label}` : "No longer waiting for an answer."}`,
         });
       });
-      return;
-    }
+  }
 
-    // The channel follows whichever conversation was written in last.
+  /** An event of the conversation this place shows, or of no conversation. */
+  private onChannelEvent(channel: Channel, stored: StoredEvent): void {
+    const { event, sessionId } = stored;
+    // The messages that waited for the end of this reply go now, after the events of the reply itself.
+    if (event.type === "turn.end" && channel.waiting.waitsFor(sessionId)) setTimeout(() => this.sendWaiting(channel), 0);
+    // An agent's channel follows whichever conversation was written in last. A thread follows only its own.
     if (event.type === "message.delta" && event.role === "user") {
-      if (channel.sessionId !== sessionId) {
+      if (channel.kind === "agent" && channel.sessionId !== sessionId) {
         this.finishDraft(channel);
         channel.sessionId = sessionId;
       }
@@ -533,6 +707,7 @@ export class DiscordLink {
 
   private askApproval(
     channel: Channel,
+    agentId: string,
     permissionId: string,
     tool: string,
     options: PermissionOption[],
@@ -541,16 +716,18 @@ export class DiscordLink {
     // A harness may name a whole shell command here. Discord refuses a message
     // that is too long, and the agent would wait for a question that never appears.
     tool = shorten(tool, SHORTENED_TOOL, 1200);
+    // In a workspace's channel, the question may come from any agent of the workspace, so it names the one asking.
+    const agentName = this.manager.list().find((agent) => agent.id === agentId)?.name ?? channel.name;
     this.enqueue(channel, async (surface) => {
       const messageId = await surface.send(channel.channelId, {
-        content: `**${shorten(channel.name, "…", 200)} asks to use:** ${tool}`,
+        content: `**${shorten(agentName, "…", 200)} asks to use:** ${tool}`,
         buttons: options.slice(0, 5).map((option, index) => ({
-          id: buttonId(channel.agentId, permissionId, index),
+          id: buttonId(agentId, permissionId, index),
           label: option.label.slice(0, 80),
           tone: option.kind.startsWith("allow") ? "allow" : "reject",
         })),
       });
-      channel.approvals.set(permissionId, { messageId, tool, options });
+      channel.approvals.set(permissionId, { messageId, agentName, tool, options });
     });
   }
 
@@ -625,32 +802,32 @@ export class DiscordLink {
   // ---- from Discord to agents -------------------------------------------
 
   private channelOf(channelId: string): Channel | null {
-    for (const channel of this.channels.values()) {
-      if (channel.channelId === channelId) return channel;
-    }
-    return null;
+    return this.channels.get(channelId) ?? null;
   }
 
   private isOwner(authorId: string): boolean {
     return this.server !== null && authorId === this.server.ownerId;
   }
 
-  /** The conversation a message typed in Discord goes to. */
-  private async sessionFor(channel: Channel): Promise<string> {
+  /** The conversation a message typed in an agent's channel goes to. */
+  private async sessionFor(channel: Channel, agentId: string): Promise<string> {
     // A conversation from before a restart counts where the harness can pick it up again.
     const sessions = this.manager
-      .sessions(channel.agentId)
+      .sessions(agentId)
       .filter((session) => session.live || session.resumable);
     const following = sessions.find((session) => session.id === channel.sessionId);
     if (following) return following.id;
+    if (channel.kind === "thread") return (await this.manager.newSession(agentId)).id;
     const newest = sessions.sort((a, b) => b.createdAt - a.createdAt)[0];
-    return newest ? newest.id : (await this.manager.newSession(channel.agentId)).id;
+    return newest ? newest.id : (await this.manager.newSession(agentId)).id;
   }
 
   private onMessage(input: {
     channelId: string;
+    messageId: string;
     authorId: string;
     text: string;
+    tagged: boolean;
     files: IncomingFile[];
   }): Promise<string | null> {
     // People other than the owner are not answered at all.
@@ -659,40 +836,80 @@ export class DiscordLink {
     if (!channel || (input.text.trim() === "" && input.files.length === 0)) return Promise.resolve(null);
     // Two messages that arrive close together are handled one after the other.
     // Otherwise both could find no conversation and each begin a new one.
-    const handled = channel.inbox.then(() => this.handleMessage(channel, input.text, input.files));
+    const handled = channel.inbox.then(() =>
+      channel.kind === "workspace"
+        ? this.startChat(channel, input.messageId, input.text, input.tagged, input.files)
+        : this.handleMessage(channel, input.text, input.files),
+    );
     channel.inbox = handled.catch(() => undefined);
     return handled;
   }
 
+  /**
+   * A message in a workspace's channel. One that tags the bot starts a new chat with the workspace's agent, in a
+   * thread opened from the message; the rest of the chat goes on in that thread. One that does not tag the bot goes
+   * to no agent, and the person is told how to start a chat.
+   */
+  private async startChat(channel: Channel, messageId: string, text: string, tagged: boolean, files: readonly IncomingFile[]): Promise<string | null> {
+    const botName = this.current.botName ?? "the bot";
+    if (!tagged) return howToStart(botName);
+    const agentId = channel.agentId;
+    if (agentId === null) return `The workspace ${channel.name} has no agent yet. Make one in the Catervas dashboard.`;
+    const agent = this.manager.get(agentId);
+    if (agent.state !== "running") {
+      return `${agent.name} is ${describe(agent)}. Use /start to start it, then write again.`;
+    }
+    if (text.trim() === "" && files.length === 0) return howToStart(botName);
+    const surface = this.surface;
+    if (!surface) return null;
+    let threadId: string;
+    try {
+      threadId = await surface.startThread(channel.channelId, messageId, threadName(text));
+    } catch (error) {
+      return `Catervas could not open a thread for this chat. ${(error as Error).message}`;
+    }
+    const session = await this.manager.newSession(agentId);
+    this.store.setDiscordThread(threadId, agentId, session.id);
+    const thread = newChannel("thread", { agentId, groupId: channel.groupId, name: agent.name, channelId: threadId, sessionId: session.id });
+    this.channels.set(threadId, thread);
+    const problem = await this.handleMessage(thread, text, files);
+    // Anything to say about the message, such as a refused file, belongs in the new thread.
+    if (problem) this.post(thread, { content: problem });
+    return null;
+  }
+
   private async handleMessage(channel: Channel, text: string, files: readonly IncomingFile[]): Promise<string | null> {
-    const agent = this.manager.get(channel.agentId);
+    const agentId = channel.agentId;
+    if (agentId === null) return null;
+    const agent = this.manager.get(agentId);
     if (agent.state !== "running") {
       return `${agent.name} is ${describe(agent)}. Use /start to start it, then write again.`;
     }
     // The files go through the same checks as in the chat; any refused is named in the answer.
-    const { ids, refused } = await takeIncoming(this.manager, channel.agentId, files, "Discord");
+    const { ids, refused } = await takeIncoming(this.manager, agentId, files, "Discord");
     const refusals = refused.length === 0 ? null : refused.join("\n");
     if (text.trim() === "" && ids.length === 0) return refusals;
     const send = async (sessionId: string): Promise<Delivery> => {
       if (channel.sessionId !== sessionId) this.finishDraft(channel);
+      if (channel.kind === "thread" && channel.sessionId !== sessionId) this.store.setDiscordThread(channel.channelId, agentId, sessionId);
       channel.sessionId = sessionId;
-      return this.deliverHere(channel, sessionId, text, ids);
+      return this.deliverHere(channel, agentId, sessionId, text, ids);
     };
     let delivery: Delivery = "sent";
     try {
-      const sessionId = await this.sessionFor(channel);
+      const sessionId = await this.sessionFor(channel, agentId);
       try {
         delivery = await send(sessionId);
       } catch (error) {
         // A conversation from before a restart that could not be picked up
         // again after all: the message starts a new one instead of being lost.
         if (!(error instanceof CatervasError) || error.status !== 409) throw error;
-        const open = this.manager.sessions(channel.agentId).find((each) => each.id === sessionId);
+        const open = this.manager.sessions(agentId).find((each) => each.id === sessionId);
         if (open?.live) throw error;
         this.post(channel, {
           content: "-# The earlier conversation could not be picked up again, so this message begins a new one.",
         });
-        delivery = await send((await this.manager.newSession(channel.agentId)).id);
+        delivery = await send((await this.manager.newSession(agentId)).id);
       }
       const note = deliveryNote(delivery, agent.name);
       return [note === null ? null : `-# ${note}`, refusals].filter((line) => line !== null).join("\n") || null;
@@ -705,11 +922,11 @@ export class DiscordLink {
    * Hand a message from Discord to the agent: into its work while it is busy, where its program can take one, or
    * else kept until the reply ends. What was typed here is noted, so that it is not shown here a second time.
    */
-  private async deliverHere(channel: Channel, sessionId: string, text: string, ids: readonly string[]): Promise<Delivery> {
+  private async deliverHere(channel: Channel, agentId: string, sessionId: string, text: string, ids: readonly string[]): Promise<Delivery> {
     channel.typedHere.push(text.trim());
     let delivery: Delivery;
     try {
-      delivery = await deliver(this.manager, channel.agentId, sessionId, text, ids);
+      delivery = await deliver(this.manager, agentId, sessionId, text, ids);
     } catch (error) {
       channel.typedHere.splice(channel.typedHere.indexOf(text.trim()), 1);
       throw error;
@@ -718,18 +935,19 @@ export class DiscordLink {
     channel.typedHere.splice(channel.typedHere.indexOf(text.trim()), 1);
     channel.waiting.add(sessionId, text, ids);
     // The reply may have ended while the message was on its way.
-    if (!this.manager.busyIn(channel.agentId, sessionId)) setTimeout(() => this.sendWaiting(channel), 0);
+    if (!this.manager.busyIn(agentId, sessionId)) setTimeout(() => this.sendWaiting(channel), 0);
     return "waits";
   }
 
   /** Send the messages that waited for the end of the agent's reply, as one, in the order they came. */
   private sendWaiting(channel: Channel): void {
     const handled = channel.inbox.then(async () => {
-      if (this.channels.get(channel.agentId) !== channel) return;
+      const agentId = channel.agentId;
+      if (agentId === null || this.channels.get(channel.channelId) !== channel) return;
       const taken = channel.waiting.take();
       if (!taken) return;
       try {
-        await this.deliverHere(channel, taken.sessionId, taken.text, taken.uploads);
+        await this.deliverHere(channel, agentId, taken.sessionId, taken.text, taken.uploads);
       } catch (error) {
         this.post(channel, { content: fitReply(`The waiting message did not reach ${channel.name}: ${(error as Error).message}`) });
       }
@@ -770,7 +988,7 @@ export class DiscordLink {
       const agents = this.manager.list();
       if (agents.length === 0) return "There are no agents yet. Create one in the Catervas dashboard.";
       const lines = agents.map((agent) => {
-        const channel = this.channels.get(agent.id);
+        const channel = this.homeOf(agent.id);
         return `**${oneLine(agent.name, 100)}** is ${describe(agent)}.${channel ? ` <#${channel.channelId}>` : ""}`;
       });
       // A long list is cut where it still fits, and says how many are left out.
@@ -789,8 +1007,9 @@ export class DiscordLink {
       return shown.join("\n");
     }
     const channel = this.channelOf(input.channelId);
-    if (!channel) return "Use this command in an agent's own channel.";
+    if (!channel) return "Use this command in an agent's channel, a workspace's channel or a chat's thread.";
     const id = channel.agentId;
+    if (id === null) return `The workspace ${channel.name} has no agent yet. Make one in the Catervas dashboard.`;
     try {
       switch (input.name) {
         case "status": {
@@ -811,6 +1030,8 @@ export class DiscordLink {
         case "restart":
           return `${(await this.manager.restart(id)).name} has been restarted.`;
         case "new": {
+          // In a workspace, each chat is a thread of its own, begun by a tag of the bot.
+          if (channel.kind !== "agent") return howToStart(this.current.botName ?? "the bot");
           const session = await this.manager.newSession(id);
           this.finishDraft(channel);
           channel.sessionId = session.id;
