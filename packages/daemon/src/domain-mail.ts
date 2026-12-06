@@ -293,7 +293,9 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
   /**
    * Remove a domain: the rules Catervas made for its aliases, and the mail kept of them. Cloudflare's email service
    * stays on for the domain, as switching it off could change records the person relies on. When no domain of the
-   * workspace uses the account any more, the receiving program goes too.
+   * workspace uses the account any more, Catervas tries to delete the receiving program. Its permission ("Workers
+   * Editor") does not allow that, so the program usually stays, idle, and Catervas keeps it to use again when a
+   * domain of that account is added; the person can delete it in Cloudflare.
    */
   async removeDomain(groupId: string, domainId: string): Promise<DomainMailView> {
     const domain = this.domain(groupId, domainId);
@@ -307,10 +309,11 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
     if (!this.options.store.mailDomains(groupId).some((each) => each.accountId === domain.accountId)) {
       const receiver = this.options.store.mailReceivers(groupId).find((each) => each.accountId === domain.accountId);
       if (receiver) {
-        await api.removeScript(receiver.accountId, receiver.script);
-        this.disconnect(groupId, receiver.accountId);
-        this.options.store.deleteMailReceiver(groupId, receiver.accountId);
-        this.options.vault.removePrefix(keyKey(groupId, receiver.accountId));
+        if (await api.removeScript(receiver.accountId, receiver.script)) {
+          this.disconnect(groupId, receiver.accountId);
+          this.options.store.deleteMailReceiver(groupId, receiver.accountId);
+          this.options.vault.removePrefix(keyKey(groupId, receiver.accountId));
+        }
       }
     }
     this.emit("changed", groupId);

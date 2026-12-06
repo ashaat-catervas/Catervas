@@ -4,7 +4,7 @@ import { Visibility } from "./visibility.js";
 import { VisibilityAi, type ClaudeAgentRoute } from "./visibility-ai.js";
 import { VisibilityDrafts } from "./visibility-drafts.js";
 import { VisibilityWordPress } from "./visibility-wordpress.js";
-import type { ExportSource } from "./workspace-export.js";
+import { exportSourceOf, type ExportSource } from "./workspace-export.js";
 import { CardMoves } from "./kanban-moves.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -38,7 +38,7 @@ import type { Sockets } from "./sockets.js";
 import type { GitHub } from "./github.js";
 import { WorkspaceItems } from "./items.js";
 import { LoopBook } from "./loop-book.js";
-import { JobBook, type JobOwner, type JobShelf } from "./job-book.js";
+import { JobBook, type JobAccessNeed, type JobOwner, type JobShelf } from "./job-book.js";
 import { JobRunner, type SessionChoices } from "./job-runs.js";
 import { Kanban } from "./kanban.js";
 import type { ManagerOptions } from "./manager.js";
@@ -78,6 +78,8 @@ export interface WorkspaceAgents {
   /** The connectors and skills on the shelf, which a job can be given; left out where there is no shelf. */
   jobShelf?(): JobShelf;
   jobMissingKeys?(jobId: string, name: string): string[];
+  /** The categories of connectors a job's runs asked about that are still at Ask for the agent that runs it. */
+  jobAccessNeeds?(jobId: string, runnerId: string): JobAccessNeed[];
   lendJobSkills?(agentId: string, runId: string, names: string[]): { name: string; path: string; description: string }[];
   takeBackJobSkills?(agentId: string, runId: string): void;
   /** Forget every key a deleted job held for its connectors. */
@@ -326,6 +328,7 @@ export class WorkspaceManager {
         ...(agents.modelChoices && { models: (agentId: string) => agents.modelChoices!(agentId) }),
         ...(agents.jobShelf && { shelf: () => agents.jobShelf!() }),
         ...(agents.jobMissingKeys && { missingKeys: (jobId: string, name: string) => agents.jobMissingKeys!(jobId, name) }),
+        ...(agents.jobAccessNeeds && { accessNeeds: (jobId: string, runnerId: string) => agents.jobAccessNeeds!(jobId, runnerId) }),
         ...(agents.forgetJobKeys && { forgetKeys: (jobId: string) => agents.forgetJobKeys!(jobId) }),
         ...(agents.emailWakeProblem && {
           emailWakeProblem: (groupId: string, wake: EmailWake, runnerId: string | null) => agents.emailWakeProblem!(groupId, wake, runnerId),
@@ -808,75 +811,13 @@ export class WorkspaceManager {
   }
 
   /**
-   * What a workspace's export is built from: its content, read as the dashboard reads it. Nothing from the vault is
-   * read here, so no key, password or sign-in can end up in an export.
+   * What a workspace's export is built from: its content, read as the dashboard reads it (`exportSourceOf`, which the
+   * cloud's workspace object uses too). Nothing from the vault is read, so no key, password or sign-in can end up in it.
    */
   exportSource(groupId: string): ExportSource {
-    const spec = this.groupSpec(groupId);
-    const summaries = this.items.summaries(groupId);
-    const markdownOf = (content: unknown) => (content && typeof (content as { markdown?: unknown }).markdown === "string" ? (content as { markdown: string }).markdown : "");
-    const pages = summaries
-      .filter((item) => item.kind === "page")
-      .map((item) => {
-        const full = this.items.get(item.id, groupId);
-        const versions = this.items.versions(item.id, groupId).map((version) => {
-          let markdown = "";
-          try {
-            markdown = this.items.readVersion(item.id, version.number, groupId).content.markdown;
-          } catch {
-            // A version that cannot be read is listed without its text.
-          }
-          return { number: version.number, madeAt: version.madeAt, madeBy: version.madeByPerson?.name ?? version.madeBy, name: version.name, markdown };
-        });
-        return { id: item.id, name: item.name, path: item.path ?? item.name, emoji: item.emoji ?? null, parentId: item.parentId ?? null, markdown: markdownOf(full.content), versions };
-      });
-    const spreadsheets = summaries
-      .filter((item) => item.kind === "spreadsheet")
-      .map((item) => {
-        const content = this.items.get(item.id, groupId).content as TableBook;
-        return { id: item.id, name: item.name, book: content && Array.isArray((content as TableBook).tables) ? content : null };
-      });
-    const designs = summaries.filter((item) => item.kind === "design").map((item) => ({ id: item.id, name: item.name, design: this.items.get(item.id, groupId).content as Design }));
-    const board = this.kanban.board(groupId);
-    const pack = board.cards.length > 0 ? this.cardMoves.pack(groupId, spec.name, [], true, true) : null;
-    const whiteboards = this.store.listBoards(groupId).map((entry) => ({ id: entry.id, name: entry.name, doc: this.store.getBoard({ kind: "board", id: entry.id })?.doc ?? null }));
-    const jobs = this.store
-      .listJobs()
-      .filter((job) => job.groupId === groupId)
-      .map((job) => {
-        const summary = this.jobBook.summary(job);
-        return {
-          id: job.id,
-          name: summary.name,
-          on: summary.on,
-          wakes: summary.scheduleWords,
-          runsAs: summary.agent?.name ?? null,
-          effort: summary.effort,
-          model: summary.model,
-          connectors: summary.connectors,
-          skills: summary.skills,
-          loop: job.loop !== null,
-          steps: describeWorkflow(job.workflow).steps,
-        };
-      });
-    const files = this.files.list(groupId).map((file) => ({
-      id: file.id,
-      name: file.name,
-      type: file.type,
-      bytes: async () => {
-        const stream = await this.files.open(file.id, groupId);
-        const parts: Uint8Array[] = [];
-        const reader = stream.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          parts.push(value);
-        }
-        return new Uint8Array(Buffer.concat(parts));
-      },
-    }));
     const people = this.store.account.members(groupId).map((member) => ({ name: member.name, email: member.email ?? null, role: member.role }));
-    return { workspace: { id: groupId, name: spec.name }, pages, spreadsheets, designs, board, pack, whiteboards, jobs, files, people };
+    const parts = { store: this.store, items: this.items, kanban: this.kanban, cardMoves: this.cardMoves, jobBook: this.jobBook, files: this.files };
+    return exportSourceOf(parts, groupId, this.groupSpec(groupId).name, people);
   }
 
 }

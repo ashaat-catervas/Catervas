@@ -2,15 +2,20 @@
 
 ## The first question, and your checklist
 
-The very first time you open the dashboard, Catervas asks **What would you like Catervas to help with first?** Choose the closest of the five answers, such as **Writing and research** or **I'm just looking around**, or type it in your own words. If you type words, Catervas uses them to choose the closest checklist. Catervas keeps those words on your computer to remember what you want it for. Catervas never sends them anywhere, and you can change or remove them in **Settings**, under **Appearance**.
+The very first time you open the dashboard, Catervas asks you to **Set up your first project**. Every project gets its own workspace and its own agent, so give each product or client a project of its own. The question has two parts:
 
-**Skip for now** continues at once. Home then shows the question again until you make your first agent.
+1. **What is the project called?** Type the name of one product or one client, such as "Acme Studio". The workspace takes this name, and you can rename it later.
+2. **What kind of project is it?** Choose one of six kinds: **Software product**, **Client work**, **Marketing and content**, **Your own business**, **Research and writing** or **Something else**.
 
-Your answer gives you a short checklist at the top of your workspace's Home, called **First steps**. The checklist takes you to a first finished piece of work and shows you the main places. Every checklist starts with three steps: make a workspace, add an agent to it and sign the agent in. Then the checklist shows you **Waiting on you**, a place on the dark bar on the left. In this place, agents ask for your yes before they act.
+For **Something else**, you can describe the project in a few words. Catervas keeps those words to remember what the project is for. You can change or remove them in **Settings**, under **Appearance**.
 
-The last steps depend on your answer. Examples are to ask the agent to write a page, or to connect your email. Each of these steps says where on the dark bar that work is. Each step has a button that takes you to the place where you do it. The step ticks itself when the work is really done. A **First steps** row at the foot of the list beside the dark bar shows your progress from any page.
+**Make the workspace** makes the workspace and, where an agent program is installed, its agent. **Skip for now** continues at once. Home then offers the question again until you make your first agent. Each later product or client gets a new workspace, from the switcher at the top left.
 
-**Hide the checklist** removes the checklist. The place to show it again, or to change your answer, is **Settings**, under **Appearance**. **Settings** is at the foot of the dark bar on the left.
+The kind you chose gives you a short checklist at the top of your workspace's Home, called **First steps**. The checklist takes you to a first finished piece of work and shows you the main places. Every checklist starts with three steps: make the workspace, add an agent to it and sign the agent in. Then the checklist shows you **Waiting on you**, a place on the dark bar on the left. In this place, agents ask for your yes before they act.
+
+The last steps depend on the kind of project. For **Client work**, the agent writes a brief for the client into a page. For **Software product**, you connect GitHub and ask for one small change. For **Marketing and content**, you ask for a content plan every week. Each of these steps says where on the dark bar that work is. Each step has a button that takes you to the place where you do it. The step ticks itself when the work is really done. A **First steps** row at the foot of the list beside the dark bar shows your progress from any page.
+
+**Hide the checklist** removes the checklist. The place to show it again, or to change the kind of project, is **Settings**, under **Appearance**. **Settings** is at the foot of the dark bar on the left.
 
 ## Making an agent by hand
 
@@ -24,9 +29,9 @@ The first time you open the dashboard, it lists the agent programs that Catervas
 
 ## 1. Choose an agent program
 
-Press **Start an agent** next to the program that you want, such as Goose. Your first agent always goes into a workspace. This workspace is the one that you made from the checklist. If you did not make one, Catervas makes a new workspace for the agent, and you can rename it.
+Press **Start an agent** next to the program that you want, such as Goose. Your first agent always goes into a workspace. This workspace is the one that you made on the first question. If you did not make one, Catervas makes a new workspace for the agent, and you can rename it.
 
-An agent made with a new workspace takes its name from the workspace, such as "My first workspace-agent". The new workspace starts with a page called **Welcome** that introduces the main places. When an agent program is installed, a workspace made from the checklist gets an agent on this computer at once. Catervas chooses Goose when it is installed. The checklist's step **Add an agent to it** then ticks itself.
+An agent made with a new workspace takes its name from the workspace, such as "My first workspace-agent". The new workspace starts with a page called **Welcome** that introduces the main places. When an agent program is installed, a workspace made on the first question gets an agent on this computer at once. Catervas chooses Goose when it is installed. The checklist's step **Add an agent to it** then ticks itself.
 
 You cannot move an agent into a workspace later, and only agents in a workspace can use pages, the board and jobs. A workspace holds one agent that you talk to. Later, you can make another agent with one of these controls:
 

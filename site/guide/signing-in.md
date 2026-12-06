@@ -57,7 +57,7 @@ Then every agent that you choose can use your Claude subscription. A pay-as-you-
 
 ## In the cloud: Goose and its sign-ins
 
-Catervas in the cloud is in testing, with invited people only. In the cloud, a new agent runs Goose unless you choose another program. Each deployment says which programs it offers, and some offer Claude Code too. An agent made earlier on Claude Code keeps Claude Code. A Goose agent thinks with the workspace's model key until an Owner signs it in to another account. Open the agent's **Settings**, then **Agent program**.
+Catervas in the cloud is in testing, with invited people only. In the cloud, a new agent runs Goose unless you choose another program. Each deployment says which programs it offers, and some offer Claude Code too. An agent made earlier on Claude Code keeps Claude Code. A Goose agent thinks with the workspace's model key until an Owner signs it in to another account. Open the agent's **Settings**, then **Agent program**. While the workspace has no model key, a notice above the agent's message box also offers **Sign in with ChatGPT or OpenRouter**, which opens the same place.
 
 To use your OpenRouter account:
 
@@ -66,14 +66,21 @@ To use your OpenRouter account:
 
 Catervas keeps the OpenRouter key encrypted, outside the agent's computer, and adds it to each call that the agent makes to OpenRouter.
 
-To use your ChatGPT plan:
+To use your ChatGPT plan, first switch on device code sign-in in ChatGPT's settings, under **Security**. Then:
 
-1. Press **Sign in with ChatGPT**. Catervas wakes the agent, which takes a few seconds.
-2. Press **Open the ChatGPT sign-in page**, and sign in there.
-3. Copy the address of the page that ChatGPT then shows. The page does not open, and its address starts with `http://localhost:1455`.
-4. Paste the address into Catervas, and press **Send**.
+1. Press **Sign in with ChatGPT**. Catervas wakes the agent, which takes a few seconds, and shows a short code.
+2. Press **Open OpenAI's sign-in page**, and sign in to your ChatGPT account there.
+3. Type the code on that page.
 
-ChatGPT sends your browser to your own computer, not to the agent's computer in the cloud. This is why you paste the address. Catervas then passes the address on to Goose, and the agent starts again on your ChatGPT plan. **Use the workspace's key instead** leaves either account.
+Catervas checks every few seconds. When OpenAI accepts the code, the agent starts again on your ChatGPT plan. The code works for 15 minutes. The sign-in stays in the agent's own computer and never passes through Catervas.
+
+If OpenAI does not allow the code, you can press **Sign in with ChatGPT in the browser instead**:
+
+1. Press **Open the ChatGPT sign-in page**, and sign in there.
+2. Copy the address of the page that ChatGPT then shows. The page does not open, and its address starts with `http://localhost:1455`.
+3. Paste the address into Catervas within 5 minutes of opening the sign-in page, and press **Send**. Catervas then says whether the sign-in worked.
+
+ChatGPT sends your browser to your own computer, not to the agent's computer in the cloud. So the page cannot open, and that is expected. Goose waits only 5 minutes for the address, and each address works only once. **Use the workspace's key instead** leaves either account.
 
 The workspace's spending limit does not apply to an agent on your own OpenRouter account or ChatGPT plan. You pay OpenRouter or OpenAI directly.
 
@@ -124,7 +131,15 @@ Every workspace has at least one Owner and can have several. Catervas does not l
 
 An Owner adds someone on the workspace's **Members** tab by their email address. The person is in the workspace from the first time that they sign in with that address. If they do not sign in within seven days, the invitation ends, and the Members tab says so. A sign-in after that does not let them in. To give them seven more days, add the address again. The tab shows the day that each invitation ends under its address.
 
-While Catervas in the cloud is open to invited people only, only its first Owners make workspaces and invite people. An Owner of a workspace who is not a first Owner does not see **New workspace** or **Add someone**. One person can invite at most 20 people in one day.
+A person who signs in with an email address that nobody invited sees a page that says that Catervas Cloud is open to invited people only. The page links to the waitlist and lets the person sign in with another email address.
+
+While Catervas in the cloud is open to invited people only, each invited person starts alone:
+
+1. A first Owner invites a new person under **Invite a new person to Catervas Cloud** on the **Members** tab. This invitation names no workspace, and it ends after seven days.
+2. The person signs in, answers the first question about what Catervas will help with, and makes a workspace of their own.
+3. After that, any Owner of a workspace can add the person to it on its **Members** tab. The person joins at once.
+
+The **Members** tab adds only people who already signed in. One person can invite at most 20 people in one day.
 
 ## If an agent says it is not signed in
 

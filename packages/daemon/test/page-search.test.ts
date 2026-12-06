@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findSection, nearestPassage, outlineOf, searchPages, searchWords, sectionsOf, useWhenOf } from "../src/page-search.js";
+import { findSection, nearestPassage, outlineOf, pageTextAnswer, PAGE_TEXT_HITS, searchPages, searchWords, sectionsOf, useWhenOf } from "../src/page-search.js";
 
 /*
  * Finding things in a workspace's pages, for agents (29 November 2026): plain word search, and reading one part of
@@ -95,6 +95,15 @@ describe("searching pages", () => {
     expect(quoted.length).toBeLessThan(240);
     expect(quoted).toContain("needle");
     expect(quoted.startsWith("…")).toBe(true);
+  });
+
+  it("answers the command bar with the best pages, one line each, and no line for a page found by its name only", () => {
+    const answer = pageTextAnswer(searchPages(pages, "invoice"));
+    expect(answer.pages[0]).toEqual({ id: "page_a", name: "Invoices", path: "Money/Invoices", line: { section: null, text: "We send invoices on the first." } });
+    const named = pageTextAnswer(searchPages([{ id: "page_n", name: "Penguins", path: "Penguins", markdown: "" }], "penguins"));
+    expect(named.pages).toEqual([{ id: "page_n", name: "Penguins", path: "Penguins", line: null }]);
+    const many = Array.from({ length: 20 }, (_, at) => ({ id: `page_${at}`, name: `Page ${at}`, path: `Page ${at}`, markdown: "apples" }));
+    expect(pageTextAnswer(searchPages(many, "apples")).pages).toHaveLength(PAGE_TEXT_HITS);
   });
 });
 

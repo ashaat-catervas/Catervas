@@ -212,6 +212,14 @@ export function jobsHowTheyRun(offers: Pick<HostOffers, "hostedAgents">, timeZon
 /** Where a person signs out of a host that has a sign-in of its own in front of it, as the cloud has. */
 export const SIGN_OUT_ADDRESS = "/cdn-cgi/access/logout";
 
+/** The words of the page for a person who signed in to the cloud but was not invited. */
+export const NOT_INVITED_WORDS = {
+  title: "Catervas Cloud is open to invited people only",
+  body: "You signed in, but nobody invited this email address yet. Ask an Owner of a workspace to invite it, or ask for a place on the waitlist.",
+  waitlist: "Join the waitlist",
+  other: "Sign in with another email address",
+};
+
 /** What only an Owner of a workspace may do, said the same way wherever a Member meets it. */
 export const OWNER_ONLY = {
   terminal: (agentName: string) => `Only an Owner of this workspace can open a terminal in ${agentName}'s computer. Ask an Owner, or ask ${agentName} in the chat to run the command for you.`,

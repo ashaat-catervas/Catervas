@@ -260,6 +260,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/items/:id/versions/:number": at("item", "write"),
   "POST /api/items/:id/versions/:number/restore": at("item", "write"),
   "POST /api/items/:id/seen": at("item", "write"),
+  // The pages that hold some words, for the command bar (card kcard_c288074ce2).
+  "GET /api/groups/:id/pages/search": at("group", "write"),
   "GET /api/groups/:id/kanban": at("group", "write"),
   // What the workspace's agents spent on model use this month (card kcard_b5862c31bc).
   "GET /api/groups/:id/spending-by-month": at("group", "write"),
@@ -270,6 +272,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "DELETE /api/groups/:id/kanban/columns/:column": at("group", "write"),
   "POST /api/groups/:id/kanban/cards": at("group", "write"),
   "GET /api/groups/:id/kanban/cards/:card": at("group", "write"),
+  // What each card's agent does with it, for the marks on the board's tiles; the route leaves out agents the person may not read (card kcard_669f08a4a7).
+  "GET /api/groups/:id/kanban/work": at("group", "write"),
   "PATCH /api/groups/:id/kanban/cards/:card": at("group", "write"),
   "POST /api/groups/:id/kanban/cards/:card/move": at("group", "write"),
   // Checked again in the route: the person must be an Owner of both workspaces.

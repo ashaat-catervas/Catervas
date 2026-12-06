@@ -4,7 +4,7 @@ import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
 import { PERSON_HEADER } from "../src/workspace-object.js";
-import { INVITATIONS_PER_DAY, ONLY_FIRST_OWNERS_INVITE, ONLY_FIRST_OWNERS_MAKE } from "../src/worker.js";
+import { INVITATIONS_PER_DAY, ONLY_FIRST_OWNERS_INVITE, signInFirst } from "../src/worker.js";
 import { invitedPhase } from "./worker.js";
 
 type Answer = { status: number; body: any };
@@ -39,27 +39,43 @@ async function workspace() {
 
 describe("the Worker", () => {
   // Gap 2 of the cloud audit: an invited person made a workspace and invited anyone, who could invite more.
-  it("lets only the first Owners make workspaces and invite people, in the invited phase", async () => {
+  // The owner's rule of 6 December 2026: each invited person starts alone, with the onboarding, and joins workspaces
+  // later. It replaces gap 2's first answer, under which only the first Owners made workspaces.
+  it("lets only first Owners invite a new person, who signs in alone, gets the onboarding and makes a workspace", async () => {
     const id = await workspace();
-    expect((await call("bo", "GET", `/api/groups/${id}/kanban`)).status).toBe(200);
-    // Bo becomes an Owner of Ada's workspace, but is not one of the first Owners.
-    expect((await call("ada", "PUT", `/api/groups/${id}/members/bo`, { role: "owner" })).status).toBe(200);
     invitedPhase.firstOwners = new Set(["ada"]);
+    invitedPhase.startsAlone = true;
     try {
-      expect(await call("bo", "POST", "/api/groups", { name: "Bo's own" })).toMatchObject({ status: 403, body: { error: ONLY_FIRST_OWNERS_MAKE } });
-      expect(await call("bo", "POST", `/api/groups/${id}/invitations`, { email: "friend@example.com", role: "member" })).toMatchObject({
-        status: 403,
-        body: { error: ONLY_FIRST_OWNERS_INVITE },
-      });
-      expect((await call("bo", "GET", `/api/groups/${id}/members`)).body.invitations.map((each: { email: string }) => each.email)).not.toContain("friend@example.com");
-      // The dashboard is told, so that it can leave out what the person cannot do.
-      expect((await call("bo", "GET", "/api/me")).body).toMatchObject({ mayMakeWorkspaces: false, mayInvite: false });
-      expect((await call("ada", "GET", "/api/me")).body).toMatchObject({ mayMakeWorkspaces: true, mayInvite: true });
-      // A first Owner still makes workspaces and invites.
-      expect((await call("ada", "POST", "/api/groups", { name: `First owner's ${made}` })).status).toBe(201);
+      // Bo, not a first Owner, cannot bring a new person in.
+      expect(await call("bo", "POST", "/api/cloud-invitations", { email: "dee@example.com" })).toMatchObject({ status: 403, body: { error: ONLY_FIRST_OWNERS_INVITE } });
+      expect((await call("bo", "GET", "/api/me")).body).toMatchObject({ mayMakeWorkspaces: true, mayInviteToCloud: false });
+      expect((await call("ada", "GET", "/api/me")).body).toMatchObject({ mayInviteToCloud: true });
+      // A workspace takes only people who already signed in.
+      expect(await call("ada", "POST", `/api/groups/${id}/invitations`, { email: "Dee@example.com", role: "member" })).toMatchObject({ status: 400, body: { error: signInFirst("dee@example.com") } });
+      const asked = await call("ada", "POST", "/api/cloud-invitations", { email: "Dee@example.com" });
+      expect(asked.status).toBe(201);
+      expect(asked.body.map((each: { email: string }) => each.email)).toContain("dee@example.com");
+
+      // Dee signs in: alone, let in for good, and the invitation is used up.
+      expect((await call("dee", "GET", "/api/me")).body).toMatchObject({ workspaces: [], mayMakeWorkspaces: true, mayInviteToCloud: false });
+      const admitted = await env.ACCOUNTS.prepare(`SELECT admitted_at FROM people WHERE id = 'dee'`).first<{ admitted_at: number | null }>();
+      expect(admitted?.admitted_at).toBeGreaterThan(0);
+      expect(((await call("ada", "GET", "/api/cloud-invitations")).body as { email: string }[]).map((each) => each.email)).not.toContain("dee@example.com");
+      expect(await call("ada", "POST", "/api/cloud-invitations", { email: "dee@example.com" })).toMatchObject({ status: 409 });
+
+      // The onboarding is Dee's own: the question waits, and Dee's answer is not Ada's.
+      expect((await call("dee", "GET", "/api/first-use")).body).toMatchObject({ asked: false, use: null, replies: {} });
+      expect((await call("dee", "PUT", "/api/first-use", { use: "other", asked: true })).body).toMatchObject({ asked: true, use: "other" });
+      expect((await call("dee", "GET", "/api/first-use")).body).toMatchObject({ asked: true, use: "other" });
+      expect((await call("ada", "GET", "/api/first-use")).body.use).not.toBe("other");
+
+      // Dee makes their own workspace, and then joins Ada's when Ada adds them.
+      expect((await call("dee", "POST", "/api/groups", { name: `Dee's own ${++made}` })).status).toBe(201);
       expect((await call("ada", "POST", `/api/groups/${id}/invitations`, { email: "dee@example.com", role: "member" })).status).toBe(201);
+      expect(((await call("dee", "GET", "/api/me")).body.workspaces as unknown[]).length).toBe(2);
     } finally {
       invitedPhase.firstOwners = null;
+      invitedPhase.startsAlone = false;
     }
   });
 
@@ -208,6 +224,20 @@ describe("the Worker", () => {
     expect((await call("bo", "GET", `/api/items/${page.body.id}`)).body).toMatchObject({ id: page.body.id, name: "Plan" });
     expect((await call("cy", "GET", `/api/items/${page.body.id}`)).status).toBe(403);
     expect((await call("ada", "GET", "/api/items/item_none")).status).toBe(404);
+  });
+
+  it("searches the words inside a workspace's pages for its people only (card kcard_c288074ce2)", async () => {
+    const id = await workspace();
+    await call("bo", "GET", "/api/me");
+    const page = await call("ada", "POST", `/api/groups/${id}/items`, { kind: "page", name: "Billing" });
+    const saved = await call("ada", "PUT", `/api/items/${page.body.id}/content`, {
+      content: { markdown: "## Refunds\n\nA refund is paid within 14 days.", blocks: null },
+      revision: page.body.revision,
+    });
+    expect(saved.status).toBe(200);
+    const found = await call("bo", "GET", `/api/groups/${id}/pages/search?words=refund`);
+    expect(found.body.pages).toEqual([{ id: page.body.id, name: "Billing", path: "Billing", line: { section: "Refunds", text: "A refund is paid within 14 days." } }]);
+    expect((await call("cy", "GET", `/api/groups/${id}/pages/search?words=refund`)).status).toBe(403);
   });
 
   it("leaves what needs an Owner to an Owner", async () => {

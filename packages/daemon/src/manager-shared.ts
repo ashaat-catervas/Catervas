@@ -218,6 +218,8 @@ export interface AgentView {
     person: { id: string; name: string } | null;
     /** A ChatGPT sign-in under way inside the agent's container: the page to open once Goose has given it. */
     chatgptSignIn?: { page: string | null } | null;
+    /** In the cloud: a ChatGPT sign-in with a device code under way, with the code the person types on OpenAI's page. */
+    chatgptDevice?: { userCode: string; verificationUrl: string; expiresAt: number } | null;
     /** Whether it is signed in now; null while it sleeps or when it is not known. */
     signedIn: boolean | null;
     email: string | null;

@@ -72,6 +72,15 @@ async function standInServices(input: string | URL | Request, init?: RequestInit
     return json({ data: ids.map((id) => ({ type: "model", id, display_name: id })), has_more: false });
   }
   if (url.host === "api.github.test" && url.pathname === "/user") return json({ login: "ada-on-github" });
+  // The repositories the stand-in account reaches through Catervas's GitHub app, and that app's installation.
+  if (url.host === "api.github.test" && url.pathname === "/user/repos") {
+    return json([
+      { full_name: "Ada/Site", private: false },
+      { full_name: "ada/api", private: true },
+      { full_name: "acme/docs", private: false },
+    ]);
+  }
+  if (url.host === "api.github.test" && url.pathname === "/user/installations") return json({ installations: [{ app_slug: "catervas" }] });
   // OpenRouter's key exchange: a key for the code "good-code" with any secret, which the test checks separately.
   if (url.host === "openrouter.test" && url.pathname === "/api/v1/auth/keys" && request.method === "POST") {
     const asked = (await request.json()) as { code: string; code_verifier: string; code_challenge_method: string };
@@ -156,7 +165,7 @@ export const TEST_PRICES: PriceTable = {
 /** A workspace's object as a deployment plugs its prices in. */
 export class WorkspaceObject extends CloudWorkspaceObject {
   protected override pieces(): WorkspacePieces {
-    return { ...super.pieces(), prices: TEST_PRICES, containerCaps: workspaceCaps };
+    return { ...super.pieces(), prices: TEST_PRICES, containerCaps: workspaceCaps, send: standInServices };
   }
 }
 
@@ -179,13 +188,18 @@ export class CappedWorkspaceObject extends CloudWorkspaceObject {
 
 /** The Worker, with the stand-in people of the tests in place of a sign-in. */
 /** The first Owners of the test deployment, by person id. Null, as in most tests, lets everyone make and invite. */
-export const invitedPhase: { firstOwners: Set<string> | null } = { firstOwners: null };
+export const invitedPhase: { firstOwners: Set<string> | null; startsAlone: boolean } = { firstOwners: null, startsAlone: false };
 
 export default cloudWorker({
   firstOwner: (person) => invitedPhase.firstOwners === null || invitedPhase.firstOwners.has(person.id),
+  get startsAlone() {
+    return invitedPhase.startsAlone;
+  },
   identity: new StandInPeople({
     ada: { email: "ada@example.com", name: "Ada" },
     bo: { email: "bo@example.com", name: "Bo" },
     cy: { email: "cy@example.com", name: "Cy" },
+    // A new person, who signs in only in the test of an invitation to Catervas Cloud.
+    dee: { email: "dee@example.com", name: "Dee" },
   }),
 });

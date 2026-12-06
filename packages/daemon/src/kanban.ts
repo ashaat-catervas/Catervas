@@ -1117,6 +1117,11 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     return finishedColumn(this.columns(groupId))?.id === columnId;
   }
 
+  /** The id of the board's finished column, or null when it has none. */
+  finishedColumnId(groupId: string): string | null {
+    return finishedColumn(this.columns(groupId))?.id ?? null;
+  }
+
   private columns(groupId: string): KanbanColumnRecord[] {
     const columns = this.store.listKanbanColumns(groupId);
     if (columns.length > 0) return columns;

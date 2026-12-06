@@ -25,6 +25,11 @@ export interface Me {
    */
   mayMakeWorkspaces?: boolean;
   mayInvite?: boolean;
+  /**
+   * Whether they may invite a new person to this Catervas itself, with no workspace. Only the cloud says it, and only
+   * its first Owners may; there, a workspace takes only people who already signed in.
+   */
+  mayInviteToCloud?: boolean;
 }
 
 /** Whether this person may make a workspace here. */

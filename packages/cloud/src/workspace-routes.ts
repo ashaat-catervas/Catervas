@@ -13,6 +13,7 @@ import {
 } from "@catervas/core";
 import { CatervasError } from "../../daemon/src/errors.js";
 import { kanbanPageQuery } from "../../daemon/src/kanban.js";
+import { pageTextAnswer } from "../../daemon/src/page-search.js";
 import { downloadDisposition, isPicture, MAX_FILE_BYTES } from "../../daemon/src/files.js";
 import { parseJobSave } from "../../daemon/src/job-book.js";
 import { parseLoopSave, parseLoopTemplateDetails } from "../../daemon/src/loop-book.js";
@@ -332,6 +333,10 @@ export function workspaceRoutes(workspace: Workspace): RouteTable {
 
   // The board of cards. What a person does here is done by them, so the agent is null and the person is named.
   // The dashboard reads one page of each column at a time, newest first.
+  // The pages whose name or text holds the words, for the command bar's search (card kcard_c288074ce2).
+  routes.get<{ Params: Params; Querystring: { words?: string } }>("/api/groups/:id/pages/search", async (request) =>
+    pageTextAnswer(items.searchPages(mine(request.params.id), String(request.query?.words ?? "").slice(0, 200))),
+  );
   routes.get<{ Params: Params }>("/api/groups/:id/kanban", async (request) => kanban.boardPage(mine(request.params.id), kanbanPageQuery(request.query)));
   routes.post<{ Params: Params }>("/api/groups/:id/kanban/columns", async (request, reply) =>
     reply.code(201).send(kanban.addColumn(mine(request.params.id), KanbanColumnBody.parse(request.body).name, null)),

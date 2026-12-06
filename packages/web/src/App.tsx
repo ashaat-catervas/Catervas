@@ -46,7 +46,7 @@ import { SkillsPage } from "./Skills";
 import { store, useCatervas, type SettingsSection } from "./store";
 import { Terminal } from "./Terminal";
 import { setThemeChoice, useThemeChoice } from "./theme";
-import { Button, LogoLockup, LogoMark, PageHeader, Seal, StatusPill, statusOf, useHarnessName, type Status } from "./ui";
+import { Button, buttonClass, LogoLockup, LogoMark, PageHeader, Seal, StatusPill, statusOf, useHarnessName, type Status } from "./ui";
 import { needsSignIn } from "./chat";
 import { HarnessLogo, Welcome } from "./Welcome";
 import { AgentsNotOffered } from "./NotOffered";
@@ -54,7 +54,7 @@ import { isChanging, sleepsWhenIdle, wakeButtons } from "./wake";
 import { CloudConnections } from "./CloudConnections";
 import { AgentsOverview } from "./AgentsOverview";
 import { WakeLine } from "./WakeLine";
-import { terminalRefusal } from "./cloudWords";
+import { NOT_INVITED_WORDS, SIGN_OUT_ADDRESS, terminalRefusal } from "./cloudWords";
 import { CloudSkills } from "./CloudSkills";
 import { WorkspaceItemView } from "./WorkspaceItem";
 import { PagePath } from "./PagePath";
@@ -165,6 +165,7 @@ export function App() {
       </main>
     );
   }
+  if (state.phase === "not-invited") return <NotInvited waitlist={state.waitlist ?? null} />;
   if (state.phase === "signed-out" || state.phase === "offline") {
     return (
       <Notice
@@ -540,6 +541,32 @@ function Notice({ title, body }: { title: string; body: string }) {
         <Button variant="primary" className="mt-6" onClick={() => void store.start()}>
           Try again
         </Button>
+      </div>
+    </main>
+  );
+}
+
+/**
+ * The page for a person who signed in to Catervas in the cloud but was not invited. Until 6 December 2026 they saw
+ * "Catervas is not answering", which sent them looking for a program on their own computer.
+ */
+export function NotInvited({ waitlist }: { waitlist: string | null }) {
+  return (
+    <main className="fade-in flex h-full items-center justify-center px-6">
+      <div className="max-w-md">
+        <LogoLockup size={44} className="mb-8" arrive />
+        <h1 className="text-[28px] leading-9 font-bold">{NOT_INVITED_WORDS.title}</h1>
+        <p className="mt-2 text-[15px] text-ink-2">{NOT_INVITED_WORDS.body}</p>
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          {waitlist && (
+            <a href={waitlist} className={buttonClass({ variant: "primary" })}>
+              {NOT_INVITED_WORDS.waitlist}
+            </a>
+          )}
+          <a href={SIGN_OUT_ADDRESS} className="text-[14px] font-medium text-ink underline underline-offset-2">
+            {NOT_INVITED_WORDS.other}
+          </a>
+        </div>
       </div>
     </main>
   );

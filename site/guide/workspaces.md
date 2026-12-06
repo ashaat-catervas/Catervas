@@ -62,7 +62,7 @@ Open the workspace's **More** menu (the **…** beside its name in the sidebar, 
 
 The line under the workspace's name shows what its agents spent on model use this month, such as "$4.12 model use this month". Press the amount to see each agent's part, and the months before. A freelancer can put this sum on the client's invoice.
 
-The amount comes from the agent programs themselves. Claude Code reports what each conversation cost, at the model maker's prices, and Catervas adds up each reply's part. Catervas only shows the amount and never charges it, because you pay the model's maker directly. If you use a subscription, such as a ChatGPT or Claude plan, you pay the subscription instead, and the amount shows what the same use would cost. A program that does not report its cost adds nothing. Catervas counts from the day that you install this version, by the month on your computer's clock. Catervas Cloud shows its own amounts under **Model and spending**.
+The amount comes from the agent programs themselves. Claude Code and Goose report what each conversation cost, and Catervas adds up each reply's part. Claude Code uses the model maker's prices. Goose uses the cost that the model service sends, or else its own list of public prices. Codex does not report a cost, so a Codex agent adds nothing. Catervas only shows the amount and never charges it, because you pay the model's maker directly. If you use a subscription, such as a ChatGPT or Claude plan, you pay the subscription instead, and the amount shows what the same use would cost. A program that does not report its cost adds nothing. Catervas counts from the day that you install this version, by the month on your computer's clock. Catervas Cloud shows its own amounts under **Model and spending**.
 
 ## Putting workspaces in order
 
@@ -76,7 +76,7 @@ The sidebar is the list beside the dark bar. To give the page more room, press t
 
 Press Ctrl and K together (Cmd and K on a Mac), or the search box at the top, to open the command bar. Type a few letters to go to an agent, a workspace, a page, a spreadsheet, slides or a screen such as Settings.
 
-In a workspace, the command bar also finds the cards of the workspace's board whose title or description holds the words that you typed. Choose a card to open it on the board. It also offers these actions:
+In a workspace, the command bar also searches inside the workspace's pages and cards together. It finds the pages whose text holds the words that you typed, and shows the line that holds them beside each page's name. It also finds the cards of the workspace's board whose title or description holds the words. Choose a page to open it, or a card to open it on the board. It also offers these actions:
 
 - **New card**, which makes a card with the words that you typed as its title, in the board's first column, and opens it.
 - **New page**, which makes a page with the words that you typed as its name, and opens it.
@@ -480,11 +480,13 @@ When an agent only reads, the record notes nothing. You can show the record to a
 
 ## Handing a workspace over to the client
 
-When the work for a client ends, you can give the client everything in the workspace and then close the workspace. The steps are on the workspace's **Shared access** tab, behind **+**, under **Hand over to the client**, below **Export**.
+When the work for a client ends, you can give the client everything in the workspace and then close the workspace. Only an Owner of the workspace can do this, on Catervas on your computer and in Catervas Cloud. The steps are under **Hand over to the client**. On your computer, this section is on the workspace's **Shared access** tab, behind **+**. In Catervas Cloud, it is at the end of the workspace's **Settings** tab.
 
 1. Press **Download for the client**. Catervas makes one zip file of the whole workspace: its pages as Markdown files, its spreadsheets as Excel files, its slides and creatives as PowerPoint files, and its board, whiteboards, jobs and files. The zip file holds no key, password or sign-in.
 2. Give the zip file to the client.
 3. Press **Close**, type the workspace's name, and press **Close the workspace**.
+
+If the workspace holds a very large amount of text in its pages and their versions, or more files than one zip file can hold, Catervas does not make the zip file. Then the download fails in your browser. Delete pages and files that the workspace no longer needs, and try again.
 
 Warning: Download the zip file before you close the workspace. Closing deletes the workspace's agents, with their folders, connectors, keys and sign-ins, and then the workspace itself. Catervas keeps nothing of it.
 

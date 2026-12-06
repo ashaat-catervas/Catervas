@@ -1,4 +1,4 @@
-import { Ban, Check, ChevronRight, CircleHelp } from "lucide-react";
+import { Ban, Check, ChevronRight, CircleHelp, Info, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import {
   KIND_LABELS,
@@ -10,9 +10,15 @@ import {
   type AccessView,
 } from "@catervas/core";
 import {
+  FIRST_DAY_TITLE,
+  FIRST_DAY_WORDS,
   LEVELS,
   LEVEL_WORDS,
   accessSentence,
+  firstDayShown,
+  markFirstDayShown,
+  noteStorage,
+  showsFirstDayNote,
   countsOf,
   countsWords,
   differentWords,
@@ -46,6 +52,16 @@ export function ConnectorAccess({
   onOpenSafety?: () => void;
 }) {
   const [view, setView] = useState<AccessView | null>(null);
+  // The first-day note shows the first time a person opens Access with a connector there, and stays for that visit.
+  const [firstDay, setFirstDay] = useState(false);
+  const connectorCount = view?.connectors.length ?? 0;
+  useEffect(() => {
+    const storage = noteStorage();
+    if (showsFirstDayNote({ offered: true, connectors: connectorCount, shown: firstDayShown(storage) })) {
+      setFirstDay(true);
+      markFirstDayShown(storage);
+    }
+  }, [connectorCount]);
 
   useEffect(() => {
     let current = true;
@@ -75,6 +91,7 @@ export function ConnectorAccess({
 
   return (
     <div className="space-y-3">
+      {firstDay && <FirstDayNote />}
       <p className="max-w-prose text-[13px] text-ink-2">
         Each kind of tool has a level. <strong>Denied</strong> means never. <strong>Ask</strong> means{" "}
         {forWorkspace ? "an agent asks" : `${holderName} asks`} you first. <strong>Always allow</strong> means it goes ahead
@@ -103,6 +120,65 @@ export function ConnectorAccess({
         ))}
       </ul>
     </div>
+  );
+}
+
+/**
+ * The blue first-day note: agents now ask before they send, change or delete with a connector. The Access screen
+ * shows it once; the workspace's Home shows it with a link here and a button that closes it.
+ */
+export function FirstDayNote({ action, onClose }: { action?: React.ReactNode; onClose?: () => void }) {
+  return (
+    <div role="note" className="flex max-w-prose items-start gap-2 rounded-md bg-work-soft px-3 py-2 text-[13px] text-work-ink">
+      <Info size={15} aria-hidden className="mt-0.5 shrink-0" />
+      <p className="min-w-0 flex-1">
+        <strong className="font-semibold">{FIRST_DAY_TITLE}</strong> {FIRST_DAY_WORDS}
+        {action && <> {action}</>}
+      </p>
+      {onClose && (
+        <button type="button" aria-label="Close the note about levels of access" onClick={onClose} className="shrink-0 rounded p-0.5 hover:bg-hover">
+          <X size={14} aria-hidden />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The first-day note on a workspace's Home, with a link to the levels: the workspace's own when it has connectors,
+ * otherwise those of its first agent that has some. It shows until it is closed here or shown on an Access screen.
+ */
+export function FirstDayHomeNote({
+  offered,
+  workspaceConnectors,
+  members,
+  onOpenWorkspaceAccess,
+}: {
+  offered: boolean;
+  workspaceConnectors: number;
+  members: { id: string; connectors: unknown[] }[];
+  onOpenWorkspaceAccess: () => void;
+}) {
+  const [closed, setClosed] = useState(false);
+  const withOwn = members.find((member) => member.connectors.length > 0);
+  const connectors = workspaceConnectors + (withOwn ? 1 : 0);
+  if (closed || !showsFirstDayNote({ offered, connectors, shown: firstDayShown(noteStorage()) })) return null;
+  const open = () => {
+    if (workspaceConnectors > 0 || !withOwn) onOpenWorkspaceAccess();
+    else store.openSettings(withOwn.id, "access");
+  };
+  return (
+    <FirstDayNote
+      action={
+        <button type="button" className="font-medium underline underline-offset-2" onClick={open}>
+          Open the levels
+        </button>
+      }
+      onClose={() => {
+        markFirstDayShown(noteStorage());
+        setClosed(true);
+      }}
+    />
   );
 }
 

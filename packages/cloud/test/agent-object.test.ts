@@ -367,7 +367,10 @@ describe("an agent's object", () => {
     // A death with no warning: the snapshot of the last sleep is older than the timed save, so it is not used.
     await send(id, sessionId, "write b.txt two");
     await until(async () => (await said(id, sessionId)).includes("wrote b.txt"));
-    await until(() => box.saved.some((name) => name.startsWith("project-light-") && Number(name.split("-").pop()) > Date.now() - 2_000));
+    // A timed save named after b.txt was written holds it. Until 2026-12-06 any save of the last 2 seconds was
+    // taken, which could be one made just before the write, and the test failed now and then on GitHub.
+    const written = Date.now();
+    await until(() => box.saved.some((name) => name.startsWith("project-light-") && Number(name.split("-").pop()) > written));
     await env.AGENTS.get(env.AGENTS.idFromName(id)).kill();
     await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.state === "stopped");
     await send(id, sessionId, "after the death");
@@ -666,13 +669,13 @@ describe("an agent's object", () => {
     const own = (await call("ada", "GET", `/api/agents/${id}`)).body;
     const listed = (await call("ada", "GET", "/api/agents")).body.find((each: { id: string }) => each.id === id);
     expect(listed).toMatchObject({ id, name: own.name, state: own.state, asleep: own.asleep });
-    expect((await workspace.agentViews()).map((view) => view.id)).toContain(id);
+    expect((await workspace.agentViews())!.map((view) => view.id)).toContain(id);
     // An agent whose view the workspace does not hold, as one made before the views were kept, is read itself,
     // and its workspace keeps the view from then on.
     await runInDurableObject(workspace, async (_instance, state) => state.storage.kv.delete(`catervas.agent-view:${id}`));
-    expect((await workspace.agentViews()).map((view) => view.id)).not.toContain(id);
+    expect((await workspace.agentViews())!.map((view) => view.id)).not.toContain(id);
     expect((await call("ada", "GET", "/api/agents")).body.map((each: { id: string }) => each.id)).toContain(id);
-    expect((await workspace.agentViews()).map((view) => view.id)).toContain(id);
+    expect((await workspace.agentViews())!.map((view) => view.id)).toContain(id);
   });
 
   it("saves an Owner's changes to the agent's settings, refuses a name taken in the workspace and what the cloud decides, and refuses a Member", async () => {
@@ -864,7 +867,7 @@ describe("the number of agents in one workspace", () => {
     }
     const refused = await make("One too many");
     expect(refused.status).toBe(409);
-    expect(refused.body.error).toContain(`${AGENTS_PER_WORKSPACE} agents, the most that one workspace can have`);
+    expect(refused.body.error).toBe(`This workspace has ${AGENTS_PER_WORKSPACE} agents, and one workspace in the cloud can have at most ${AGENTS_PER_WORKSPACE}. Delete an agent to make another.`);
     expect((await call("ada", "DELETE", `/api/agents/${ids[0]}`)).status).toBeLessThan(300);
     expect((await make("After a delete")).status).toBe(201);
   });

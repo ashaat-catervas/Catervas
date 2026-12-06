@@ -1321,6 +1321,16 @@ const MIGRATIONS: string[] = [
      connected_at INTEGER NOT NULL,
      PRIMARY KEY (group_id, person_id)
    );`,
+  // Levels of access on a job's screen (6 December 2026): each category of a connector that a run of the job had to
+  // ask the person about, so that the job's screen can say "This job needs Send mail in Gmail, which is at Ask, so a
+  // run waits for you there". Only the first time is kept; the level itself is worked out when the job is read.
+  `CREATE TABLE IF NOT EXISTS job_access_asks (
+     job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+     connector TEXT NOT NULL,
+     category TEXT NOT NULL,
+     first_at INTEGER NOT NULL,
+     PRIMARY KEY (job_id, connector, category)
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -2186,6 +2196,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   job_extras: "workspace",
   job_loops: "workspace",
   job_loop_choices: "workspace",
+  job_access_asks: "workspace",
   visibility_days: "workspace",
   visibility_fixes: "workspace",
   visibility_drafts: "workspace",

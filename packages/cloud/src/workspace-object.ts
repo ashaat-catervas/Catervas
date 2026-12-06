@@ -8,6 +8,7 @@ import { answerFetch } from "../../daemon/src/routes-fetch.js";
 import { RouteTable } from "../../daemon/src/routes.js";
 import { overviewSources, registerWorkspaceMcp } from "../../daemon/src/workspace-mcp.js";
 import { workspaceNote } from "../../daemon/src/workspace-context.js";
+import { clientExport, exportSourceOf } from "../../daemon/src/workspace-export.js";
 import { registerWhiteboardMcp, type WhiteboardHost } from "../../daemon/src/whiteboard-mcp.js";
 import { registerJobsMcp } from "../../daemon/src/jobs-mcp.js";
 import { JOB_QUESTION, type JobStatus } from "../../daemon/src/job-runs.js";
@@ -32,6 +33,7 @@ import { LoggedUsageLine, type CloudLimits } from "./sockets.js";
 import { costOf, dollars, freshSpending, mayCall, monthOf, WARN_SHARE, type ModelUse, type PriceTable, type SpendingState } from "./spending.js";
 import { objectSql } from "./sql-object.js";
 import { ObjectVault, type VaultEntry } from "./vault.js";
+import { AgentConnections, gitHubConfigOf, type Send } from "./agent-connections.js";
 import { Workspace, type WorkspaceNews } from "./workspace.js";
 import { workspaceRoutes } from "./workspace-routes.js";
 import { WELCOME_PAGE_EMOJI, WELCOME_PAGE_NAME, welcomePageMarkdown } from "../../daemon/src/welcome-page.js";
@@ -113,6 +115,8 @@ export interface WorkspacePieces {
    * yet (their plan waits), so the built-in piece answers null and the organisation's cap does not apply.
    */
   organisationOf(groupId: string): Promise<string | null>;
+  /** How a call leaves for a service on the internet, such as GitHub's sign-in. The tests give a stand-in. */
+  send?: Send;
 }
 
 /** A positive whole number from a deployment's setting, or nothing. */
@@ -152,6 +156,21 @@ export interface SpendingView {
   /** Whether the deployment has prices to count in money. */
   priced: boolean;
 }
+
+/** A piece of work whose refusal travels back to the Worker with its status, as the agents' objects answer. */
+async function guarded<T>(work: () => Promise<T>): Promise<Answer<T>> {
+  try {
+    return { value: await work() };
+  } catch (error) {
+    return { refused: { status: error instanceof CatervasError ? error.status : 502, message: (error as Error).message } };
+  }
+}
+
+/** The repositories every agent of the workspace may work on, set on the workspace's GitHub panel. */
+const GITHUB_REPOSITORIES = "github.repositories";
+
+/** The key under which the time of each agent's last finished reply is kept, followed by the agent's id. */
+const REPLIED = "onboarding.replied.";
 
 /** The two kinds of model key: an API key from the Claude Console, or a Claude subscription token from `claude setup-token`. */
 export type ModelKeyKind = "api-key" | "subscription-token";
@@ -355,6 +374,90 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     };
   }
 
+  // The workspace's own GitHub sign-in, which every agent of the workspace uses when it has none of its own, as the
+  // GitHub button at the top of a workspace does on a person's own computer (owner, 6 December 2026). It is signed in
+  // the same way as one agent: a short code that an Owner confirms on github.com.
+
+  private gitHubSignIn(): AgentConnections {
+    const send = this.pieces().send ?? ((input, init) => fetch(input, init));
+    return new AgentConnections(this.ctx.storage.kv, this.vault, async () => null, () => this.workspace.spec().id, send);
+  }
+
+  async beginGitHub(): Promise<Answer<unknown>> {
+    return guarded(async () => this.gitHubSignIn().beginGitHub(await gitHubConfigOf(this.env)));
+  }
+
+  async gitHubAttempt(attemptId: string): Promise<Answer<unknown>> {
+    return guarded(async () => this.gitHubSignIn().gitHubAttempt(attemptId, await gitHubConfigOf(this.env)));
+  }
+
+  /** The account the workspace is signed in as, and the repositories its agents may work on. */
+  async gitHubStatus(): Promise<{ signedIn: boolean; login: string | null; at: number | null; repositories: string[] }> {
+    const account = this.gitHubSignIn().gitHubAccount();
+    return {
+      signedIn: this.vault.entry("github-token") !== null,
+      login: account?.login ?? null,
+      at: account?.at ?? null,
+      repositories: this.ctx.storage.kv.get<string[]>(GITHUB_REPOSITORIES) ?? [],
+    };
+  }
+
+  async forgetGitHub(): Promise<void> {
+    this.vault.remove("github-token");
+    this.gitHubSignIn().forgetGitHubAccount();
+  }
+
+  /** The repositories every agent of the workspace may work on, as "owner/name"; none means every one. */
+  async setGitHubRepositories(repositories: string[]): Promise<string[]> {
+    const clean = [...new Set(repositories.map((each) => each.trim().toLowerCase()))].filter((each) => /^[\w.-]+\/[\w.-]+$/.test(each));
+    if (clean.length > 0) this.ctx.storage.kv.put(GITHUB_REPOSITORIES, clean);
+    else this.ctx.storage.kv.delete(GITHUB_REPOSITORIES);
+    return clean;
+  }
+
+  /**
+   * The repositories the workspace's GitHub account can reach, for the dropdown on its GitHub panel (owner, 6 December
+   * 2026), most recently changed first, as a person's own computer lists them: GitHub's /user/repos, up to ten pages.
+   * A sign-in through Catervas's GitHub app reaches only the repositories the app was given, so the place on GitHub
+   * where the person gives it more is named too.
+   */
+  async gitHubRepositoryChoices(): Promise<Answer<{ repositories: { fullName: string; private: boolean }[]; moreOnGitHub: string | null }>> {
+    return guarded(async () => {
+      const config = await gitHubConfigOf(this.env);
+      const token = await this.gitHubSignIn().gitHubToken(config);
+      if (!token) throw new CatervasError(409, "Sign the workspace in to GitHub first.");
+      const send = this.pieces().send ?? ((input, init) => fetch(input, init));
+      const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "Catervas" };
+      const repositories: { fullName: string; private: boolean }[] = [];
+      for (let page = 1; page <= 10; page++) {
+        const answer = await send(`${config.apiUrl}/user/repos?per_page=100&sort=pushed&page=${page}`, { headers });
+        const list = (await answer.json().catch(() => null)) as { full_name?: string; private?: boolean }[] | { message?: string } | null;
+        if (!Array.isArray(list)) throw new CatervasError(502, `GitHub did not list the repositories.${list && "message" in list && list.message ? ` GitHub said: ${list.message}` : ""}`);
+        repositories.push(...list.filter((repo) => typeof repo.full_name === "string").map((repo) => ({ fullName: repo.full_name!.toLowerCase(), private: repo.private === true })));
+        if (list.length < 100) break;
+      }
+      let moreOnGitHub: string | null = null;
+      if (token.startsWith("ghu_")) {
+        const answer = await send(`${config.apiUrl}/user/installations`, { headers }).catch(() => null);
+        const body = (await answer?.json().catch(() => null)) as { installations?: { app_slug?: string }[] } | null;
+        const slug = body?.installations?.find((each) => typeof each.app_slug === "string")?.app_slug;
+        if (slug) moreOnGitHub = `${config.webUrl}/apps/${encodeURIComponent(slug)}/installations/new`;
+      }
+      return { repositories, moreOnGitHub };
+    });
+  }
+
+  /** For an agent of this workspace only: the workspace's GitHub sign-in, renewed when GitHub is about to end it. */
+  async gitHubTokenFor(agentId: string): Promise<string | undefined> {
+    if (!this.isAgent(agentId)) return undefined;
+    return this.gitHubSignIn().gitHubToken(await gitHubConfigOf(this.env));
+  }
+
+  /** For an agent of this workspace only: the repositories the workspace allows. */
+  async gitHubRepositoriesFor(agentId: string): Promise<string[]> {
+    return this.isAgent(agentId) ? (this.ctx.storage.kv.get<string[]>(GITHUB_REPOSITORIES) ?? []) : [];
+  }
+
   // Called by the Worker.
 
   /** Make the workspace in this object. */
@@ -389,9 +492,37 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     return this.workspace.view();
   }
 
+  /**
+   * The workspace for the list of every workspace, or null when this object holds none. A delete or a close empties
+   * the object before the account database forgets the workspace, so when one stops between the two, the account
+   * database still names a workspace that is gone. The list leaves it out, rather than failing for every person in
+   * it, until the delete or the close is asked again (card kcard_5d718d3e25).
+   */
+  async listedView(): Promise<GroupView | null> {
+    return this.holdsWorkspace() ? this.workspace.view() : null;
+  }
+
+  /** The workspace's goal for the list of every workspace's goal, or null when this object holds no workspace. */
+  async listedGoal(): Promise<GoalView | null> {
+    return this.holdsWorkspace() ? this.goalView() : null;
+  }
+
+  /**
+   * Does this object hold a workspace? Not when it was emptied: in a new run its tables are made again and hold no
+   * workspace, and in the run that emptied it the tables are gone.
+   */
+  private holdsWorkspace(): boolean {
+    try {
+      return this.workspace.specOrNull() !== null;
+    } catch (error) {
+      if (/no such table/.test(String(error))) return false;
+      throw error;
+    }
+  }
+
   /** How each of the workspace's jobs stands, for the Jobs screen. */
   async jobStatuses(): Promise<JobStatus[]> {
-    return this.workspace.specOrNull() ? this.workspace.jobs.statuses() : [];
+    return this.holdsWorkspace() ? this.workspace.jobs.statuses() : [];
   }
 
   /** The workspace's goal and how it stands, for the list of every workspace's goal. */
@@ -490,9 +621,29 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     }
   }
 
+  /**
+   * The whole workspace as one zip file for its client, when the work ends, as on a person's own computer: the same
+   * files as the export, sent as the zip is made, so that the workspace's files are read one at a time and never all
+   * held in this object's memory. The Worker gives the people, with their email addresses, from the account database.
+   */
+  async handoverExport(people: { name: string; email: string | null; role: string }[], textLimit?: number): Promise<Answer<{ name: string; body: ReadableStream<Uint8Array> }>> {
+    try {
+      const spec = this.workspace.spec();
+      return { value: await clientExport(exportSourceOf(this.workspace, spec.id, spec.name, people), new Date(), textLimit) };
+    } catch (error) {
+      return { refused: { status: error instanceof CatervasError ? error.status : 500, message: (error as Error).message } };
+    }
+  }
+
   /** Forget the workspace: its rows, its pictures, its alarm and its open dashboards. */
   async forget(): Promise<void> {
-    const spec = this.workspace.specOrNull();
+    // Asked again, as a close that stopped halfway does, the object finds its tables already gone.
+    let spec: GroupSpec | null = null;
+    try {
+      spec = this.workspace.specOrNull();
+    } catch {
+      // Emptied already by an earlier forget, in this same run of the object.
+    }
     this.workspace.close();
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, "This workspace was deleted.");
     if (spec) await this.workspace.bytes.removeGroup(spec.id);
@@ -546,18 +697,23 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   /**
    * What the Inbox shows for this workspace, from what its agents sent: each agent's last view, with what it waits
    * on, and the requests people answered lately. The Worker then makes one call to each workspace, not one to each
-   * agent, one after another (scaling study, step 3). `answered` lists the agents that sent their answers.
+   * agent, one after another (scaling study, step 3). `answered` lists the agents that sent their answers. Null
+   * when this object holds no workspace, as after a close that stopped halfway, so that its agents are not asked.
    */
-  async inbox(): Promise<{ views: CloudAgentView[]; answered: AnsweredApproval[]; answeredBy: string[] }> {
+  async inbox(): Promise<{ views: CloudAgentView[]; answered: AnsweredApproval[]; answeredBy: string[] } | null> {
+    const views = await this.agentViews();
+    if (!views) return null;
     const kept = [...this.ctx.storage.kv.list<AnsweredApproval[]>({ prefix: ANSWERED_KEY })];
     return {
-      views: await this.agentViews(),
+      views,
       answered: kept.flatMap(([, list]) => list),
       answeredBy: kept.map(([key]) => key.slice(ANSWERED_KEY.length)),
     };
   }
 
-  async agentViews(): Promise<CloudAgentView[]> {
+  /** Every agent's last view, or null when this object holds no workspace (card kcard_5d718d3e25). */
+  async agentViews(): Promise<CloudAgentView[] | null> {
+    if (!this.holdsWorkspace()) return null;
     const people = this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? [];
     return [...this.ctx.storage.kv.list<CloudAgentView>({ prefix: VIEW_KEY })].map(([, view]) => withFirstReaders(view, people));
   }
@@ -606,6 +762,15 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   /** Called by an agent's object: a reply began or ended, or the agent waits for a person. */
   async agentTurnNews(agentId: string, news: TurnNews): Promise<void> {
     this.workspace.notices.onEvent(agentId, news);
+    // The onboarding's checklist ticks a step when an agent finished a reply, as a person's own computer records it.
+    if (news.kind === "ended" && news.reason === "done") this.ctx.storage.kv.put(`${REPLIED}${agentId}`, Date.now());
+  }
+
+  /** When each agent of this workspace last finished a reply, by the agent's id, for the onboarding's checklist. */
+  async lastReplies(): Promise<Record<string, number>> {
+    const replies: Record<string, number> = {};
+    for (const [key, at] of this.ctx.storage.kv.list<number>({ prefix: REPLIED })) replies[key.slice(REPLIED.length)] = at;
+    return replies;
   }
 
   /**

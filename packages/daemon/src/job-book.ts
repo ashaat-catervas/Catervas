@@ -70,6 +70,19 @@ export interface JobBookHost {
    * such as the cloud for now, leaves this out, and such jobs are refused.
    */
   emailWakeProblem?(groupId: string, wake: EmailWake, runnerId: string | null): string | null;
+  /**
+   * The categories of connectors that runs of a job had to ask about and that are still at Ask for the agent that
+   * runs it. A host without levels of access, such as the cloud for now, leaves this out.
+   */
+  accessNeeds?(jobId: string, runnerId: string): JobAccessNeed[];
+}
+
+/** A category of a connector that a job's runs ask about, as the job's screen names it. */
+export interface JobAccessNeed {
+  connector: string;
+  /** The connector's name for the person, such as "Gmail". */
+  title: string;
+  category: string;
 }
 
 /** The models an agent's program offers, or null while they are not known. */
@@ -173,6 +186,11 @@ export interface JobDetail extends JobSummary {
   whiteboards: { boardId: string; name: string }[];
   /** Its run that is going, if one is. */
   run: JobRunView | null;
+  /**
+   * The categories of connectors its runs had to ask the person about and that are still at Ask, so that its screen
+   * says a run waits there. Empty until a run asks, and where there are no levels of access.
+   */
+  accessNeeds: JobAccessNeed[];
 }
 
 /** One earlier run, as the Jobs screen lists it: the run as the dashboard shows it, and what it came to. */
@@ -386,6 +404,7 @@ export class JobBook {
       agents: job.groupId === null ? null : this.host.members(job.groupId),
       whiteboards: this.whiteboardsOf(jobOwner),
       run: this.runner.goingRun(job.id),
+      accessNeeds: runnerId === null ? [] : (this.host.accessNeeds?.(job.id, runnerId) ?? []),
     };
   }
 
