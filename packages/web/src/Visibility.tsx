@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Circle, Plus, RefreshCw, X } from "lucide-react";
+import { Check, Circle, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { VisibilitySymbol } from "./placeSymbols";
 import { countryName, deviceName } from "./countries";
 import { AiAnswersTab, AiSettings, ConnectAi, NamedByAiTile, QuestionsStep } from "./VisibilityAi";
-import { call, when, type AiReport, type AiView } from "./visibilityApi";
+import { call, CLAUDE_AGENT, when, type AiReport, type AiView } from "./visibilityApi";
 import type { GroupView } from "@catervas/daemon";
 import { mayManagePeople, type Members } from "./people";
 import { store } from "./store";
@@ -189,7 +189,9 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
         />
       )}
       {shown === "sites" && <ChooseSites base={base} onDone={(next) => (take(next), setStep(next.brand ? null : "brand"))} onCancel={() => setStep(null)} onProblem={setProblem} />}
-      {shown === "brand" && <BrandStep view={view} base={base} onDone={(next) => (take(next), setStep(null))} onCancel={() => setStep(null)} onProblem={setProblem} />}
+      {shown === "brand" && (
+        <BrandStep view={view} base={base} owner={owner} onDone={(next) => (take(next), setStep(null))} onCancel={() => setStep(null)} onConnect={() => setStep("ai")} onProblem={setProblem} />
+      )}
       {shown === "ai" && view.ai && (
         <ConnectAi
           ai={view.ai}
@@ -548,9 +550,42 @@ function ChipList({ label, values, onChange, placeholder }: { label: string; val
 }
 
 /** The brand's names, its competitors and the words that look like it but mean something else. */
-function BrandStep({ view, base, onDone, onCancel, onProblem }: { view: View; base: string; onDone: (next: View) => void; onCancel: () => void; onProblem: (words: string) => void }) {
+function BrandStep({
+  view,
+  base,
+  owner,
+  onDone,
+  onCancel,
+  onConnect,
+  onProblem,
+}: {
+  view: View;
+  base: string;
+  owner: boolean;
+  onDone: (next: View) => void;
+  onCancel: () => void;
+  onConnect: () => void;
+  onProblem: (words: string) => void;
+}) {
   const [brand, setBrand] = useState<Brand>(view.brand ?? view.brandSuggestion);
   const [saving, setSaving] = useState(false);
+  const [filling, setFilling] = useState(false);
+  const [filledFrom, setFilledFrom] = useState<{ id: string; path: string }[] | null>(null);
+  // Filling from the pages needs a model on the workspace's OpenRouter account. Without Visibility's AI part, as in
+  // the cloud, the button is not shown at all.
+  const canFill = view.ai !== null && view.ai.connected && view.ai.models.some((model) => model !== CLAUDE_AGENT);
+  const fill = async () => {
+    setFilling(true);
+    try {
+      const filled = await call<{ brand: Brand; pages: { id: string; path: string }[] }>("POST", `${base}/brand/suggest`);
+      setBrand(filled.brand);
+      setFilledFrom(filled.pages);
+    } catch (error) {
+      onProblem((error as Error).message);
+    } finally {
+      setFilling(false);
+    }
+  };
   const save = async () => {
     setSaving(true);
     try {
@@ -565,6 +600,36 @@ function BrandStep({ view, base, onDone, onCancel, onProblem }: { view: View; ba
     <section className="grid gap-6 md:grid-cols-[1fr_18rem]">
       <div className="space-y-4">
         <h2 className="text-[20px] font-semibold tracking-tight text-ink">Describe your brand</h2>
+        {view.ai && (
+          <div className="space-y-1.5 rounded-xl border border-line bg-panel px-4 py-3">
+            {canFill ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <Button variant={view.brand ? "plain" : "primary"} disabled={filling || saving} onClick={() => void fill()}>
+                  <Sparkles size={14} aria-hidden /> {filling ? "Reading your pages…" : "Fill from your pages"}
+                </Button>
+                <span className="text-ink-3">Visibility sends the text of up to 12 of the workspace's pages to the cheapest of your models, in one call on your OpenRouter account.</span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-3">
+                {owner && (
+                  <Button variant="plain" onClick={onConnect}>
+                    Connect OpenRouter
+                  </Button>
+                )}
+                <span className="text-ink-3">
+                  {owner
+                    ? "Connect OpenRouter, and Visibility can fill these fields from the workspace's pages."
+                    : "When an Owner connects OpenRouter, Visibility can fill these fields from the workspace's pages."}
+                </span>
+              </div>
+            )}
+            {filledFrom && (
+              <p className="text-ink-2" role="status">
+                Filled from {filledFrom.length === 1 ? "1 page" : `${filledFrom.length} pages`}: {filledFrom.map((page) => page.path).join(", ")}. Check each field, then save.
+              </p>
+            )}
+          </div>
+        )}
         <label className="block space-y-1.5">
           <span className="block text-[12px] font-medium text-ink-2">Brand name</span>
           <input className={`${FIELD} w-full max-w-sm`} value={brand.name} onChange={(event) => setBrand({ ...brand, name: event.target.value })} />

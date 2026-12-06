@@ -53,6 +53,11 @@ export function KanbanView({ group, agents, layout = "board" }: { group: GroupVi
   const members = agents.filter((agent) => group.members.includes(agent.id));
   const [search, setSearch] = useState("");
   const [openCardId, setOpenCardId] = useState<string | null>(null);
+  // The command bar offers "Give this card to …" for the card open here (card kcard_39c9d2e84a).
+  useEffect(() => {
+    store.noteOpenCard(openCardId === null ? null : { groupId: group.id, cardId: openCardId });
+    return () => store.noteOpenCard(null);
+  }, [openCardId, group.id]);
   // A card opened that is on no page the board shows, such as an older one asked for from Waiting on you, read on its own.
   const [apart, setApart] = useState<KanbanCardView | null>(null);
   const [addingIn, setAddingIn] = useState<{ columnId: string; top: boolean } | null>(null);

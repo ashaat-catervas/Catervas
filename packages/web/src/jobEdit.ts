@@ -38,6 +38,13 @@ export interface Draft {
   name: string;
   days: number[];
   time: string;
+  /**
+   * For a job that wakes each time a card lands in a column instead of on a schedule (card kcard_716c18fa97), that
+   * column's name; null for a job on a schedule.
+   */
+  cardColumn?: string | null;
+  /** Its limit of runs in an hour, kept as the job had it. */
+  cardPerHour?: number;
   /** The workspace's agent that runs it, or null for an agent's own job or when none is chosen. */
   runner: string | null;
   effort: string;
@@ -53,6 +60,8 @@ export interface Draft {
 export interface DraftSource {
   name: string;
   schedule: { days: number[]; time: string } | null;
+  /** For a job that wakes when a card lands in a column. Left out by a job read before jobs could. */
+  card?: { column: string; perHour: number } | null;
   agent: { id: string } | null;
   effort: string;
   /** Left out by a job read before jobs had them. */
@@ -142,6 +151,8 @@ export function draftOf(source: DraftSource): Draft {
     name: source.name,
     days: source.schedule?.days ?? [1, 2, 3, 4, 5],
     time: source.schedule?.time ?? "09:00",
+    cardColumn: source.card?.column ?? null,
+    cardPerHour: source.card?.perHour ?? 20,
     runner: source.agent?.id ?? null,
     effort: source.effort,
     model: source.model ?? null,
@@ -412,7 +423,9 @@ export function problemsOf(draft: Draft, members: string[] | null): DraftProblem
     }
   }
   if (draft.name.trim() === "") add(null, "Give the job a name.");
-  if (draft.days.length === 0) add(WAKE, "Choose at least one day to wake up on.");
+  if (draft.cardColumn != null) {
+    if (draft.cardColumn.trim() === "") add(WAKE, "Choose the column a card lands in.");
+  } else if (draft.days.length === 0) add(WAKE, "Choose at least one day to wake up on.");
   if (out.count > 0 || draft.steps.every((step) => step.kind === "note")) {
     if (draft.steps.every((step) => step.kind === "note")) add(null, "A job needs at least one step that is not a note.");
     return out;
@@ -524,9 +537,12 @@ export function jobLine(
 }
 
 /**
- * When the draft wakes, in the form the daemon saves: its days and time. Jobs that woke for each email that arrived
- * left with the Email place on 29 November 2026, for the launch; they come back later.
+ * When the draft wakes, in the form the daemon saves: its days and time, or the column a card lands in (card
+ * kcard_716c18fa97). Jobs that woke for each email that arrived left on 29 November 2026, for the launch.
  */
-export function wakeToSave(draft: Pick<Draft, "days" | "time">): { schedule: { days: number[]; time: string } } {
+export function wakeToSave(
+  draft: Pick<Draft, "days" | "time" | "cardColumn" | "cardPerHour">,
+): { schedule: { days: number[]; time: string } } | { card: { column: string; perHour: number } } {
+  if (draft.cardColumn != null) return { card: { column: draft.cardColumn.trim(), perHour: draft.cardPerHour ?? 20 } };
   return { schedule: { days: draft.days, time: draft.time } };
 }

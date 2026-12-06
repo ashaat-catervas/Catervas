@@ -72,6 +72,8 @@ export const AgentEvent = z.discriminatedUnion("type", [
     type: z.literal("message.delta"),
     role: z.enum(["assistant", "user"]),
     text: z.string(),
+    /** A person's message that reached the agent in the middle of its work, which it read without stopping. */
+    steer: z.literal(true).optional(),
   }),
   z.object({ type: z.literal("thought.delta"), text: z.string() }),
   z.object({

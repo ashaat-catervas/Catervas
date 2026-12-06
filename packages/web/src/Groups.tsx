@@ -58,6 +58,7 @@ import { WorkspaceKeysView } from "./WorkspaceKeys";
 import { WorkspaceExport } from "./WorkspaceExport";
 import { VisibilityApp, VisibilityInvite } from "./Visibility";
 import { WorkspaceNameSection, WorkspaceSettings } from "./WorkspaceSettings";
+import { WorkspaceHandover } from "./WorkspaceHandover";
 import { showsMembers } from "./people";
 import { Button, FIELD, PageHeader, ROW, rowTone, Seal, StatusDot, statusOf } from "./ui";
 
@@ -697,6 +698,16 @@ function Workspace({
             {offers.exports && (
               <Section title="Export" icon={<Archive size={15} aria-hidden />} hint="A full copy of the workspace, on a schedule, into storage your company owns.">
                 <WorkspaceExport group={group} people={groupPeople} />
+              </Section>
+            )}
+            {offers.exports && (
+              <Section
+                title="Hand over to the client"
+                icon={<Archive size={15} aria-hidden />}
+                tone="danger"
+                hint="When the work ends: give the client the whole workspace as files, then close it with its agents and sign-ins."
+              >
+                <WorkspaceHandover group={group} />
               </Section>
             )}
           </div>

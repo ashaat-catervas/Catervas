@@ -186,6 +186,8 @@ export class Workspace {
       },
       () => options.people(),
     );
+    // A card that lands in a column starts the jobs that wake for it, as on a person's computer (card kcard_716c18fa97).
+    this.kanban.on("landed", (landing) => this.jobs.onCardLanded(landing));
     // Each question answered on Waiting on you goes on the workspace's Decisions page, as on a person's own computer.
     this.kanban.onAnswer(new DecisionsRecorder(this.items));
     this.cardMoves = new CardMoves(

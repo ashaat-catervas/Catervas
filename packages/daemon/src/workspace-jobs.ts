@@ -55,6 +55,16 @@ const jobSchema = {
     },
     required: ["days", "time"],
   },
+  card: {
+    type: "object",
+    description:
+      'Instead of a schedule: wake up each time a card lands in this column of the workspace\'s board, that is, someone makes it there or moves it there, such as {"column": "To do"}. A card that this job\'s own agent puts there starts no run. Give "schedule" or "card", not both.',
+    properties: {
+      column: { type: "string", description: "The column's name, such as \"To do\"." },
+      perHour: { type: "number", description: "The most runs it starts in an hour; 20 if left out." },
+    },
+    required: ["column"],
+  },
   steps: {
     type: "array",
     description:
@@ -122,7 +132,7 @@ export const JOB_TOOLS = [
         skills,
         draw_on: drawOn,
       },
-      required: ["name", "schedule", "steps"],
+      required: ["name", "steps"],
     },
   },
   {
@@ -261,12 +271,12 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
         shelf: found.shelf ? { connectors: found.shelf.connectors.filter((each) => !each.signIn).map((each) => each.name), skills: found.shelf.skills.map((each) => each.name) } : null,
         drawnOn: found.drawing?.boardName ?? null,
         name: found.name,
-        schedule: found.schedule ?? { days: [], time: "07:00" },
+        ...(found.card ? { card: found.card } : { schedule: found.schedule ?? { days: [], time: "07:00" } }),
         steps: found.steps,
       };
     }
     case "create_job": {
-      const input = parseJobSave({ name: args.name, schedule: args.schedule, steps: args.steps, runner: runnerArg(args), effort: text(args, "effort", true), ...extrasArgs(args) });
+      const input = parseJobSave({ name: args.name, schedule: args.schedule, card: args.card, steps: args.steps, runner: runnerArg(args), effort: text(args, "effort", true), ...extrasArgs(args) });
       const on = flag(args, "on") ?? true;
       const made = book.create(mine, input, { on, drawOn: text(args, "draw_on", true) ?? null, defaultRunner: caller.agentId });
       const shown = book.summary(made);
@@ -282,12 +292,12 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
       const runner = runnerArg(args);
       const effortWanted = text(args, "effort", true);
       if (replacing) {
-        const input = parseJobSave({ name: args.name, schedule: args.schedule, steps: args.steps, runner, effort: effortWanted });
+        const input = parseJobSave({ name: args.name, schedule: args.schedule, card: args.card, steps: args.steps, runner, effort: effortWanted });
         book.save(found.id, input, mine);
       } else if (runner !== undefined) {
         // Only the agent changes: the job is saved again as it is, with the new agent.
         const current = book.detail(found.id, mine);
-        book.save(found.id, parseJobSave({ name: current.name, schedule: current.schedule, steps: current.steps, runner, effort: effortWanted }), mine);
+        book.save(found.id, parseJobSave({ name: current.name, schedule: current.schedule, card: current.card, steps: current.steps, runner, effort: effortWanted }), mine);
       } else if (effortWanted !== undefined) {
         book.setEffort(found.id, effortWanted, mine);
       }

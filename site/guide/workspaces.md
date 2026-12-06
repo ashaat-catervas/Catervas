@@ -72,6 +72,18 @@ The switcher lists your workspaces in the order that you set. To change it, open
 
 The sidebar is the list beside the dark bar. To give the page more room, press the button at the top right of the sidebar. You can also press Ctrl and the backslash key together (Cmd and backslash on a Mac). While the sidebar is hidden, a button at the far left of the top bar shows it again, and so do the same keys. Catervas remembers your choice in this browser. So the sidebar stays hidden after you reload the page, until you show it again.
 
+## Going anywhere, and doing common things, with Ctrl and K
+
+Press Ctrl and K together (Cmd and K on a Mac), or the search box at the top, to open the command bar. Type a few letters to go to an agent, a workspace, a page, a spreadsheet, slides or a screen such as Settings.
+
+In a workspace, the command bar also finds the cards of the workspace's board whose title or description holds the words that you typed. Choose a card to open it on the board. It also offers these actions:
+
+- **New card**, which makes a card with the words that you typed as its title, in the board's first column, and opens it.
+- **New page**, which makes a page with the words that you typed as its name, and opens it.
+- **Give this card to** the workspace's agent, while a card is open on the board.
+
+Use the up and down arrows and Enter to choose. Escape closes the command bar.
+
 ## Going back, and links to a screen
 
 Every screen of the dashboard has its own web address, which the browser shows in its address bar. These screens include an agent's chat and each of its tabs, and a workspace and each of its tabs. They also include a page, a whiteboard, Settings and Waiting on you. As a result, the browser's Back and Forward buttons move between the screens that you opened, in the order that you opened them. Back never takes you out of Catervas while there is a screen to go back to.
@@ -322,6 +334,16 @@ Changes wait in a bar at the bottom, **You changed this job**, until you press *
 
 **Earlier runs** lists the job's runs, newest first, with how each one ended, when, and how long it took. Press a run to open its conversation.
 
+### A job that wakes when a card lands in a column
+
+A job of a workspace can wake up each time a card lands in a column of the workspace's board, instead of on a schedule. A card lands in a column when someone makes it there or moves it there. For example, a job can read each new card in **To do** and write on it what the card needs.
+
+1. Open the job.
+2. Under **Wakes up**, choose **When a card lands in a column**.
+3. Choose the column.
+
+The first message of each run names the card, and the agent reads it before the first step. A card that the job's own agent puts in the column starts no run, so that one run cannot start the next one without end. If a run of the job still goes when a card lands, or if the job already started 20 runs in the last hour, the card starts no run, and the job's history says so. An agent can make such a job too, when you ask for one.
+
 ### A job that wakes when an email arrives
 
 Jobs that wake up for each email that arrives will come soon. The **[Email](/guide/email)** place is already here, but a job cannot wake for its email yet. Until then, under **Wakes up**, the choice **When an email arrives** shows in grey. Every job wakes on the days and at the time that you choose.
@@ -404,6 +426,16 @@ A workspace can also hold pages and spreadsheets that you and its agent share. P
 - When you sign a workspace's connector in or out, or change its GitHub account, the change works at once for every agent in the workspace. This includes the agents that run now.
 - A new connector or a finished sign-in restarts the agents that run, without your help. A task in progress continues after the restart.
 - When you remove a connector, or add or remove a skill, the change takes effect the next time each agent starts. The page offers **Restart now** for the agents that run.
+
+## Handing a workspace over to the client
+
+When the work for a client ends, you can give the client everything in the workspace and then close the workspace. The steps are on the workspace's **Shared access** tab, behind **+**, under **Hand over to the client**, below **Export**.
+
+1. Press **Download for the client**. Catervas makes one zip file of the whole workspace: its pages as Markdown files, its spreadsheets as Excel files, its slides and creatives as PowerPoint files, and its board, whiteboards, jobs and files. The zip file holds no key, password or sign-in.
+2. Give the zip file to the client.
+3. Press **Close**, type the workspace's name, and press **Close the workspace**.
+
+Warning: Download the zip file before you close the workspace. Closing deletes the workspace's agents, with their folders, connectors, keys and sign-ins, and then the workspace itself. Catervas keeps nothing of it.
 
 ## Deleting a workspace
 
