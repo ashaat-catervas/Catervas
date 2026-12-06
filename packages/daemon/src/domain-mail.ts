@@ -131,7 +131,11 @@ export interface DomainMailOptions {
   now?: () => number;
 }
 
-export class DomainMail extends EventEmitter<{ changed: [groupId: string] }> {
+/**
+ * "changed" for anything the Email place shows, and "arrived" only when new mail was kept, which wakes the jobs that
+ * watch an address (email-jobs.ts).
+ */
+export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arrived: [groupId: string] }> {
   private readonly links = new Map<string, Link>();
   private readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
   private readonly now: () => number;
@@ -643,7 +647,10 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string] }> {
       // Deleted from the mailbox only once it is kept here; one kept twice is kept once, by its id.
       await this.fetch(`${url}/mail/${entry.id}`, { method: "DELETE", headers, signal: AbortSignal.timeout(30_000) }).catch(() => null);
     }
-    if (kept) this.emit("changed", groupId);
+    if (kept) {
+      this.emit("changed", groupId);
+      this.emit("arrived", groupId);
+    }
   }
 
   /* ---------- Helpers ---------- */

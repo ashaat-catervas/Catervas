@@ -2816,6 +2816,15 @@ class Store {
 
   /* ---------- Email with the workspace's own domains (EmailDomains.tsx) ---------- */
 
+  /**
+   * The addresses of a workspace's own domains, for a job that wakes for each email (card kcard_716c18fa97). Quiet:
+   * none, and no message, where they cannot be read, as in the cloud, which has no Email place yet.
+   */
+  async domainAddresses(groupId: string): Promise<string[]> {
+    const view = await call<DomainMailView>("GET", `/api/groups/${groupId}/email/domains`).catch(() => undefined);
+    return view ? view.domains.flatMap((domain) => domain.aliases.map((alias) => alias.address)) : [];
+  }
+
   loadDomains(groupId: string): Promise<DomainMailView | undefined> {
     return this.attempt(() => call<DomainMailView>("GET", `/api/groups/${groupId}/email/domains`), "loadDomains");
   }

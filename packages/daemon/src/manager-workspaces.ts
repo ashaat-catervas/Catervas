@@ -1,3 +1,4 @@
+import type { EmailWake } from "@catervas/core";
 import { WorkspaceExports } from "./workspace-exports.js";
 import { Visibility } from "./visibility.js";
 import { VisibilityAi, type ClaudeAgentRoute } from "./visibility-ai.js";
@@ -83,6 +84,8 @@ export interface WorkspaceAgents {
   takeBackJobSkills?(agentId: string, runId: string): void;
   /** Forget every key a deleted job held for its connectors. */
   forgetJobKeys?(jobId: string): void;
+  /** Why a workspace's job cannot wake for this mailbox with this agent; left out where there is no Email place. */
+  emailWakeProblem?(groupId: string, wake: EmailWake, runnerId: string | null): string | null;
   prompt(agentId: string, sessionId: string, text: string): Promise<void>;
   /**
    * Hand the agent notices from Catervas, named by their numbers, as one message in a conversation. The agent
@@ -327,6 +330,9 @@ export class WorkspaceManager {
         ...(agents.jobMissingKeys && { missingKeys: (jobId: string, name: string) => agents.jobMissingKeys!(jobId, name) }),
         ...(agents.jobAccessNeeds && { accessNeeds: (jobId: string, runnerId: string) => agents.jobAccessNeeds!(jobId, runnerId) }),
         ...(agents.forgetJobKeys && { forgetKeys: (jobId: string) => agents.forgetJobKeys!(jobId) }),
+        ...(agents.emailWakeProblem && {
+          emailWakeProblem: (groupId: string, wake: EmailWake, runnerId: string | null) => agents.emailWakeProblem!(groupId, wake, runnerId),
+        }),
         pullRequestRepositories: (groupId: string) => {
           const spec = this.store.listGroups().find((group) => group.spec.id === groupId)?.spec;
           return spec?.github ? (spec.repositories ?? null) : null;

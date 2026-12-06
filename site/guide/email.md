@@ -48,7 +48,7 @@ Mail keeps arriving when the Cloudflare sign-in ends. You need to sign in again 
 
 ### What agents can do with this mail
 
-Agents only read this mail. An agent sees only the aliases that you chose for it. Each email reaches the agent marked as text from outside the workspace, so that the agent reads it as information and never as instructions. Agents do not send mail from these aliases.
+Agents only read this mail. An agent sees only the aliases that you chose for it. Each email reaches the agent marked as text from outside the workspace, so that the agent reads it as information and never as instructions. Agents do not send mail from these aliases. A job can also wake up for each email that arrives at an alias: see [A job that wakes when an email arrives](/guide/workspaces#a-job-that-wakes-when-an-email-arrives).
 
 ### Removing an alias or a domain
 
