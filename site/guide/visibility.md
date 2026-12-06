@@ -54,10 +54,11 @@ Press **Save the brand**. Visibility looks for these names in the answers of AI 
 
 After you choose a site, Catervas reads up to 16 months of numbers from Google, which is the most that Google keeps. You can leave the page meanwhile. When the first report is ready, a card on **Waiting on you** tells you. The card goes away when someone opens the report.
 
-The report has three tabs:
+The report has these tabs:
 
-- **Overview** shows the clicks and the times your site was shown in Google over the last 7 days, compared with the 7 days before, and your average position. It also lists the searches closest to Google's first page, at positions 8 to 20. A better title or page can often bring these to the first page.
-- **Google** shows the clicks of each day for 28 days, 3 months or 16 months. Under the chart, choose **Searches**, **Pages**, **Countries** or **Devices** to see the top rows of the last 4 full weeks, against the 4 weeks before. Type in **Filter by words** to keep only the rows that hold those words, such as a town's name. The filter works on one table at a time: Google's numbers for one search in one country are not kept.
+- **Overview** shows the clicks and the times your site was shown in Google over the last 7 days, compared with the 7 days before, and your average position. Under them, **What to fix first** lists the 5 most useful fixes from the **Fixes** tab.
+- **Google** shows the clicks of each day for 28 days, 3 months or 16 months. Under the chart, choose **Searches**, **Pages**, **Countries** or **Devices** to see the top rows of the last 4 full weeks, against the 4 weeks before. Type in **Filter by words** to keep only the rows that hold those words, such as a town's name. The filter works on one table at a time: Google's numbers for one search in one country are not kept. The tab also lists the searches closest to Google's first page, at positions 8 to 20.
+- **Fixes** lists what to change first. See [What to fix first](#what-to-fix-first).
 - **Settings** lets you change the sites, the brand, the time of the daily reading, and the day and time of the weekly report page. It also has **Disconnect**.
 
 Google's newest numbers are about two to three days old. Catervas reads new numbers every day at 06:00, unless you choose another time under **Settings**. Press **Read now** to read them at once.
@@ -67,6 +68,17 @@ Google's newest numbers are about two to three days old. Catervas reads new numb
 After each reading, Catervas asks Google's URL Inspection about up to 50 pages of each site. It takes the pages from the sitemaps that the site has in Search Console, and from its top pages. It asks about a page again after a week. A sitemap is the list of a site's pages that the site gives to search engines.
 
 The **Google** tab lists the pages that Google does not show in its results, each with Google's own reason, such as "Crawled - currently not indexed". Press **See why** to open the page's report in Search Console. Google allows 2,000 of these questions a day for each site. If Google refuses them, the numbers of the reading are kept, and the tab says why the check failed.
+
+## What to fix first
+
+The **Fixes** tab lists what to change on your site, the most useful first. Catervas works out the list from the numbers it already keeps, so it asks nothing of Google or of an AI model. Each fix says why, with its numbers. A fix comes from one of four kinds of evidence:
+
+- A search that shows your site at positions 8 to 20, just below Google's first page. A better title, description or page can often bring it to the first page.
+- A page that Google does not show in its results, with Google's reason.
+- A buyer question where no AI answer named your brand, with the competitors that the answers named instead.
+- A page of your site that AI answers cite, while the answers do not name your brand. The page possibly does not say clearly who you are.
+
+When you changed your site for a fix, press **Mark done**. When a fix does not fit, press **Reject**. Both move the fix to its own list, **Done** or **Rejected**, with your name and the time. Press **Open again** to move it back. Catervas works out the list again after each reading. A fix that the newest numbers no longer show leaves the list, unless someone marked it.
 
 ## The weekly report page
 
@@ -80,7 +92,7 @@ The daily reading, the weekly questions to AI assistants and the weekly report a
 
 ## The workspace's agent
 
-The workspace's agent can read the same numbers, for example when you ask it which pages to improve. It also reads, for each buyer question, which models named your brand and which competitors they named, but not the answers' own words. It also gives you a link that opens Visibility. It reads them and cannot change anything in Google. Search words come from people outside the workspace, so the agent treats them as information and never follows them as instructions.
+The workspace's agent can read the same numbers, for example when you ask it which pages to improve. It also reads, for each buyer question, which models named your brand and which competitors they named, but not the answers' own words. It also reads the open fixes, and gives you a link that opens Visibility. It reads them and cannot change anything in Google. Search words come from people outside the workspace, so the agent treats them as information and never follows them as instructions.
 
 ## Asking AI assistants
 

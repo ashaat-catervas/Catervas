@@ -9,6 +9,7 @@ import {
 } from "@catervas/core";
 import type { SqlDatabase, SqlValue } from "./sql.js";
 import type { ExportRecord, ExportSettings } from "./workspace-exports.js";
+import type { KeptFix } from "./visibility-fixes.js";
 import type { SearchDimension, SearchRow, VisibilityBrand, VisibilityInspection, VisibilityRecord, VisibilitySite } from "./visibility.js";
 import type { AiAnswer, AiQuestion, AiRecord } from "./visibility-ai.js";
 import type {
@@ -2128,6 +2129,37 @@ export class WorkspaceData {
   visibilitySpendSince(groupId: string, since: number): number {
     const row = this.db.prepare(`SELECT COALESCE(SUM(cost), 0) AS cost FROM visibility_spend WHERE group_id = ? AND at >= ?`).get(groupId, since) as { cost: number };
     return row.cost;
+  }
+
+  /** The choices people made about Visibility's fixes, with each fix as it was then. */
+  visibilityFixes(groupId: string): KeptFix[] {
+    const rows = this.db.prepare(`SELECT * FROM visibility_fixes WHERE group_id = ? ORDER BY changed_at DESC`).all(groupId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      id: row.id as string,
+      kind: row.kind as KeptFix["kind"],
+      siteUrl: (row.site_url as string | null) ?? null,
+      subject: row.subject as string,
+      title: row.title as string,
+      why: row.why as string,
+      evidence: JSON.parse(row.evidence as string) as KeptFix["evidence"],
+      state: row.state as KeptFix["state"],
+      changedAt: row.changed_at as number,
+      changedBy: (row.changed_by as string | null) ?? null,
+    }));
+  }
+
+  putVisibilityFix(groupId: string, fix: KeptFix): void {
+    this.db
+      .prepare(
+        `INSERT INTO visibility_fixes (group_id, id, kind, site_url, subject, title, why, evidence, state, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(group_id, id) DO UPDATE SET kind = excluded.kind, site_url = excluded.site_url, subject = excluded.subject, title = excluded.title,
+           why = excluded.why, evidence = excluded.evidence, state = excluded.state, changed_at = excluded.changed_at, changed_by = excluded.changed_by`,
+      )
+      .run(groupId, fix.id, fix.kind, fix.siteUrl, fix.subject, fix.title, fix.why, JSON.stringify(fix.evidence), fix.state, fix.changedAt, fix.changedBy);
+  }
+
+  deleteVisibilityFix(groupId: string, id: string): void {
+    this.db.prepare(`DELETE FROM visibility_fixes WHERE group_id = ? AND id = ?`).run(groupId, id);
   }
 
   /** Keep the person who made a change to a card, or forget the last one when an agent made it. */
