@@ -47,6 +47,13 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, wha
   throw new Error(`Waited too long for ${what}.`);
 }
 
+/** Wait until the mailbox is empty. Catervas deletes each email from the mailbox only after it keeps the email, so the
+ *  email can show in Catervas a moment before the delete reaches the mailbox. */
+async function mailboxEmptied(): Promise<void> {
+  const mailbox = () => fetch(`${receiver.origin}/mail`, { headers: { authorization: `Bearer ${receiver.key}` } }).then((each) => each.json() as Promise<unknown[]>);
+  await until(mailbox, (each) => each.length === 0, "the mailbox to be emptied");
+}
+
 async function tool(agent: AgentView, name: string, args: Record<string, unknown> = {}) {
   const servers = (await client.connectors(agent.id)) as Array<{ name: string; url: string; headers: { name: string; value: string }[] }>;
   const server = servers.find((each) => each.name === WORKSPACE_CONNECTOR)!;
@@ -166,8 +173,8 @@ describe("email with the workspace's own domains", () => {
     const support = (await view(group.id)).domains[0]!.aliases.find((each) => each.address.startsWith("support"))!;
     const list = await until(() => messages(group.id, support.id), (each) => each.emails.length === 1, "the email");
     expect(list.emails[0]).toMatchObject({ address: "support@agents.acme.com", subject: "Invoice 4417 is late", from: { name: "Dana Reyes", email: "dana@example.com" }, unread: true });
+    await mailboxEmptied();
     expect(receiver.seen.filter((each) => each.startsWith("DELETE"))).toHaveLength(1);
-    expect(await (await fetch(`${receiver.origin}/mail`, { headers: { authorization: `Bearer ${receiver.key}` } })).json()).toEqual([]);
     expect((await view(group.id)).domains[0]!.aliases.find((each) => each.id === support.id)).toMatchObject({ total: 1, unread: 1 });
   });
 
@@ -186,7 +193,7 @@ describe("email with the workspace's own domains", () => {
     const support = (await view(group.id)).domains[0]!.aliases.find((each) => each.address.startsWith("support"))!;
     const list = await until(() => messages(group.id, support.id), (each) => each.emails.some((email) => email.subject === "Behind it"), "the email behind the odd one");
     expect(list.emails.map((each) => each.subject)).toContain("Odd");
-    expect(await (await fetch(`${receiver.origin}/mail`, { headers: { authorization: `Bearer ${receiver.key}` } })).json()).toEqual([]);
+    await mailboxEmptied();
   });
 
   it("never takes over an address that already has a rule in Cloudflare", async () => {
