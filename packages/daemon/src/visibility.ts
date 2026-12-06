@@ -629,7 +629,7 @@ export class Visibility {
   /** The open fixes, best first, for the agent: what to do and why, without the answers' own words. */
   private fixesForAgent(groupId: string): Record<string, unknown>[] {
     return this.fixes(groupId)
-      .filter((fix) => fix.state === "new" || fix.state === "drafted" || fix.state === "approved")
+      .filter((fix) => fix.kind !== "link-chance" && (fix.state === "new" || fix.state === "drafted" || fix.state === "approved"))
       .slice(0, 10)
       .map((fix) => ({ id: fix.id, kind: fix.kind, state: fix.state, ...(fix.siteUrl && { site: siteLabel(fix.siteUrl).label }), fix: fix.title, why: fix.why, evidence: fix.evidence }));
   }
@@ -966,7 +966,7 @@ export class Visibility {
         ? `Catervas wrote this page on ${longDay(dayOf(this.now()))}, from Google Search Console. Google's newest numbers are two to three days old. Position 1 is the top of Google's results.`
         : `Catervas wrote this page on ${longDay(dayOf(this.now()))}, from the answers of AI assistants.`,
     ];
-    const open = this.fixes(groupId).filter((fix) => fix.state === "new" || fix.state === "drafted" || fix.state === "approved");
+    const open = this.fixes(groupId).filter((fix) => fix.kind !== "link-chance" && (fix.state === "new" || fix.state === "drafted" || fix.state === "approved"));
     if (open.length > 0) {
       parts.push("## What to fix first");
       parts.push(table(["Fix", "Why"], open.slice(0, 5).map((fix) => [fix.title, fix.why])));

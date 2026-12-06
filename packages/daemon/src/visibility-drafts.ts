@@ -24,7 +24,8 @@ import type { VisibilityWordPress } from "./visibility-wordpress.js";
  * workspace, and a list of every sentence with a number, a quotation or a claim, for the person to check.
  */
 
-export type DraftKind = "blog" | "change";
+/** A blog post, a change to the site, or a note to the owner of another site that could mention the product (part 5). */
+export type DraftKind = "blog" | "change" | "note";
 export type DraftState = "asked" | "draft" | "approved" | "rejected" | "in-review" | "published";
 
 export interface VisibilityDraftRecord {
@@ -94,6 +95,8 @@ export interface DraftChecks {
 
 export interface VisibilityDraft extends Omit<VisibilityDraftRecord, "groupId"> {
   checks: DraftChecks | null;
+  /** For a note: its text, for the person's own mail program. */
+  noteText?: string;
   /** True when someone deleted the draft's page. */
   pageGone: boolean;
 }
@@ -115,7 +118,7 @@ export const BLOG_FIX_KINDS: readonly VisibilityFix["kind"][] = ["near-first-pag
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
-export const DraftAskInput = z.object({ kind: z.enum(["blog", "change"]) });
+export const DraftAskInput = z.object({ kind: z.enum(["blog", "change", "note"]) });
 export const DraftChoiceInput = z.object({ state: z.enum(["approved", "rejected", "draft"]) });
 export const DraftDetailsInput = z.object({
   title: z.string().trim().min(1, "A draft needs a title.").max(120, "Keep the title to at most 120 characters."),
@@ -379,7 +382,7 @@ export class VisibilityDrafts {
       const page = texts.find((each) => each.id === record.pageId);
       if (!page) return { ...record, checks: null, pageGone: true };
       const others = texts.filter((each) => each.id !== record.pageId && !records.some((draft) => draft.pageId === each.id));
-      return { ...record, checks: checkDraft(record, page.markdown, others), pageGone: false };
+      return { ...record, checks: checkDraft(record, page.markdown, others), pageGone: false, ...(record.kind === "note" && { noteText: page.markdown.slice(0, 4000) }) };
     });
     return {
       limits: this.limits(groupId),
@@ -402,6 +405,9 @@ export class VisibilityDrafts {
     if (!fix) throw new CatervasError(404, "This fix is no longer in Visibility's list. Open the Fixes tab again to see the list as it is now.");
     if (fix.state === "shipped" || fix.state === "rejected") throw new CatervasError(400, "This fix is marked done or rejected. Open it again first.");
     if (kind === "blog" && !BLOG_FIX_KINDS.includes(fix.kind)) throw new CatervasError(400, "A blog post answers a search or a buyer question. For this fix, ask the agent to draft the change instead.");
+    if ((kind === "note") !== (fix.kind === "link-chance")) {
+      throw new CatervasError(400, kind === "note" ? "A note goes to the owner of another site, for a chance on the Links tab." : "For a chance on the Links tab, ask the agent for a note instead.");
+    }
     const records = this.store.visibilityDrafts(groupId);
     if (records.some((draft) => draft.fixId === fix.id && (draft.state === "asked" || draft.state === "draft"))) {
       throw new CatervasError(400, "The agent already has a draft of this fix. Read it under Blog drafts, or reject it before you ask again.");
@@ -463,6 +469,7 @@ export class VisibilityDrafts {
     }
     const refusals: string[] = [];
     if (wordCount(input.markdown) < (record.kind === "blog" ? 150 : 20)) refusals.push(record.kind === "blog" ? "The post needs at least 150 words." : "The draft needs at least 20 words.");
+    if (record.kind === "note" && wordCount(input.markdown) > 200) refusals.push("Keep the note short and personal: at most 200 words.");
     if (record.kind === "blog") {
       if (!SLUG.test(input.slug)) refusals.push('Give the post an address in small letters, numbers and dashes, such as "fresh-sourdough-portland".');
       if (input.description === "") refusals.push("Give the post a description for search results, of 50 to 160 characters.");
@@ -474,7 +481,7 @@ export class VisibilityDrafts {
       this.items.writePage(caller.groupId, pageId, input.markdown, caller.agentName);
       this.items.rename(pageId, input.title, caller.groupId, caller.agentName);
     } else {
-      pageId = this.items.createPage(caller.groupId, input.title, caller.agentName, input.markdown, this.holder(caller.groupId), record.kind === "blog" ? "📝" : "🛠️").id;
+      pageId = this.items.createPage(caller.groupId, input.title, caller.agentName, input.markdown, this.holder(caller.groupId), record.kind === "blog" ? "📝" : record.kind === "note" ? "✉️" : "🛠️").id;
     }
     const at = this.now();
     const saved: VisibilityDraftRecord = { ...record, state: "draft", pageId, title: input.title, description: input.description, slug: record.kind === "blog" ? input.slug : "", writtenBy: caller.agentName, writtenAt: at };
@@ -501,7 +508,7 @@ export class VisibilityDrafts {
     const { state } = DraftChoiceInput.parse(body);
     const record = this.record(groupId, draftId);
     if (state === "approved") {
-      if (record.kind !== "change") throw new CatervasError(400, "A blog post is published, not approved.");
+      if (record.kind !== "change") throw new CatervasError(400, record.kind === "note" ? "A note is sent from your own mail program, then its chance is marked sent." : "A blog post is published, not approved.");
       if (record.state !== "draft") throw new CatervasError(400, "Only a written draft can be approved.");
     }
     if (state === "draft" && (record.state !== "rejected" || record.pageId === null)) throw new CatervasError(400, "Only a rejected draft that the agent wrote can be opened again.");
@@ -559,7 +566,7 @@ export class VisibilityDrafts {
 }
 
 function cardTitle(kind: DraftKind, fix: Pick<VisibilityFix, "title" | "subject">): string {
-  const words = kind === "blog" ? `Draft a blog post for "${fix.subject}"` : `Draft the fix: ${fix.title}`;
+  const words = kind === "blog" ? `Draft a blog post for "${fix.subject}"` : kind === "note" ? `Draft a note: ${fix.title}` : `Draft the fix: ${fix.title}`;
   return words.length > 150 ? `${words.slice(0, 147)}…` : words;
 }
 
@@ -573,7 +580,13 @@ function cardText(id: string, kind: DraftKind, fix: Pick<VisibilityFix, "title" 
     fix.evidence.coverage ? `- Google says: "${fix.evidence.coverage}"` : null,
   ].filter((line) => line !== null);
   const task =
-    kind === "blog"
+    kind === "note"
+      ? [
+          "Write one short, personal note (at most 150 words) to the owner of this page, which AI assistants cite. Say what you noticed on their page, what the product does that fits it, and the address of the product's most useful page. If the page names a public contact address, put it on the first line as \"To: ...\".",
+          "Never offer money, a product, a gift or a link in return, never ask for chosen link words, and never write to someone who has said no. The person sends the note from their own mail program, or not at all.",
+          `When it is ready, call save_visibility_draft with draft "${id}", the subject line as the title, and the note in Markdown.`,
+        ]
+      : kind === "blog"
       ? [
           "Write one blog post that answers this search or question well. Its first two sentences answer the question directly.",
           `When it is ready, call save_visibility_draft with draft "${id}", a title of at most 60 characters, a description for search results of 50 to 160 characters, a short address in small letters and dashes, such as "fresh-sourdough-portland", and the post in Markdown, without the title as a heading.`,
@@ -583,7 +596,7 @@ function cardText(id: string, kind: DraftKind, fix: Pick<VisibilityFix, "title" 
           `When it is ready, call save_visibility_draft with draft "${id}", a short title for the change, and the draft in Markdown.`,
         ];
   return [
-    `Visibility asks you to draft a ${kind === "blog" ? "blog post" : "fix"}. The person reads the draft in Visibility and chooses what happens to it.`,
+    `Visibility asks you to draft a ${kind === "blog" ? "blog post" : kind === "note" ? "note to another site" : "fix"}. The person reads the draft in Visibility and chooses what happens to it.`,
     "",
     `**Fix:** ${fix.title}`,
     `**Why:** ${fix.why}`,

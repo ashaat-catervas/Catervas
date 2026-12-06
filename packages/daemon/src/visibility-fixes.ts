@@ -12,11 +12,14 @@ import type { ReportRow, VisibilityInspection } from "./visibility.js";
  * - a page of the site that an AI answer cites without naming the product;
  * - a page that Google's URL Inspection says is not in Google's results.
  *
+ * A fifth kind, "link-chance", is shown apart, on the Links tab (part 5): a page of another site that AI answers cite
+ * while they name competitors and not the product. A short, honest note to that page's owner can earn a mention.
+ *
  * A fix has a fixed id made from its kind, its site and its subject, so that a person's choice about it (done or
  * rejected) stays with it from week to week. The list is worked out again at each read; only those choices are kept.
  */
 
-export type FixKind = "near-first-page" | "not-named" | "cited-unnamed" | "indexing";
+export type FixKind = "near-first-page" | "not-named" | "cited-unnamed" | "indexing" | "link-chance";
 export const FIX_STATES = ["new", "drafted", "approved", "rejected", "shipped"] as const;
 export type FixState = (typeof FIX_STATES)[number];
 
@@ -175,6 +178,43 @@ export function aiFixes(report: AiReport, onSite: (url: string) => boolean): Omi
         cited.set(page, seen);
       }
     }
+  }
+  // Pages of other sites that answers cite while they name competitors but not the brand: chances for a link.
+  const chances = new Map<string, { questions: Set<string>; models: Set<string>; competitors: Set<string> }>();
+  for (const question of report.questions) {
+    if (question.kind === "brand") continue;
+    for (const answer of question.answers) {
+      if (answer.named.length > 0 || answer.competitors.length === 0) continue;
+      for (const citation of answer.citations) {
+        if (onSite(citation.url) || !/^https?:\/\//i.test(citation.url)) continue;
+        const page = citation.url.split("#")[0]!;
+        const seen = chances.get(page) ?? { questions: new Set<string>(), models: new Set<string>(), competitors: new Set<string>() };
+        seen.questions.add(question.text);
+        seen.models.add(answer.model);
+        for (const name of answer.competitors) seen.competitors.add(name);
+        chances.set(page, seen);
+      }
+    }
+  }
+  for (const [page, seen] of chances) {
+    const questions = [...seen.questions];
+    const competitors = [...seen.competitors];
+    let host = page;
+    try {
+      host = new URL(page).hostname.replace(/^www\./, "");
+    } catch {
+      // The address stays as it was.
+    }
+    fixes.push({
+      id: fixId("link-chance", null, page),
+      kind: "link-chance",
+      siteUrl: null,
+      subject: page,
+      title: `Ask ${host} to mention your product`,
+      why: `AI assistants cite this page for ${questions.length === 1 ? `"${questions[0]}"` : `${questions.length} buyer questions`}, and their answers name ${listWords(competitors.slice(0, 3))}${competitors.length > 3 ? " and others" : ""}, but not your product.`,
+      evidence: { page, questions, models: [...seen.models], competitors },
+      score: 40 + Math.min(20, 5 * questions.length) + Math.min(10, 2 * competitors.length),
+    });
   }
   for (const [page, seen] of cited) {
     const questions = [...seen.questions];
