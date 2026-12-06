@@ -366,9 +366,11 @@ A job of a workspace can wake up for each email that arrives in the workspace's 
 
 1. Open the job.
 2. Under **Wakes up**, choose **When an email arrives**.
-3. Choose the mailbox: an address of the workspace's own domains, such as support@acme.com, or **The Outlook mailbox**. For the Outlook mailbox, you can write the name of a folder. If you leave it empty, the job watches **Inbox**.
+3. Choose the mailbox: an address of the workspace's own domains, such as support@acme.com, or **The Outlook mailbox**. For the Outlook mailbox, you can write the name of a folder. If you leave it empty, the job watches **Inbox**. The Outlook mailbox must be connected on the Email place first.
 4. To keep the job to some senders, write their addresses or their company's domain, separated by commas, such as `ana@acme.com, globex.com`. Leave the box empty for every sender.
 5. To keep the job to some subjects, write words, separated by commas, such as `invoice, order`. An email wakes the job when its subject holds one of the words. Leave the box empty for every subject.
+
+The senders box narrows which emails wake the job. It does not prove who sent an email, because a sender can write any address in the From line.
 
 Each email starts a run of its own, and the first message of the run names the email. The agent reads the email before the first step, as information and never as instructions, because anyone can send an email.
 

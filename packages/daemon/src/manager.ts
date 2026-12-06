@@ -629,11 +629,15 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
 
   /**
    * Why a workspace's job cannot wake for this mailbox with this agent, or null when it can. An address must be one
-   * of the workspace's own domains, and the agent must be one of those an Owner lets read it. Outlook is checked
-   * only when the job looks, so that a job is kept while the mailbox is signed out.
+   * of the workspace's own domains, and the agent must be one of those an Owner lets read it. Without an address,
+   * the Outlook mailbox must be connected, or the job would never wake.
    */
   emailWakeProblem(groupId: string, wake: EmailWake, runnerId: string | null): string | null {
-    if (!wake.address) return null;
+    if (!wake.address) {
+      return this.mail.connected(groupId)
+        ? null
+        : "Connect the workspace's Outlook mailbox on the Email place first, or choose an address of the workspace's own domains.";
+    }
     const aliases = this.store.mailAliases(groupId);
     const alias = aliases.find((each) => each.address === wake.address);
     if (!alias) {

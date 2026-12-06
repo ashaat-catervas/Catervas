@@ -70,6 +70,19 @@ export function emailMatches(email: Pick<FoundEmail, "from" | "subject">, wake: 
   return fromOk && subjectOk;
 }
 
+/** How many characters of a subject and of a sender a run and its history keep. */
+export const SUBJECT_LIMIT = 300;
+const SENDER_LIMIT = 200;
+
+/**
+ * A sender's words on one line, cut to a length. A subject can hold line breaks once decoded, and the run's first
+ * message puts it on a line of Catervas's own, so that it must not start a line that reads as Catervas's.
+ */
+export function oneLine(text: string | null, limit: number): string {
+  const flat = (text ?? "").replace(/[\u0000-\u001f\u007f\u2028\u2029\s]+/g, " ").trim();
+  return flat.length > limit ? `${flat.slice(0, limit - 1)}…` : flat;
+}
+
 const wakeOf = (job: JobRow): EmailWake | undefined => job.workflow.steps.find((step) => step.kind === "wake")?.email;
 
 export class EmailJobs {
@@ -174,8 +187,8 @@ export class EmailJobs {
       const fresh = this.store.noteEmailJobMail({
         jobId: job.id,
         messageId: email.id,
-        from: email.from,
-        subject: email.subject ?? "",
+        from: email.from === null ? null : oneLine(email.from, SENDER_LIMIT),
+        subject: oneLine(email.subject, SUBJECT_LIMIT),
         receivedAt: email.at,
         state: tooOld ? "skipped" : "waiting",
         seenAt: now,
