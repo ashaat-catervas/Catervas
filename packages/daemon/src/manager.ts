@@ -236,6 +236,17 @@ export function isGiveFileToolName(name: string | undefined): boolean {
 }
 
 /**
+ * Whether a tool's own name is save_visibility_draft of the workspace connection, which asks nobody: it only keeps,
+ * as a page of the workspace, a draft that a person asked for on a fix in Visibility, and the person then reads it
+ * and chooses. Asking first would put a second question on Waiting on you for work the person just asked for.
+ */
+export function isSaveDraftToolName(name: string | undefined): boolean {
+  if (typeof name !== "string") return false;
+  const match = /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name);
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && match[2] === "save_visibility_draft";
+}
+
+/**
  * Whether a tool's own name is ask_in_chat of the workspace connection, which asks nobody either: it only shows the
  * agent's questions to the person in the agent's own chat. Asking first would put an approval on Waiting on you,
  * which questions in the chat are meant to stay off (owner, 26 November 2026).
@@ -4734,8 +4745,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
 
   /**
    * A harness that is set to ask does so before it uses one of Catervas's own
-   * tools that change nothing outside Catervas, such as report_goal, give_file
-   * and ask_in_chat. Catervas answers yes itself, as it does for a job's
+   * tools that change nothing outside Catervas, such as report_goal, give_file,
+   * ask_in_chat and save_visibility_draft. Catervas answers yes itself, as it does for a job's
    * finish_step, or each would wait on Waiting on you for the person. A harness
    * that does not give a tool's own name gets no such answer, and the person is
    * asked, which is the safe side to err on.
@@ -4748,7 +4759,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     // Only the tool's own name counts, which the harness gives apart from the words it shows.
     // The words shown are no proof: for a shell command they are the command itself, so a
     // command that merely contained the tool's name would otherwise be allowed without the person.
-    if (!isGoalToolName(event.toolName) && !isGiveFileToolName(event.toolName) && !isAskInChatToolName(event.toolName)) return;
+    if (!isGoalToolName(event.toolName) && !isGiveFileToolName(event.toolName) && !isAskInChatToolName(event.toolName) && !isSaveDraftToolName(event.toolName)) return;
     // Such a tool changes no file and runs no command, so a request of such a kind is not one.
     if (event.toolKind !== undefined && ["execute", "edit", "delete", "move"].includes(event.toolKind)) return;
     // Once only: an answer that holds for good is the person's to give.
