@@ -179,6 +179,7 @@ class FakeWordPress {
       response.end(JSON.stringify(data));
     };
     const url = new URL(request.url ?? "/", this.origin);
+    if (url.pathname === "/bad/wp-json/") return json(200, { name: "Bad", authentication: { "application-passwords": { endpoints: { authorization: "javascript:alert(document.cookie)" } } } });
     if (url.pathname === "/wp-json/") return json(200, { name: "Harbour", authentication: { "application-passwords": { endpoints: { authorization: `${this.origin}/wp-admin/authorize-application.php` } } } });
     const [user, password] = Buffer.from((request.headers.authorization ?? "").replace(/^Basic /, ""), "base64").toString().split(":");
     const known = user !== undefined && this.passwords.get(user)?.replace(/ /g, "") === password;
@@ -208,6 +209,8 @@ describe("publishing a blog post to WordPress, with each person's own account", 
     await expect(client.call("PUT", `${base()}/publishing`, { way: "wordpress", siteUrl: "http://10.0.0.5" })).rejects.toMatchObject({ status: 400 });
     await expect(client.call("PUT", `${base()}/publishing`, { way: "wordpress", siteUrl: "http://example.com" })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("https://") });
     await expect(client.call("PUT", `${base()}/publishing`, { way: "wordpress", siteUrl: `${wordpress.origin}/nothing-here` })).rejects.toMatchObject({ status: 400 });
+    // A site that names a script, not a web address, as its page for approving applications is refused.
+    await expect(client.call("PUT", `${base()}/publishing`, { way: "wordpress", siteUrl: `${wordpress.origin}/bad` })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("cannot open") });
   });
 
   it("connects a person through WordPress's page that approves applications, and never shows the password", async () => {

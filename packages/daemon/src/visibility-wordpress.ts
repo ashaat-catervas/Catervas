@@ -179,6 +179,8 @@ export class VisibilityWordPress {
     if (typeof authorization !== "string") {
       throw new CatervasError(400, "This WordPress site does not offer application passwords. It needs WordPress 5.6 or later, and some security plugins switch them off.");
     }
+    // The address comes from the site and is opened in the person's browser, so it must be a plain web address too.
+    if (siteRefusal(authorization) !== null) throw new CatervasError(400, "This WordPress site names an address for approving applications that Visibility cannot open.");
     const before = this.store.visibilityWordPressSite(groupId);
     if (before && before.siteUrl !== siteUrl) this.forgetEveryone(groupId);
     this.store.setVisibilityWordPressSite(groupId, { siteUrl, authorizationUrl: authorization });
@@ -261,7 +263,9 @@ export class VisibilityWordPress {
     });
     if (sent.status !== 201 || typeof (sent.body as { id?: unknown })?.id !== "number") throw new CatervasError(sent.status === 401 ? 409 : 400, wordPressSaid(sent.status, sent.body));
     const made = sent.body as { id: number; link?: unknown };
-    return { id: made.id, link: typeof made.link === "string" ? made.link : `${site.siteUrl}/?p=${made.id}` };
+    // The post's address comes from the site and is shown as a link, so only a plain web address is kept.
+    const link = typeof made.link === "string" && /^https?:\/\//i.test(made.link) ? made.link : `${site.siteUrl}/?p=${made.id}`;
+    return { id: made.id, link };
   }
 
   private async call(method: string, url: string, account: { user: string; password: string } | null, payload?: unknown): Promise<{ status: number | null; body: unknown }> {
