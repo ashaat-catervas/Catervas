@@ -133,9 +133,12 @@ describe("what the dashboard shows is the place in the address", () => {
     expect(placeToOpen(placeAt("/workspaces/grp_1/nonsense"), known as never)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "overview" });
   });
 
-  it("opens a workspace on its overview from an old address to its Calendar or Email", () => {
+  it("opens a workspace on its overview from an old address to its Calendar, and on Email where it is offered", () => {
     expect(placeToOpen(placeAt("/workspaces/grp_1/calendar"), known as never)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "overview" });
-    expect(placeToOpen(placeAt("/workspaces/grp_1/email"), known as never)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "overview" });
+    // Email came back on 5 December 2026, on a person's own computer only.
+    expect(placeToOpen(placeAt("/workspaces/grp_1/email"), known as never)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "email" });
+    const cloud = { ...known, offers: { ...EVERYTHING_OFFERED, email: false } };
+    expect(placeToOpen(placeAt("/workspaces/grp_1/email"), cloud as never)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "overview" });
   });
 
   it("opens the first-use question again from its address", () => {

@@ -1,4 +1,5 @@
 import type { CardMoves } from "./kanban-moves.js";
+import { WorkspaceMail } from "./email-sources.js";
 import type { WorkspaceExports } from "./workspace-exports.js";
 import { VISIBILITY_SIGN_IN, type Visibility } from "./visibility.js";
 import { EventEmitter } from "node:events";
@@ -278,6 +279,8 @@ export interface EcosystemAdded {
 
 export interface ManagerOptions {
   catervasHome: string;
+  /** Catervas's own app with Microsoft, which a workspace's Email place signs in to Outlook with. */
+  microsoft?: MicrosoftApp;
   /** Google's Search Console service, which Visibility reads; a stand-in in the tests. */
   searchConsoleUrl?: string;
   /** OpenRouter, which Visibility asks AI questions through; a stand-in in the tests. */
@@ -540,7 +543,22 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.exports = this.workspaces.exports;
     this.visibility = this.workspaces.visibility;
     this.designAsks = this.workspaces.designAsks;
+    this.mail = new WorkspaceMail({
+      signIn: this.signIn,
+      vault: this.vault,
+      store: this.store,
+      kanban: this.kanban,
+      microsoft: options.microsoft,
+      callLimits: this.callLimits,
+      tell: (groupId, agentId, words, shown, about) => this.notices.tellAboutCard(groupId, agentId, words, shown, about),
+    });
   }
+
+  /**
+   * The Outlook mailbox an Owner connected on a workspace's Email place, which its agents use as an Owner allows. The
+   * workspace owns it: no person connects a private mailbox of their own (owner, 5 December 2026).
+   */
+  readonly mail: WorkspaceMail;
 
   /** What belongs to a workspace rather than to one agent. */
   readonly workspaces: WorkspaceManager;
@@ -1252,6 +1270,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
 
   deleteGroup(id: string): void {
     this.workspaces.deleteGroup(id);
+    this.mail.forget(id);
   }
 
   groupSpec(id: string): GroupSpec {
@@ -2316,6 +2335,11 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     // A workspace's Search Console sign-in is Visibility's own, and no agent uses it, so no agent is restarted.
     if (connector === VISIBILITY_SIGN_IN && isGroupId(holderId)) {
       this.visibility.connected(holderId);
+      return this.workspaces.groupChanged(holderId);
+    }
+    // The same for a workspace's mailbox, signed in to on its Email place: it is no connector of any agent.
+    if (isGroupId(holderId) && WorkspaceMail.isMailConnector(connector)) {
+      this.mail.completed(holderId);
       return this.workspaces.groupChanged(holderId);
     }
     // The page that says "Connected" is shown once the agent can use the connection.
@@ -3625,6 +3649,11 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   async newSession(agentId: string, choices: SessionChoices = {}): Promise<SessionView> {
     const record = this.record(agentId);
     const client = this.client(agentId);
+    // A plain conversation reads pages of the web without anyone watching, so it is opened only where the harness can
+    // be limited to its web tools (the adapter's plainMeta). Elsewhere a page could make it run a command unseen.
+    if (choices.plain && !getAdapter(record.spec.harness.id)?.plainMeta) {
+      throw new CatervasError(400, `${getAdapter(record.spec.harness.id)?.displayName ?? record.spec.harness.id} cannot open a plain conversation, because it cannot be limited to web tools.`);
+    }
     const settings = this.sessionSettings(record);
     // A plain conversation reads pages of the web without anyone watching, so its harness is told to ask, whatever
     // the agent's own mode, and the runner answers each request itself: web searches yes, anything else no.
@@ -3851,7 +3880,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     const agent = chatAgentOf(this.workspaces.members(groupId));
     if (!agent) return { reason: "This workspace has no agent to ask." };
     const adapter = getAdapter(agent.harness.id);
-    if (!adapter?.answersAsClaude) {
+    if (!adapter?.answersAsClaude || !adapter.plainMeta) {
       return { reason: `${agent.name} runs ${adapter?.displayName ?? agent.harness.id}, not Claude Code.` };
     }
     const key = this.harnessKey(agent);

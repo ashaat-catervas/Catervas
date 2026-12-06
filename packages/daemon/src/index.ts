@@ -77,6 +77,8 @@ export type { ConnectedPage, DeletedPage, PageConnections, PageContent, PageVers
 export type { PageChange, VersionInfo } from "./page-store.js";
 export type { KanbanAssignee, KanbanBoard, KanbanCardDetail, KanbanCardView, KanbanColumnView, KanbanComment, KanbanPlace } from "./kanban.js";
 export { KANBAN_PAGE_SIZE } from "./kanban.js";
+export type { AgentDraftView, MailboxSettings, MailboxView, MailLevel, MailListItem, MailListView, MailMessageView, MailTag } from "./email-sources.js";
+export type { MailAddress, MailAttachment, MailFolder, MailMessage, MailSummary } from "./outlook-mail.js";
 export type { PictureType, WorkspaceFileSummary } from "./files.js";
 export type { FieldInfo, RecordInfo, TableRead } from "./tables.js";
 export { WORKSPACE_CONNECTOR } from "./workspace-mcp.js";
@@ -336,6 +338,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     library,
     vault,
     signIn: new ConnectorSignIn(vault, returnTo, { google, microsoft, slack: slackApp, ...(signInRelay && { relay: signInRelay }) }),
+    microsoft,
     github,
     cloneUrl: options.github?.cloneUrl ?? "https://github.com",
     credentialHelper,

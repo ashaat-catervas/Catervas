@@ -81,6 +81,8 @@ export const GOOSE_IN_BOX: CloudHarness = {
   env: {
     GOOSE_PATH_ROOT: `${IN_BOX.home}/.goose`,
     GOOSE_DISABLE_KEYRING: "1",
+    // Goose sends no usage data unless its settings turn it on; this keeps it off whatever they say.
+    GOOSE_TELEMETRY_OFF: "1",
     CONTEXT_FILE_NAMES: JSON.stringify([".goosehints", "AGENTS.md", "CATERVAS.md"]),
     // Goose opens a sign-in page through this program, which the box writes; the page reaches the dashboard.
     BROWSER: "/catervas/run/browser-open",

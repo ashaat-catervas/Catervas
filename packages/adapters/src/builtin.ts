@@ -45,6 +45,8 @@ const MANIFESTS: HarnessManifestInput[] = [
       GOOSE_PATH_ROOT: "{{profile}}/.goose",
       // Without this Goose keeps keys in the computer's keyring, which every program on the computer shares.
       GOOSE_DISABLE_KEYRING: "1",
+      // Goose sends no usage data unless someone turns it on in its settings; this keeps it off whatever they say.
+      GOOSE_TELEMETRY_OFF: "1",
     },
     directories: ["{{profile}}/.goose/config"],
     skillsDir: "{{profile}}/.agents/skills",

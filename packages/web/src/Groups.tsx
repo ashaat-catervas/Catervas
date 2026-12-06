@@ -1,4 +1,4 @@
-import { Archive, ArrowLeft, ShieldCheck, BookOpen, Bot, Check, ChevronRight, FileText, Folder, FolderPlus, GalleryVerticalEnd, GitBranch, Image as ImageIcon, Layers, MessageSquare, Plug, Plus, Share2, Sheet, Trash2, Workflow as WorkflowIcon } from "lucide-react";
+import { Archive, ArrowLeft, ShieldCheck, BookOpen, Bot, Check, ChevronRight, FileText, Folder, FolderPlus, GalleryVerticalEnd, GitBranch, Image as ImageIcon, Layers, MessageSquare, Plug, Plus, Share2, Sheet, Trash2 } from "lucide-react";
 import { PagesDashboard } from "./PagesDashboard";
 import { FilesDashboard } from "./FilesDashboard";
 import { WhiteboardsDashboard } from "./WhiteboardsDashboard";
@@ -24,6 +24,8 @@ import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspacePr
 import { Panel, PanelEmpty, RecentList, SharedAccess, StateBar, usePeek } from "./Dashboard";
 import { AgentListRow } from "./Home";
 import { HomeHero } from "./HomePrompt";
+import { PageMark } from "./PageTree";
+import { PagesSymbol, ScheduleSymbol } from "./placeSymbols";
 import { groupJobCount, recentConversations, runningCount } from "./overview";
 import { FolderMenu, ItemMenu } from "./Folders";
 import { FOLDER_TONE, iconFor, MAKE_TONE, toneFor } from "./itemIcon";
@@ -46,6 +48,7 @@ import { WorkspaceGitHubButton } from "./WorkspaceGitHub";
 import { store, useCatervas, type State, type WorkspaceTab } from "./store";
 import { KanbanView } from "./Kanban";
 import { JobsComingUp, JobsView, useListedJobs } from "./JobsView";
+import { EmailView } from "./Email";
 import { WorkspaceDeleteQuestion } from "./WorkspaceDelete";
 import { Checklist } from "./FirstUse";
 import { CustomiseCards, homeCardsFor, PinnedCard, useHiddenCards, WaitingCard } from "./HomeCards";
@@ -264,10 +267,10 @@ function MoreTabs({
               ))}
             </>
           )}
-          {/* The owner's decision of 29 November 2026: Calendar and Email come after the launch, greyed out until then. */}
+          {/* The owner's decision of 29 November 2026: the Calendar comes after the launch, greyed out until then. Email came back on 5 December 2026. */}
           <MenuSeparator />
           <p className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-ink-3">Coming soon</p>
-          {["Calendar", "Email"].map((label) => (
+          {["Calendar"].map((label) => (
             <button key={label} role="menuitem" tabIndex={-1} disabled aria-disabled title="Coming soon" className={MENU_ITEM}>
               <Plus size={15} aria-hidden className="text-ink-3 opacity-50" />
               <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -362,6 +365,7 @@ function Workspace({
     { id: "overview", label: "Overview" },
     { id: "list", label: "List" },
     { id: "board", label: "Board" },
+    ...(offers.email ? [{ id: "email" as const, label: "Email" }] : []),
     ...(offers.jobs ? [{ id: "jobs" as const, label: "Schedule", count: jobCount }] : []),
     ...(offers.agents ? [{ id: "goal" as const, label: "Goal" }] : []),
     ...(items !== null ? [{ id: "pages" as const, label: "Pages", count: items.filter((item) => item.kind === "page").length }] : []),
@@ -484,6 +488,7 @@ function Workspace({
         )}
         {tab === "board" && <KanbanView group={group} agents={agents} />}
         {tab === "list" && <KanbanView group={group} agents={agents} layout="list" />}
+        {tab === "email" && offers.email && <EmailView group={group} agents={agents} />}
         {tab === "jobs" && <JobsView group={group} agents={agents} />}
         {tab === "overview" && (
           <div className="@container">
@@ -563,7 +568,7 @@ function Workspace({
                     {card === "pages" && items !== null && (
                   <Panel
                     title="Pages, sheets and slides"
-                    icon={<FileText size={14} aria-hidden />}
+                    icon={<PagesSymbol size={16} />}
                     action={
                       <Button variant="quiet" dense onClick={() => setTab("items")}>
                         {items.length > 0 ? "Open all" : "Open the list"}
@@ -583,7 +588,7 @@ function Workspace({
                     {card === "jobs" && (
                 <Panel
                     title="Coming up on the schedule"
-                    icon={<WorkflowIcon size={14} aria-hidden />}
+                    icon={<ScheduleSymbol size={16} />}
                     count={jobs?.length}
                     action={
                       jobs && jobs.length > 0 ? (
@@ -710,7 +715,8 @@ function RecentFiles({ group, items }: { group: GroupView; items: WorkspaceItemS
               className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover"
             >
               <span className={`inline-flex size-6 shrink-0 items-center justify-center ${toneFor(item)}`}>
-                <Icon size={14} aria-hidden />
+                {/* A page shows its own emoji, as in the sidebar; the kind's symbol stands in when it has none. */}
+                {item.kind === "page" ? <PageMark page={item} size={14} /> : <Icon size={14} aria-hidden />}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px]">{item.name}</span>

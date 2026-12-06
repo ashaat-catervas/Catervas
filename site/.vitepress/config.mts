@@ -36,6 +36,7 @@ const SIDEBAR = [
     text: "Plan and track work",
     items: [
       { text: "The board", link: "/guide/board", icon: "kanban" },
+      { text: "Email", link: "/guide/email", icon: "mail" },
       { text: "Loops", link: "/guide/loops", icon: "repeat" },
       { text: "Visibility", link: "/guide/visibility", icon: "chart" },
       { text: "Pages and spreadsheets", link: "/guide/pages-and-spreadsheets", icon: "page" },
