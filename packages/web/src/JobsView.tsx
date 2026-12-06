@@ -807,14 +807,14 @@ function WakesUp({
           <input
             aria-label="Only from these senders"
             className={`${FIELD} w-full max-sm:h-11 pointer-coarse:h-11`}
-            placeholder="Only from, such as ana@acme.com, globex.com (every sender if empty)"
+            placeholder="Senders, such as ana@acme.com, globex.com"
             value={email.from.join(",")}
             onChange={(event) => setEmail({ from: event.target.value === "" ? [] : event.target.value.split(",") })}
           />
           <input
             aria-label="Only with these words in the subject"
             className={`${FIELD} w-full max-sm:h-11 pointer-coarse:h-11`}
-            placeholder="Only with these words in the subject, such as invoice, order (every email if empty)"
+            placeholder="Words in the subject, such as invoice, order"
             value={email.subject.join(",")}
             onChange={(event) => setEmail({ subject: event.target.value === "" ? [] : event.target.value.split(",") })}
           />
@@ -822,7 +822,7 @@ function WakesUp({
             {email.address
               ? "The job starts the moment an email arrives at this address. The agent that runs it must be one of those allowed to read the address, on the Email place."
               : "Catervas looks at the Outlook mailbox once a minute."}{" "}
-            Each email starts one run, at most {email.perHour} in an hour. A run started by an email asks you before it sends an email.
+            Leave senders or words empty to let every email through. Each email starts one run, at most {email.perHour} in an hour. A run started by an email asks you before it sends an email.
           </p>
         </div>
       ) : onComment ? (
