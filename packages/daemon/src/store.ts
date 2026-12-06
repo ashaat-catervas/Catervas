@@ -1322,8 +1322,13 @@ const MIGRATIONS: string[] = [
      PRIMARY KEY (group_id, person_id)
    );`,
   // The record of a workspace's agents' actions names, for a page an agent changed, the page's version just before the
-  // change, so that the person can open it (card kcard_401b4c21ac, 6 December 2026).
-  `ALTER TABLE workspace_activity ADD COLUMN version_before INTEGER;`,
+  // change, so that the person can open it (card kcard_401b4c21ac, 6 December 2026). A table of its own rather than a
+  // column, so that the step makes a table only when it is missing, as every step since the early ones does.
+  `CREATE TABLE IF NOT EXISTS workspace_activity_versions (
+     activity_id INTEGER PRIMARY KEY REFERENCES workspace_activity(id) ON DELETE CASCADE,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     version_before INTEGER NOT NULL
+   );`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -2224,6 +2229,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   session_costs: "agent",
   session_trims: "agent",
   workspace_activity: "workspace",
+  workspace_activity_versions: "workspace",
   kanban_sub_cards: "workspace",
   page_blocks: "workspace",
   page_deleted: "workspace",

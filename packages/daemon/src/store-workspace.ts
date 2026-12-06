@@ -1552,14 +1552,22 @@ export class WorkspaceData {
   addActivity(entry: Omit<WorkspaceActivity, "id">, groupId: string, keep = ACTIVITY_KEEP): void {
     const made = this.db
       .prepare(
-        `INSERT INTO workspace_activity (group_id, agent_id, agent_name, at, kind, what, service, account, item_id, version_before, link, session_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO workspace_activity (group_id, agent_id, agent_name, at, kind, what, service, account, item_id, link, session_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(groupId, entry.agent.id, entry.agent.name, entry.at, entry.kind, entry.what, entry.service, entry.account, entry.itemId, entry.versionBefore ?? null, entry.link, entry.sessionId);
+      .run(groupId, entry.agent.id, entry.agent.name, entry.at, entry.kind, entry.what, entry.service, entry.account, entry.itemId, entry.link, entry.sessionId);
+    if (entry.versionBefore !== null && entry.versionBefore !== undefined) {
+      this.db
+        .prepare(`INSERT INTO workspace_activity_versions (activity_id, group_id, version_before) VALUES (?, ?, ?)`)
+        .run(Number(made.lastInsertRowid), groupId, entry.versionBefore);
+    }
     // Trimmed now and then rather than at each entry: one entry in a hundred looks for older ones to drop.
     if (Number(made.lastInsertRowid) % 100 === 0) {
       const cut = this.db.prepare(`SELECT id FROM workspace_activity WHERE group_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?`).get(groupId, keep) as { id: number } | undefined;
-      if (cut) this.db.prepare(`DELETE FROM workspace_activity WHERE group_id = ? AND id <= ?`).run(groupId, cut.id);
+      if (cut) {
+        this.db.prepare(`DELETE FROM workspace_activity_versions WHERE group_id = ? AND activity_id <= ?`).run(groupId, cut.id);
+        this.db.prepare(`DELETE FROM workspace_activity WHERE group_id = ? AND id <= ?`).run(groupId, cut.id);
+      }
     }
   }
 
@@ -1567,8 +1575,10 @@ export class WorkspaceData {
   activity(groupId: string, before: number | null, limit: number): ActivityPage {
     const rows = this.db
       .prepare(
-        `SELECT id, agent_id, agent_name, at, kind, what, service, account, item_id, version_before, link, session_id FROM workspace_activity
-         WHERE group_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+        `SELECT a.id, a.agent_id, a.agent_name, a.at, a.kind, a.what, a.service, a.account, a.item_id, v.version_before, a.link, a.session_id
+           FROM workspace_activity a
+           LEFT JOIN workspace_activity_versions v ON v.activity_id = a.id
+          WHERE a.group_id = ? AND a.id < ? ORDER BY a.id DESC LIMIT ?`,
       )
       .all(groupId, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as {
       id: number; agent_id: string; agent_name: string; at: number; kind: ActivityKind; what: string;
