@@ -127,6 +127,9 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     email: false,
     // The export in the cloud is to be made in parts, through Catervas's own file storage; it is not built yet.
     exports: false,
+    // The handover is offered: its zip file is sent as it is made, one file at a time, so it needs no storage of its
+    // own, and the close deletes each agent and then the workspace, as their own deletions do.
+    handover: true,
     // Levels of access to connectors are checked by the installed Catervas only; the cloud's check is not built yet.
     connectorAccess: false,
     visibility: false,
@@ -583,6 +586,35 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       throw new CatervasError(409, `This workspace still has agents in it: ${agents.map((agent) => agent.name).join(", ")}. Delete them first.`);
     }
     await stubOf(groupId).forget();
+    await accounts.deleteWorkspace(groupId);
+    return reply.code(204).send();
+  });
+  // Handing a workspace over to its client when the work ends, as on a person's own computer (card kcard_daac0ae5ee):
+  // the whole workspace as one zip file, sent as it is made, and then the close of the workspace with its agents.
+  table.get<{ Params: { id: string } }>("/api/groups/:id/export/download", async (call, reply) => {
+    const groupId = call.params.id;
+    await role(groupId, "delete-workspace");
+    const people = (await accounts.members(groupId)).map((member) => ({ name: member.name, email: member.email || null, role: member.role }));
+    const { name, body } = unwrap(await stubOf(groupId).handoverExport(people));
+    return reply
+      .header("content-type", "application/zip")
+      .header("content-disposition", `attachment; filename="${name.replace(/[^\w.-]/g, "-")}"`)
+      .send(body);
+  });
+  // Each agent goes as its own deletion takes it, with its container, files and sign-ins, and then the workspace, with
+  // its pages, files, keys and people. A close stopped halfway is finished by closing again: what is gone is not asked for.
+  table.post<{ Params: { id: string } }>("/api/groups/:id/close", async (call, reply) => {
+    const groupId = call.params.id;
+    await role(groupId, "delete-workspace");
+    const workspace = stubOf(groupId);
+    for (const agent of await accounts.agentsOf(groupId)) {
+      if (env.AGENTS) {
+        await workspace.stopWaiting(agent.id).catch(() => undefined);
+        await env.AGENTS.get(env.AGENTS.idFromName(agent.id)).forget();
+      }
+      await accounts.removeAgent(agent.id);
+    }
+    await workspace.forget();
     await accounts.deleteWorkspace(groupId);
     return reply.code(204).send();
   });

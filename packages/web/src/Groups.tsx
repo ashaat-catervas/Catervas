@@ -713,7 +713,7 @@ function Workspace({
                 <WorkspaceExport group={group} people={groupPeople} />
               </Section>
             )}
-            {offers.exports && (
+            {offers.handover && (
               <Section
                 title="Hand over to the client"
                 icon={<Archive size={15} aria-hidden />}
