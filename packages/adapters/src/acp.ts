@@ -9,6 +9,7 @@ import {
   type McpServerSpec,
   type SignInMethod,
   type SlashCommand,
+  type SteerOutcome,
   type ToolKind,
 } from "@catervas/core";
 import type { EmitFn, HarnessConnection } from "./types.js";
@@ -149,7 +150,10 @@ export class AcpConnection implements HarnessConnection {
   /** Conversations being picked up again right now, whose playback is not recorded. */
   private readonly replaying = new Set<string>();
   /** How each conversation was opened or picked up, to pick it up again after the harness forgot it. */
-  private readonly opened = new Map<string, { cwd: string; settings: Record<string, string>; conversation?: string; extraServers: McpServerSpec[] }>();
+  private readonly opened = new Map<
+    string,
+    { cwd: string; settings: Record<string, string>; conversation?: string; extraServers: McpServerSpec[]; plain?: boolean; plainMeta?: Record<string, unknown> }
+  >();
   /** The options each conversation was last known to have. */
   private readonly known = new Map<string, HarnessOption[]>();
   private methods: SignInMethod[] = [];
@@ -162,6 +166,14 @@ export class AcpConnection implements HarnessConnection {
   private readonly prompting = new Set<string>();
   /** What each conversation still waits on once its reply has ended. */
   private readonly waiting: WaitingTracker;
+  /**
+   * How the harness takes a message in the middle of a turn, if it can. "standard" is the request `_session/steering`,
+   * which claude-agent-acp 0.102.0 and codex-acp 2.6.0 offer and announce at the handshake. "goose" is goose-acp
+   * 1.62.0's own request `_goose/unstable/session/steer`, which names the turn by the run id Goose tells as it starts.
+   */
+  private steering: "standard" | "goose" | null = null;
+  /** The run id of each conversation's turn that is going, as Goose tells it. */
+  private readonly runs = new Map<string, string>();
 
   constructor(
     input: Readable,
@@ -190,6 +202,9 @@ export class AcpConnection implements HarnessConnection {
     });
     this.supportsHttpMcp = result?.agentCapabilities?.mcpCapabilities?.http === true;
     this.canLoad = result?.agentCapabilities?.loadSession === true;
+    // Goose announces nothing; it names itself, and its steering request is its own.
+    if (result?._meta?.steering?.supported === true) this.steering = "standard";
+    else if (result?.agentInfo?.name === "goose") this.steering = "goose";
     const sessionCapabilities = result?.agentCapabilities?.sessionCapabilities;
     this.supportsSystemPrompt =
       typeof sessionCapabilities === "object" && sessionCapabilities !== null && "systemPrompt" in sessionCapabilities;
@@ -213,8 +228,15 @@ export class AcpConnection implements HarnessConnection {
     return this.methods;
   }
 
-  async signIn(methodId: string): Promise<void> {
-    await this.request("authenticate", { methodId });
+  async signIn(methodId: string, request?: { method: string; params: Record<string, unknown> }): Promise<void> {
+    if (!request) {
+      await this.request("authenticate", { methodId });
+      return;
+    }
+    // A harness's own sign-in request, such as Goose's, which answers when the sign-in has ended. Goose says whether
+    // the service is set up afterwards, and one that is not counts as a failed sign-in.
+    const answer = await this.request(request.method, request.params);
+    if (answer?.status?.isConfigured === false) throw new Error("The sign-in did not finish.");
   }
 
   canResume(): boolean {
@@ -249,22 +271,29 @@ export class AcpConnection implements HarnessConnection {
     return { systemPrompt: { mode: "append", content: [{ type: "text", text: this.systemPrompt }] } };
   }
 
+  /**
+   * Open a conversation. A plain one gets no connectors and no system prompt of Catervas's, so that the harness
+   * answers as it would anyone, such as Visibility's buyer questions; its folder is the caller's to choose.
+   */
   async newSession(
     cwd: string,
     settings: Record<string, string>,
     conversation?: string,
     extraServers: McpServerSpec[] = [],
+    plain = false,
+    plainMeta?: Record<string, unknown>,
   ): Promise<{ sessionId: string; options: HarnessOption[] }> {
     const result = await this.request("session/new", {
       cwd,
-      mcpServers: this.usableServers(conversation, extraServers),
-      ...this.systemPromptParams(),
+      mcpServers: plain ? [] : this.usableServers(conversation, extraServers),
+      ...(plain ? {} : this.systemPromptParams()),
+      ...(plain && plainMeta && { _meta: plainMeta }),
     });
     if (!result || typeof result.sessionId !== "string") {
       throw new Error("The harness did not return a session id.");
     }
     const sessionId: string = result.sessionId;
-    this.opened.set(sessionId, { cwd, settings, ...(conversation !== undefined && { conversation }), extraServers });
+    this.opened.set(sessionId, { cwd, settings, ...(conversation !== undefined && { conversation }), extraServers, ...(plain && { plain, plainMeta }) });
     return { sessionId, options: this.remember(sessionId, await this.applySettings(sessionId, result.configOptions, settings)) };
   }
 
@@ -279,6 +308,8 @@ export class AcpConnection implements HarnessConnection {
     settings: Record<string, string>,
     conversation?: string,
     extraServers: McpServerSpec[] = [],
+    plain = false,
+    plainMeta?: Record<string, unknown>,
   ): Promise<{ sessionId: string; options: HarnessOption[] }> {
     if (!this.canLoad) throw new HarnessRefusal("This harness cannot pick a conversation up again.");
     this.replaying.add(sessionId);
@@ -287,13 +318,14 @@ export class AcpConnection implements HarnessConnection {
       result = await this.request("session/load", {
         sessionId,
         cwd,
-        mcpServers: this.usableServers(conversation, extraServers),
-        ...this.systemPromptParams(),
+        mcpServers: plain ? [] : this.usableServers(conversation, extraServers),
+        ...(plain ? {} : this.systemPromptParams()),
+        ...(plain && plainMeta && { _meta: plainMeta }),
       });
     } finally {
       this.replaying.delete(sessionId);
     }
-    this.opened.set(sessionId, { cwd, settings, ...(conversation !== undefined && { conversation }), extraServers });
+    this.opened.set(sessionId, { cwd, settings, ...(conversation !== undefined && { conversation }), extraServers, ...(plain && { plain, plainMeta }) });
     return {
       sessionId,
       options: this.remember(sessionId, await this.applySettings(sessionId, result?.configOptions, settings)),
@@ -399,7 +431,7 @@ export class AcpConnection implements HarnessConnection {
       const opened = this.opened.get(sessionId);
       if (!this.canLoad || !opened || !FORGOTTEN.test((error as Error).message)) throw error;
       try {
-        await this.loadSession(sessionId, opened.cwd, opened.settings, opened.conversation, opened.extraServers);
+        await this.loadSession(sessionId, opened.cwd, opened.settings, opened.conversation, opened.extraServers, opened.plain === true, opened.plainMeta);
       } catch (loadError) {
         throw new Error(`This conversation was cut off, because the program behind it stopped, and it could not be picked up again: ${(loadError as Error).message}. Start a new conversation.`);
       }
@@ -409,6 +441,40 @@ export class AcpConnection implements HarnessConnection {
       });
       return send();
     }
+  }
+
+  canSteer(): boolean {
+    return this.steering !== null;
+  }
+
+  /**
+   * Give the turn that is going a message, which the harness reads at its next pause, such as after a tool has
+   * finished, and works on without stopping. The turn stays one turn: the harness answers the message that began it
+   * only once the steered work is over too. A turn that ended on the way answers "idle", with nothing sent.
+   */
+  async steer(sessionId: string, text: string): Promise<SteerOutcome> {
+    if (this.steering === null) return "unsupported";
+    if (!this.prompting.has(sessionId)) return "idle";
+    const prompt = [{ type: "text", text }];
+    if (this.steering === "standard") {
+      // With "promptRequired", a harness whose turn has just ended hands the message back instead of starting a turn
+      // of its own, which Catervas would not know of.
+      const result = await this.request("_session/steering", { sessionId, prompt, _meta: { steering: { idleBehavior: "promptRequired" } } });
+      if (result?.outcome === "promptRequired") return "idle";
+      if (result?.outcome !== "injected") throw new HarnessRefusal(`The agent program did not take the message (it answered "${String(result?.outcome)}").`);
+    } else {
+      const run = this.runs.get(sessionId);
+      // Goose tells the run id as the turn starts, so for a moment after a message is sent it is not known yet.
+      if (run === undefined) throw new HarnessRefusal("The agent is only beginning its work. Try again in a moment.");
+      try {
+        await this.request("_goose/unstable/session/steer", { sessionId, prompt, expectedRunId: run });
+      } catch (error) {
+        if (error instanceof HarnessRefusal && /no active run/i.test(error.message)) return "idle";
+        throw error;
+      }
+    }
+    this.emit(sessionId, { type: "message.delta", role: "user", text, steer: true });
+    return "injected";
   }
 
   cancel(sessionId: string): void {
@@ -489,8 +555,11 @@ export class AcpConnection implements HarnessConnection {
     if (message.error) {
       // Some harnesses say only "Internal error" and put the reason beside it.
       const said = message.error.message ?? "The harness reported an error.";
-      const details = (message.error as { data?: { details?: unknown } }).data?.details;
-      waiting.reject(new HarnessRefusal(typeof details === "string" && details !== "" ? `${said}: ${details}` : said));
+      const data = (message.error as { data?: unknown }).data;
+      const details = (data as { details?: unknown } | undefined)?.details ?? (data as { message?: unknown } | undefined)?.message;
+      // Goose gives the reason as the data itself, such as "no active run to steer", or as its "message".
+      const reason = typeof details === "string" && details !== "" ? details : typeof data === "string" && data !== "" ? data : null;
+      waiting.reject(new HarnessRefusal(reason !== null ? `${said}: ${reason}` : said));
     } else {
       waiting.resolve(message.result);
     }
@@ -551,6 +620,12 @@ export class AcpConnection implements HarnessConnection {
     // The harness's own title for the conversation. Claude Code's bridge sends it
     // a few seconds into the first answer, and again when a conversation is picked up.
     if (update.sessionUpdate === "session_info_update") {
+      // Goose tells the run id of the turn that is going, and null once it has ended.
+      const goose = update._meta?.goose;
+      if (sessionId !== null && goose && typeof goose === "object" && "activeRunId" in goose) {
+        if (typeof goose.activeRunId === "string") this.runs.set(sessionId, goose.activeRunId);
+        else this.runs.delete(sessionId);
+      }
       const title = typeof update.title === "string" ? update.title.replace(/\s+/g, " ").trim() : "";
       if (title !== "") this.emit(sessionId, { type: "title.update", title });
       return;
@@ -642,6 +717,8 @@ export class AcpConnection implements HarnessConnection {
         return text === null ? [] : [{ type: "message.delta", role: "assistant", text }];
       }
       case "user_message_chunk": {
+        // Goose shows a steered message again when it reads it. Catervas showed it already, when it was taken.
+        if (update._meta?.goose?.steer === true) return [];
         const text = contentText(update.content);
         return text === null ? [] : [{ type: "message.delta", role: "user", text }];
       }
@@ -699,6 +776,12 @@ export class AcpConnection implements HarnessConnection {
             })),
           },
         ];
+      }
+      // What the conversation has cost so far, where the program says so in dollars (card kcard_b5862c31bc).
+      case "usage_update": {
+        const amount = update.cost?.amount;
+        const currency = typeof update.cost?.currency === "string" ? update.cost.currency.toUpperCase() : "USD";
+        return typeof amount === "number" && Number.isFinite(amount) && amount >= 0 && currency === "USD" ? [{ type: "cost.total", usd: amount }] : [];
       }
       default:
         return [];

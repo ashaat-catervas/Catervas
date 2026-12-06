@@ -28,6 +28,8 @@
 //   listen                start a small web server on PORT and reply with the port
 //   listen-with-helper    the same, plus a helper port outside the agent's block, as
 //                         dev tools open for a debugger; replies "<PORT> <helper port>"
+//   spend <dollars>       report what the conversation has cost so far, a running total, as Claude Code's bridge does
+//   plan-steps <a> | <b>  report a list of steps, as a harness's plan does; "[x] a" is done and "[>] a" under way
 //   remember <words>      keep the words as part of this conversation
 //   recall                reply with everything this conversation was told to remember
 //   spawn                 start a long-lived child process and reply with its pid
@@ -52,6 +54,7 @@
 //   describe               report done, with a summary saying the conversation's model, the names of its
 //                          connectors, and the skills paths the message named, as JSON
 //   ask-first              ask permission to use finish_step, as a harness set to ask does
+//   search <words>         search the web as Claude Code does: a "fetch" tool call, asked for when set to ask
 //   ask-other              ask permission for another connector's tool of the same name
 //   crash                  exit with code 3
 //   once <name> <what>     do <what> the first time any step with this line is sent, counted by the name, and
@@ -89,7 +92,7 @@
 // "repeat: I was sent this before." in its reply and does nothing else about
 // it, so that a test can see the repeat.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -121,8 +124,22 @@ if (process.argv.includes("--setup")) {
 }
 const offersSetup = fs.existsSync(needsSetup);
 const takesSystemPrompt = !fs.existsSync(path.join(fakeHome, "no-system-prompt"));
+// Steering, a message that reaches a turn while it is going. By default the stand-in steers as claude-agent-acp
+// 0.102.0 and codex-acp 2.6.0 do: it says so at the handshake (`_meta.steering.supported`) and takes the request
+// `_session/steering`. A file named "goose-steer" makes it steer as goose-acp 1.62.0 does instead: it names itself
+// "goose", says nothing at the handshake, tells the client each turn's run id in a session_info_update, and takes
+// `_goose/unstable/session/steer` with that run id. A file named "no-steer" makes it a harness that cannot steer.
+const steerKind = fs.existsSync(path.join(fakeHome, "no-steer")) ? null : fs.existsSync(path.join(fakeHome, "goose-steer")) ? "goose" : "standard";
+/** The messages steered into each conversation's turn and not yet read, oldest first. */
+const steered = new Map();
+/** The run id of each conversation's turn that is going, as Goose keeps one. */
+const activeRuns = new Map();
+let nextRun = 1;
 /** The system prompt each conversation was opened or picked up with. */
 const systemPrompts = new Map();
+/** The folder each conversation was opened in, as the daemon asked, and the `_meta` it was opened with. */
+const sessionCwds = new Map();
+const sessionMetas = new Map();
 const openSessions = new Set();
 const sessionFile = (sessionId) => path.join(sessionsDir, sessionId);
 let nextRequest = 1;
@@ -237,6 +254,40 @@ function listCommands(sessionId) {
       { name: "echo", description: "Repeat what follows", input: { hint: "text to repeat" } },
       { name: "$tidy", description: "A skill, named the way Codex names skills", input: null },
     ],
+  });
+}
+
+/** Start a connector's program, send it messages after the greeting, and give back its answer to the last one. */
+function useProgram(server, messages) {
+  const message = messages.at(-1);
+  let next = 0;
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env, ...Object.fromEntries((server.env ?? []).map((each) => [each.name, each.value])) };
+    const program = spawn(server.command, server.args ?? [], { env, stdio: ["pipe", "pipe", "inherit"] });
+    let buffered = "";
+    program.stdout.on("data", (chunk) => {
+      buffered += chunk;
+      for (;;) {
+        const end = buffered.indexOf("\n");
+        if (end < 0) break;
+        const line = buffered.slice(0, end);
+        buffered = buffered.slice(end + 1);
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed.id === message.id) {
+            program.kill();
+            resolve(parsed);
+          } else if (parsed.id === messages[next - 1]?.id && next < messages.length) {
+            // As a real harness does, the next message goes only once the one before it is answered.
+            program.stdin.write(`${JSON.stringify(messages[next++])}\n`);
+          }
+        } catch {}
+      }
+    });
+    program.on("error", reject);
+    program.on("exit", () => resolve({ error: { message: "the connector's program ended" } }));
+    program.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake", version: "1" } } })}\n`);
+    program.stdin.write(`${JSON.stringify(messages[next++])}\n`);
   });
 }
 
@@ -726,6 +777,41 @@ async function runPrompt(sessionId, text) {
     case "cwd":
       say(sessionId, process.cwd());
       return "end_turn";
+    case "refused":
+      // The reply fails as Claude Code's bridge fails it at a usage limit or on a refused model call.
+      return { refused: `API Error: ${rest[0] ?? "400"} ${rest.slice(1).join(" ") || "refused"}` };
+    case "session-meta":
+      say(sessionId, JSON.stringify(sessionMetas.get(sessionId) ?? null));
+      return "end_turn";
+    case "session-cwd":
+      // The folder the conversation was opened in.
+      say(sessionId, sessionCwds.get(sessionId) ?? "(none)");
+      return "end_turn";
+    case "search": {
+      // A web search, as Claude Code makes one: a tool call of the kind "fetch", which a harness set to ask asks for.
+      const toolCallId = `search-${Date.now()}`;
+      const title = `Search "${rest.join(" ")}"`;
+      update(sessionId, { sessionUpdate: "tool_call", toolCallId, title, kind: "fetch", status: "pending" });
+      if ((modes.get(sessionId) ?? "auto") !== "auto") {
+        const answer = await ask("session/request_permission", {
+          sessionId,
+          toolCall: { toolCallId, title, kind: "fetch", _meta: { claudeCode: { toolName: "WebSearch" } } },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "reject", name: "Reject", kind: "reject_once" },
+          ],
+        });
+        const outcome = answer?.outcome ?? {};
+        if (outcome.outcome !== "selected" || outcome.optionId !== "allow") {
+          update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+          say(sessionId, "I was not allowed to search, so I answer from what I know.");
+          return outcome.outcome === "cancelled" ? "cancelled" : "end_turn";
+        }
+      }
+      update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+      say(sessionId, `searched: ${rest.join(" ")}`);
+      return "end_turn";
+    }
     case "write":
       fs.mkdirSync(home, { recursive: true });
       fs.writeFileSync(path.join(home, rest[0]), rest.slice(1).join(" "));
@@ -754,6 +840,66 @@ async function runPrompt(sessionId, text) {
       update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "in_progress", rawInput: { data: { command: "replace_content" } } });
       update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawInput, rawOutput: JSON.stringify({ page_id: rest[0] }) });
       say(sessionId, "changed it");
+      return "end_turn";
+    }
+    case "use": {
+      // "use <connector> <tool> [arguments as JSON]": call one of a connector's tools, as Claude Code does: unless it
+      // is set to decide by itself, it first asks, giving the tool's own name, and then makes the call to the
+      // connector it was given, over the network or by starting the connector's program.
+      const [connectorName, toolName, ...json] = rest;
+      const server = (connectors.get(sessionId) ?? []).find((each) => each.name === connectorName);
+      if (!server) {
+        say(sessionId, `(no connector ${connectorName})`);
+        return "end_turn";
+      }
+      const toolCallId = `call-${Date.now()}`;
+      const _meta = { claudeCode: { toolName: `mcp__${connectorName}__${toolName}`, mcpServer: { name: connectorName, source: "config" } } };
+      update(sessionId, { sessionUpdate: "tool_call", toolCallId, title: `${connectorName} - ${toolName} (MCP)`, kind: "other", status: "pending" });
+      if ((modes.get(sessionId) ?? "auto") !== "auto") {
+        const answer = await ask("session/request_permission", {
+          sessionId,
+          toolCall: { toolCallId, title: `${connectorName} - ${toolName} (MCP)`, kind: "other", _meta },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "reject", name: "Reject", kind: "reject_once" },
+          ],
+        });
+        const outcome = answer?.outcome ?? {};
+        if (outcome.outcome !== "selected" || outcome.optionId !== "allow") {
+          update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+          say(sessionId, "the harness was not allowed to call it");
+          return outcome.outcome === "cancelled" ? "cancelled" : "end_turn";
+        }
+      }
+      const args = json.length > 0 ? JSON.parse(json.join(" ")) : {};
+      // A real harness lists a connector's tools before it calls one, so Catervas knows each tool's own hints.
+      const listing = { jsonrpc: "2.0", id: 6, method: "tools/list" };
+      const call = { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: toolName, arguments: args } };
+      let answer;
+      try {
+        if ("url" in server) {
+          const post = async (message) => {
+            const response = await fetch(server.url, {
+              method: "POST",
+              headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...Object.fromEntries(server.headers.map((header) => [header.name, header.value])) },
+              body: JSON.stringify(message),
+            });
+            // A connector may answer as a stream of events, with the JSON on a data line.
+            const text = await response.text();
+            const data = text.split("\n").find((line) => line.startsWith("data:"));
+            return JSON.parse(data ? data.slice(5) : text);
+          };
+          await post(listing);
+          answer = await post(call);
+        } else {
+          answer = await useProgram(server, [listing, call]);
+        }
+      } catch (error) {
+        answer = { error: { message: error.message } };
+      }
+      const said = answer?.result?.content?.[0]?.text ?? answer?.error?.message ?? JSON.stringify(answer);
+      update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: answer?.result?.isError ? "failed" : "completed", rawOutput: said });
+      say(sessionId, said);
       return "end_turn";
     }
     case "titled":
@@ -956,6 +1102,31 @@ async function runPrompt(sessionId, text) {
       }
       return "end_turn";
     }
+    case "steerable": {
+      // "steerable N": N slow steps in one reply. Between steps it reads the messages steered into the turn, as a
+      // real harness does at its next pause, and says "steered: <message>" for each. "skip the rest" ends the work
+      // after the step it was read at. The reply ends with how many steps were done.
+      const total = Number(rest[0] ?? 3);
+      let done = 0;
+      for (let at = 0; at < total; at++) {
+        const toolCallId = `steerable-${Date.now()}-${at}`;
+        update(sessionId, { sessionUpdate: "tool_call", toolCallId, title: `Step ${at + 1}`, kind: "other", status: "pending", rawInput: {} });
+        await new Promise((resolve) => setTimeout(resolve, Number(rest[1] ?? 400)));
+        update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawOutput: "" });
+        done += 1;
+        if (cancelled.has(sessionId)) return "cancelled";
+        const heard = steered.get(sessionId) ?? [];
+        steered.delete(sessionId);
+        for (const message of heard) {
+          // Goose shows a steered message once it reads it, marked as a steer.
+          if (steerKind === "goose") update(sessionId, { sessionUpdate: "user_message_chunk", content: { type: "text", text: message }, _meta: { goose: { steer: true } } });
+          say(sessionId, `steered: ${message}. `);
+        }
+        if (heard.some((message) => message.includes("skip the rest"))) break;
+      }
+      say(sessionId, `done after ${done} steps`);
+      return "end_turn";
+    }
     case "steps": {
       // "steps [...]": several tool calls in one reply, then "done", for walks through the chat. Each entry is
       // {"title", "kind", "output", "wait"} for a tool of the harness's own, or {"tool", "args"} for a workspace tool, named
@@ -1046,6 +1217,25 @@ async function runPrompt(sessionId, text) {
       say(sessionId, String(child.pid));
       return "end_turn";
     }
+    case "spend": {
+      say(sessionId, "spent");
+      update(sessionId, { sessionUpdate: "usage_update", used: 10, size: 100, cost: { amount: Number(rest[0]), currency: "USD" } });
+      return "end_turn";
+    }
+    case "plan-steps": {
+      const entries = rest
+        .join(" ")
+        .split("|")
+        .map((each) => each.trim())
+        .filter(Boolean)
+        .map((each) => {
+          const status = each.startsWith("[x]") ? "completed" : each.startsWith("[>]") ? "in_progress" : "pending";
+          return { content: each.replace(/^\[[x>]\]\s*/, ""), status, priority: "medium" };
+        });
+      update(sessionId, { sessionUpdate: "plan", entries });
+      say(sessionId, "steps noted");
+      return "end_turn";
+    }
     case "remember":
       fs.appendFileSync(sessionFile(sessionId), `${rest.join(" ")}\n`);
       say(sessionId, "remembered");
@@ -1098,6 +1288,8 @@ async function handle(message) {
         id,
         result: {
           protocolVersion: 1,
+          ...(steerKind === "goose" && { agentInfo: { name: "goose", version: "1.62.0" } }),
+          ...(steerKind === "standard" && { _meta: { steering: { supported: true } } }),
           agentCapabilities: {
             loadSession: canLoad,
             mcpCapabilities: { http: true },
@@ -1126,6 +1318,8 @@ async function handle(message) {
       const sessionId = `fake-session-${Date.now().toString(36)}-${process.pid}-${nextSession++}`;
       connectors.set(sessionId, params.mcpServers ?? []);
       systemPrompts.set(sessionId, params.systemPrompt);
+      sessionCwds.set(sessionId, params.cwd);
+      sessionMetas.set(sessionId, params._meta);
       openSessions.add(sessionId);
       fs.mkdirSync(sessionsDir, { recursive: true });
       fs.writeFileSync(sessionFile(sessionId), "");
@@ -1143,6 +1337,8 @@ async function handle(message) {
       }
       connectors.set(sessionId, params.mcpServers ?? []);
       systemPrompts.set(sessionId, params.systemPrompt);
+      sessionCwds.set(sessionId, params.cwd);
+      sessionMetas.set(sessionId, params._meta);
       openSessions.add(sessionId);
       listCommands(sessionId);
       // A real harness plays the whole conversation back while it loads it.
@@ -1151,6 +1347,21 @@ async function handle(message) {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "remembered" } });
       }
       send({ id, result: { configOptions: configOptions(sessionId) } });
+      return;
+    }
+    case "_fake/sign-in": {
+      // Like Goose's ChatGPT sign-in (its request _goose/unstable/providers/config/authenticate): the harness opens
+      // the sign-in page through the BROWSER program, after a page elsewhere that Catervas must not show, waits for
+      // the browser to come back, keeps the sign-in in a file of its own and answers that the service is set up.
+      if (process.env.BROWSER) {
+        spawnSync(process.env.BROWSER, ["https://elsewhere.example.com/not-a-sign-in"]);
+        spawnSync(process.env.BROWSER, ["https://signin.example.com/authorize?state=fake"]);
+      }
+      setTimeout(() => {
+        fs.mkdirSync(fakeHome, { recursive: true });
+        fs.writeFileSync(path.join(fakeHome, "signed-in.json"), "{}");
+        send({ id, result: { status: { providerId: "fake-service", isConfigured: true } } });
+      }, 1500);
       return;
     }
     case "authenticate":
@@ -1192,7 +1403,15 @@ async function handle(message) {
         send({ id, error: { code: -32000, message: "Authentication required" } });
         return;
       }
-      const stopReason = await runPrompt(sessionId, text);
+      // Goose tells the client the turn's run id as it starts, and that none is going once it ends.
+      const runId = `run-${nextRun++}`;
+      activeRuns.set(sessionId, runId);
+      if (steerKind === "goose") update(sessionId, { sessionUpdate: "session_info_update", _meta: { goose: { activeRunId: runId } } });
+      const stopReason = await runPrompt(sessionId, text).finally(() => {
+        activeRuns.delete(sessionId);
+        steered.delete(sessionId);
+        if (steerKind === "goose") update(sessionId, { sessionUpdate: "session_info_update", _meta: { goose: { activeRunId: null } } });
+      });
       if (typeof stopReason === "object" && stopReason?.refused) {
         send({ id, error: { code: -32603, message: "Internal error", data: { details: stopReason.refused } } });
         return;
@@ -1203,6 +1422,42 @@ async function handle(message) {
     case "session/cancel":
       cancelled.add(params.sessionId);
       return;
+    case "_session/steering": {
+      if (steerKind !== "standard") {
+        send({ id, error: { code: -32601, message: `Unknown method ${method}` } });
+        return;
+      }
+      const text = (params.prompt ?? []).filter((block) => block.type === "text").map((block) => block.text).join(" ");
+      if (!activeRuns.has(params.sessionId)) {
+        // As claude-agent-acp answers a host that asked to keep a message no turn can take.
+        if (params._meta?.steering?.idleBehavior === "promptRequired") send({ id, result: { outcome: "promptRequired", reason: "noRunningTurn" } });
+        else send({ id, error: { code: -32602, message: "The stand-in starts no turn from a steer." } });
+        return;
+      }
+      steered.set(params.sessionId, [...(steered.get(params.sessionId) ?? []), text]);
+      send({ id, result: { outcome: "injected" } });
+      return;
+    }
+    case "_goose/unstable/session/steer": {
+      if (steerKind !== "goose") {
+        send({ id, error: { code: -32601, message: `Unknown method ${method}` } });
+        return;
+      }
+      const text = (params.prompt ?? []).filter((block) => block.type === "text").map((block) => block.text).join(" ");
+      const running = activeRuns.get(params.sessionId);
+      // As goose-acp 1.62.0 answers: invalid params with the reason in data.
+      if (!running) {
+        send({ id, error: { code: -32602, message: "Invalid params", data: "no active run to steer" } });
+        return;
+      }
+      if (running !== params.expectedRunId) {
+        send({ id, error: { code: -32602, message: "Invalid params", data: { message: `expected active run id \`${params.expectedRunId}\` but found \`${running}\``, expectedRunId: params.expectedRunId, actualRunId: running } } });
+        return;
+      }
+      steered.set(params.sessionId, [...(steered.get(params.sessionId) ?? []), text]);
+      send({ id, result: { runId: running, messageId: `steer_${Date.now()}` } });
+      return;
+    }
     default:
       if (id !== undefined) {
         send({ id, error: { code: -32601, message: `Unknown method ${method}` } });

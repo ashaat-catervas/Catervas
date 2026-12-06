@@ -12,6 +12,11 @@ import { Button } from "./ui";
  * Anthropic's own page. Catervas never sees or keeps the sign-in, so it ends each time the agent sleeps.
  */
 export function CloudModelAccount({ agent }: { agent: AgentView }) {
+  if (agent.harness.id === "goose") return <GooseModelAccount agent={agent} />;
+  return <ClaudeModelAccount agent={agent} />;
+}
+
+function ClaudeModelAccount({ agent }: { agent: AgentView }) {
   const { me, people, keys } = useCatervas();
   const groupId = agent.group?.id ?? null;
   const keyKind = groupId ? keys[groupId]?.key.kind : undefined;
@@ -128,3 +133,113 @@ export function CloudModelAccount({ agent }: { agent: AgentView }) {
     </div>
   );
 }
+
+/**
+ * Which model account a cloud agent on Goose thinks with (owner, 5 December 2026): the workspace's model key, a
+ * person's own OpenRouter account, whose key Catervas keeps outside the agent's computer, or a person's own ChatGPT
+ * plan, which Goose signs in to itself inside the agent's computer.
+ */
+function GooseModelAccount({ agent }: { agent: AgentView }) {
+  const { me, people, keys } = useCatervas();
+  const groupId = agent.group?.id ?? null;
+  const keyKind = groupId ? keys[groupId]?.key.kind : undefined;
+  useEffect(() => {
+    if (groupId && !keys[groupId]) void store.loadKeys(groupId);
+  }, [groupId, keys]);
+  const [address, setAddress] = useState("");
+  const [starting, setStarting] = useState(false);
+  const [sent, setSent] = useState(false);
+  const account = agent.modelAccount ?? { uses: "workspace-key", person: null, signedIn: null, email: null, waitingForSignIn: false, subscriptionsOffered: false };
+  const owner = agent.group ? mayManagePeople(people[agent.group.id]) : false;
+  const mine = account.person?.id === me?.personId;
+  const whose = mine ? "your" : `${account.person?.name ?? "Someone"}'s`;
+  const underWay = account.chatgptSignIn ?? null;
+
+  async function startChatGpt() {
+    setStarting(true);
+    setSent(false);
+    await store.cloudChatGptSignIn(agent.id);
+    setStarting(false);
+  }
+
+  return (
+    <div className="space-y-3 text-[13px]">
+      {account.uses === "openrouter" ? (
+        <p>
+          {agent.name} thinks with <b className="font-medium">{whose} OpenRouter account</b>. Catervas keeps its key outside the agent's
+          computer. Spending is not counted for it, and the workspace's spending limit does not apply to {agent.name}.
+        </p>
+      ) : account.uses === "chatgpt" ? (
+        <p>
+          {agent.name} thinks with <b className="font-medium">{whose} ChatGPT plan</b>. Goose keeps this sign-in in the agent's own
+          folder. The workspace's spending limit does not apply to {agent.name}.
+        </p>
+      ) : (
+        <p>{workspaceKeyWords(agent.name, keyKind)}</p>
+      )}
+
+      {!owner && <p className="text-ink-3">Only an Owner of the workspace can change this.</p>}
+
+      {owner && !underWay && (
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => void store.openRouterSignIn(agent.id)}>Sign in with OpenRouter</Button>
+          <Button disabled={starting} aria-busy={starting} onClick={() => void startChatGpt()}>
+            Sign in with ChatGPT
+          </Button>
+          {account.uses !== "workspace-key" && (
+            <Button variant="quiet" onClick={() => void store.chooseModelAccount(agent.id, "workspace-key")}>
+              Use the workspace's key instead
+            </Button>
+          )}
+        </div>
+      )}
+
+      {owner && underWay && (
+        <div className="notice space-y-2 px-3 py-3">
+          {underWay.page ? (
+            <>
+              <p>
+                1.{" "}
+                <a href={underWay.page} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-2">
+                  Open the ChatGPT sign-in page
+                </a>{" "}
+                and sign in.
+              </p>
+              <p>
+                2. ChatGPT then sends your browser to a page that does not open, at an address that starts with
+                "http://localhost:1455". Copy that whole address from the address bar, and paste it here.
+              </p>
+              <form
+                className="flex items-center gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void store.returnChatGptSignIn(agent.id, address.trim()).then((ok) => {
+                    if (ok) {
+                      setSent(true);
+                      setAddress("");
+                    }
+                  });
+                }}
+              >
+                <input
+                  aria-label="The address from your browser"
+                  value={address}
+                  placeholder="http://localhost:1455/auth/callback?code=…"
+                  className="h-8 min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 font-mono text-[12px]"
+                  onChange={(event) => setAddress(event.target.value)}
+                />
+                <Button type="submit" variant="primary" disabled={address.trim() === ""}>
+                  Send
+                </Button>
+              </form>
+              {sent && <p role="status" className="text-ink-2">Sent. {agent.name} starts again on your ChatGPT plan in a moment.</p>}
+            </>
+          ) : (
+            <p role="status" className="text-ink-2">Waking {agent.name} and getting the ChatGPT sign-in page…</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+

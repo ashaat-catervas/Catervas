@@ -16,18 +16,20 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AgentView, GroupView, KanbanBoard, KanbanCardDetail, KanbanCardView, PageContent } from "@catervas/daemon";
+import type { CardWork } from "@catervas/core";
 import { askLabel } from "./AnswerCard";
+import { cardWorkHint, cardWorkStatus, pullRequestName, stepsDone } from "./cardWork";
 import { cardsIn, dueWords, finishedColumnOf, subCardsOf, timeline, today, type ShownPlace, type TimelineEntry } from "./kanbanBoard";
 import { MoveCards } from "./MoveCards";
 import { PersonMark } from "./PersonMark";
-import { holderWords } from "./people";
+import { boardPeople, holderWords } from "./people";
 import { store, useCatervas } from "./store";
 import { Button, ConfirmButton, FIELD, Seal, StatusDot, statusOf } from "./ui";
 
 const PageEditor = lazy(() => import("./PageEditor"));
 
 /*
- * The opened card: a large window over the board, after the ClickUp task the owner sent on 28 November 2026. The
+ * The opened card: a large window over the board (the owner's design of 28 November 2026). The
  * card itself is on the left: where it sits, its title, its column with a step to the next and a tick to finish,
  * a block of details, its description in the same editor as pages, its sub-cards with how far they have come,
  * and its files. Its comments and its history are on the right, in one timeline, with the box for a new comment
@@ -87,8 +89,10 @@ export function CardWindow({
   onOpen: (cardId: string) => void;
   onClose: () => void;
 }) {
-  const shared = (board.people ?? []).length > 1;
-  const youId = useCatervas().people[group.id]?.you.personId ?? null;
+  const groupPeople = useCatervas().people[group.id];
+  const workChanges = useCatervas().cardWorkChanges[card.id] ?? 0;
+  const shared = boardPeople(board, groupPeople).length > 1;
+  const youId = groupPeople?.you.personId ?? null;
   const [detail, setDetail] = useState<KanbanCardDetail | null>(null);
   const [title, setTitle] = useState(card.title);
   const [timelineShown, setTimelineShown] = useState(true);
@@ -114,7 +118,7 @@ export function CardWindow({
     return () => {
       current = false;
     };
-  }, [group.id, card.id, card.updatedAt, card.commentCount, card.fileCount, card.subCards?.total, card.subCards?.done]);
+  }, [group.id, card.id, card.updatedAt, card.commentCount, card.fileCount, card.subCards?.total, card.subCards?.done, workChanges]);
   useEffect(() => {
     setTitle(card.title);
   }, [card.title]);
@@ -347,7 +351,9 @@ export function CardWindow({
               </Field>
             </dl>
 
-            {agent && (
+            {agent && detail?.work && <CardWorkBox work={detail.work} />}
+
+            {agent && !detail?.work && (
               <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line px-3 py-2.5 text-[13px]">
                 <StatusDot status={statusOf(agent)} />
                 <span className="min-w-0 flex-1">
@@ -403,6 +409,7 @@ function AssigneePicker({
   shared: boolean;
   onChange: (value: string | null) => void;
 }) {
+  const groupPeople = useCatervas().people[board.groupId];
   const value = card.assignee === null ? "" : card.assignee.kind === "owner" ? "owner" : card.assignee.kind === "person" ? `person:${card.assignee.id}` : card.assignee.id;
   return (
     <select aria-label="Given to" className={`${FIELD} h-8 min-w-0 flex-1`} value={value} onChange={(event) => onChange(event.target.value === "" ? null : event.target.value)}>
@@ -410,7 +417,7 @@ function AssigneePicker({
       {shared ? (
         <>
           <optgroup label="People">
-            {(board.people ?? []).map((person) => (
+            {boardPeople(board, groupPeople).map((person) => (
               <option key={person.id} value={`person:${person.id}`}>
                 {person.name}
                 {person.id === youId ? " (you)" : ""} · {person.role === "owner" ? "Owner" : "Member"}
@@ -873,6 +880,56 @@ function Timeline({
  * A card's question for the person and its answer, as an agent asked it with ask_the_person, or the note with
  * which the person marked an ordinary card done. The question is answered on Waiting on you.
  */
+/**
+ * What the agent does with the card now, its steps and the pull request it led to (card kcard_4c5aa5ade1), so that the
+ * board is where the person watches the work. Where the host does not tell, the agent's own state shows instead.
+ */
+function CardWorkBox({ work }: { work: CardWork }) {
+  const status = cardWorkStatus(work.state);
+  const hint = cardWorkHint(work);
+  const done = stepsDone(work.steps);
+  const open = () => (work.sessionId !== null ? void store.selectAgent(work.agent.id).then(() => store.selectSession(work.agent.id, work.sessionId!)) : void store.selectAgent(work.agent.id));
+  return (
+    <section aria-label={`${work.agent.name}'s work on this card`} className="rounded-lg border border-line px-3 py-2.5 text-[13px]">
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusDot status={status} />
+        <span className="min-w-0 flex-1">
+          <span className="font-medium">{work.agent.name}</span>: {status.label}
+          {done && <span className="text-ink-3"> · {done}</span>}
+        </span>
+        <Button dense onClick={open}>
+          Open conversation
+        </Button>
+      </div>
+      {hint && <p className="mt-1.5 text-[12px] text-ink-2">{hint}</p>}
+      {work.steps.length > 0 && (
+        <ol aria-label="Steps" className="mt-2 space-y-1">
+          {work.steps.map((step, at) => (
+            <li key={at} className="flex items-start gap-2 text-[12.5px]">
+              {step.status === "done" ? (
+                <Check size={14} aria-label="Done" className="mt-0.5 shrink-0 text-run" />
+              ) : step.status === "in_progress" ? (
+                <ArrowRight size={14} aria-label="Under way" className="mt-0.5 shrink-0 text-work" />
+              ) : (
+                <span aria-label="Not started" className="mt-[5px] ml-[3px] size-2 shrink-0 rounded-full border border-ink-3" />
+              )}
+              <span className={step.status === "done" ? "text-ink-3 line-through" : ""}>{step.text}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {work.pullRequest && (
+        <p className="mt-2 text-[12.5px]">
+          Pull request:{" "}
+          <a href={work.pullRequest} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-2">
+            {pullRequestName(work.pullRequest)}
+          </a>
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function AskSummary({ card }: { card: KanbanCardView }) {
   const ask = card.ask!;
   const answer = ask.answer;

@@ -13,8 +13,31 @@ export const HIDDEN_MS = 15000;
 export function pollDelay(agent: Pick<AgentView, "state" | "activity" | "waiting"> | undefined, hidden: boolean): number {
   if (hidden) return HIDDEN_MS;
   if (!agent) return SLOW_MS;
-  const quiet = agent.state === "running" && agent.activity === "idle" && (agent.waiting ?? 0) === 0;
-  return quiet || agent.state === "stopped" && (agent.waiting ?? 0) === 0 ? SLOW_MS : QUICK_MS;
+  return quietAgent(agent) ? SLOW_MS : QUICK_MS;
+}
+
+/** Whether an agent is doing nothing a person waits to see: running and idle, or stopped, with nothing waiting. */
+function quietAgent(agent: Pick<AgentView, "state" | "activity" | "waiting">): boolean {
+  const nothingWaiting = (agent.waiting ?? 0) === 0;
+  return nothingWaiting && ((agent.state === "running" && agent.activity === "idle") || agent.state === "stopped");
+}
+
+/**
+ * The wait before the next look, or null for none. Where every workspace's live connection is open, as in the
+ * cloud, the connections bring the agents' changes and the notices, so the dashboard asks only for the open agent's
+ * chat while that agent works, wakes or has something waiting, and asks nothing at all while it is quiet. Once the
+ * open agent's chat also comes over its workspace's connection (`followed`), it asks nothing even while the agent
+ * works. A change to the agent that comes over the connection makes it look again (scaling study, step 3).
+ */
+export function nextPoll(
+  agent: Pick<AgentView, "state" | "activity" | "waiting"> | undefined,
+  hidden: boolean,
+  streamsLive: boolean,
+  followed = false,
+): number | null {
+  if (!streamsLive) return pollDelay(agent, hidden);
+  if (!agent || followed || quietAgent(agent)) return null;
+  return hidden ? HIDDEN_MS : QUICK_MS;
 }
 
 /** The number after which events are to be read, or null when the agent has nothing newer than what is held. */

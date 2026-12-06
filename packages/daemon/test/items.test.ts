@@ -126,7 +126,7 @@ describe("a workspace's documents and spreadsheets in the dashboard", () => {
     await client.call("DELETE", `/api/items/${doc.id}`);
   });
 
-  it("tells the dashboard at once when an item's content changes", async () => {
+  it("tells the dashboard at once which item changed, with its sidebar entry and without its content", async () => {
     const doc = await client.call<WorkspaceItem>("POST", `/api/groups/${billing.id}/items`, {
       kind: "page",
       name: "Watched",
@@ -134,18 +134,29 @@ describe("a workspace's documents and spreadsheets in the dashboard", () => {
     const socket = new WebSocket(client.daemon.url.replace("http", "ws") + "/api/stream", {
       headers: { authorization: `Bearer ${client.daemon.token}`, host: new URL(client.daemon.url).host },
     });
-    const seen = new Promise<WorkspaceItem>((resolve) =>
+    const heard: Record<string, unknown>[] = [];
+    const seen = new Promise<Record<string, unknown>>((resolve) =>
       socket.on("message", (data) => {
         const message = JSON.parse(data.toString());
-        if (message.type === "item" && message.item.id === doc.id) resolve(message.item);
+        heard.push(message);
+        if (message.type === "itemChanged" && message.id === doc.id) resolve(message);
       }),
     );
     await new Promise((resolve) => socket.on("open", resolve));
     const mcp = await Mcp.of(alice);
     await mcp.call("append_to_page", { page: doc.id, markdown: "From alice" });
-    const item = await seen;
+    const news = await seen;
+    await new Promise((resolve) => setTimeout(resolve, 200));
     socket.close();
-    expect(item).toMatchObject({ updatedBy: "alice", content: { markdown: "From alice" } });
+    // Only which item, its new revision and its entry in the sidebar: a dashboard that has it open reads it again,
+    // so a large page is not sent to every dashboard of the workspace.
+    const now = await client.call<WorkspaceItem>("GET", `/api/items/${doc.id}`);
+    expect(news).toMatchObject({ type: "itemChanged", groupId: billing.id, id: doc.id, revision: now.revision });
+    expect(news.entry).toMatchObject({ id: doc.id, name: "Watched", updatedAt: now.updatedAt, updatedBy: "alice" });
+    expect(JSON.stringify(news)).not.toContain("From alice");
+    // The whole list of the workspace's items is not sent again for a save (scaling study, step 2).
+    expect(heard.filter((message) => message.type === "groups")).toEqual([]);
+    expect(now).toMatchObject({ updatedBy: "alice", content: { markdown: "From alice" } });
     await client.call("DELETE", `/api/items/${doc.id}`);
   });
 });

@@ -1,5 +1,6 @@
 import { Fragment, memo, type ReactNode } from "react";
 import { listNumbers, parseBlocks, type Block, type Inline } from "./markdown";
+import { store } from "./store";
 
 function inline(nodes: Inline[]): ReactNode {
   return nodes.map((node, index) => {
@@ -21,6 +22,22 @@ function inline(nodes: Inline[]): ReactNode {
       case "italic":
         return <em key={index}>{inline(node.children)}</em>;
       case "link":
+        // A link to a place in the dashboard opens it here, in place of a new tab.
+        if (node.inside) {
+          return (
+            <a
+              key={index}
+              href={node.href}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+                if (store.openAddress(node.href)) event.preventDefault();
+              }}
+              className="font-medium text-[var(--color-focus)] underline decoration-line-strong underline-offset-2 hover:decoration-ink"
+            >
+              {inline(node.children)}
+            </a>
+          );
+        }
         return (
           <a
             key={index}

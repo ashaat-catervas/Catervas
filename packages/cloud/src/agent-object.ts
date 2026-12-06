@@ -6,7 +6,7 @@ import { ATTACHMENTS_FOLDER, attachmentNote, UPLOAD_LIFETIME_MS, type SavedAttac
 import type { HarnessFileView, OpenChatQuestion } from "../../daemon/src/manager-shared.js";
 import { answersMessage, conversationOverview, readChatAnswers, takesWorkspaceNote, withWorkspaceNote, writesNotion, type ChatQuestion } from "@catervas/core";
 import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
-import { CatervasError } from "../../daemon/src/errors.js";
+import { CatervasError, WAITS_TO_WAKE, waitsToWake } from "../../daemon/src/errors.js";
 import { tooLarge } from "../../daemon/src/files.js";
 import { newId } from "../../daemon/src/names.js";
 import { answerFetch } from "../../daemon/src/routes-fetch.js";
@@ -17,12 +17,12 @@ import { turnNews } from "../../daemon/src/notices.js";
 import { isFinishStep, JOBS_CONNECTOR } from "../../daemon/src/job-runs.js";
 import { WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
 import { WHITEBOARD_CONNECTOR } from "../../daemon/src/whiteboard-mcp.js";
-import { CloudflareBox, nextSize, type AgentBox, type BoxSize } from "./agent-box.js";
+import { CloudflareBox, nextSize, SIZES, type AgentBox, type BoxSize } from "./agent-box.js";
 import { AgentSaves, type SaveKind } from "./agent-files.js";
 import { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
 import { RunnerLink, RunnerRefused } from "./runner-link.js";
 import type { CloudLimits } from "./sockets.js";
-import { modelHeaders, PROXIED, STAND_INS, TOOLS_HOST, type ProxyProps } from "./proxy.js";
+import { modelHeaders, PROXIED, STAND_INS, standInFor, TOOLS_HOST, type ProxyProps } from "./proxy.js";
 import { objectSql } from "./sql-object.js";
 import { isModelOption, MODELS_LIST, modelIdsFrom, onlyUsableModels, PROVIDER_VERSION } from "./model-choices.js";
 import { ObjectVault, vaultKeyBytes, type VaultEntry } from "./vault.js";
@@ -30,7 +30,6 @@ import { AgentConnections, type CloudConnector, type ConnectorView, type GitHubS
 import type { CloudEnv } from "./workspace-object.js";
 import { answeredFrom, withFirstReaders, type AnsweredApproval } from "./inbox.js";
 import { newTurnId, trace, TURN_HEADER, turnIdFrom } from "./trace.js";
-import type { KanbanPerson } from "../../daemon/src/kanban.js";
 import { chosenEcosystem, ECOSYSTEMS, ecosystemHeading } from "../../daemon/src/ecosystems.js";
 import { withDeploymentEffort } from "./deployment-choices.js";
 import { CATALOG } from "../../daemon/src/catalog.js";
@@ -47,6 +46,13 @@ export interface CloudHarness {
    * that is meant to ask has its conversations opened with it, unless its own settings choose the option.
    */
   askMode?: { option: string; value: string };
+  /** The harness's instructions file, which a person changes in the agent's Details, from the home folder (~). Left out, Claude Code's. */
+  instructionsFile?: string;
+  /**
+   * Where Catervas writes its note to the agent at each start, for a harness that takes no note when a conversation
+   * opens (Goose). Left out, the note goes with each conversation, as Claude Code's helper takes it.
+   */
+  briefingFile?: string;
 }
 
 /** Claude Code, as the shared image holds it, through its ACP helper. */
@@ -59,7 +65,47 @@ export const CLAUDE_CODE_IN_BOX: CloudHarness = {
   env: { CLAUDE_CONFIG_DIR: `${IN_BOX.home}/.claude`, CLAUDE_CODE_EXECUTABLE: "/usr/local/bin/claude", MCP_TIMEOUT: "120000" },
   // As the daemon's adapter says: in its "default" mode Claude Code asks before it writes or runs anything.
   askMode: { option: "mode", value: "default" },
+  instructionsFile: "~/.claude/CLAUDE.md",
 };
+
+/**
+ * Goose, the default agent program (owner, 5 December 2026), as the shared image holds it: its ACP build, which speaks
+ * ACP on its input and output. Every file Goose keeps goes under its own folder in the agent's home, its keys out of
+ * the computer's keyring. Goose reads every file named in CONTEXT_FILE_NAMES from that folder at the start of a
+ * conversation, so Catervas's note goes in a file of its own, CATERVAS.md, beside the person's AGENTS.md.
+ */
+export const GOOSE_IN_BOX: CloudHarness = {
+  id: "goose",
+  command: "/usr/local/bin/goose-acp",
+  args: [],
+  env: {
+    GOOSE_PATH_ROOT: `${IN_BOX.home}/.goose`,
+    GOOSE_DISABLE_KEYRING: "1",
+    // Goose sends no usage data unless its settings turn it on; this keeps it off whatever they say.
+    GOOSE_TELEMETRY_OFF: "1",
+    CONTEXT_FILE_NAMES: JSON.stringify([".goosehints", "AGENTS.md", "CATERVAS.md"]),
+    // Goose opens a sign-in page through this program, which the box writes; the page reaches the dashboard.
+    BROWSER: "/catervas/run/browser-open",
+  },
+  // Goose acts without asking in its default mode, "auto"; "approve" asks before every tool call.
+  askMode: { option: "mode", value: "approve" },
+  instructionsFile: "~/.goose/config/AGENTS.md",
+  briefingFile: "~/.goose/config/CATERVAS.md",
+};
+
+/** The model names Goose needs for the deployment's short ones, which Claude Code understands by themselves. */
+const GOOSE_MODELS: Record<string, string> = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5" };
+
+/** Where an agent's OpenRouter key is kept in its vault, and the address the proxy puts it in for. */
+const OPENROUTER_SECRET = "openrouter-key";
+const OPENROUTER_HOST = "openrouter.ai";
+/** How long an OpenRouter sign-in may take, from its start to the browser coming back. */
+const OPENROUTER_SIGN_IN_MS = 10 * 60_000;
+/** Goose's own request for its ChatGPT sign-in (goose-acp 1.62.0), and the only address its page may have. */
+const CHATGPT_REQUEST = { method: "_goose/unstable/providers/config/authenticate", params: { providerId: "chatgpt_codex" } };
+const CHATGPT_PAGE_ORIGIN = "https://auth.openai.com";
+/** Goose waits five minutes for the browser to come back; Catervas waits a little longer for Goose's answer. */
+const CHATGPT_SIGN_IN_MS = 330_000;
 
 /** The times an agent's object works to. Each has a default from the hosting plan. */
 export interface AgentTimings {
@@ -81,6 +127,13 @@ export interface AgentTimings {
    * has ended. The stop was seen never to answer after a program inside ran out of memory (23 November 2026).
    */
   stopMs: number;
+  /**
+   * While the agent waits for a place to wake, how often it tries again by itself, beside being told when a place
+   * frees. A place can also free with nobody told, as when a count heals or a cap is raised. One minute if left out.
+   */
+  waitRetryMs?: number;
+  /** How long the agent waits for a place before what waited for it is given up. One hour if left out. */
+  waitLimitMs?: number;
 }
 
 export const AGENT_TIMINGS: AgentTimings = { lookMs: 30_000, idleMs: 180_000, projectSaveMs: 600_000, bootMs: 90_000, stopMs: 30_000, signedInIdleMs: 1_800_000 };
@@ -92,11 +145,21 @@ export const AGENT_TIMINGS: AgentTimings = { lookMs: 30_000, idleMs: 180_000, pr
  * passes on that sign-in, as Anthropic's terms require: the agent's calls to Anthropic then go straight out of
  * the container, not through the proxy, and the sign-in is left out of every save, so it ends when the agent sleeps.
  */
-export type ModelAccount = { uses: "workspace-key" } | { uses: "subscription"; personId: string; name: string; since: number };
+export type ModelAccount =
+  | { uses: "workspace-key" }
+  | { uses: "subscription"; personId: string; name: string; since: number }
+  // A person's own OpenRouter account, for an agent on Goose: its key is kept in the agent's vault, and the proxy puts
+  // it in place of a stand-in on each call to OpenRouter (owner, 5 December 2026).
+  | { uses: "openrouter"; personId: string; name: string; since: number }
+  // A person's own ChatGPT plan, for an agent on Goose: Goose signs in itself inside the container and keeps its
+  // sign-in in the agent's home folder; its calls to OpenAI go straight out of the container.
+  | { uses: "chatgpt"; personId: string; name: string; since: number };
 
 /** What the dashboard is told of an agent's model account. Never the sign-in itself. */
 export interface ModelAccountView {
-  uses: "workspace-key" | "subscription";
+  uses: "workspace-key" | "subscription" | "openrouter" | "chatgpt";
+  /** A ChatGPT sign-in under way: the page to open once Goose has given it. */
+  chatgptSignIn?: { page: string | null } | null;
   /** The person whose subscription it uses. */
   person: { id: string; name: string } | null;
   /** Whether Claude Code inside the container is signed in now: null while the agent sleeps or it is not known. */
@@ -224,13 +287,30 @@ interface OpenRequest {
  * the cloud's own fields beside them.
  */
 /**
- * A refused waking's reason, as the person who caused it reads it. The reason speaks of "your message", which is
- * true when a message woke the agent. A pressed Wake up, an opened terminal or a new conversation sent none, so the
- * sentence about the message is left out there.
+ * A refused waking's reason, as the person who caused it reads it. A refusal for a cap (`full`) says what happens
+ * next. When something waits for the agent (`waits`), the agent wakes by itself, and a person's message says that the
+ * message waits. A pressed Wake up, an opened terminal or a new conversation waits for nothing, so it says to try
+ * again later. Any other refusal is passed on as it is.
  */
-export function wakeRefusal(reason: string, why: string): string {
-  return why === "a message" ? reason : reason.replace(/\s*Your message is kept;\s*try/, " Try");
+export function wakeRefusal(reason: string, why: string, full = false, waits = false): string {
+  if (!full) return reason;
+  if (waits && why === "a message") return `${reason} Your message waits, and the agent wakes by itself to answer it when a place frees.`;
+  if (waits) return `${reason} The agent wakes by itself when a place frees.`;
+  return `${reason} Try again in a few minutes.`;
 }
+
+/** Why the agent waits for a place to wake, kept until it wakes. */
+interface WantsWake {
+  /** When it was first refused, in milliseconds since 1970. */
+  since: number;
+  /** True when Catervas wants it awake too, for a notice or a job's run, not only for a person's message. */
+  catervas: boolean;
+}
+
+/** How often an agent that waits for a place tries again by itself, where its timings name no other time. */
+const WAIT_RETRY_MS = 60_000;
+/** How long an agent waits for a place before what waited for it is given up, where its timings name no other time. */
+const WAIT_LIMIT_MS = 60 * 60_000;
 
 /** The longest instructions file the cloud keeps for an agent, in characters. */
 const INSTRUCTIONS_MAX = 100_000;
@@ -294,6 +374,8 @@ export interface CloudAgentView {
   /** True while its container sleeps; it wakes with its next message. */
   asleep: boolean;
   activity: "idle" | "busy" | "awaiting-approval";
+  /** Whether the agent's program, awake now, can read a message in the middle of its work (Send now in the chat). */
+  canSteer: boolean;
   error: string | null;
   size: BoxSize;
   /** What waits for a person. `askedOf` is turned into the daemon's `askFirst` by whoever knows the workspace's people. */
@@ -319,6 +401,8 @@ const K = {
   size: "agent.size",
   token: "agent.token",
   canResume: "agent.can-resume",
+  /** Whether the harness said at its start that it can read a message in the middle of a turn. */
+  canSteer: "agent.can-steer",
   stats: "agent.stats",
   oomSeen: "agent.oom-seen",
   raise: "agent.raise",
@@ -349,8 +433,25 @@ const K = {
   instructions: "agent.instructions",
   modelAccount: "agent.model-account",
   claudeSignIn: "agent.claude-sign-in",
+  /** An OpenRouter sign-in under way: its state, the secret behind its challenge, and when it ends. */
+  openRouterSignIn: "agent.openrouter-sign-in",
+  /** A ChatGPT sign-in under way inside the container: the page Goose gave, and who started it. */
+  chatgptSignIn: "agent.chatgpt-sign-in",
   heldForSignIn: "agent.held-for-sign-in",
+  /** Set while the agent waits for a place to wake after a cap refused it (`WantsWake`). */
+  wantsWake: "agent.wants-wake",
+  /** The conversations already told that the agent waits for a place, so that each is told once. */
+  waitLines: "agent.wait-lines",
+  /**
+   * Whether an open dashboard follows the agent's chat over its workspace's live connection, and a number that grows
+   * each time one starts to follow. New events go to the workspace only while one follows (scaling study, step 3).
+   */
+  watched: "agent.watched",
+  watchedTimes: "agent.watched-times",
 } as const;
+
+/** How long the agent gathers new events before it sends them to its workspace together, in milliseconds. */
+export const FORWARD_MS = 80;
 
 /** How long the list of models the workspace's key can use is kept before the provider is asked again. */
 const MODELS_KEPT_MS = 6 * 60 * 60 * 1000;
@@ -406,7 +507,7 @@ export function internetFrom(body: unknown): AgentInternet {
 }
 
 /** The secrets an agent's vault may keep, by name: its GitHub token, and the keys of its connectors. */
-const SECRET_NAME = /^(github-token|connector\/[a-z0-9-]{1,64}\/[a-z0-9_-]{1,64})$/;
+const SECRET_NAME = /^(github-token|openrouter-key|connector\/[a-z0-9-]{1,64}\/[a-z0-9_-]{1,64})$/;
 
 /**
  * What a container is started with where the proxy adds the keys outside it: a stand-in in place of each key, and
@@ -497,6 +598,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // "starting" and "stopping" belong to work of an object that is gone, so an object started again corrects them.
     const left = this.agentIdOrNull() ? this.store.getAgent(this.agentId())?.state : undefined;
     if (this.box && !this.box.running && (left === "starting" || left === "stopping")) this.store.setState(this.agentId(), "stopped");
+    if (this.box && !this.box.running && left !== undefined && left !== "stopped") ctx.waitUntil(this.giveBackPlace());
     if (this.box?.running && this.agentIdOrNull()) {
       ctx.blockConcurrencyWhile(async () => {
         try {
@@ -510,6 +612,23 @@ export class AgentObject extends DurableObject<CloudEnv> {
         }
       });
     }
+  }
+
+  /**
+   * A container that stopped while the object was gone, as during a release, still holds its place in the counts of
+   * containers awake, the workspace's and the deployment's. An object started again that finds its container stopped
+   * gives the place back (scaling step 4, 4 December 2026). Until then such a place was taken for good.
+   */
+  async giveBackPlace(): Promise<void> {
+    if (this.box?.running || !this.agentIdOrNull()) return;
+    await this.workspace()
+      ?.containerSlept(this.agentId())
+      .catch(() => undefined);
+  }
+
+  /** Whether the agent's container runs now, asked by the count of containers awake when it is full. */
+  async containerAwake(): Promise<boolean> {
+    return this.box?.running === true;
   }
 
   /** The pieces plugged in. The built-in ones run Claude Code in the object's own container, with nothing added. */
@@ -537,7 +656,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
     if (group) this.store.saveGroup(group);
     this.store.insertAgent(spec, "stopped");
     this.kv(K.groupId, group?.id ?? null);
-    this.kv<BoxSize>(K.size, "standard-1");
+    // A new agent starts at the smallest size; an agent made before "small" keeps the size it has.
+    this.kv<BoxSize>(K.size, SIZES[0]);
     await this.tellWorkspace();
     return this.view();
   }
@@ -577,6 +697,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       state: record.state,
       asleep: !awake && record.state === "stopped",
       activity: requests.length > 0 ? "awaiting-approval" : busy.length > 0 ? "busy" : "idle",
+      canSteer: awake && this.get<boolean>(K.canSteer) === true,
       error: record.error,
       size: this.size(),
       pendingPermissions: requests.map(({ id, sessionId, tool, toolKind, options, askedOf, at }) => ({ id, sessionId, tool, toolKind, options, askedOf: askedOf ?? null, askedAt: at })),
@@ -965,7 +1086,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
         if (typeof content !== "string") throw new CatervasError(400, "Give the file's text.");
         if (content.length > INSTRUCTIONS_MAX) throw new CatervasError(400, `The instructions are too long. Keep them under ${INSTRUCTIONS_MAX.toLocaleString("en")} characters.`);
         if (this.box?.running === true) {
-          await this.driver!.writeInstructions(content);
+          await this.driver!.writeInstructions(content, this.harness().instructionsFile);
           this.kv(K.instructions, { content, pending: false });
         } else this.kv(K.instructions, { content, pending: true });
         return [await this.instructionsView()];
@@ -979,7 +1100,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // A person's save that is still waiting for the next start is newer than what the container holds.
     if (this.box?.running === true && kept?.pending !== true) {
       try {
-        content = await this.driver!.readInstructions();
+        content = await this.driver!.readInstructions(this.harness().instructionsFile);
         this.kv(K.instructions, { content, pending: false });
       } catch {
         // The container is busy starting or stopping: the kept text is shown.
@@ -999,7 +1120,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
   private async keepInstructions(): Promise<void> {
     if (this.get<KeptInstructions>(K.instructions)?.pending === true) return;
     try {
-      this.kv(K.instructions, { content: await this.driver!.readInstructions(), pending: false });
+      this.kv(K.instructions, { content: await this.driver!.readInstructions(this.harness().instructionsFile), pending: false });
     } catch {
       // Not read: the text kept earlier stays.
     }
@@ -1083,9 +1204,27 @@ export class AgentObject extends DurableObject<CloudEnv> {
 
   // ---- Called by the workspace's notices and job runner ----------------
 
-  /** Wake the agent for a notice from Catervas or a job's run. */
-  async wakeForCatervas(): Promise<void> {
-    await this.serial(() => this.wake("a notice from Catervas"));
+  /**
+   * Wake the agent for a notice from Catervas or a job's run. A refusal comes back as an answer with its status, as
+   * from `promptFromCatervas`, so that the caller can tell an agent that waits for a place from one refused for good.
+   */
+  async wakeForCatervas(): Promise<{ woke: true } | { refused: { status: number; message: string } }> {
+    try {
+      await this.serial(() => this.wake("a notice from Catervas", true));
+      return { woke: true };
+    } catch (error) {
+      return { refused: { status: error instanceof CatervasError ? error.status : 502, message: (error as Error).message } };
+    }
+  }
+
+  /**
+   * Told by a count of awake containers that a place freed. The agent tries to wake, if it waits for a place, after
+   * this answer, so that the sleep that freed the place never waits for this agent's whole waking.
+   */
+  async placeFreed(): Promise<void> {
+    // Not checked here: a waking refused a moment ago writes that it waits only once the refusal reaches it, and
+    // `tryWaiting` runs after that waking, in turn, so a place freed between the two is not missed.
+    this.ctx.waitUntil(this.serial(() => this.tryWaiting()).catch(() => undefined));
   }
 
   /** A container started before it had Catervas's own tools sleeps and wakes with them. */
@@ -1124,7 +1263,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
         if (!stored) throw new CatervasError(404, "There is no conversation with that id.");
         const turn = turnIdFrom(turnId) ?? newTurnId();
         const began = Date.now();
-        await this.wake("a notice from Catervas");
+        await this.wake("a notice from Catervas", true);
         const session = await this.resume(stored);
         await this.giveTurn(sessionId, turn, { wokeMs: Date.now() - began, why: messageIds.length > 0 ? "notice" : "job" });
         await this.link!.request("session.prompt", { sessionId: session.harnessSessionId, text: await this.withWorkspaceNote(sessionId, text) });
@@ -1207,21 +1346,21 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const person = JSON.parse(request.headers.get("x-catervas-person") ?? "null") as { id: string; name?: string | null; email?: string | null } | null;
     if (!person) return Response.json({ error: "Not signed in." }, { status: 401 });
     if (/^\/api\/agents\/[^/]+\/terminal$/.test(new URL(request.url).pathname)) return this.terminal(request, person);
-    const people = JSON.parse(request.headers.get("x-catervas-people") ?? "[]") as KanbanPerson[];
     return answerFetch(this.routes, request, {
       tooLarge,
       // A file attached to a message comes as its own bytes, up to the attachments' limit.
       bodyLimits: [{ type: /^application\/octet-stream/, bytes: MAX_ATTACHMENT_BYTES + 1024 }],
       before: async (call) => {
         call.person = person;
-        (call as { people?: KanbanPerson[] }).people = people;
         return undefined;
       },
     });
   }
 
   override async alarm(): Promise<void> {
-    await this.serial(() => this.look());
+    // A sleeping agent that waits for a place tries again; an awake one is looked at as before.
+    if (this.get<WantsWake>(K.wantsWake) && !this.box?.running) await this.serial(() => this.tryWaiting());
+    else await this.serial(() => this.look());
   }
 
   // ---- The agent's routes -----------------------------------------------
@@ -1231,7 +1370,13 @@ export class AgentObject extends DurableObject<CloudEnv> {
     type P = { Params: { id: string; session?: string; permission?: string; question?: string } };
     const personOf = (call: { person?: unknown }) => call.person as { id: string; name?: string | null; email?: string | null };
     // Each waiting request names who it is put to first, from the workspace's people the Worker passed on.
-    table.get<P>("/api/agents/:id", async (call) => withFirstReaders(await this.view(), (call as { people?: KanbanPerson[] }).people ?? []));
+    table.get<P>("/api/agents/:id", async () => {
+      const view = await this.view();
+      // Who each waiting request is put to first needs the workspace's people, which its object keeps. They are
+      // asked for only when a request is waiting, since the Worker sends only the caller with each call.
+      const people = view.pendingPermissions.length > 0 ? ((await this.workspace()?.peopleList()) ?? []) : [];
+      return withFirstReaders(view, people);
+    });
     table.get<P>("/api/agents/:id/sessions", async () => this.sessions());
     table.post<P>("/api/agents/:id/sessions", async (_call, reply) => {
       await this.refuseChatOfJobsOnly(null);
@@ -1249,6 +1394,17 @@ export class AgentObject extends DurableObject<CloudEnv> {
       const turn = turnIdFrom((call.headers as Record<string, string | undefined>)[TURN_HEADER]) ?? undefined;
       await this.prompt(call.params.session!, text, { personId: person.id, name: person.name ?? person.email ?? "Someone" }, turn, uploads);
       return reply.code(202).send({ ok: true });
+    });
+    // A message for the agent's turn that is going, which it reads at its next pause and works on without stopping, as
+    // on a person's own computer. The answer says "steered", or "sent" when no turn was going and the message was saved
+    // to start the next reply.
+    table.post<P>("/api/agents/:id/sessions/:session/steer", async (call, reply) => {
+      const given = (call.body ?? {}) as { text?: unknown };
+      if (typeof given.text !== "string" || given.text.trim() === "") throw new CatervasError(400, "Write a message to send.");
+      await this.refuseChatOfJobsOnly(call.params.session!);
+      const person = personOf(call);
+      const outcome = await this.steer(call.params.session!, given.text, { personId: person.id, name: person.name ?? person.email ?? "Someone" });
+      return reply.code(202).send({ ok: true, outcome });
     });
     // A file for a message the person is writing, sent on its own as raw bytes, as on a person's own computer.
     table.post<P>("/api/agents/:id/uploads", { bodyLimit: MAX_ATTACHMENT_BYTES + 1024 }, async (call, reply) => {
@@ -1613,11 +1769,50 @@ export class AgentObject extends DurableObject<CloudEnv> {
     this.ctx.waitUntil(this.serial(() => this.deliver()).catch(() => undefined));
   }
 
+  /**
+   * Give a message to the agent's turn that is going in a conversation, as `manager.steer` does on a person's own
+   * computer (owner, 5 December 2026). The turn stays one turn, so the conversation stays busy until the steered work
+   * is over, and saved messages still wait for its end. When no turn is going, or it ended on the way, the message is
+   * saved as an ordinary one and the answer says "sent". A harness that cannot steer is refused, and the dashboard
+   * keeps the message waiting instead.
+   */
+  private async steer(sessionId: string, text: string, author: NonNullable<Waiting["author"]>): Promise<"steered" | "sent"> {
+    const record = this.record();
+    const stored = this.store.getSession(record.spec.id, sessionId);
+    if (!stored) throw new CatervasError(404, "There is no conversation with that id.");
+    if (!this.link || this.box?.running !== true || stored.epoch !== record.epoch || !this.busy().includes(sessionId)) {
+      await this.prompt(sessionId, text, author);
+      return "sent";
+    }
+    if (this.get<boolean>(K.canSteer) !== true) {
+      throw new CatervasError(409, `${record.spec.name}'s agent program cannot read a message in the middle of its work. The message waits until it has finished.`);
+    }
+    this.append(sessionId, { type: "message.author", personId: author.personId, name: author.name });
+    let answer: { outcome?: string } | undefined;
+    try {
+      answer = (await this.link.request("session.steer", { sessionId: stored.harnessSessionId, text })) as { outcome?: string } | undefined;
+    } catch (error) {
+      // The program refused the message, such as Goose in the moment before it tells which turn is going.
+      if (error instanceof RunnerRefused) throw new CatervasError(409, `The message did not reach ${record.spec.name}: ${(error as Error).message}`);
+      throw error;
+    }
+    if (answer?.outcome === "injected") return "steered";
+    if (answer?.outcome === "idle") {
+      // The turn ended while the message was on its way, so nothing was sent: it starts the next reply instead.
+      await this.prompt(sessionId, text, author);
+      return "sent";
+    }
+    // "unsupported", or a runner from before steering, which answers nothing for a request it does not know.
+    this.kv(K.canSteer, false);
+    throw new CatervasError(409, `${record.spec.name}'s agent program cannot read a message in the middle of its work. The message waits until it has finished.`);
+  }
+
   private async cancel(sessionId: string): Promise<void> {
     const session = this.store.getSession(this.agentId(), sessionId);
     if (!session) throw new CatervasError(404, "There is no conversation with that id.");
     // A message still waiting for the agent to wake is taken back.
     this.kv(K.inbox, this.inbox().filter((each) => each.sessionId !== sessionId));
+    await this.stopWaitingIfNothingWaits();
     if (this.link && session.epoch === this.record().epoch) await this.link.request("session.cancel", { sessionId: session.harnessSessionId }).catch(() => undefined);
   }
 
@@ -1633,7 +1828,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       if (!next) return;
       try {
         const began = Date.now();
-        await this.wake("a message");
+        await this.wake("a message", true);
         // On a person's subscription, a message waits, kept, until that person has signed the agent in again.
         const mine = this.subscription();
         if (mine && !(await this.signedIn())) {
@@ -1657,6 +1852,12 @@ export class AgentObject extends DurableObject<CloudEnv> {
           if (this.store.getSession(agentId, next.sessionId)?.title === null && next.author) this.store.setSessionTitle(agentId, next.sessionId, shortTitle(next.text));
         }
       } catch (error) {
+        // Too many agents are awake for a cap: every message stays saved, each conversation is told once that the
+        // agent waits, and the agent wakes by itself when a place frees (`tryWaiting`).
+        if (waitsToWake(error)) {
+          this.tellWaiting((error as Error).message);
+          return;
+        }
         // The harness is still busy with the message before. If that reply is still going, its end gives this one;
         // if its end was recorded a moment before the harness let go of it, this one is tried again shortly.
         if (STILL_WORKING.test((error as Error).message)) {
@@ -1672,6 +1873,73 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.stillWorkingTries = 0;
       this.kv(K.inbox, this.inbox().filter((each) => each.id !== next.id));
     }
+  }
+
+  /** Tell each conversation with a message saved for it, once, that the agent waits for a place to wake. */
+  private tellWaiting(message: string): void {
+    const told = new Set(this.get<string[]>(K.waitLines) ?? []);
+    for (const sessionId of new Set(this.inbox().map((each) => each.sessionId))) {
+      if (told.has(sessionId)) continue;
+      this.append(sessionId, { type: "error", message });
+      told.add(sessionId);
+    }
+    this.kv(K.waitLines, [...told]);
+  }
+
+  /**
+   * The agent waits for a place to wake, and a place may be free: told so by a count, or at its own next try. It
+   * wakes, and gives the messages saved for it. Still refused, it waits on. After `waitLimitMs` it gives up.
+   */
+  private async tryWaiting(): Promise<void> {
+    const wants = this.get<WantsWake>(K.wantsWake);
+    if (!this.agentIdOrNull()) return;
+    if (!wants) {
+      // Told of a place it does not want: it leaves the lists, and the next agents are told in its stead.
+      await this.workspace()?.stopWaiting(this.agentId()).catch(() => undefined);
+      return;
+    }
+    if (this.box?.running && this.link && !this.link.isClosed) {
+      this.kv(K.wantsWake, null);
+      return;
+    }
+    if (Date.now() - wants.since >= (this.made.timings.waitLimitMs ?? WAIT_LIMIT_MS)) return this.giveUpWaiting();
+    if (await this.stopWaitingIfNothingWaits()) return;
+    try {
+      await this.wake("a place freed", true);
+    } catch (error) {
+      if (waitsToWake(error)) return;
+      // Refused for another reason, or the waking failed: the saved messages are given, or said not to be, below.
+      this.kv(K.wantsWake, null);
+      this.kv(K.waitLines, null);
+      await this.workspace()?.stopWaiting(this.agentId()).catch(() => undefined);
+    }
+    if (this.inbox().length > 0) await this.deliver();
+  }
+
+  /**
+   * Nothing waits for the agent any more: no message is saved for it and Catervas does not want it awake. It stops
+   * waiting, and the next agent on each list is told of the place in its stead. True when it stopped.
+   */
+  private async stopWaitingIfNothingWaits(): Promise<boolean> {
+    const wants = this.get<WantsWake>(K.wantsWake);
+    if (!wants || wants.catervas || this.inbox().length > 0) return false;
+    this.kv(K.wantsWake, null);
+    this.kv(K.waitLines, null);
+    await this.workspace()?.stopWaiting(this.agentId()).catch(() => undefined);
+    return true;
+  }
+
+  /** The agent waited for a place for as long as it may. Each message saved for it is said not to be given. */
+  private async giveUpWaiting(): Promise<void> {
+    const hours = Math.round((this.made.timings.waitLimitMs ?? WAIT_LIMIT_MS) / 3_600_000);
+    const sessions = new Set(this.inbox().map((each) => each.sessionId));
+    for (const sessionId of sessions) {
+      this.append(sessionId, { type: "error", message: `Your message could not be given to the agent: no place freed for it to wake within ${hours === 1 ? "an hour" : `${hours} hours`}. Send it again.` });
+    }
+    this.kv(K.inbox, []);
+    this.kv(K.wantsWake, null);
+    this.kv(K.waitLines, null);
+    await this.workspace()?.stopWaiting(this.agentId()).catch(() => undefined);
   }
 
   /** A conversation from an earlier run of the container is picked up again by the harness, where it can. */
@@ -1824,6 +2092,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
   /** What follows an event kept: approvals, the notices, saving the home folder at the end of a reply. */
   private after(stored: StoredEvent): void {
     const { event } = stored;
+    this.forward(stored);
     this.kv(K.lastEvent, stored.ts);
     this.kv(K.idleSince, null);
     if (event.type === "permission.request") this.ctx.waitUntil(this.onRequest(stored, event));
@@ -1868,7 +2137,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
    * Wake the agent: ask whether its container may wake, start it at its size, from a snapshot taken on the same
    * image or else from the shared image with its saves brought back, start the runner, and connect to it.
    */
-  private async wake(why: string): Promise<void> {
+  private async wake(why: string, wait = false): Promise<void> {
     if (this.box?.running && this.link && !this.link.isClosed) return;
     if (!this.box) throw new CatervasError(503, "Agents cannot be woken here: this deployment gives them no containers.");
     const record = this.record();
@@ -1881,7 +2150,22 @@ export class AgentObject extends DurableObject<CloudEnv> {
     }
     const started = Date.now();
     const verdict = (await this.workspace()?.mayWake(agentId)) ?? (await this.made.limits.check({ kind: "container.wake", agentId, groupId: "", running: 0 }));
-    if (!verdict.allowed) throw new CatervasError(403, wakeRefusal(verdict.reason, why));
+    if (!verdict.allowed) {
+      // Refused only because as many agents are awake as a cap allows: what wanted the agent awake waits, and the
+      // agent wakes when the count that refused it tells it a place is free, or when it next tries by itself.
+      if (verdict.full && wait) {
+        const before = this.get<WantsWake>(K.wantsWake);
+        // Its own next try ("a place freed") keeps the reason it had: only a notice or a job's run is Catervas's own.
+        const forCatervas = why !== "a message" && why !== "a place freed";
+        this.kv(K.wantsWake, { since: before?.since ?? Date.now(), catervas: (before?.catervas ?? false) || forCatervas } satisfies WantsWake);
+        this.arm(Date.now() + (this.made.timings.waitRetryMs ?? WAIT_RETRY_MS));
+        throw new CatervasError(WAITS_TO_WAKE, wakeRefusal(verdict.reason, why, true, true));
+      }
+      // Nothing waits for this waking, as for a pressed Wake up, so the agent leaves the list the refusal put it on,
+      // unless something else waits for it already. Otherwise it would hold a place in the list it never takes.
+      if (verdict.full && !this.get<WantsWake>(K.wantsWake)) await this.workspace()?.stopWaiting(agentId).catch(() => undefined);
+      throw new CatervasError(403, wakeRefusal(verdict.reason, why, verdict.full !== undefined));
+    }
     this.store.setState(agentId, "starting");
     try {
       const snapshot = this.made.snapshots ? this.get<{ id: string; image: string } | null>(K.snapshot) : null;
@@ -1921,6 +2205,13 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.note("raw", { harness: "catervas", payload: { kind: "woke", why, ms: Date.now() - started, from: fromSnapshot ? "snapshot" : restored.length > 0 ? "saves" : "empty", size: this.size() } });
       this.arm(Date.now() + this.made.timings.lookMs);
       await this.tellWorkspace();
+      // It waited for a place: what else waited with it, notices and job runs, goes now.
+      if (this.get<WantsWake>(K.wantsWake)) {
+        this.kv(K.wantsWake, null);
+        this.kv(K.waitLines, null);
+        const stub = this.workspace();
+        if (stub) this.ctx.waitUntil(stub.agentWokeAfterWaiting(agentId).catch(() => undefined));
+      }
     } catch (error) {
       this.link?.close();
       this.link = null;
@@ -1951,6 +2242,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
       // not see, add or pass on that sign-in.
       if (!this.subscription()) for (const host of PROXIED.model) await container.interceptOutboundHttps(host, to("model"));
       for (const host of PROXIED.github) await container.interceptOutboundHttps(host, to("github"));
+      // A person's OpenRouter account: its key goes in on the way out, as a connector program's does.
+      if (this.openRouter()) {
+        await container.interceptOutboundHttps(OPENROUTER_HOST, exports.AgentProxy({ props: { agentId, groupId, to: "keyed", secret: OPENROUTER_SECRET } satisfies ProxyProps }));
+      }
       await container.interceptOutboundHttp(TOOLS_HOST, to("tools"));
       // A connector program's service: its stand-in key is swapped for the real one on the way out.
       for (const { host, secret } of this.connections.keyed()) {
@@ -1966,6 +2261,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
     return (this.ctx as unknown as { exports?: Record<string, ((options: { props: unknown }) => Fetcher) | undefined> }).exports;
   }
 
+  /**
+   * How this agent's harness runs in the container: Goose for an agent on Goose, otherwise the deployment's own
+   * harness (Claude Code), so that agents made before Goose keep running as they did.
+   */
+  private harness(): CloudHarness & { instructionsFile: string } {
+    const harness = this.record().spec.harness.id === GOOSE_IN_BOX.id ? GOOSE_IN_BOX : this.made.harness;
+    return { ...harness, instructionsFile: harness.instructionsFile ?? "~/.claude/CLAUDE.md" };
+  }
+
   /** Whether this deployment has the proxy, which adds keys outside the containers. */
   private proxy(): boolean {
     return this.made?.keysOutside ?? (this.exports()?.AgentProxy !== undefined && this.ctx.container !== undefined);
@@ -1977,9 +2281,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const agentId = record.spec.id;
     const token = randomToken();
     this.store.setSeqOffset(agentId, 0);
-    const harness = this.made.harness;
+    const harness = this.harness();
     const servers = await this.toolServers();
     const waiting = this.get<KeptInstructions>(K.instructions);
+    const files = [
+      // Instructions a person saved while the agent slept, written over the file its saved home folder brought back.
+      ...(waiting?.pending === true ? [{ path: harness.instructionsFile, content: waiting.content }] : []),
+      // A harness that takes no note when a conversation opens reads it from its own file, written fresh each start.
+      ...(harness.briefingFile ? [{ path: harness.briefingFile, content: this.briefing(record.spec) }] : []),
+    ];
     await this.driver!.start(
       record.spec,
       { command: harness.command, args: harness.args, env: harness.env, cwd: IN_BOX.project },
@@ -1988,12 +2298,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
         protocol: "acp",
         startSeq: this.store.maxSeq(agentId),
         mcpServers: servers,
-        systemPrompt: this.briefing(record.spec),
+        ...(!harness.briefingFile && { systemPrompt: this.briefing(record.spec) }),
         skills: record.spec.skills ?? [],
         token,
         env: await this.startEnv(record.spec),
-        // Instructions a person saved while the agent slept, written over the file its saved home folder brought back.
-        ...(waiting?.pending === true && { files: [{ path: "~/.claude/CLAUDE.md", content: waiting.content }] }),
+        ...(files.length > 0 && { files }),
       },
     );
     if (waiting?.pending === true) this.kv(K.instructions, { content: waiting.content, pending: false });
@@ -2041,8 +2350,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
       },
     });
     this.link = link;
-    const status = (await link.request("status", {})) as { ready: boolean; canResume?: boolean };
+    const status = (await link.request("status", {})) as { ready: boolean; canResume?: boolean; canSteer?: boolean };
     this.kv(K.canResume, status.canResume === true);
+    this.kv(K.canSteer, status.canSteer === true);
     if (!status.ready) throw new Error("The agent's harness did not start.");
   }
 
@@ -2186,7 +2496,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const onlyWaiting = busy.length > 0 && busy.every((sessionId) => waiting.has(sessionId)) && this.get<boolean>(K.canResume) === true;
     // Messages kept until a person signs the agent in again do not keep it awake.
     const waitingMessages = this.inbox().length > 0 && !this.get<boolean>(K.heldForSignIn);
-    const idle = this.terminals === 0 && !waitingMessages && (stats?.commands.length ?? 0) === 0 && (busy.length === 0 || onlyWaiting);
+    // A ChatGPT sign-in under way waits for the person's browser inside the container, so the agent stays awake.
+    const signingIn = this.get(K.chatgptSignIn) != null;
+    const idle = !signingIn && this.terminals === 0 && !waitingMessages && (stats?.commands.length ?? 0) === 0 && (busy.length === 0 || onlyWaiting);
 
     if (this.get<boolean>(K.raise) && busy.length === 0 && this.inbox().length === 0) {
       await this.raiseSize();
@@ -2227,9 +2539,27 @@ export class AgentObject extends DurableObject<CloudEnv> {
     return account?.uses === "subscription" ? account : null;
   }
 
+  /** The person whose ChatGPT plan the agent uses, or null. */
+  private chatgpt(): { personId: string; name: string } | null {
+    const account = this.get<ModelAccount>(K.modelAccount);
+    return account?.uses === "chatgpt" ? account : null;
+  }
+
+  /** The person whose OpenRouter account the agent uses, or null. */
+  private openRouter(): { personId: string; name: string } | null {
+    const account = this.get<ModelAccount>(K.modelAccount);
+    return account?.uses === "openrouter" ? account : null;
+  }
+
   private modelAccountView(awake: boolean): ModelAccountView {
     const mine = this.subscription();
     const subscriptionsOffered = this.subscriptionsOffered();
+    const router = this.openRouter();
+    if (router) return { uses: "openrouter", person: { id: router.personId, name: router.name }, signedIn: true, email: null, waitingForSignIn: false, subscriptionsOffered };
+    const underWay = this.get<{ page: string | null }>(K.chatgptSignIn) ?? null;
+    const chat = this.chatgpt();
+    if (chat) return { uses: "chatgpt", person: { id: chat.personId, name: chat.name }, signedIn: true, email: null, waitingForSignIn: false, subscriptionsOffered, chatgptSignIn: underWay };
+    if (underWay) return { uses: "workspace-key", person: null, signedIn: null, email: null, waitingForSignIn: false, subscriptionsOffered, chatgptSignIn: underWay };
     if (!mine) return { uses: "workspace-key", person: null, signedIn: null, email: null, waitingForSignIn: false, subscriptionsOffered };
     const known = awake ? this.get<{ loggedIn: boolean; email: string | null }>(K.claudeSignIn) : undefined;
     return {
@@ -2268,6 +2598,21 @@ export class AgentObject extends DurableObject<CloudEnv> {
       if (chosen.AGENT_MODEL && env.ANTHROPIC_MODEL === undefined) env.ANTHROPIC_MODEL = chosen.AGENT_MODEL;
       if (chosen.AGENT_EFFORT && env.CLAUDE_CODE_EFFORT_LEVEL === undefined) env.CLAUDE_CODE_EFFORT_LEVEL = chosen.AGENT_EFFORT;
     }
+    if (spec.harness.id === GOOSE_IN_BOX.id && this.chatgpt()) {
+      // Goose on a person's ChatGPT plan, signed in inside the container: no model key at all.
+      delete env.ANTHROPIC_API_KEY;
+      env.GOOSE_PROVIDER = "chatgpt_codex";
+    } else if (spec.harness.id === GOOSE_IN_BOX.id && this.openRouter()) {
+      // Goose on a person's OpenRouter account: a stand-in key, which the proxy swaps for the one in the vault.
+      delete env.ANTHROPIC_API_KEY;
+      env.GOOSE_PROVIDER = "openrouter";
+      env.OPENROUTER_API_KEY = standInFor(OPENROUTER_SECRET);
+    } else if (spec.harness.id === GOOSE_IN_BOX.id && "ANTHROPIC_API_KEY" in env) {
+      // Goose on the workspace's model key: Anthropic, whose calls the proxy takes and puts the key in, with the
+      // deployment's model. Goose needs a model's full name, not the short one Claude Code understands.
+      env.GOOSE_PROVIDER = "anthropic";
+      if (chosen.AGENT_MODEL) env.GOOSE_MODEL = GOOSE_MODELS[chosen.AGENT_MODEL] ?? chosen.AGENT_MODEL;
+    }
     return env;
   }
 
@@ -2293,8 +2638,14 @@ export class AgentObject extends DurableObject<CloudEnv> {
         if ((await this.internet()).locked) throw new CatervasError(409, SUBSCRIPTION_WORDS.locked);
       }
       const before = this.subscription();
-      const same = uses === "workspace-key" ? before === null : before?.personId === person.id;
+      const router = this.openRouter();
+      const chat = this.chatgpt();
+      const same = uses === "workspace-key" ? before === null && router === null && chat === null : before?.personId === person.id;
       if (same) return this.view();
+      // Leaving a ChatGPT plan forgets Goose's sign-in in the container, where it is awake.
+      if (chat && this.box?.running) await this.boxCall("/run", { command: "rm", args: ["-f", `${IN_BOX.home}/.goose/config/chatgpt_codex/tokens.json`] }).catch(() => undefined);
+      // Leaving an OpenRouter account forgets its key.
+      if (router) this.vault.remove(OPENROUTER_SECRET);
       if (this.box?.running) {
         if (before) await this.boxCall("/claude-sign-out").catch(() => undefined);
         await this.sleep("its model account was changed");
@@ -2307,6 +2658,134 @@ export class AgentObject extends DurableObject<CloudEnv> {
       if (uses === "workspace-key" && this.inbox().length > 0) this.ctx.waitUntil(this.serial(() => this.deliver()).catch(() => undefined));
       return this.view();
     });
+  }
+
+  /**
+   * Start a person's OpenRouter sign-in for an agent on Goose (OpenRouter's PKCE sign-in for apps, which needs no app
+   * registered with OpenRouter). Gives the OpenRouter page to open; OpenRouter sends the browser back to `origin`,
+   * to this agent, with a one-time code. The state is random, good once and for ten minutes.
+   */
+  async beginOpenRouterSignIn(origin: string): Promise<Answer<{ url: string }>> {
+    return guarded(async () => {
+      if (this.record().spec.harness.id !== GOOSE_IN_BOX.id) throw new CatervasError(400, "Only an agent on Goose signs in with OpenRouter.");
+      const state = base64url(crypto.getRandomValues(new Uint8Array(24)));
+      const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+      const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+      this.kv(K.openRouterSignIn, { state, verifier, until: Date.now() + OPENROUTER_SIGN_IN_MS });
+      const back = new URL(`${origin}/api/openrouter/callback/${encodeURIComponent(this.agentId())}`);
+      back.searchParams.set("state", state);
+      const page = new URL("/auth", this.openRouterSite());
+      page.searchParams.set("callback_url", back.toString());
+      page.searchParams.set("code_challenge", challenge);
+      page.searchParams.set("code_challenge_method", "S256");
+      return { url: page.toString() };
+    });
+  }
+
+  /**
+   * OpenRouter sent the browser back with a code: trade it for a key, keep the key in the vault, and make the agent
+   * use the person's OpenRouter account. An awake agent is put to sleep, because its container is started differently.
+   */
+  async completeOpenRouterSignIn(state: string, code: string, person: { id: string; name?: string | null; email?: string | null }): Promise<Answer<{ agent: string }>> {
+    return guarded(() =>
+      this.serial(async () => {
+        const pending = this.get<{ state: string; verifier: string; until: number }>(K.openRouterSignIn);
+        this.kv(K.openRouterSignIn, null);
+        if (!pending || pending.state !== state || pending.until < Date.now()) {
+          throw new CatervasError(400, "This sign-in has expired or was already used. Start it again from Catervas.");
+        }
+        const send = this.made.send ?? ((input, init) => fetch(input, init));
+        const answer = await send(new URL("/api/v1/auth/keys", this.openRouterSite()).toString(), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code, code_verifier: pending.verifier, code_challenge_method: "S256" }),
+        });
+        const body = (await answer.json().catch(() => null)) as { key?: unknown } | null;
+        if (!answer.ok || typeof body?.key !== "string" || body.key === "") throw new CatervasError(502, `OpenRouter did not give a key (it answered ${answer.status}).`);
+        await this.vault.set(OPENROUTER_SECRET, body.key, person.id);
+        if (this.box?.running) await this.sleep("its model account was changed");
+        this.kv<ModelAccount>(K.modelAccount, { uses: "openrouter", personId: person.id, name: person.name ?? person.email ?? "Someone", since: Date.now() });
+        await this.tellWorkspace();
+        return { agent: this.record().spec.name };
+      }),
+    );
+  }
+
+  /**
+   * Start a person's ChatGPT sign-in for an agent on Goose. The agent is woken, Goose is sent its own sign-in request,
+   * and the sign-in page it opens through its BROWSER program is given to the dashboard. ChatGPT then sends the
+   * person's browser to localhost:1455, which in the cloud is the person's own computer, so the person pastes that
+   * address into Catervas (`returnChatGptSignIn`), which passes it on to Goose. Only a page on auth.openai.com is shown.
+   */
+  async beginChatGptSignIn(person: { id: string; name?: string | null; email?: string | null }): Promise<Answer<{ page: string | null }>> {
+    return guarded(async () => {
+      if (this.record().spec.harness.id !== GOOSE_IN_BOX.id) throw new CatervasError(400, "Only an agent on Goose signs in with ChatGPT.");
+      if ((await this.internet()).locked) throw new CatervasError(409, "A locked agent reaches only the addresses an Owner lets it reach, and a ChatGPT plan needs OpenAI's own addresses. Open the agent's internet first.");
+      if (this.get(K.chatgptSignIn) != null) throw new CatervasError(409, "A ChatGPT sign-in is already under way for this agent.");
+      await this.serial(async () => {
+        if (!this.box?.running || !this.link) await this.wake("a ChatGPT sign-in");
+        await this.boxCall("/browser-pages-clear");
+        this.kv(K.chatgptSignIn, { page: null });
+      });
+      // Goose answers only when the sign-in has ended, so its answer is waited for apart from this call.
+      this.ctx.waitUntil(this.runChatGptSignIn(person));
+      for (let waited = 0; waited < 20_000; waited += 500) {
+        const pages = ((await this.boxCall("/browser-pages")) as { pages?: string[] }).pages ?? [];
+        const page = pages.find((each) => URL.canParse(each) && new URL(each).origin === CHATGPT_PAGE_ORIGIN);
+        if (page) {
+          this.kv(K.chatgptSignIn, { page });
+          await this.tellWorkspace();
+          return { page };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      return { page: null };
+    });
+  }
+
+  /** The person pasted the address ChatGPT sent their browser to: it is passed on to Goose in the container. */
+  async returnChatGptSignIn(address: unknown): Promise<Answer<{ ok: true }>> {
+    return guarded(async () => {
+      if (this.get(K.chatgptSignIn) == null || !this.box?.running) throw new CatervasError(409, "No ChatGPT sign-in is under way for this agent. Start it again.");
+      let url: URL;
+      try {
+        url = new URL(String(address ?? "").trim());
+      } catch {
+        throw new CatervasError(400, "Paste the whole address from your browser's address bar, starting with http://localhost:1455.");
+      }
+      const local = (url.hostname === "localhost" || url.hostname === "127.0.0.1") && url.port === "1455" && url.pathname === "/auth/callback";
+      if (!local || !url.searchParams.get("code") || !url.searchParams.get("state")) {
+        throw new CatervasError(400, "This is not the address ChatGPT sent you to. It starts with http://localhost:1455/auth/callback.");
+      }
+      const answer = (await this.boxCall("/sign-in-return", { path: url.pathname + url.search })) as { status?: number; error?: string };
+      if (answer.error) throw new CatervasError(502, answer.error);
+      return { ok: true as const };
+    });
+  }
+
+  /** Wait for Goose's answer to its ChatGPT sign-in, then start the agent again on the person's plan. */
+  private async runChatGptSignIn(person: { id: string; name?: string | null; email?: string | null }): Promise<void> {
+    try {
+      await this.link!.request("harness.signIn", { methodId: "chatgpt", request: CHATGPT_REQUEST }, CHATGPT_SIGN_IN_MS);
+      await this.serial(async () => {
+        this.kv<ModelAccount>(K.modelAccount, { uses: "chatgpt", personId: person.id, name: person.name ?? person.email ?? "Someone", since: Date.now() });
+        this.kv(K.chatgptSignIn, null);
+        // The container is started with its service, so it sleeps and wakes again. Its home folder, which holds
+        // Goose's new sign-in, is saved at the sleep and brought back at the wake.
+        await this.sleep("signed in to a ChatGPT plan");
+        await this.wake("signed in to a ChatGPT plan");
+        await this.tellWorkspace();
+      });
+    } catch (error) {
+      this.kv(K.chatgptSignIn, null);
+      this.note("error", { message: `The ChatGPT sign-in did not finish: ${(error as Error).message}` });
+      await this.tellWorkspace().catch(() => undefined);
+    }
+  }
+
+  /** OpenRouter's own site, or the tests' stand-in. */
+  private openRouterSite(): string {
+    return (this.env as { OPENROUTER_SITE?: string }).OPENROUTER_SITE ?? "https://openrouter.ai";
   }
 
   /** Whether Claude Code inside the container is signed in, as `claude auth status` says. Only a yes is remembered. */
@@ -2603,11 +3082,63 @@ export class AgentObject extends DurableObject<CloudEnv> {
     return groupId ? this.env.WORKSPACES.get(this.env.WORKSPACES.idFromName(groupId)) : null;
   }
 
+  /**
+   * An open dashboard starts to follow the agent's chat over its workspace's live connection. From now on each new
+   * event goes to the workspace, which sends it to the dashboards that follow. Gives the number of the last event
+   * kept: everything after it will come over the connection.
+   */
+  async followChat(): Promise<number> {
+    const agentId = this.agentIdOrNull();
+    this.kv(K.watched, true);
+    this.kv(K.watchedTimes, (this.get<number>(K.watchedTimes) ?? 0) + 1);
+    return agentId ? this.store.maxSeq(agentId) : 0;
+  }
+
+  /** New events waiting to go to the workspace, and the sending of them under way. */
+  private outgoing: StoredEvent[] = [];
+  private forwarding: Promise<void> | null = null;
+
+  /**
+   * Send a new event to the workspace's object, for the dashboards that follow the agent's chat. Events are gathered
+   * for a moment and sent together, one batch after another, so that they arrive in order. Nothing is sent while no
+   * dashboard follows: the workspace answers how many follow, and at none the agent stops until one starts again.
+   */
+  private forward(stored: StoredEvent): void {
+    if (this.get<boolean>(K.watched) !== true) return;
+    this.outgoing.push(stored);
+    if (this.forwarding) return;
+    const sending = (async () => {
+      while (this.outgoing.length > 0) {
+        await new Promise((done) => setTimeout(done, FORWARD_MS));
+        const batch = this.outgoing.splice(0);
+        const stub = this.workspace();
+        if (!stub) return;
+        const times = this.get<number>(K.watchedTimes) ?? 0;
+        const followers = await stub.agentEvents(this.agentId(), batch).catch(() => null);
+        // A dashboard that started to follow while the batch was on its way is not forgotten.
+        if (followers === 0 && (this.get<number>(K.watchedTimes) ?? 0) === times) {
+          this.kv(K.watched, null);
+          this.outgoing = [];
+        }
+      }
+    })().finally(() => {
+      this.forwarding = null;
+    });
+    this.forwarding = sending;
+    this.ctx.waitUntil(sending);
+  }
+
   /** Tell the workspace's object how the agent stands, for its list of agents and its notices. */
   private async tellWorkspace(): Promise<void> {
     const stub = this.workspace();
     if (!stub) return;
     const view = await this.view();
+    // The requests people answered lately go with the view, so that the Inbox reads them from the workspace.
+    const answered = answeredFrom(
+      { id: view.id, name: view.name },
+      this.store.recentEventsOfType(view.id, "permission.request", 500),
+      this.store.recentEventsOfType(view.id, "permission.answered", 50),
+    );
     await stub
       .agentChanged(view.id, {
         id: view.id,
@@ -2624,7 +3155,14 @@ export class AgentObject extends DurableObject<CloudEnv> {
         questions: this.requests().filter((each) => each.own).map((each) => each.id),
         sessions: this.store.listSessions(view.id).map((session) => session.id).slice(-200),
         jobsOnly: view.jobsOnly,
-      }, view)
+      }, view, answered)
       .catch(() => undefined);
   }
+}
+
+/** Bytes as base64url, without padding, as PKCE wants them. */
+function base64url(bytes: Uint8Array): string {
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }

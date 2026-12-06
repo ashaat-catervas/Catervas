@@ -72,14 +72,15 @@ describe("a change by one person or one agent", () => {
   it("reaches every open dashboard of the workspace, and no one else's", async () => {
     const [forOwner, forOmar, forMallory] = [await dashboard("owner"), await dashboard("omar"), await dashboard("mallory")];
     await omar.call("POST", `/api/groups/${shared.id}/kanban/cards`, { title: "Made by Omar" });
-    // Only that the board changed comes, and the dashboard reads the pages it shows again.
-    await forOwner.until((each) => each.type === "kanban" && each.groupId === shared.id && each.board === undefined);
+    // The board's first page of each column comes with the change, so a dashboard that shows those reads nothing.
+    await forOwner.until((each) => each.type === "kanban" && each.groupId === shared.id && each.board?.cards.some((card: { title: string }) => card.title === "Made by Omar"));
     // A change an agent makes to a page reaches both people.
     daemon.manager.items.writePage(shared.id, pageId, "Written by an agent.", "Builder");
-    await forOwner.until((each) => each.type === "item" && each.item.id === pageId);
-    await forOmar.until((each) => each.type === "item" && each.item.id === pageId);
+    // Only which page changed comes, not the page: a dashboard that has it open reads it again.
+    await forOwner.until((each) => each.type === "itemChanged" && each.id === pageId && each.item === undefined && each.content === undefined);
+    await forOmar.until((each) => each.type === "itemChanged" && each.id === pageId);
     await sleep(200);
-    expect(forMallory.heard.some((each) => each.type === "kanban" || each.type === "item")).toBe(false);
+    expect(forMallory.heard.some((each) => each.type === "kanban" || each.type === "itemChanged")).toBe(false);
     for (const each of [forOwner, forOmar, forMallory]) each.socket.close();
   });
 

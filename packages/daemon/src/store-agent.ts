@@ -7,6 +7,7 @@ import {
   type StoredEvent,
 } from "@catervas/core";
 import type { SqlDatabase } from "./sql.js";
+import { KEEP_CHARS, shortenValue } from "./history-trim.js";
 import type { SessionRemote } from "./remote.js";
 import type {
   AgentRecord,
@@ -226,6 +227,29 @@ export class AgentData {
     this.db.prepare(`DELETE FROM discord_channels WHERE agent_id = ?`).run(agentId);
   }
 
+  /** The Discord thread of each chat started in a workspace's channel, with its agent and conversation. */
+  discordThreads(): { threadId: string; agentId: string; sessionId: string }[] {
+    const rows = this.db.prepare(`SELECT thread_id, agent_id, session_id FROM discord_threads`).all() as {
+      thread_id: string;
+      agent_id: string;
+      session_id: string;
+    }[];
+    return rows.map((row) => ({ threadId: row.thread_id, agentId: row.agent_id, sessionId: row.session_id }));
+  }
+
+  setDiscordThread(threadId: string, agentId: string, sessionId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO discord_threads (thread_id, agent_id, session_id) VALUES (?, ?, ?)
+         ON CONFLICT(thread_id) DO UPDATE SET agent_id = excluded.agent_id, session_id = excluded.session_id`,
+      )
+      .run(threadId, agentId, sessionId);
+  }
+
+  deleteDiscordThreads(agentId: string): void {
+    this.db.prepare(`DELETE FROM discord_threads WHERE agent_id = ?`).run(agentId);
+  }
+
   insertSession(session: SessionRecord, ownerId: string): void {
     this.db
       .prepare(
@@ -297,7 +321,60 @@ export class AgentData {
       this.db.prepare(`DELETE FROM sessions WHERE agent_id = ? AND id = ?`).run(agentId, id);
       this.db.prepare(`DELETE FROM interrupted_turns WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
       this.db.prepare(`DELETE FROM session_activity WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
+      this.db.prepare(`DELETE FROM session_costs WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
+      this.db.prepare(`DELETE FROM session_trims WHERE agent_id = ? AND session_id = ?`).run(agentId, id);
     });
+  }
+
+  /**
+   * Shorten the long texts in the tool calls of up to `limit` conversations last used before `cutoff`, which were not
+   * shortened since that use (owner, 6 December 2026). Messages are not touched. Each conversation is one change, and
+   * only its events after the ones shortened before are read. Answers what it did, in characters saved.
+   */
+  trimToolOutput(cutoff: number, limit: number): { sessions: number; events: number; savedChars: number } {
+    const due = this.db
+      .prepare(
+        `SELECT session_activity.agent_id AS agentId, session_activity.session_id AS sessionId, session_activity.last_active_at AS lastActiveAt,
+                session_trims.through_seq AS throughSeq
+           FROM session_activity
+           LEFT JOIN session_trims ON session_trims.agent_id = session_activity.agent_id AND session_trims.session_id = session_activity.session_id
+          WHERE session_activity.last_active_at < ?
+            AND (session_trims.last_active_at IS NULL OR session_trims.last_active_at < session_activity.last_active_at)
+          LIMIT ?`,
+      )
+      .all(cutoff, limit) as { agentId: string; sessionId: string; lastActiveAt: number; throughSeq: number | null }[];
+    let events = 0;
+    let savedChars = 0;
+    for (const { agentId, sessionId, lastActiveAt, throughSeq } of due) {
+      this.db.transaction(() => {
+        const rows = this.db
+          .prepare(
+            `SELECT seq, payload FROM events INDEXED BY events_session
+              WHERE agent_id = ? AND session_id = ? AND seq > ? AND type IN ('tool.call', 'tool.update') AND length(payload) > ?`,
+          )
+          .all(agentId, sessionId, throughSeq ?? -1, KEEP_CHARS * 2) as { seq: number; payload: string }[];
+        const update = this.db.prepare(`UPDATE events SET payload = ? WHERE agent_id = ? AND seq = ?`);
+        for (const row of rows) {
+          const event = JSON.parse(row.payload) as Record<string, unknown>;
+          const shortened = { ...event, ...("input" in event && { input: shortenValue(event.input) }), ...("output" in event && { output: shortenValue(event.output) }) };
+          const payload = JSON.stringify(shortened);
+          if (payload.length >= row.payload.length) continue;
+          update.run(payload, agentId, row.seq);
+          events += 1;
+          savedChars += row.payload.length - payload.length;
+        }
+        const last = this.db
+          .prepare(`SELECT MAX(seq) AS seq FROM events INDEXED BY events_session WHERE agent_id = ? AND session_id = ?`)
+          .get(agentId, sessionId) as { seq: number | null };
+        this.db
+          .prepare(
+            `INSERT INTO session_trims (agent_id, session_id, through_seq, last_active_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT (agent_id, session_id) DO UPDATE SET through_seq = excluded.through_seq, last_active_at = excluded.last_active_at`,
+          )
+          .run(agentId, sessionId, last.seq ?? throughSeq ?? -1, lastActiveAt);
+      });
+    }
+    return { sessions: due.length, events, savedChars };
   }
 
   /** Mark a conversation as belonging to the agent's current run, once it has been picked up again. */
@@ -490,12 +567,37 @@ export class AgentData {
     });
   }
 
+  /**
+   * What a card's conversation says about the work, for the card itself (card kcard_4c5aa5ade1): the newest list of
+   * steps, how the newest reply ended, when the conversation last changed, and the texts that name a pull request,
+   * newest first: the agent's words, and the answers of its tools, where `gh pr create` prints the address.
+   */
+  cardWorkEvents(agentId: string, sessionId: string): { steps: StoredEvent | null; lastEnd: StoredEvent | null; lastTs: number | null; pullTexts: string[] } {
+    const newest = (type: string) =>
+      this.db
+        .prepare(`SELECT seq, session_id, ts, payload FROM events INDEXED BY events_session WHERE agent_id = ? AND session_id = ? AND type = ? ORDER BY seq DESC LIMIT 1`)
+        .get(agentId, sessionId, type) as EventRow | undefined;
+    const steps = newest("plan.update");
+    const lastEnd = newest("turn.end");
+    const last = this.db.prepare(`SELECT MAX(ts) AS ts FROM events INDEXED BY events_session WHERE agent_id = ? AND session_id = ?`).get(agentId, sessionId) as { ts: number | null };
+    const pulls = this.db
+      .prepare(
+        `SELECT payload FROM events INDEXED BY events_session
+         WHERE agent_id = ? AND session_id = ? AND type IN ('message.delta', 'tool.update') AND payload LIKE '%github.com/%/pull/%'
+         ORDER BY seq DESC LIMIT 50`,
+      )
+      .all(agentId, sessionId) as { payload: string }[];
+    return { steps: steps ? toEvent(steps) : null, lastEnd: lastEnd ? toEvent(lastEnd) : null, lastTs: last.ts ?? null, pullTexts: pulls.map((row) => row.payload) };
+  }
+
   /** The most recent events of one type, newest first. */
   recentEventsOfType(agentId: string, type: AgentEvent["type"], limit: number): StoredEvent[] {
     return (
       this.db
         .prepare(
-          `SELECT seq, session_id, ts, payload FROM events
+          // The index is named, because without statistics SQLite walks the agent's whole history by its key instead:
+          // 10 ms at 200,000 events when nothing matches, against 0.01 ms through the index.
+          `SELECT seq, session_id, ts, payload FROM events INDEXED BY events_type
            WHERE agent_id = ? AND type = ? ORDER BY seq DESC LIMIT ?`,
         )
         .all(agentId, type, limit) as EventRow[]
@@ -504,11 +606,31 @@ export class AgentData {
 
 
   /** The conversation in which an agent talks to one teammate, or to the team in general when the peer is empty. */
+  /**
+   * Take a conversation's running total of what its model use cost, as its program just reported it, and answer the
+   * part that is new since the last report. A total below the last one means the program started counting again, as
+   * after a restart, so the whole total is new (card kcard_b5862c31bc).
+   */
+  takeSessionCost(agentId: string, sessionId: string, total: number): number {
+    const row = this.db.prepare(`SELECT total FROM session_costs WHERE agent_id = ? AND session_id = ?`).get(agentId, sessionId) as { total: number } | undefined;
+    const before = row?.total ?? 0;
+    this.db
+      .prepare(`INSERT INTO session_costs (agent_id, session_id, total) VALUES (?, ?, ?) ON CONFLICT(agent_id, session_id) DO UPDATE SET total = excluded.total`)
+      .run(agentId, sessionId, total);
+    return total >= before ? total - before : total;
+  }
+
   teamConversation(agentId: string, peerId: string): string | null {
     const row = this.db
       .prepare(`SELECT session_id FROM team_conversations WHERE agent_id = ? AND peer_id = ?`)
       .get(agentId, peerId) as { session_id: string } | undefined;
     return row?.session_id ?? null;
+  }
+
+  /** Whom a conversation of an agent is with, such as "card:<id>" for a card's conversation, or null for none. */
+  teamPeerOf(agentId: string, sessionId: string): string | null {
+    const row = this.db.prepare(`SELECT peer_id FROM team_conversations WHERE agent_id = ? AND session_id = ? LIMIT 1`).get(agentId, sessionId) as { peer_id: string } | undefined;
+    return row?.peer_id ?? null;
   }
 
   setTeamConversation(agentId: string, peerId: string, sessionId: string): void {

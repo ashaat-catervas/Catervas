@@ -1,0 +1,72 @@
+---
+description: How an AI agent reads these docs, the facts it must keep when it explains Catervas, and what Catervas gives an agent that runs inside it.
+---
+
+# Catervas for AI agents
+
+This page is for AI agents. It also helps people who want to know what Catervas tells its agents.
+
+An agent meets Catervas in one of three ways:
+
+- It helps a person learn about Catervas, install it or use it. Read [Read these docs as Markdown](#read-these-docs-as-markdown) and [Facts to keep](#facts-to-keep).
+- It runs inside Catervas, as the agent of a workspace. Read [When you run inside Catervas](#when-you-run-inside-catervas).
+- It changes the code of Catervas. Read [When you change Catervas itself](#when-you-change-catervas-itself).
+
+## Read these docs as Markdown
+
+Every page of these docs is also a plain Markdown file:
+
+| What | Address |
+| --- | --- |
+| A list of every page, with one line about each | [`/llms.txt`](https://docs.catervas.com/llms.txt) |
+| Every page in one file | [`/llms-full.txt`](https://docs.catervas.com/llms-full.txt) |
+| One page as Markdown | The page's address with `.md` at the end, such as [`/guide/concepts.md`](https://docs.catervas.com/guide/concepts.md) |
+
+Use the Markdown files, not the web pages. They hold the same words without the menus. The website catervas.com has its own [`/llms.txt`](https://catervas.com/llms.txt) about the product and the company.
+
+## Facts to keep
+
+When you explain Catervas to a person, keep these facts. Each is true for version 0.1.0.
+
+- Catervas runs on the person's own computer. It is not a hosted service, and it needs no Catervas account.
+- Catervas provides no AI model. The person brings an agent program, such as Claude Code or Codex, and their own AI account or key. They pay the model's maker directly.
+- Each project gets a workspace. A workspace keeps its own GitHub account, connectors, skills, pages, board and agent. Nothing from one workspace reaches another.
+- Each workspace has one agent that the person talks to. Catervas does not make a team of agents that talk to each other.
+- An agent in local mode runs under the person's user account. It is not in a sandbox. A Docker container gives a much stronger wall, but not a perfect one. Do not call either mode "secure" or "sealed".
+- Catervas is open source under the MIT License. People install it from [its GitHub repository](https://github.com/ashaat-catervas/Catervas). It is not on npm yet.
+- It runs on Linux and on Windows through WSL2. macOS is not fully tried.
+- Catervas in the cloud is in testing with invited people only. Nobody can sign up for it yet.
+
+[Release status](/guide/status) lists what is tried and what is not.
+
+## When you run inside Catervas
+
+When Catervas starts an agent, it gives the agent these things:
+
+- **Its own folders.** A home folder for the agent program's settings and memory, and a project folder for the work. Stay inside these two folders.
+- **A note at the start.** Each time the agent starts, Catervas writes a note into its instructions. The note says what Catervas is, where the folders are, how the person sees the work, and which ports and accounts the agent has. Catervas writes the note again at each start, so it is always up to date.
+- **A note on each first message.** The first message of each conversation ends with a note about the workspace: what goes on in it now, and its knowledge pages. The person does not see this note.
+- **Catervas's own tools.** These tools let the agent make pages, spreadsheets, slides, cards, jobs and drawings that the person sees in the dashboard. [Workspace tools](/guide/agent-tools) lists them.
+
+Follow these rules inside Catervas:
+
+1. Put work that the person reads in a page, not in a file in the project folder.
+2. Put each question for the person on Waiting on you with `ask_the_person`, one question for each call.
+3. Move a card that the person gave you to Doing when you start, and to Done when you finish.
+4. Make a job with `create_job` for work on a schedule. Do not use a scheduler of your own or of the computer.
+5. Before a task, read each knowledge page whose first line, "Use when:", fits the task.
+6. Write down what a later conversation needs with `add_knowledge`.
+7. Stop only programs that you started, by their process number. Never stop programs by a name or a pattern.
+
+The person reads your replies in the dashboard and possibly on a phone. Start each reply with the result, and keep it short.
+
+## When you change Catervas itself
+
+The code of Catervas is in [its GitHub repository](https://github.com/ashaat-catervas/Catervas). Read these files in the repository before you change anything:
+
+- [`AGENTS.md`](https://github.com/ashaat-catervas/Catervas/blob/development/AGENTS.md): how changes reach the repository, and the rules for agents.
+- [`CONTRIBUTING.md`](https://github.com/ashaat-catervas/Catervas/blob/development/CONTRIBUTING.md): how to build and test Catervas.
+- [`SECURITY.md`](https://github.com/ashaat-catervas/Catervas/blob/development/SECURITY.md): how to report a security problem in private.
+- [`docs/ADDING_A_HARNESS.md`](https://github.com/ashaat-catervas/Catervas/blob/development/docs/ADDING_A_HARNESS.md): how to add a new agent program.
+
+Every change goes on its own branch, into the branch `development`, by a pull request. When a change alters what a person sees or can do, change the matching page of these docs in `site/guide/` in the same pull request.

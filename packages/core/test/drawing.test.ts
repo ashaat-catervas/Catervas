@@ -299,6 +299,84 @@ describe("putting a drawing on a board", () => {
     }
   });
 
+  it("routes arrows between groups around the boxes they do not join, and keeps their words apart", () => {
+    // As a real agent drew a checkout on staging on 30 November 2026: three arrows between the same two groups had
+    // their words in one spot, and arrows from group to group ran across other boxes' pictures and words.
+    const layout = arrange(
+      input({
+        title: "Checkout",
+        groups: [
+          { id: "people", title: "People" },
+          { id: "apps", title: "Our apps" },
+          { id: "data", title: "Where data is kept" },
+          { id: "outside", title: "Outside services" },
+        ],
+        boxes: [
+          { id: "customer", text: "Customer", shape: "person", group: "people" },
+          { id: "web", text: "Shop website", shape: "browser", group: "apps" },
+          { id: "api", text: "Checkout server", shape: "server", group: "apps" },
+          { id: "worker", text: "Order worker", shape: "container", group: "apps" },
+          { id: "db", text: "Orders", shape: "database", group: "data" },
+          { id: "queue", text: "Orders waiting", shape: "queue", group: "data" },
+          { id: "cache", text: "Carts", shape: "cache", group: "data" },
+          { id: "pay", text: "Card payments", shape: "cloud", group: "outside" },
+          { id: "mail", text: "Email service", shape: "cloud", group: "outside" },
+        ],
+        arrows: [
+          { from: "customer", to: "web", label: "checkout" },
+          { from: "web", to: "api" },
+          { from: "api", to: "cache", label: "read cart" },
+          { from: "api", to: "db", label: "save" },
+          { from: "api", to: "queue", label: "new order" },
+          { from: "worker", to: "db", label: "mark paid" },
+          { from: "queue", to: "worker" },
+          { from: "api", to: "pay", label: "charge card" },
+          { from: "pay", to: "worker", label: "paid" },
+          { from: "worker", to: "mail", label: "send receipt" },
+          { from: "mail", to: "customer", label: "receipt" },
+        ],
+      }),
+    );
+    const ids = ["customer", "web", "api", "worker", "db", "queue", "cache", "pay", "mail"];
+    const arrows = [
+      ["customer", "web"], ["web", "api"], ["api", "cache"], ["api", "db"], ["api", "queue"], ["worker", "db"],
+      ["queue", "worker"], ["api", "pay"], ["pay", "worker"], ["worker", "mail"], ["mail", "customer"],
+    ] as const;
+    const labels = ["checkout", "", "read cart", "save", "new order", "mark paid", "", "charge card", "paid", "send receipt", "receipt"];
+    const boxAt = (id: string) => layout.boxes[ids.indexOf(id)]!;
+    const inside = (point: { x: number; y: number }, b: { x: number; y: number; width: number; height: number }) =>
+      point.x > b.x + 2 && point.x < b.x + b.width - 2 && point.y > b.y + 2 && point.y < b.y + b.height - 2;
+    layout.arrows.forEach((arrow, at) => {
+      const [from, to] = arrows[at]!;
+      for (let step = 1; step < arrow.points.length; step++) {
+        for (const share of [0, 0.25, 0.5, 0.75]) {
+          const point = {
+            x: arrow.points[step - 1]!.x + (arrow.points[step]!.x - arrow.points[step - 1]!.x) * share,
+            y: arrow.points[step - 1]!.y + (arrow.points[step]!.y - arrow.points[step - 1]!.y) * share,
+          };
+          for (const id of ids) {
+            if (id === from || id === to) continue;
+            expect(inside(point, boxAt(id)), `${from} to ${to} crosses ${id}`).toBe(false);
+          }
+        }
+      }
+    });
+    // No two arrows' words sit on top of each other, and no words sit on a box.
+    const rect = (at: number) => {
+      const centre = layout.arrows[at]!.label!;
+      const width = labels[at]!.length * 7 + 12;
+      return { x: centre.x - width / 2, y: centre.y - 10, width, height: 20 };
+    };
+    const overlap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+      a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    const worded = labels.map((label, at) => (label ? at : -1)).filter((at) => at >= 0);
+    for (const at of worded) {
+      expect(layout.arrows[at]!.label, labels[at]).toBeDefined();
+      for (const other of worded) if (other > at) expect(overlap(rect(at), rect(other)), `"${labels[at]}" and "${labels[other]}"`).toBe(false);
+      for (const id of ids) expect(overlap(rect(at), boxAt(id)), `"${labels[at]}" on ${id}`).toBe(false);
+    }
+  });
+
   it("keeps the boxes of a group together, inside a frame with its title", () => {
     const doc = addDrawing(
       EMPTY_BOARD,

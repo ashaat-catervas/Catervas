@@ -1,5 +1,5 @@
 Catervas
-Copyright 2026 Catervas LLC
+Copyright 2026 Catervas Solutions LLC
 
 This product is licensed under the MIT License, which is in the LICENSE file.
 
@@ -11,10 +11,6 @@ Each skill's folder carries its licence file, and
 packages/daemon/assets/skill-catalog/catalog.json names each skill's source and
 licence. docs/LIBRARY.md lists them all.
 
-- The reference material in the security-review skill comes from the OWASP
-  Cheat Sheet Series (https://cheatsheetseries.owasp.org/), by the OWASP
-  Foundation, under the Creative Commons Attribution-ShareAlike 4.0
-  International licence. That material stays under that licence.
 - The playwright skill carries a NOTICE of its own, crediting Microsoft.
 
 The agents' soul

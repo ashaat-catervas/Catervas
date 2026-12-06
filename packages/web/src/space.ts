@@ -5,7 +5,7 @@ import { itemsOf } from "./workspaceItems";
 export const LOOSE_SPACE = "loose";
 
 /** The places on the dark rail, top to bottom, as the owner settled them on 2026-11-22; Sheets and slides ("files") since 2026-11-25. */
-export type Place = "home" | "waiting" | "agents" | "pages" | "files" | "board" | "jobs" | "whiteboards" | "library" | "voice" | "settings";
+export type Place = "home" | "waiting" | "agents" | "pages" | "files" | "board" | "email" | "jobs" | "whiteboards" | "visibility" | "library" | "voice" | "settings";
 
 /** What these choices read of the dashboard's state. */
 interface SpaceState {
@@ -48,6 +48,12 @@ export function spaceOn(state: SpaceState): string | null {
   return looseAgents(agents, groups).length > 0 ? LOOSE_SPACE : null;
 }
 
+/** The workspace on screen when it is a workspace, or null for the agents in no workspace and for nothing at all. */
+export function workspaceOnScreen(state: SpaceState): string | null {
+  const space = spaceOn(state);
+  return space === LOOSE_SPACE ? null : space;
+}
+
 /** The agents of the workspace on screen. */
 export function agentsOn(space: string | null, agents: AgentView[], groups: GroupView[]): AgentView[] {
   if (space === null) return [];
@@ -81,6 +87,8 @@ export function placeOf(state: PageState): Place | null {
     case "groups":
       return state.workspaceTab === "board" || state.workspaceTab === "list"
         ? "board"
+        : state.workspaceTab === "email"
+          ? "email"
         : state.workspaceTab === "jobs"
           ? "jobs"
           : state.workspaceTab === "items" || state.workspaceTab === "pages"
@@ -89,7 +97,9 @@ export function placeOf(state: PageState): Place | null {
               ? "files"
             : state.workspaceTab === "whiteboards"
               ? "whiteboards"
-              : "home";
+              : state.workspaceTab === "visibility"
+                ? "visibility"
+                : "home";
     default:
       return null;
   }

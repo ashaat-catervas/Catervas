@@ -78,6 +78,14 @@ describe("the checkpoints of the latest reply", () => {
     expect(reply).toMatchObject({ running: true, activity: "Searching the web", cost: "$0.25" });
   });
 
+  it("keeps a message sent into the agent's work inside the reply it arrived in", () => {
+    const steered = [...events.slice(0, 8), at(9, 9_500, { type: "message.delta", role: "user", text: "skip the rest", steer: true }), ...events.slice(8)];
+    const reply = replyCheckpoints(steered, "s1");
+    expect(reply.task).toBe("Draft the Northwind follow-up");
+    expect(reply.steps[0]).toMatchObject({ title: "Read 2 files" });
+    expect(reply).toMatchObject({ running: true });
+  });
+
   it("marks a step left running when the reply ended as one that did not succeed", () => {
     const reply = replyCheckpoints([...events, at(15, 80_000, { type: "turn.end", reason: "done" })], "s1");
     expect(reply.steps.at(-1)).toMatchObject({ title: "Searched the web", failed: true, at: "1:09" });

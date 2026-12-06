@@ -17,6 +17,8 @@ export type ChatItem =
       files?: NotedAttachment[];
       /** For a message New job on the Schedule page sent, the job's settings Catervas wrote above the person's words. */
       jobSettings?: string;
+      /** A message that reached the agent in the middle of its work, which it read without stopping. */
+      steered?: true;
     }
   | { kind: "assistant"; key: number; text: string }
   | { kind: "thought"; key: number; text: string }
@@ -160,6 +162,14 @@ export function buildTranscript(events: StoredEvent[], sessionId: string): Trans
         // conversation that has moved on. The answers sent from a card come in just before the card is marked.
         if (event.role === "user") for (const card of cards.values()) if (card.answers === undefined) card.passed = true;
         const latest = items[items.length - 1];
+        // A message sent into the agent's work arrives whole, and is never part of the message before it.
+        if (event.role === "user" && event.steer) {
+          items.push({ kind: "user", key: seq, text: event.text, steered: true, ...(nextAuthor && { author: nextAuthor }) });
+          nextAuthor = null;
+          // What the agent says next is a new bubble below it, not the end of the one above.
+          newBubble = true;
+          break;
+        }
         if (latest && latest.kind === event.role && !newBubble) latest.text += event.text;
         else if (event.role === "user" && nextAuthor) {
           items.push({ kind: "user", key: seq, text: event.text, author: nextAuthor });

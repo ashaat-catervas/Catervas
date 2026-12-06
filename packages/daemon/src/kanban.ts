@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import type { CardWork } from "@catervas/core";
 import { DEFAULT_KANBAN_RULES, DEFAULT_OWNER, type KanbanRules, type Role } from "@catervas/core";
 import { CatervasError } from "./errors.js";
 import { newId } from "./names.js";
@@ -182,6 +183,12 @@ export interface KanbanCardFile {
 }
 
 export interface KanbanCardDetail extends KanbanCardView {
+  /**
+   * What the agent the card is given to does with it now, its steps and the pull request it led to, where the host
+   * can tell (the installed Catervas; card kcard_4c5aa5ade1). Left out for a card given to a person or to nobody, in
+   * the cloud, and for a person who may not read that agent's conversations.
+   */
+  work?: CardWork;
   comments: KanbanComment[];
   /** The card it sits inside, for a sub-card. */
   parent: { id: string; title: string } | null;
@@ -202,8 +209,12 @@ export interface KanbanBoard {
    * (Kanban.boardPage), only the cards of each column's page, with their sub-cards.
    */
   cards: KanbanCardView[];
-  /** The people of the workspace, whom a card can be given to. */
-  people: KanbanPerson[];
+  /**
+   * The people of the workspace, whom a card can be given to. Left out of a board read a page at a time
+   * (Kanban.boardPage): the dashboard has the workspace's list of members, and at 1,000 people the list made every
+   * read of the board, and every change sent to open dashboards, long (scaling study, step 2).
+   */
+  people?: KanbanPerson[];
   /**
    * On a board read a page at a time: how many cards a page holds, and for each column by its id, where its page
    * starts from the newest card and how many of its cards match the search and the "whose cards" choice.
@@ -356,7 +367,19 @@ export interface KanbanAnswerAction {
   answered(groupId: string, card: KanbanCardDetail, answer: { choices: string[]; text: string; person: string | null; writer: string | null }): boolean;
 }
 
-export class Kanban extends EventEmitter<{ changed: [groupId: string] }> {
+/** A card that landed in a column: made there or moved there, and who did it (an agent's id, or null for a person). */
+export interface CardLanding {
+  groupId: string;
+  cardId: string;
+  title: string;
+  columnId: string;
+  columnName: string;
+  /** For a sub-card, the card it sits inside. Sub-cards land in no column of the board, so they start no job. */
+  parentId: string | null;
+  by: string | null;
+}
+
+export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [landing: CardLanding] }> {
   /** What runs on an answer, such as the calendar's and the mailbox's waiting writes, each asked in turn. */
   private readonly actions: KanbanAnswerAction[] = [];
 
@@ -456,7 +479,6 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string] }> {
         updatedBy: column.updatedBy,
       })),
       cards: inBoardOrder([...top, ...subs], columns).map(toView),
-      people: this.people(groupId),
       pages: { size: KANBAN_PAGE_SIZE, columns: pages },
       waiting: waiting.map(toView),
     };
@@ -573,6 +595,8 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string] }> {
     this.changed(groupId);
     const made = this.card(groupId, id);
     this.tellAboutGiving(groupId, made, null, by, true, continues, person);
+    // Jobs that wake each time a card lands in a column hear of it (card kcard_716c18fa97).
+    if (!made.parentId) this.emit("landed", { groupId, cardId: id, title: made.title, columnId, columnName: this.store.getKanbanColumn(columnId)?.name ?? "", parentId: null, by });
     return made;
   }
 
@@ -656,6 +680,7 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string] }> {
     if (column.id !== record.columnId) {
       const from = this.store.getKanbanColumn(record.columnId)?.name ?? "another column";
       this.store.addKanbanHistory(record.id, `moved it from ${from} to ${column.name}`, by, by === null ? person : null);
+      if (!record.parentId) this.emit("landed", { groupId, cardId: record.id, title: record.title, columnId: column.id, columnName: column.name, parentId: null, by });
     }
     // An ordinary card the person marked done, moved back out of the finished column, waits on them again.
     const marked = this.store.getKanbanAsk(record.id);
@@ -1087,6 +1112,11 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string] }> {
   /* ---------- Inside ---------- */
 
   /** The columns of a board, in order. A board that was never opened gets its first columns now. */
+  /** Whether a column is the board's finished column, where a card's work counts as done. */
+  isFinishedColumn(groupId: string, columnId: string): boolean {
+    return finishedColumn(this.columns(groupId))?.id === columnId;
+  }
+
   private columns(groupId: string): KanbanColumnRecord[] {
     const columns = this.store.listKanbanColumns(groupId);
     if (columns.length > 0) return columns;

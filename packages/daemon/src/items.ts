@@ -212,6 +212,20 @@ function pagePositions(
   return out;
 }
 
+/** The pages inside a page, in the order its blocks place them. */
+function innerPageOrder(blocks: readonly PageBlock[]): string[] {
+  const ids: string[] = [];
+  const walk = (list: readonly PageBlock[]) => {
+    for (const block of list) {
+      const pageId = (block.props as { pageId?: unknown } | undefined)?.pageId;
+      if (block.type === "page" && typeof pageId === "string") ids.push(pageId);
+      if (Array.isArray(block.children)) walk(block.children as PageBlock[]);
+    }
+  };
+  walk(blocks);
+  return ids;
+}
+
 function summaryOf(store: Store, record: ItemRecord): WorkspaceItemSummary {
   const person = record.updatedBy === null ? store.workspaces.itemPerson(record.id) : null;
   return { ...summary(record, record.kind === "page" ? pageFacts(store, record) : undefined), updatedByPerson: person };
@@ -475,6 +489,13 @@ export class WorkspaceItems extends EventEmitter<{
    * The items of a workspace, each page with what someone other than `viewer` changed in it since `viewer` last saw it:
    * "" is the owner, as the dashboard shows it; an agent's name for that agent.
    */
+  /** One item's entry in the sidebar, as `summaries` gives it, or null when it is gone. */
+  summaryOne(id: string): WorkspaceItemSummary | null {
+    const record = this.store.getItem(id);
+    if (!record) return null;
+    return this.summaries(record.groupId).find((each) => each.id === id) ?? null;
+  }
+
   summaries(groupId: string, viewer = ""): WorkspaceItemSummary[] {
     const records = this.store.listItems(groupId);
     const tree = this.pageTree(groupId, records);
@@ -1294,6 +1315,7 @@ export class WorkspaceItems extends EventEmitter<{
     if (JSON.stringify(blocks).length > MAX_CONTENT) {
       throw new CatervasError(413, "That is too large to save; a page may hold up to 8 MB.");
     }
+    const innerBefore = innerPageOrder(this.store.pages.blocks(record.id));
     const saved = this.store.inTransaction(() => {
       const bumped = this.store.saveItemContent(record.id, "", by, baseRevision);
       if (bumped) this.store.pages.save(record.id, blocks, bumped.name, by);
@@ -1301,8 +1323,11 @@ export class WorkspaceItems extends EventEmitter<{
     });
     if (!saved) throw stale(this.record(record.id));
     const item = full(saved, this.store);
+    // A save changes only this item's entry in the sidebar, such as when it last changed, so the whole list of the
+    // workspace is not sent again (scaling study, step 2); the entry goes with the note that the item changed. A save
+    // that moved the pages inside it changes their order in the sidebar, so the list is sent then.
     this.emit("item", item);
-    this.emit("list", record.groupId);
+    if (innerPageOrder(blocks).join("\n") !== innerBefore.join("\n")) this.emit("list", record.groupId);
     return item;
   }
 
@@ -1330,9 +1355,8 @@ export class WorkspaceItems extends EventEmitter<{
     const saved = this.store.saveItemContent(record.id, encode(content), by, baseRevision);
     if (!saved) throw stale(this.record(record.id));
     const item = full(saved, this.store);
+    // The sidebar shows when each item last changed: its entry goes with the note that the item changed.
     this.emit("item", item);
-    // The sidebar shows when each item last changed.
-    this.emit("list", record.groupId);
     return item;
   }
 
@@ -1663,6 +1687,23 @@ export class WorkspaceItems extends EventEmitter<{
       pages.push({ id: record.id, name: record.name, path, markdown: blocksToMarkdown(this.store.pages.blocks(record.id), innerLabels(this.store, record.id), links) });
     }
     return searchPages(pages, query);
+  }
+
+  /**
+   * Every page of a workspace with its path, its Markdown and when it last changed, for a reader that needs the
+   * workspace's documents as text, such as Visibility describing the brand. Pages in the Deleted list are left out.
+   */
+  pageTexts(groupId: string): (SearchablePage & { changedAt: number })[] {
+    const records = this.store.listItems(groupId).filter((record) => record.kind === "page");
+    const tree = this.pageTree(groupId, records);
+    const links = linkLabels(this.store, groupId);
+    return records.map((record) => ({
+      id: record.id,
+      name: record.name,
+      path: tree.facts(record.id)?.path ?? record.name,
+      markdown: blocksToMarkdown(this.store.pages.blocks(record.id), innerLabels(this.store, record.id), links),
+      changedAt: record.updatedAt,
+    }));
   }
 
   writePage(groupId: string, idOrName: string, markdown: string, by: string, revision?: number): WorkspaceItem {

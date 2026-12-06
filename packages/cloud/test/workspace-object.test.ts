@@ -6,7 +6,9 @@ import { Accounts } from "../src/accounts.js";
 import { workspaceRoutes } from "../src/workspace-routes.js";
 import type { AgentMirror } from "../src/agents-door.js";
 import type { Workspace } from "../src/workspace.js";
-import { PEOPLE_HEADER, PERSON_HEADER } from "../src/workspace-object.js";
+import { CAP_WORDS, PEOPLE_HEADER, PERSON_HEADER } from "../src/workspace-object.js";
+import { StandInBox } from "./stand-in-box.js";
+import { organisations } from "./worker.js";
 
 let made = 0;
 const ada = { id: "ada", email: "ada@example.com", name: "Ada" };
@@ -308,6 +310,48 @@ describe("a workspace's object", () => {
     expect(closed).toBe(4003);
   });
 
+  it("sends an agent's new events only to the dashboards that follow its chat, and says when none follows", async () => {
+    const { id, stub } = await setUp();
+    await stub.agentChanged("ag_followed", mirror("ag_followed", "Followed"));
+    const open = async () => {
+      const opened = await stub.fetch(`https://workspace/api/groups/${id}/stream`, {
+        headers: { upgrade: "websocket", [PERSON_HEADER]: JSON.stringify(ada) },
+      });
+      const socket = opened.webSocket!;
+      socket.accept();
+      const heard: { type: string; agentId?: string; seq?: number; error?: string }[] = [];
+      socket.addEventListener("message", (event) => {
+        if (event.data !== "pong") heard.push(JSON.parse(event.data as string));
+      });
+      return { socket, heard };
+    };
+    const follower = await open();
+    const other = await open();
+    const event = (seq: number) => ({ seq, sessionId: "ses_1", ts: seq, event: { type: "message.delta", role: "assistant", text: `part ${seq}` } }) as never;
+
+    // Nobody follows yet: the agent is told so, and stops sending.
+    expect(await stub.agentEvents("ag_followed", [event(1)])).toBe(0);
+
+    follower.socket.send(JSON.stringify({ type: "subscribe", agentId: "ag_followed" }));
+    await until(() => follower.heard.some((news) => news.type === "subscribed" && news.agentId === "ag_followed"));
+    expect(await stub.agentEvents("ag_followed", [event(2), event(3)])).toBe(1);
+    await until(() => follower.heard.filter((news) => news.type === "event").length === 2);
+    expect(follower.heard.filter((news) => news.type === "event").map((news) => news.seq)).toEqual([2, 3]);
+    // The dashboard that does not follow the agent gets none of its chat.
+    expect(other.heard.some((news) => news.type === "event")).toBe(false);
+
+    // An agent of another workspace, or none, cannot be followed.
+    other.socket.send(JSON.stringify({ type: "subscribe", agentId: "ag_elsewhere" }));
+    await until(() => other.heard.some((news) => news.type === "error"));
+    expect(other.heard.some((news) => news.type === "subscribed")).toBe(false);
+    expect(await stub.agentEvents("ag_elsewhere", [event(4)])).toBe(0);
+
+    // Once the dashboard that followed has gone, none follows.
+    follower.socket.close(1000);
+    await until(() => true);
+    await expect.poll(() => stub.agentEvents("ag_followed", [event(5)])).toBe(0);
+  });
+
   it("is put away while a dashboard is open, and wakes with its rows, its notices and the dashboard's connection", async () => {
     const { id, stub, call } = await setUp();
     await call("POST", `/api/groups/${id}/kanban/cards`, { title: "Before" });
@@ -340,6 +384,8 @@ describe("a workspace's object", () => {
 
   it("counts its running containers, and asks the limits socket before another wakes", async () => {
     const { stub } = await setUp(env.CEILING_WORKSPACES);
+    // Agents whose containers run: when a waking is refused, the workspace asks each counted agent, and keeps those that run.
+    for (const each of ["ag_1", "ag_2", "ag_3"]) StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
     expect(await stub.mayWake("ag_1")).toEqual({ allowed: true });
     expect(await stub.mayWake("ag_2")).toEqual({ allowed: true });
     // Already awake is allowed again; a third is past the ceiling the deployment gave.
@@ -349,6 +395,90 @@ describe("a workspace's object", () => {
     expect(await stub.containersRunning()).toEqual(["ag_1", "ag_2"]);
     await stub.containerSlept("ag_1");
     expect(await stub.mayWake("ag_3")).toEqual({ allowed: true });
+  });
+
+  it("caps the containers awake in one workspace, and leaves another workspace free to wake its own", async () => {
+    const one = await setUp(env.CAPPED_WORKSPACES);
+    const two = await setUp(env.CAPPED_WORKSPACES);
+    for (const each of ["cap_a1", "cap_a2", "cap_a3", "cap_b1"]) StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
+    expect(await one.stub.mayWake("cap_a1")).toEqual({ allowed: true });
+    expect(await one.stub.mayWake("cap_a2")).toEqual({ allowed: true });
+    const third = await one.stub.mayWake("cap_a3");
+    expect(third).toEqual({ allowed: false, reason: CAP_WORDS.workspace(2), full: "workspace" });
+    // The refused agent took no place anywhere, in the workspace or the deployment.
+    expect(await one.stub.containersRunning()).toEqual(["cap_a1", "cap_a2"]);
+    expect(await env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("all")).awake()).not.toContain("cap_a3");
+    // Another workspace is not affected.
+    expect(await two.stub.mayWake("cap_b1")).toEqual({ allowed: true });
+    // A sleep frees the place.
+    await one.stub.containerSlept("cap_a1");
+    expect(await one.stub.mayWake("cap_a3")).toEqual({ allowed: true });
+    for (const [stub, ids] of [[one.stub, ["cap_a2", "cap_a3"]], [two.stub, ["cap_b1"]]] as const) for (const id of ids) await stub.containerSlept(id);
+  });
+
+  it("gives back the place of a container that stopped before refusing for the workspace's cap", async () => {
+    const { stub } = await setUp(env.CAPPED_WORKSPACES);
+    for (const each of ["heal_1", "heal_2", "heal_3"]) StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
+    await stub.mayWake("heal_1");
+    await stub.mayWake("heal_2");
+    // heal_1's container stopped without telling its workspace.
+    StandInBox.for(env.AGENTS.idFromName("heal_1").toString(), env.FILES).running = false;
+    expect(await stub.mayWake("heal_3")).toEqual({ allowed: true });
+    expect((await stub.containersRunning()).sort()).toEqual(["heal_2", "heal_3"]);
+    for (const id of ["heal_1", "heal_2", "heal_3"]) await stub.containerSlept(id);
+  });
+
+  it("caps the containers awake in one organisation across its workspaces, and frees the place on sleep", async () => {
+    const one = await setUp(env.CAPPED_WORKSPACES);
+    const two = await setUp(env.CAPPED_WORKSPACES);
+    const other = await setUp(env.CAPPED_WORKSPACES);
+    organisations[one.id] = "org_caps";
+    organisations[two.id] = "org_caps";
+    organisations[other.id] = "org_other";
+    for (const each of ["org_a1", "org_a2", "org_b1", "org_b2", "org_c1"]) StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
+    expect(await one.stub.mayWake("org_a1")).toEqual({ allowed: true });
+    expect(await one.stub.mayWake("org_a2")).toEqual({ allowed: true });
+    expect(await two.stub.mayWake("org_b1")).toEqual({ allowed: true });
+    // The fourth in the organisation is refused, though its own workspace has room.
+    expect(await two.stub.mayWake("org_b2")).toEqual({ allowed: false, reason: CAP_WORDS.organisation(3), full: "organisation" });
+    expect(await two.stub.containersRunning()).toEqual(["org_b1"]);
+    const counted = env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("organisation:org_caps"));
+    expect((await counted.awake()).sort()).toEqual(["org_a1", "org_a2", "org_b1"]);
+    // Another organisation is not affected.
+    expect(await other.stub.mayWake("org_c1")).toEqual({ allowed: true });
+    // A sleep in one workspace frees a place for the other.
+    await one.stub.containerSlept("org_a1");
+    expect(await counted.awake()).not.toContain("org_a1");
+    expect(await two.stub.mayWake("org_b2")).toEqual({ allowed: true });
+    for (const [stub, ids] of [[one.stub, ["org_a2"]], [two.stub, ["org_b1", "org_b2"]], [other.stub, ["org_c1"]]] as const) for (const id of ids) await stub.containerSlept(id);
+  });
+
+  it("gives back the organisation's place when the deployment's ceiling refuses", async () => {
+    const { id, stub } = await setUp(env.CAPPED_WORKSPACES);
+    organisations[id] = "org_full_deployment";
+    StandInBox.for(env.AGENTS.idFromName("deep_1").toString(), env.FILES).running = true;
+    const all = env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("all"));
+    // The deployment is full: its ceiling in the tests is 50, taken by agents whose containers run.
+    const fillers = Array.from({ length: 50 }, (_, at) => `deep_fill_${at}`);
+    for (const each of fillers) {
+      StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
+      await all.take(each, 1_000);
+    }
+    try {
+      expect(await stub.mayWake("deep_1")).toEqual({ allowed: false, reason: CAP_WORDS.deployment, full: "deployment" });
+      expect(await env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("organisation:org_full_deployment")).awake()).toEqual([]);
+      expect(await stub.containersRunning()).toEqual([]);
+    } finally {
+      for (const each of fillers) await all.give(each);
+    }
+  });
+
+  it("applies no cap of its own when the deployment sets none", async () => {
+    const { stub } = await setUp();
+    const ids = ["free_1", "free_2", "free_3", "free_4"];
+    for (const each of ids) StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
+    for (const each of ids) expect(await stub.mayWake(each)).toEqual({ allowed: true });
+    for (const each of ids) await stub.containerSlept(each);
   });
 
   it("forgets everything of a deleted workspace", async () => {
@@ -374,3 +504,35 @@ async function until(check: () => boolean, ms = 3000): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+
+describe("the people a call names", () => {
+  it("are added to the workspace's list or brought up to date, and nobody is taken out", async () => {
+    const { stub } = await setUp();
+    await stub.setPeople([
+      { id: "ada", name: "Ada", role: "owner" },
+      { id: "bo", name: "Bo", role: "member" },
+    ]);
+    // The Worker sends only the caller, here Ada under a new name.
+    const response = await stub.fetch("https://workspace/api/groups/x/kanban", {
+      headers: { [PERSON_HEADER]: JSON.stringify(ada), [PEOPLE_HEADER]: JSON.stringify([{ id: "ada", name: "Ada Lovelace", role: "owner" }]) },
+    });
+    await response.text();
+    expect(await stub.peopleList()).toEqual([
+      { id: "ada", name: "Ada Lovelace", role: "owner" },
+      { id: "bo", name: "Bo", role: "member" },
+    ]);
+  });
+});
+
+describe("the count of a workspace's containers running", () => {
+  it("gives back, when a waking is refused, the place of an agent whose container no longer runs", async () => {
+    const { stub } = await setUp(env.CEILING_WORKSPACES);
+    const awake = `ag_up_${made}`;
+    StandInBox.for(env.AGENTS.idFromName(awake).toString(), env.FILES).running = true;
+    expect(await stub.mayWake(awake)).toEqual({ allowed: true });
+    // Counted as running, but its container stopped while nobody gave its place back.
+    expect(await stub.mayWake(`ag_gone_${made}`)).toEqual({ allowed: true });
+    expect(await stub.mayWake(`ag_new_${made}`)).toEqual({ allowed: true });
+    expect(await stub.containersRunning()).toEqual([awake, `ag_new_${made}`]);
+  });
+});

@@ -1,4 +1,4 @@
-import { previousWake } from "@catervas/core";
+import { previousWake, zipFiles } from "@catervas/core";
 import { z } from "zod";
 import { CatervasError } from "./errors.js";
 import type { Kanban } from "./kanban.js";
@@ -165,6 +165,20 @@ export class WorkspaceExports {
     if ((record.lastSuccessAt ?? 0) >= last) return false;
     if (record.lastAttemptAt !== null && record.lastAttemptAt >= last && now - record.lastAttemptAt < HOUR_MS) return false;
     return true;
+  }
+
+  /**
+   * The whole workspace as one zip file for its client, when the work ends (card kcard_81607cadb1): the same export as
+   * the scheduled one, made now, never locked and written to no storage. It holds no key, password or sign-in.
+   */
+  async forClient(groupId: string): Promise<{ name: string; bytes: Uint8Array }> {
+    const source = this.source(groupId);
+    const at = new Date(this.now());
+    const built = await buildExport(source, at);
+    const files: Record<string, Uint8Array> = Object.fromEntries(built.files);
+    files["manifest.json"] = new TextEncoder().encode(`${JSON.stringify(built.manifest, null, 2)}\n`);
+    const name = `${fileSafe(source.workspace.name, "workspace").replace(/\s+/g, "-")}-${at.toISOString().slice(0, 10)}.zip`;
+    return { name, bytes: zipFiles(files) };
   }
 
   /** Make an export now, whatever the schedule says. Answers the folder it was written to. */

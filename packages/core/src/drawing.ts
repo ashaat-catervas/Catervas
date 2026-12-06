@@ -328,6 +328,258 @@ function labelRoom(label: string): Record<string, unknown> {
   return label ? { width: label.length * LABEL_LETTER + 20, height: LABEL_HEIGHT, labelpos: "c" } : {};
 }
 
+// ---- arrows between groups, routed around boxes ------------------------------------------------
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+/** How far an arrow between groups keeps from a box or a group it passes, and how far it leaves its box straight. */
+const CLEAR = 12;
+const STUB = CLEAR + 6;
+/** What a bend costs in a route, in the same units as length, so that a route with fewer bends wins. */
+const BEND = 60;
+
+const OUTWARD: Record<BoardSide, Pt> = { left: { x: -1, y: 0 }, right: { x: 1, y: 0 }, top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 } };
+
+/** Where an arrow leaving a box by one side first stands clear of the box, straight out from where it leaves. */
+function stubOf(box: Rect, port: Pt, side: BoardSide): Pt {
+  switch (side) {
+    case "left":
+      return { x: box.x - STUB, y: port.y };
+    case "right":
+      return { x: box.x + box.width + STUB, y: port.y };
+    case "top":
+      return { x: port.x, y: box.y - STUB };
+    case "bottom":
+      return { x: port.x, y: box.y + box.height + STUB };
+  }
+}
+
+/** Whether a straight piece, across or down, runs through the inside of a rectangle; running along its edge does not. */
+function crosses(a: Pt, b: Pt, r: Rect): boolean {
+  const left = Math.min(a.x, b.x);
+  const right = Math.max(a.x, b.x);
+  const top = Math.min(a.y, b.y);
+  const bottom = Math.max(a.y, b.y);
+  return right > r.x + 0.5 && left < r.x + r.width - 0.5 && bottom > r.y + 0.5 && top < r.y + r.height - 0.5;
+}
+
+/** A small heap of numbers with their items, smallest first, for finding the cheapest route. */
+class Heap<T> {
+  private items: { cost: number; item: T }[] = [];
+  get size(): number {
+    return this.items.length;
+  }
+  push(cost: number, item: T): void {
+    const items = this.items;
+    items.push({ cost, item });
+    let at = items.length - 1;
+    while (at > 0) {
+      const up = (at - 1) >> 1;
+      if (items[up]!.cost <= items[at]!.cost) break;
+      [items[up], items[at]] = [items[at]!, items[up]!];
+      at = up;
+    }
+  }
+  pop(): { cost: number; item: T } {
+    const items = this.items;
+    const top = items[0]!;
+    const last = items.pop()!;
+    if (items.length > 0) {
+      items[0] = last;
+      let at = 0;
+      for (;;) {
+        const l = 2 * at + 1;
+        const r = l + 1;
+        let low = at;
+        if (l < items.length && items[l]!.cost < items[low]!.cost) low = l;
+        if (r < items.length && items[r]!.cost < items[low]!.cost) low = r;
+        if (low === at) break;
+        [items[low], items[at]] = [items[at]!, items[low]!];
+        at = low;
+      }
+    }
+    return top;
+  }
+}
+
+/**
+ * A path for an arrow between two boxes that goes around every rectangle in `blocked`, made of pieces across and
+ * down. The arrow may leave and arrive by any side of its boxes; each pair of sides is tried at once, and the path
+ * with the least length plus BEND for each bend wins. The lines the path can run along are the edges of the blocked
+ * rectangles, kept CLEAR away, so a path always passes boxes with room to spare. Pieces earlier arrows already use
+ * cost more, so that two arrows take different lines where they can. Null when every way is blocked.
+ */
+function routeAround(
+  from: Rect & { shape?: string },
+  to: Rect & { shape?: string },
+  blocked: Rect[],
+  used: Set<string>,
+): { points: Pt[]; fromSide: BoardSide; toSide: BoardSide } | null {
+  const sides: BoardSide[] = ["right", "left", "bottom", "top"];
+  const starts = sides.map((side) => {
+    const port = sideMiddle(from, side);
+    return { side, port, stub: stubOf(from, port, side) };
+  });
+  const ends = sides.map((side) => {
+    const port = sideMiddle(to, side);
+    return { side, port, stub: stubOf(to, port, side) };
+  });
+  const walls = [...blocked, from, to].map((r) => ({ x: r.x - CLEAR, y: r.y - CLEAR, width: r.width + 2 * CLEAR, height: r.height + 2 * CLEAR }));
+  const all = [...walls, ...starts.map((s) => ({ ...s.stub, width: 0, height: 0 })), ...ends.map((e) => ({ ...e.stub, width: 0, height: 0 }))];
+  const margin = 3 * CLEAR;
+  const minX = Math.min(...all.map((r) => r.x)) - margin;
+  const maxX = Math.max(...all.map((r) => r.x + r.width)) + margin;
+  const minY = Math.min(...all.map((r) => r.y)) - margin;
+  const maxY = Math.max(...all.map((r) => r.y + r.height)) + margin;
+  const xs = [...new Set([minX, maxX, ...walls.flatMap((r) => [r.x, r.x + r.width]), ...starts.map((s) => s.stub.x), ...ends.map((e) => e.stub.x)])].sort((a, b) => a - b);
+  const ys = [...new Set([minY, maxY, ...walls.flatMap((r) => [r.y, r.y + r.height]), ...starts.map((s) => s.stub.y), ...ends.map((e) => e.stub.y)])].sort((a, b) => a - b);
+  const xAt = new Map(xs.map((x, i) => [x, i]));
+  const yAt = new Map(ys.map((y, i) => [y, i]));
+  const open = (i: number, j: number) => !walls.some((r) => xs[i]! > r.x + 0.5 && xs[i]! < r.x + r.width - 0.5 && ys[j]! > r.y + 0.5 && ys[j]! < r.y + r.height - 0.5);
+  // A way out of a box is usable when its straight piece crosses no other box and ends clear of everything.
+  const stubOpen = (port: Pt, stub: Pt) => !blocked.some((r) => crosses(port, stub, r)) && !walls.some((r) => crosses(stub, stub, r));
+  // A state is a crossing of the lines and the direction the path arrived in it: 0 across, 1 down.
+  const key = (i: number, j: number, d: number) => (i * ys.length + j) * 2 + d;
+  const best = new Map<number, number>();
+  const back = new Map<number, number>();
+  const heap = new Heap<number>();
+  const startOf = new Map<number, (typeof starts)[number]>();
+  for (const start of starts) {
+    if (!stubOpen(start.port, start.stub)) continue;
+    const i = xAt.get(start.stub.x)!;
+    const j = yAt.get(start.stub.y)!;
+    const d = start.side === "left" || start.side === "right" ? 0 : 1;
+    // Leaving against the flow, or out of the back of a box, is allowed but costs as much as a bend.
+    const k = key(i, j, d);
+    const cost = start.side === "right" || start.side === "bottom" ? 0 : BEND / 2;
+    if (cost < (best.get(k) ?? Infinity)) {
+      best.set(k, cost);
+      startOf.set(k, start);
+      heap.push(cost, k);
+    }
+  }
+  const endAt = new Map<number, (typeof ends)[number][]>();
+  for (const end of ends) {
+    if (!stubOpen(end.port, end.stub)) continue;
+    const at = xAt.get(end.stub.x)! * ys.length + yAt.get(end.stub.y)!;
+    endAt.set(at, [...(endAt.get(at) ?? []), end]);
+  }
+  let found: { k: number; end: (typeof ends)[number]; cost: number } | null = null;
+  while (heap.size > 0) {
+    const { cost, item: k } = heap.pop();
+    if (cost > (best.get(k) ?? Infinity)) continue;
+    if (found && cost >= found.cost) break;
+    const d = k % 2;
+    const cell = (k - d) / 2;
+    const i = Math.floor(cell / ys.length);
+    const j = cell % ys.length;
+    for (const end of endAt.get(cell) ?? []) {
+      const arrive = end.side === "left" || end.side === "right" ? 0 : 1;
+      const total = cost + (arrive === d ? 0 : BEND) + (end.side === "left" || end.side === "top" ? 0 : BEND / 2);
+      if (!found || total < found.cost) found = { k, end, cost: total };
+    }
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const ni = i + di;
+      const nj = j + dj;
+      if (ni < 0 || nj < 0 || ni >= xs.length || nj >= ys.length || !open(ni, nj)) continue;
+      const a = { x: xs[i]!, y: ys[j]! };
+      const b = { x: xs[ni]!, y: ys[nj]! };
+      if (walls.some((r) => crosses(a, b, r))) continue;
+      const nd = di !== 0 ? 0 : 1;
+      const length = Math.abs(b.x - a.x) + Math.abs(b.y - a.y);
+      const piece = di !== 0 ? `x${Math.min(a.x, b.x)},${Math.max(a.x, b.x)},${a.y}` : `y${a.x},${Math.min(a.y, b.y)},${Math.max(a.y, b.y)}`;
+      const next = cost + length * (used.has(piece) ? 1.5 : 1) + (nd === d ? 0 : BEND);
+      const nk = key(ni, nj, nd);
+      if (next < (best.get(nk) ?? Infinity)) {
+        best.set(nk, next);
+        back.set(nk, k);
+        heap.push(next, nk);
+      }
+    }
+  }
+  if (!found) return null;
+  // Back from the end to the state the path began in, which says by which side it left.
+  const cells: Pt[] = [];
+  let k = found.k;
+  for (;;) {
+    const cell = (k - (k % 2)) / 2;
+    cells.unshift({ x: xs[Math.floor(cell / ys.length)]!, y: ys[cell % ys.length]! });
+    const prev = back.get(k);
+    if (prev === undefined) break;
+    k = prev;
+  }
+  const start = startOf.get(k)!;
+  const raw = [start.port, ...cells, found.end.port];
+  // Only the corners are kept: a point in a straight line between its neighbours adds nothing.
+  const points: Pt[] = [];
+  for (const point of raw) {
+    const last = points[points.length - 1];
+    if (last && last.x === point.x && last.y === point.y) continue;
+    const before = points[points.length - 2];
+    if (before && last && ((before.x === last.x && last.x === point.x) || (before.y === last.y && last.y === point.y))) points[points.length - 1] = point;
+    else points.push(point);
+  }
+  for (let at = 1; at < points.length; at++) {
+    const a = points[at - 1]!;
+    const b = points[at]!;
+    used.add(a.y === b.y ? `x${Math.min(a.x, b.x)},${Math.max(a.x, b.x)},${a.y}` : `y${a.x},${Math.min(a.y, b.y)},${Math.max(a.y, b.y)}`);
+  }
+  return { points: hugCorners(points), fromSide: start.side, toSide: found.end.side };
+}
+
+/** How close to each corner the extra points of a route sit, which is about the radius of the rounded corner drawn. */
+const CORNER = 14;
+
+/**
+ * The board draws a route as a smooth curve that only bends toward each point between its ends, so across a long
+ * straight piece the curve cuts the corner by a wide margin and can pass over a box. Two extra points next to each
+ * corner, CORNER away along each piece, keep the curve on the route with a small rounded corner.
+ */
+function hugCorners(points: Pt[]): Pt[] {
+  if (points.length < 3) return points;
+  const out: Pt[] = [points[0]!];
+  for (let at = 1; at < points.length - 1; at++) {
+    const before = points[at - 1]!;
+    const corner = points[at]!;
+    const after = points[at + 1]!;
+    const toward = (from: Pt, length: number): Pt => {
+      const span = Math.abs(from.x - corner.x) + Math.abs(from.y - corner.y);
+      const share = span === 0 ? 0 : Math.min(length, span / 2) / span;
+      return { x: corner.x + (from.x - corner.x) * share, y: corner.y + (from.y - corner.y) * share };
+    };
+    out.push(toward(before, CORNER), corner, toward(after, CORNER));
+  }
+  out.push(points[points.length - 1]!);
+  return out;
+}
+
+/**
+ * Where an arrow's words go along its path: the middle of its longest straight piece that leaves the words clear of
+ * every box and of the words already placed, or the middle of its longest piece when none does.
+ */
+function wordsPlace(points: Pt[], label: string, boxes: Rect[], taken: Rect[]): Pt {
+  const width = label.length * LABEL_LETTER + 20;
+  const pieces = points.slice(1).map((b, at) => ({ a: points[at]!, b, length: Math.abs(b.x - points[at]!.x) + Math.abs(b.y - points[at]!.y) }));
+  pieces.sort((p, q) => q.length - p.length);
+  const room = (centre: Pt): Rect => ({ x: centre.x - width / 2, y: centre.y - LABEL_HEIGHT / 2, width, height: LABEL_HEIGHT });
+  const free = (r: Rect) => ![...boxes, ...taken].some((o) => r.x < o.x + o.width && o.x < r.x + r.width && r.y < o.y + o.height && o.y < r.y + r.height);
+  for (const { a, b } of pieces) {
+    // Along the piece, from its middle outward, in steps of a quarter.
+    for (const share of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+      const centre = { x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share };
+      const r = room(centre);
+      if (free(r)) {
+        taken.push(r);
+        return centre;
+      }
+    }
+  }
+  const { a, b } = pieces[0]!;
+  const centre = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  taken.push(room(centre));
+  return centre;
+}
+
 /**
  * Arrange a drawing with dagre, a widely used open-source package for laying
  * out boxes joined by arrows, in two levels. First the boxes of each group
@@ -484,6 +736,36 @@ export function arrange(input: Pick<DrawingInput, "boxes" | "arrows" | "directio
     points[0] = sideMiddle({ ...from, shape: shapes.get(arrow.from) }, fromSide);
     points[points.length - 1] = sideMiddle({ ...to, shape: shapes.get(arrow.to) }, toSide);
     return { points, ...(label && { label }), fromSide, toSide };
+  });
+
+  // Arrows between groups: dagre's path runs from group to group and does not see the boxes inside them, so it can
+  // cross a box or a group's words, and several arrows between two groups put their words in one spot. Each such
+  // arrow is routed again around every box it does not join and every group that holds neither of its boxes, and
+  // its words go where they cover no box and no other words. Words of arrows inside groups are placed first.
+  const pictures = boxes.map((box) => ({ ...box, shape: shapes.get(box.id) }));
+  const taken: Rect[] = arrows.flatMap((arrow, index) =>
+    isInside(input.arrows[index]!) && arrow.label
+      ? [{ x: arrow.label.x - (input.arrows[index]!.label.length * LABEL_LETTER + 20) / 2, y: arrow.label.y - LABEL_HEIGHT / 2, width: input.arrows[index]!.label.length * LABEL_LETTER + 20, height: LABEL_HEIGHT }]
+      : [],
+  );
+  const used = new Set<string>();
+  input.arrows.forEach((arrow, index) => {
+    if (isInside(arrow) || arrow.from === arrow.to) return;
+    const fromGroup = input.boxes.find((box) => box.id === arrow.from)!.group;
+    const toGroup = input.boxes.find((box) => box.id === arrow.to)!.group;
+    // Between two boxes in no group, dagre already sees both boxes as boxes and routes around the others.
+    if (!fromGroup && !toGroup) return;
+    const blocked: Rect[] = [
+      ...pictures.filter((box) => box.id !== arrow.from && box.id !== arrow.to),
+      ...groups.filter((group) => group.id !== fromGroup && group.id !== toGroup),
+    ];
+    const route = routeAround({ ...byId.get(arrow.from)!, shape: shapes.get(arrow.from) }, { ...byId.get(arrow.to)!, shape: shapes.get(arrow.to) }, blocked, used);
+    if (!route) return;
+    const placed = arrows[index]!;
+    placed.points = route.points;
+    placed.fromSide = route.fromSide;
+    placed.toSide = route.toSide;
+    if (arrow.label) placed.label = wordsPlace(route.points, arrow.label, boxes, taken);
   });
 
   // Start at 0,0, whatever dagre's own corner was.

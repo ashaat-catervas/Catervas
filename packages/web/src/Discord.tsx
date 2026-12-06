@@ -8,7 +8,7 @@ const COMMANDS: [string, string][] = [
   ["/agents", "lists your agents and what each is doing"],
   ["/status", "says what this channel's agent is doing"],
   ["/start, /stop, /restart", "run this channel's agent"],
-  ["/new", "begins a new conversation"],
+  ["/new", "begins a new conversation in an agent's own channel. In a workspace's channel, tag the bot instead"],
   ["/cancel", "stops the reply being written"],
 ];
 
@@ -38,7 +38,7 @@ export function Discord({
       <div className="mx-auto w-full max-w-3xl">
         <PageHeader
           title="Discord"
-          subtitle="A second way to reach your agents, for when you are away from this machine. Each agent gets its own private channel in your Discord server, and the bot is one you register yourself, so nothing passes through anyone else's service."
+          subtitle="A second way to reach your agents, for when you are away from this machine. Each workspace gets its own private channel in your Discord server, and the bot is one you register yourself, so nothing passes through anyone else's service."
           onBack={onBack}
           alwaysBack={alwaysBack}
         />
@@ -183,10 +183,12 @@ function Connected({ status }: { status: DiscordStatus }) {
         <h2 className="text-[13px] font-semibold">Connected</h2>
         <p className="mt-2 max-w-prose text-[13px]">
           The bot <b className="font-medium">{status.botName}</b> is in{" "}
-          <b className="font-medium">{status.serverName}</b>. Each agent has a
+          <b className="font-medium">{status.serverName}</b>. Each workspace has a
           channel there, under the heading Catervas, which only you and the bot can
-          see. Write in a channel to talk to that agent. When an agent asks for
-          approval, the question arrives with buttons to answer it.
+          see. To start a chat with a workspace's agent, write in its channel and tag
+          the bot. The chat goes on in a thread of its own. An agent in no workspace
+          has a channel of its own. When an agent asks for approval, the question
+          arrives with buttons to answer it.
         </p>
       </section>
       <section className="panel">

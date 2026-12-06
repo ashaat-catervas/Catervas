@@ -32,7 +32,7 @@ import { cloudJobShelf } from "./ecosystems.js";
 export type WorkspaceNews =
   | { type: "groups"; groups: GroupView[] }
   | { type: "board"; board: BoardView }
-  | { type: "item"; item: unknown }
+  | { type: "itemChanged"; groupId: string; id: string; revision: number }
   | { type: "kanban"; groupId: string }
   | { type: "goal"; goal: unknown }
   | { type: "jobs"; jobs: JobStatus[] }
@@ -186,6 +186,8 @@ export class Workspace {
       },
       () => options.people(),
     );
+    // A card that lands in a column starts the jobs that wake for it, as on a person's computer (card kcard_716c18fa97).
+    this.kanban.on("landed", (landing) => this.jobs.onCardLanded(landing));
     // Each question answered on Waiting on you goes on the workspace's Decisions page, as on a person's own computer.
     this.kanban.onAnswer(new DecisionsRecorder(this.items));
     this.cardMoves = new CardMoves(
@@ -195,7 +197,10 @@ export class Workspace {
       (groupId) => options.agents.members(groupId).map(({ id, name, jobsOnly }) => ({ id, name, jobsOnly })),
       () => options.people(),
     );
-    this.items.on("item", (item: unknown) => options.tell({ type: "item", item }));
+    // Only which item changed: a dashboard that has it open reads it again (see the daemon's api.ts).
+    this.items.on("item", (item: { groupId: string; id: string; revision: number }) =>
+      options.tell({ type: "itemChanged", groupId: item.groupId, id: item.id, revision: item.revision }),
+    );
     this.items.on("list", () => this.changed());
     // The dashboard reads the pages of the board it shows again; the board itself is not sent, as it can be large.
     this.kanban.on("changed", (groupId: string) => options.tell({ type: "kanban", groupId }));

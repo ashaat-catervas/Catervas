@@ -1,21 +1,36 @@
 import { describe, expect, it } from "vitest";
-import { IN_APPS_AT_FIRST, movePlace, railLayoutFrom } from "../src/railApps";
+import { IN_APPS_AT_FIRST, movePlace, NEW_FOR_MS, newPlaces, railLayoutFrom } from "../src/railApps";
 import { addedTabsFrom, ALL_TABS, MAIN_TABS, tabRow } from "../src/tabRow";
 
+describe("the New tag in the Apps menu", () => {
+  it("shows Visibility as new for two weeks from the first time this browser shows it", () => {
+    const first = newPlaces(null, 1000);
+    expect(first.shown).toEqual(["visibility"]);
+    expect(newPlaces(first.save, 1000 + NEW_FOR_MS - 1).shown).toEqual(["visibility"]);
+    expect(newPlaces(first.save, 1000 + NEW_FOR_MS).shown).toEqual([]);
+    // The first time is kept, not moved on by later visits.
+    expect(JSON.parse(newPlaces(first.save, 5000).save)).toEqual({ visibility: 1000 });
+    expect(newPlaces("not json", 7).shown).toEqual(["visibility"]);
+  });
+});
+
 describe("the places on the dark rail and behind Apps", () => {
-  it("keeps Board, Schedule and Whiteboards behind Apps in a new browser", () => {
-    expect(railLayoutFrom(null)).toEqual({ rail: ["pages", "files", "library"], apps: ["board", "jobs", "whiteboards"] });
+  it("keeps Board, Email, Schedule, Whiteboards and Visibility behind Apps in a new browser", () => {
+    expect(railLayoutFrom(null)).toEqual({ rail: ["pages", "files", "library"], apps: ["board", "email", "jobs", "whiteboards", "visibility"] });
     expect(railLayoutFrom("not json").apps).toEqual(IN_APPS_AT_FIRST);
   });
 
   it("keeps the order the person chose, and puts a place it never saw where a new browser would", () => {
     const saved = JSON.stringify({ rail: ["jobs", "pages"], apps: ["whiteboards", "board"] });
-    expect(railLayoutFrom(saved)).toEqual({ rail: ["jobs", "pages", "files", "library"], apps: ["whiteboards", "board"] });
+    // Visibility came on 5 December 2026, and Email came back the same day, after this layout was saved: each goes behind
+    // Apps, after the lowest of the places before it.
+    expect(railLayoutFrom(saved)).toEqual({ rail: ["jobs", "pages", "files", "library"], apps: ["whiteboards", "board", "email", "visibility"] });
   });
 
-  it("reads a layout saved while Calendar and Email were places without them", () => {
+  it("reads a layout saved while Calendar and Email were places without the Calendar, and keeps Email where it was", () => {
+    // The Calendar left on 29 November 2026; Email came back on 5 December 2026.
     const saved = JSON.stringify({ rail: ["email", "pages"], apps: ["calendar", "board", "jobs"] });
-    expect(railLayoutFrom(saved)).toEqual({ rail: ["pages", "files", "library"], apps: ["board", "jobs", "whiteboards"] });
+    expect(railLayoutFrom(saved)).toEqual({ rail: ["email", "pages", "files", "library"], apps: ["board", "jobs", "whiteboards", "visibility"] });
   });
 
   it("forgets places that no longer exist and counts a place on both sides only once, on the rail", () => {
@@ -30,9 +45,9 @@ describe("the places on the dark rail and behind Apps", () => {
     const start = railLayoutFrom(null);
     expect(movePlace(start, "jobs", "rail", "files").rail).toEqual(["pages", "jobs", "files", "library"]);
     expect(movePlace(start, "jobs", "rail").rail).toEqual(["pages", "files", "library", "jobs"]);
-    expect(movePlace(start, "jobs", "rail").apps).toEqual(["board", "whiteboards"]);
+    expect(movePlace(start, "jobs", "rail").apps).toEqual(["board", "email", "whiteboards", "visibility"]);
     expect(movePlace(start, "pages", "apps").apps).toEqual([...IN_APPS_AT_FIRST, "pages"]);
-    expect(movePlace(start, "whiteboards", "apps", "board").apps).toEqual(["whiteboards", "board", "jobs"]);
+    expect(movePlace(start, "whiteboards", "apps", "board").apps).toEqual(["whiteboards", "board", "email", "jobs", "visibility"]);
   });
 
   it("changes nothing when a place is dropped on itself", () => {
@@ -68,8 +83,8 @@ describe("the tabs of a workspace's page", () => {
 
   it("reads back only tabs that exist and are not already main", () => {
     expect(addedTabsFrom('["jobs","board","gone","jobs"]', ALL_TABS)).toEqual(["jobs"]);
-    // Calendar and Email left on 29 November 2026; a browser that added them keeps the rest.
-    expect(addedTabsFrom('["calendar","email","list"]', ALL_TABS)).toEqual(["list"]);
+    // The Calendar left on 29 November 2026; a browser that added it keeps the rest. Email came back on 5 December 2026.
+    expect(addedTabsFrom('["calendar","email","list"]', ALL_TABS)).toEqual(["email", "list"]);
     expect(addedTabsFrom("{}", ALL_TABS)).toEqual([]);
     expect(addedTabsFrom(null, ALL_TABS)).toEqual([]);
   });

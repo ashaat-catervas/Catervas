@@ -3,8 +3,9 @@ import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
 import { AgentSaves } from "../src/agent-files.js";
+import { AGENTS_PER_WORKSPACE } from "../src/worker.js";
 import { StandInBox } from "./stand-in-box.js";
-import { agentSettings, services } from "./worker.js";
+import { agentSettings, services, workspaceCaps } from "./worker.js";
 
 type Answer = { status: number; body: any };
 const worker = (exports as unknown as { default: Fetcher }).default;
@@ -44,7 +45,7 @@ async function agent() {
   const created = await call("ada", "POST", "/api/agents", { name: "Ann", harness: { id: "claude-code" }, groupId: group.body.id });
   expect(created.status).toBe(201);
   const id = created.body.id as string;
-  expect(created.body).toMatchObject({ name: "Ann", asleep: true, size: "standard-1", state: "stopped" });
+  expect(created.body).toMatchObject({ name: "Ann", asleep: true, size: "small", state: "stopped" });
   const session = await call("ada", "POST", `/api/agents/${id}/sessions`);
   expect(session.status).toBe(201);
   return { id, groupId: group.body.id as string, sessionId: session.body.id as string, box: boxOf(id) };
@@ -67,6 +68,9 @@ async function asleep(id: string): Promise<void> {
 afterEach(() => {
   agentSettings.imageVersion = "v1";
   agentSettings.idleMs = 1_000;
+  agentSettings.waitRetryMs = 60_000;
+  agentSettings.waitLimitMs = 3_600_000;
+  delete workspaceCaps.workspace;
 });
 
 describe("an agent's object", () => {
@@ -100,6 +104,44 @@ describe("an agent's object", () => {
     expect(events.filter((each) => each.event.type === "error")).toEqual([]);
   });
 
+  it("sends a message into the reply that is going, which the agent reads at its next pause, without a second turn", async () => {
+    const { id, sessionId } = await agent();
+    agentSettings.idleMs = 60_000;
+    await send(id, sessionId, "slow 1500");
+    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.activity === "busy");
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.canSteer).toBe(true);
+    const steered = await call("ada", "POST", `/api/agents/${id}/sessions/${sessionId}/steer`, { text: "keep it short" });
+    expect(steered).toMatchObject({ status: 202, body: { ok: true, outcome: "steered" } });
+    await until(async () => (await said(id, sessionId)).includes("done slowly"));
+    expect(await said(id, sessionId)).toEqual(["steered: keep it short. ", "done slowly"]);
+    const events = (await call("ada", "GET", `/api/agents/${id}/events?session=${sessionId}&limit=2000`)).body as { event: { type: string; role?: string; text?: string; steer?: boolean } }[];
+    expect(events.filter((each) => each.event.type === "message.delta" && each.event.role === "user").map((each) => [each.event.text, each.event.steer ?? false])).toEqual([
+      ["slow 1500", false],
+      ["keep it short", true],
+    ]);
+    expect(events.filter((each) => each.event.type === "turn.start")).toHaveLength(1);
+  });
+
+  it("sends a message as an ordinary one when no reply is going, and refuses it while a program that cannot steer works", async () => {
+    // The harness says at its start whether it can steer, and the first conversation starts it, so the box is told first.
+    const group = await call("ada", "POST", "/api/groups", { name: `Agents ${++made}` });
+    const id = (await call("ada", "POST", "/api/agents", { name: "Ann", harness: { id: "claude-code" }, groupId: group.body.id })).body.id as string;
+    StandInBox.for(env.AGENTS.idFromName(id).toString(), env.FILES).canSteer = false;
+    const sessionId = (await call("ada", "POST", `/api/agents/${id}/sessions`)).body.id as string;
+    agentSettings.idleMs = 60_000;
+    const idle = await call("ada", "POST", `/api/agents/${id}/sessions/${sessionId}/steer`, { text: "hello" });
+    expect(idle).toMatchObject({ status: 202, body: { outcome: "sent" } });
+    await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+    const fresh = sessionId;
+    await send(id, fresh, "slow 800");
+    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.activity === "busy");
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.canSteer).toBe(false);
+    const refused = await call("ada", "POST", `/api/agents/${id}/sessions/${fresh}/steer`, { text: "stop that" });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toContain("cannot read a message in the middle of its work");
+    expect((await call("ada", "POST", `/api/agents/${id}/sessions/${fresh}/steer`, { text: " " })).status).toBe(400);
+  });
+
   it("answers with every field the dashboard reads of an agent and its conversations, and lists the agent programs offered", async () => {
     const { id, groupId, sessionId } = await agent();
     const view = (await call("ada", "GET", `/api/agents/${id}`)).body;
@@ -126,7 +168,10 @@ describe("an agent's object", () => {
     expect((await call("ada", "GET", `/api/agents/${id}/previews`)).body).toEqual([]);
     const harnesses = await call("ada", "GET", "/api/harnesses");
     expect(harnesses.status).toBe(200);
-    expect(harnesses.body).toEqual([expect.objectContaining({ id: "claude-code", installed: true, supported: true, container: true, install: null })]);
+    expect(harnesses.body).toEqual([
+      expect.objectContaining({ id: "goose", installed: true, supported: true, container: true, install: null }),
+      expect.objectContaining({ id: "claude-code", installed: true, supported: true, container: true, install: null }),
+    ]);
   });
 
   it("gives the number of its newest event in its view, so that a dashboard with no live connection knows when to read more", async () => {
@@ -250,8 +295,9 @@ describe("an agent's object", () => {
     const { id, sessionId, box } = await agent();
     agentSettings.idleMs = 60_000;
     await send(id, sessionId, "oom");
-    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.size === "standard-2");
-    await until(() => box.running && box.size === "standard-2");
+    // A new agent starts small, with 1 GiB, and moves up to standard-1, with 4 GiB.
+    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.size === "standard-1");
+    await until(() => box.running && box.size === "standard-1");
     await until(async () => (await said(id, sessionId)).some((each) => /^echo: A command you ran was stopped/.test(each)));
   });
 
@@ -260,10 +306,10 @@ describe("an agent's object", () => {
     agentSettings.idleMs = 60_000;
     box.destroyWay = "hangs";
     await send(id, sessionId, "oom");
-    await until(() => box.running && box.size === "standard-2");
+    await until(() => box.running && box.size === "standard-1");
     box.destroyWay = "normal";
     await until(async () => (await said(id, sessionId)).some((each) => /^echo: A command you ran was stopped/.test(each)));
-    expect((await call("ada", "GET", `/api/agents/${id}`)).body).toMatchObject({ state: "running", size: "standard-2" });
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body).toMatchObject({ state: "running", size: "standard-1" });
   });
 
   it("goes to sleep when the stop of its container fails or never answers but the container ended", async () => {
@@ -372,6 +418,8 @@ describe("an agent's object", () => {
 
   it("counts every awake container of the deployment in one place, and refuses one past the ceiling", async () => {
     const count = env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("ceiling-test"));
+    // Agents whose containers run: when the count is full it asks each counted agent, and keeps those that run.
+    for (const each of ["ag_a", "ag_b", "ag_c"]) StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
     expect(await count.take("ag_a", 2)).toEqual({ allowed: true, running: 1 });
     expect(await count.take("ag_a", 2)).toEqual({ allowed: true, running: 1 });
     expect(await count.take("ag_b", 2)).toEqual({ allowed: true, running: 2 });
@@ -384,6 +432,24 @@ describe("an agent's object", () => {
     expect(await all.awake()).toContain(id);
     await env.AGENTS.get(env.AGENTS.idFromName(id)).sleepNow();
     expect(await all.awake()).not.toContain(id);
+  });
+
+  it("gives back its place in the counts when it finds that its container stopped while nobody watched", async () => {
+    const { id, groupId, box } = await agent();
+    const all = env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("all"));
+    const workspace = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+    const object = env.AGENTS.get(env.AGENTS.idFromName(id));
+    expect(await all.awake()).toContain(id);
+    // A running container keeps its place.
+    await object.giveBackPlace();
+    expect(await all.awake()).toContain(id);
+    // The container stopped while the agent's object was gone, as during a release, so nobody gave its place back.
+    // An object started again calls this when it finds its container stopped (evicting the object here hangs the
+    // test runtime, which keeps the stand-in container's link open, so the call is made directly).
+    box.running = false;
+    await object.giveBackPlace();
+    expect(await all.awake()).not.toContain(id);
+    expect(await workspace.containersRunning()).not.toContain(id);
   });
 
   it("offers the harness's model, effort and mode, keeps an Owner's choice across sleep, and refuses a Member", async () => {
@@ -412,6 +478,60 @@ describe("an agent's object", () => {
     expect(refused.status).toBe(403);
     expect(refused.body.error).toMatch(/Only an Owner/);
   });
+  it("sends its chat over the workspace's connection to a dashboard that follows it, in order, and to no other", async () => {
+    agentSettings.idleMs = 60_000;
+    const { id, groupId, sessionId } = await agent();
+    const open = async () => {
+      const opened = await worker.fetch(`https://catervas.test/api/groups/${groupId}/stream`, { headers: { [STAND_IN_HEADER]: "ada", upgrade: "websocket" } });
+      const socket = opened.webSocket!;
+      socket.accept();
+      const heard: { type: string; agentId?: string; seq?: number; from?: number; event?: { type: string; role?: string; text?: string } }[] = [];
+      socket.addEventListener("message", (message) => {
+        if (message.data !== "pong") heard.push(JSON.parse(message.data as string));
+      });
+      return { socket, heard };
+    };
+    const follower = await open();
+    const other = await open();
+    follower.socket.send(JSON.stringify({ type: "subscribe", agentId: id }));
+    const subscribed = await until(() => follower.heard.find((each) => each.type === "subscribed"));
+    // The number of the last event kept: what came before it is the dashboard's to read once.
+    const kept = (await call("ada", "GET", `/api/agents/${id}/events?limit=2000`)).body as { seq: number }[];
+    expect(subscribed.from).toBe(kept.at(-1)?.seq ?? 0);
+
+    await send(id, sessionId, "hello");
+    const live = () => follower.heard.filter((each) => each.type === "event" && each.agentId === id);
+    await until(() => live().some((each) => each.event?.role === "assistant" && each.event.text === "echo: hello"));
+    await until(() => live().some((each) => each.event?.type === "turn.end"));
+    // Every event after the number given came over the connection, once each and in order.
+    const all = (await call("ada", "GET", `/api/agents/${id}/events?after=${subscribed.from}&limit=2000`)).body as { seq: number }[];
+    expect(live().map((each) => each.seq)).toEqual(all.map((each) => each.seq));
+    // The dashboard that does not follow the agent hears that it changed, but none of its chat.
+    expect(other.heard.some((each) => each.type === "agent")).toBe(true);
+    expect(other.heard.some((each) => each.type === "event")).toBe(false);
+
+    // Nothing is left on its way when the test ends: wait until nothing more comes, then close both.
+    let count = -1;
+    await until(async () => {
+      const now = follower.heard.length + other.heard.length;
+      const quiet = now === count;
+      count = now;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return quiet && follower.heard.length + other.heard.length === now;
+    });
+    for (const { socket } of [follower, other]) {
+      const closed = new Promise((resolve) => socket.addEventListener("close", resolve));
+      socket.close(1000, "Done.");
+      await closed;
+    }
+    const workspaceStub = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+    await until(() => runInDurableObject(workspaceStub, (_instance, state) => state.getWebSockets().length === 0));
+    // With nobody following, the agent's next events go nowhere, and the agent stops sending them.
+    await send(id, sessionId, "after");
+    await until(async () => (await said(id, sessionId)).includes("echo: after"));
+    await until(() => runInDurableObject(env.AGENTS.get(env.AGENTS.idFromName(id)), (_instance, state) => state.storage.kv.get("agent.watched") === undefined));
+  });
+
   it("tells open dashboards the model, effort and mode as soon as a conversation opens, and at once when an Owner changes one", async () => {
     // The agent sleeps only when the test puts it to sleep, not by itself between two calls.
     agentSettings.idleMs = 60_000;
@@ -539,6 +659,22 @@ describe("an agent's object", () => {
     expect(all.choices.map((each: { value: string }) => each.value)).toEqual(["claude-sonnet-5-5", "claude-opus-5-5"]);
   });
 
+  it("lists the agents from the views their workspace keeps, in one call to the workspace, and reads an agent it lacks once", async () => {
+    const { id, groupId } = await agent();
+    const workspace = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+    // The agent told its workspace how it stands, and the list is that view, as the agent's own object gives it.
+    const own = (await call("ada", "GET", `/api/agents/${id}`)).body;
+    const listed = (await call("ada", "GET", "/api/agents")).body.find((each: { id: string }) => each.id === id);
+    expect(listed).toMatchObject({ id, name: own.name, state: own.state, asleep: own.asleep });
+    expect((await workspace.agentViews()).map((view) => view.id)).toContain(id);
+    // An agent whose view the workspace does not hold, as one made before the views were kept, is read itself,
+    // and its workspace keeps the view from then on.
+    await runInDurableObject(workspace, async (_instance, state) => state.storage.kv.delete(`catervas.agent-view:${id}`));
+    expect((await workspace.agentViews()).map((view) => view.id)).not.toContain(id);
+    expect((await call("ada", "GET", "/api/agents")).body.map((each: { id: string }) => each.id)).toContain(id);
+    expect((await workspace.agentViews()).map((view) => view.id)).toContain(id);
+  });
+
   it("saves an Owner's changes to the agent's settings, refuses a name taken in the workspace and what the cloud decides, and refuses a Member", async () => {
     const { id, groupId } = await agent();
     // Until 2026-11-21 the cloud had no way to save an agent's settings: every save answered "There is nothing at this address".
@@ -576,4 +712,160 @@ describe("an agent's object", () => {
     expect(boxOf(free.body.id).disk.project.get("free.md")).toBe("written without asking");
   });
 
+});
+
+/*
+ * Card kcard_63d1d7a386: a waking refused for a cap showed a refusal in the chat and dropped the message, so the
+ * person had to send it again. Now the message waits, the chat says so once, and the agent wakes by itself when a
+ * place frees: told by the count that refused it, or at its own next try when a place freed with nobody told.
+ */
+describe("an agent that a cap keeps asleep", () => {
+  /** An asleep agent alone in its workspace, whose one place is taken by another agent's running container. */
+  async function crowded() {
+    const made = await agent();
+    const object = env.AGENTS.get(env.AGENTS.idFromName(made.id));
+    await object.sleepNow();
+    await asleep(made.id);
+    const workspace = env.WORKSPACES.get(env.WORKSPACES.idFromName(made.groupId));
+    workspaceCaps.workspace = 1;
+    const filler = `filler-${made.id}`;
+    StandInBox.for(env.AGENTS.idFromName(filler).toString(), env.FILES).running = true;
+    expect(await workspace.mayWake(filler)).toEqual({ allowed: true });
+    return { ...made, object, workspace, filler };
+  }
+
+  /** The error lines of a conversation, in order. */
+  async function errors(id: string, sessionId: string): Promise<string[]> {
+    const events = (await call("ada", "GET", `/api/agents/${id}/events?session=${sessionId}&limit=2000`)).body as { event: { type: string; message?: string } }[];
+    return events.filter((each) => each.event.type === "error").map((each) => each.event.message!);
+  }
+
+  it("keeps the messages, says once that it waits, and answers them when a place frees", async () => {
+    const { id, sessionId, workspace, filler } = await crowded();
+    await send(id, sessionId, "hello");
+    await until(async () => (await errors(id, sessionId)).length > 0);
+    await send(id, sessionId, "again");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const lines = await errors(id, sessionId);
+    expect(lines).toEqual(["This workspace already has 1 agents awake, which is as many as it may have at once. Your message waits, and the agent wakes by itself to answer it when a place frees."]);
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);
+    expect(await workspace.containersWaiting()).toEqual([id]);
+    // The other agent goes to sleep: its place is free, and the waiting agent is told and answers both messages.
+    await workspace.containerSlept(filler);
+    await until(async () => {
+      const replies = await said(id, sessionId);
+      return replies.includes("echo: hello") && replies.includes("echo: again");
+    });
+    expect(await errors(id, sessionId)).toHaveLength(1);
+    expect(await workspace.containersWaiting()).toEqual([]);
+    expect(await workspace.containersRunning()).toEqual([id]);
+  });
+
+  it("tries again by itself when a place frees with nobody told, as when a container stopped unseen", async () => {
+    agentSettings.waitRetryMs = 300;
+    const { id, sessionId, workspace, filler } = await crowded();
+    await send(id, sessionId, "hello");
+    await until(async () => (await errors(id, sessionId)).length > 0);
+    // The other agent's container stops without telling the workspace, so its place is freed only when counted again.
+    StandInBox.for(env.AGENTS.idFromName(filler).toString(), env.FILES).running = false;
+    await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+    expect(await workspace.containersWaiting()).toEqual([]);
+  });
+
+  it("stops waiting when its message is taken back, and stays asleep when a place frees", async () => {
+    const { id, sessionId, workspace, filler } = await crowded();
+    await send(id, sessionId, "hello");
+    await until(async () => (await errors(id, sessionId)).length > 0);
+    expect((await call("ada", "POST", `/api/agents/${id}/sessions/${sessionId}/cancel`)).status).toBeLessThan(300);
+    await until(async () => (await workspace.containersWaiting()).length === 0);
+    await workspace.containerSlept(filler);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);
+    expect(await said(id, sessionId)).not.toContain("echo: hello");
+  });
+
+  it("stops waiting for a message taken back after its own tries, which do not count as Catervas wanting it awake", async () => {
+    agentSettings.waitRetryMs = 150;
+    const { id, sessionId, workspace, filler } = await crowded();
+    await send(id, sessionId, "hello");
+    await until(async () => (await errors(id, sessionId)).length > 0);
+    // Let it try again by itself a few times while the place is still taken.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect((await call("ada", "POST", `/api/agents/${id}/sessions/${sessionId}/cancel`)).status).toBeLessThan(300);
+    await until(async () => (await workspace.containersWaiting()).length === 0);
+    await workspace.containerSlept(filler);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);
+  });
+
+  it("waits for a place in the whole cloud, and wakes when the count of the cloud frees one", async () => {
+    const { id, sessionId } = await agent();
+    await env.AGENTS.get(env.AGENTS.idFromName(id)).sleepNow();
+    await asleep(id);
+    const all = env.CONTAINER_COUNT.get(env.CONTAINER_COUNT.idFromName("all"));
+    // The cloud is full: its ceiling in the tests is 50, taken by agents whose containers run.
+    const fillers = Array.from({ length: 50 }, (_, at) => `cloud_fill_${id}_${at}`);
+    for (const each of fillers) {
+      StandInBox.for(env.AGENTS.idFromName(each).toString(), env.FILES).running = true;
+      await all.take(each, 1_000);
+    }
+    try {
+      await send(id, sessionId, "hello");
+      await until(async () => (await errors(id, sessionId)).length > 0);
+      expect((await errors(id, sessionId))[0]).toContain("Catervas in the cloud has as many agents awake as it may have at once just now.");
+      expect(await all.waiting()).toContain(id);
+      // One agent of the cloud goes to sleep: the count tells the waiting agent, which wakes and answers.
+      await all.give(fillers[0]!);
+      await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+      expect(await all.waiting()).not.toContain(id);
+    } finally {
+      for (const each of fillers) await all.give(each, true);
+    }
+  });
+
+  it("gives up after waiting as long as it may, and says that the message was not given", async () => {
+    agentSettings.waitRetryMs = 200;
+    agentSettings.waitLimitMs = 600;
+    const { id, sessionId, workspace, filler } = await crowded();
+    await send(id, sessionId, "hello");
+    await until(async () => (await errors(id, sessionId)).length === 2);
+    expect((await errors(id, sessionId))[1]).toContain("Send it again.");
+    expect(await workspace.containersWaiting()).toEqual([]);
+    // A place that frees afterwards does not wake it: nothing waits for it any more.
+    await workspace.containerSlept(filler);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);
+  });
+
+  it("refuses a pressed Wake up at once, and does not wake later by itself", async () => {
+    const { id, workspace, filler } = await crowded();
+    const pressed = await call("ada", "POST", `/api/agents/${id}/start`);
+    expect(pressed.status).toBe(403);
+    expect(pressed.body.error).toContain("Try again in a few minutes.");
+    // Nothing waits for it, so it holds no place in the list of those waiting.
+    await until(async () => (await workspace.containersWaiting()).length === 0);
+    await workspace.containerSlept(filler);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.asleep).toBe(true);
+  });
+});
+
+// Gap 11 of the cloud audit: an Owner could make agents in one workspace without end.
+describe("the number of agents in one workspace", () => {
+  it("stops at the deployment's most, says so in plain words, and lets one more in after a delete", async () => {
+    const group = await call("ada", "POST", "/api/groups", { name: `Many agents ${++made}` });
+    // One agent to talk to, and the rest agents that only run jobs, of which a workspace may otherwise have any number.
+    const make = (name: string) => call("ada", "POST", "/api/agents", { name, harness: { id: "claude-code" }, groupId: group.body.id, jobsOnly: name !== "Agent 0" });
+    const ids: string[] = [];
+    for (let n = 0; n < AGENTS_PER_WORKSPACE; n += 1) {
+      const made_ = await make(`Agent ${n}`);
+      expect(made_.status).toBe(201);
+      ids.push(made_.body.id as string);
+    }
+    const refused = await make("One too many");
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toContain(`${AGENTS_PER_WORKSPACE} agents, the most that one workspace can have`);
+    expect((await call("ada", "DELETE", `/api/agents/${ids[0]}`)).status).toBeLessThan(300);
+    expect((await make("After a delete")).status).toBe(201);
+  });
 });

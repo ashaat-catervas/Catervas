@@ -16,6 +16,8 @@ export interface LoopDraft {
   rounds: string;
   hours: string;
   effort: string;
+  /** "each": a new conversation for each round; "one": one conversation for all rounds. */
+  conversations: "each" | "one";
 }
 
 /** A new loop: the person's example from the page "Product Ideas", ready to change. */
@@ -28,6 +30,7 @@ export function emptyLoop(defaults: { rounds: number; minutes: number }): LoopDr
     rounds: String(defaults.rounds),
     hours: hoursText(defaults.minutes),
     effort: "agent",
+    conversations: "each",
   };
 }
 
@@ -40,6 +43,7 @@ export function draftOfLoop(loop: LoopView): LoopDraft {
     rounds: String(loop.rounds ?? loop.limits.rounds),
     hours: hoursText(loop.minutes ?? loop.limits.minutes),
     effort: loop.effort,
+    conversations: loop.conversations,
   };
 }
 
@@ -52,7 +56,7 @@ export function hoursText(minutes: number): string {
 /** What a draft is saved as, or the sentence that says what to fix. */
 export function loopToSave(
   draft: LoopDraft,
-): { save: { name: string; work: string; goOn: string; rounds: number | null; minutes: number | null; effort: string } } | { problem: string } {
+): { save: { name: string; work: string; goOn: string; rounds: number | null; minutes: number | null; effort: string; conversations: "each" | "one" } } | { problem: string } {
   if (draft.name.trim() === "") return { problem: "Give the loop a name." };
   if (draft.work.trim() === "") return { problem: "Write what the agent does each round." };
   if (draft.goOn.trim() === "") return { problem: "Write the yes-or-no question the agent answers after each round." };
@@ -63,7 +67,7 @@ export function loopToSave(
     if ("problem" in limits) return limits;
     ({ rounds, minutes } = limits);
   }
-  return { save: { name: draft.name.trim(), work: draft.work.trim(), goOn: draft.goOn.trim(), rounds, minutes, effort: draft.effort } };
+  return { save: { name: draft.name.trim(), work: draft.work.trim(), goOn: draft.goOn.trim(), rounds, minutes, effort: draft.effort, conversations: draft.conversations } };
 }
 
 /** Rounds and hours as typed, as the numbers they are saved as, or the sentence that says what to fix. */
@@ -119,6 +123,21 @@ export function loopRunLine(loop: LoopView): string {
   return `${how} after ${rounds} and ${workedWords(run.workedMs)} of work${run.reason ? `. ${run.reason}` : "."}`;
 }
 
+/** The choices of how a loop's rounds use conversations. */
+export const CONVERSATION_CHOICES = [
+  { value: "each", label: "A new conversation for each round" },
+  { value: "one", label: "One conversation for all rounds" },
+] as const;
+
+/**
+ * The rounds of a run to link to their conversations: the newest ones, at most `most`, and how many earlier rounds
+ * are left out. Empty when every round went on in one conversation.
+ */
+export function roundLinks(run: LoopRunView | null, most = 8): { shown: { round: number; sessionId: string }[]; hidden: number } {
+  const rounds = run?.rounds ?? [];
+  return { shown: rounds.slice(-most), hidden: Math.max(0, rounds.length - most) };
+}
+
 /** The effort choices of a loop: as the agent is set, then the levels its harness offers. */
 export function effortChoices(loop: Pick<LoopView, "efforts"> | null): { value: string; label: string }[] {
   return [{ value: "agent", label: "As the agent is set" }, ...(loop?.efforts ?? [])];
@@ -151,6 +170,7 @@ export function draftFromTemplate(template: LoopTemplateView, answers: Record<st
     rounds: String(template.rounds ?? defaults.rounds),
     hours: hoursText(template.minutes ?? defaults.minutes),
     effort: template.effort,
+    conversations: "each",
   };
 }
 

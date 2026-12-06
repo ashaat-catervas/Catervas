@@ -18,6 +18,22 @@ export interface GitHubAccount {
   email: string;
 }
 
+/** A comment on a pull request, as the watch for pull request comments reads it (card kcard_716c18fa97). */
+export interface GitHubComment {
+  /** Unique across both kinds, such as "review:123". */
+  id: string;
+  kind: "conversation" | "review";
+  /** The pull request's number. */
+  number: number;
+  url: string;
+  author: string;
+  /** GitHub's word for how the author is tied to the repository, such as OWNER, MEMBER, COLLABORATOR or NONE. */
+  association: string;
+  body: string;
+  path: string | null;
+  createdAt: number;
+}
+
 export interface GitHubConfig {
   /**
    * The public ID of the OAuth app the person registered with GitHub, read each time it is needed, because the
@@ -447,6 +463,45 @@ export class GitHub {
     return stateFrom(answer.body);
   }
 
+  /**
+   * The comments on a repository's pull requests made or changed since a moment, oldest first (card kcard_716c18fa97):
+   * those in a pull request's conversation and those on a line of its changes. Answers with nothing when GitHub cannot
+   * be reached or refuses, so that the watch tries again later.
+   */
+  async pullRequestCommentsSince(accountId: string, repo: string, since: Date): Promise<GitHubComment[] | null> {
+    const token = await this.token(accountId);
+    if (!token) return null;
+    const query = `since=${encodeURIComponent(since.toISOString())}&sort=created&direction=asc&per_page=100`;
+    const [conversation, review] = await Promise.all([
+      this.get(`/repos/${repo}/issues/comments?${query}`, token),
+      this.get(`/repos/${repo}/pulls/comments?${query}`, token),
+    ]);
+    if (conversation.status !== 200 || review.status !== 200 || !Array.isArray(conversation.body) || !Array.isArray(review.body)) return null;
+    const read = (raw: any, kind: GitHubComment["kind"]): GitHubComment | null => {
+      if (!raw || typeof raw !== "object" || typeof raw.id !== "number" || typeof raw.html_url !== "string") return null;
+      // A conversation comment belongs to an issue or a pull request: only a pull request's counts.
+      const number = kind === "review" ? Number(String(raw.pull_request_url ?? "").split("/").pop()) : Number(/\/pull\/(\d+)/.exec(raw.html_url)?.[1]);
+      if (!Number.isInteger(number) || number <= 0) return null;
+      return {
+        id: `${kind}:${raw.id}`,
+        kind,
+        number,
+        url: raw.html_url,
+        author: typeof raw.user?.login === "string" ? raw.user.login : "",
+        association: typeof raw.author_association === "string" ? raw.author_association : "NONE",
+        body: typeof raw.body === "string" ? raw.body : "",
+        path: kind === "review" && typeof raw.path === "string" ? raw.path : null,
+        createdAt: Date.parse(raw.created_at),
+      };
+    };
+    return [
+      ...conversation.body.map((raw: unknown) => read(raw, "conversation")),
+      ...review.body.map((raw: unknown) => read(raw, "review")),
+    ]
+      .filter((comment): comment is GitHubComment => comment !== null && Number.isFinite(comment.createdAt))
+      .sort((a, b) => a.createdAt - b.createdAt);
+  }
+
   private async post(url: string, body: Record<string, string>): Promise<any | null> {
     try {
       const response = await fetch(url, {
@@ -462,6 +517,55 @@ export class GitHub {
   }
 
   /** Ask GitHub, keeping its answer. The status is null when GitHub could not be reached at all. */
+  /**
+   * Open a pull request that adds one file to a repository, on a new branch made from `base` (the repository's own
+   * default branch when null), as Visibility's Publish does (Phase 3, part 3). It never merges. A refusal throws with
+   * GitHub's own words, so that the person reads why.
+   */
+  async openFilePullRequest(
+    accountId: string,
+    repo: string,
+    file: { base: string | null; branch: string; path: string; content: string; message: string; title: string; body: string },
+  ): Promise<{ number: number; url: string; base: string }> {
+    const token = await this.signedIn(accountId);
+    const refused = (what: string, answer: { status: number | null; body: any }): never => {
+      this.refuseLostSignIn(answer.status);
+      const said = typeof answer.body?.message === "string" ? ` GitHub said: ${answer.body.message}` : "";
+      throw new CatervasError(answer.status === 404 ? 404 : 502, `GitHub refused to ${what}.${said}`);
+    };
+    let base = file.base;
+    if (!base) {
+      const about = await this.get(`/repos/${repo}`, token);
+      if (about.status !== 200 || typeof about.body?.default_branch !== "string") refused(`show the repository ${repo}`, about);
+      base = about.body.default_branch as string;
+    }
+    const head = await this.get(`/repos/${repo}/git/ref/heads/${encodeURIComponent(base)}`, token);
+    if (head.status !== 200 || typeof head.body?.object?.sha !== "string") refused(`find the branch ${base} in ${repo}`, head);
+    const branch = await this.send("POST", `/repos/${repo}/git/refs`, token, { ref: `refs/heads/${file.branch}`, sha: head.body.object.sha });
+    if (branch.status !== 201) refused(`make the branch ${file.branch}`, branch);
+    const path = file.path.split("/").map(encodeURIComponent).join("/");
+    const put = await this.send("PUT", `/repos/${repo}/contents/${path}`, token, { message: file.message, content: Buffer.from(file.content, "utf8").toString("base64"), branch: file.branch });
+    if (put.status !== 201 && put.status !== 200) refused(`add the file ${file.path}`, put);
+    const pull = await this.send("POST", `/repos/${repo}/pulls`, token, { title: file.title, head: file.branch, base, body: file.body });
+    if (pull.status !== 201 || typeof pull.body?.number !== "number") refused("open the pull request", pull);
+    return { number: pull.body.number as number, url: String(pull.body.html_url), base };
+  }
+
+  private async send(method: string, route: string, token: string, payload: unknown): Promise<{ status: number | null; body: any }> {
+    try {
+      const response = await fetch(`${this.config.apiUrl}${route}`, {
+        method,
+        headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "catervas", "content-type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(20_000),
+      });
+      const body = await response.json().catch(() => null);
+      return { status: response.status, body };
+    } catch {
+      return { status: null, body: null };
+    }
+  }
+
   private async get(route: string, token: string): Promise<{ status: number | null; body: any }> {
     try {
       const response = await fetch(`${this.config.apiUrl}${route}`, {

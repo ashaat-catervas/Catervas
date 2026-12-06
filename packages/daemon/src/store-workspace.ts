@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { ActivityKind, ActivityPage, WorkspaceActivity } from "@catervas/core";
 import fs from "node:fs";
 import {
   BoardDoc,
@@ -8,6 +9,11 @@ import {
 } from "@catervas/core";
 import type { SqlDatabase, SqlValue } from "./sql.js";
 import type { ExportRecord, ExportSettings } from "./workspace-exports.js";
+import type { KeptFix } from "./visibility-fixes.js";
+import type { VisibilityDraftRecord } from "./visibility-drafts.js";
+import type { WordPressPerson } from "./visibility-wordpress.js";
+import type { SearchDimension, SearchRow, VisibilityBrand, VisibilityInspection, VisibilityRecord, VisibilitySite } from "./visibility.js";
+import type { AiAnswer, AiQuestion, AiRecord } from "./visibility-ai.js";
 import type {
   BoardEntry,
   BoardRecord,
@@ -121,6 +127,61 @@ interface WorkspaceExportRow {
   last_folder: string | null;
   notice_card: string | null;
   created_at: number;
+}
+
+interface VisibilityRow {
+  group_id: string;
+  brand: string;
+  refresh_time: string;
+  connected_by: string | null;
+  created_at: number;
+  last_attempt_at: number | null;
+  last_success_at: number | null;
+  last_error: string | null;
+  ready_card: string | null;
+}
+
+function toVisibility(row: VisibilityRow): VisibilityRecord {
+  let brand: Partial<VisibilityBrand> = {};
+  try {
+    brand = JSON.parse(row.brand) as Partial<VisibilityBrand>;
+  } catch {
+    // Kept as empty: the person describes the brand again.
+  }
+  return {
+    groupId: row.group_id,
+    brand: { name: brand.name ?? "", otherNames: brand.otherNames ?? [], competitors: brand.competitors ?? [], exclude: brand.exclude ?? [] },
+    refreshTime: row.refresh_time,
+    connectedBy: row.connected_by,
+    createdAt: row.created_at,
+    lastAttemptAt: row.last_attempt_at,
+    lastSuccessAt: row.last_success_at,
+    lastError: row.last_error,
+    readyCard: row.ready_card,
+  };
+}
+
+function toAiRecord(row: Record<string, unknown>): AiRecord {
+  let models: string[] = [];
+  try {
+    models = (JSON.parse(row.models as string) as unknown[]).filter((each): each is string => typeof each === "string");
+  } catch {
+    // Kept as none: the person chooses the models again.
+  }
+  return {
+    groupId: row.group_id as string,
+    models,
+    monthlyLimit: row.monthly_limit as number,
+    askDay: row.ask_day as number,
+    askTime: row.ask_time as string,
+    keyWay: (row.key_way as AiRecord["keyWay"]) ?? null,
+    createdAt: row.created_at as number,
+    lastWeek: (row.last_week as string | null) ?? null,
+    lastRunAt: (row.last_run_at as number | null) ?? null,
+    lastError: (row.last_error as string | null) ?? null,
+    stopped: (row.stopped as AiRecord["stopped"]) ?? null,
+    limitCard: (row.limit_card as string | null) ?? null,
+  };
 }
 
 function toWorkspaceExport(row: WorkspaceExportRow): ExportRecord {
@@ -337,11 +398,12 @@ const JOB_COLUMNS = `SELECT jobs.id, jobs.owner_id, jobs.group_id, jobs.agent_id
           jobs.checked_at, jobs.version, jobs.created_at, jobs.updated_at,
           job_drawings.board_id AS board_id, boards.name AS board_name, boards.agent_id AS board_agent,
           job_extras.model AS extra_model, job_extras.connectors AS extra_connectors, job_extras.skills AS extra_skills,
-          job_loops.agent_id AS loop_agent, job_loops.rounds AS loop_rounds, job_loops.minutes AS loop_minutes
+          job_loops.agent_id AS loop_agent, job_loops.rounds AS loop_rounds, job_loops.minutes AS loop_minutes, job_loop_choices.conversations AS loop_conversations
    FROM jobs LEFT JOIN job_drawings ON job_drawings.job_id = jobs.id
    LEFT JOIN boards ON boards.id = job_drawings.board_id
    LEFT JOIN job_extras ON job_extras.job_id = jobs.id
-   LEFT JOIN job_loops ON job_loops.job_id = jobs.id`;
+   LEFT JOIN job_loops ON job_loops.job_id = jobs.id
+   LEFT JOIN job_loop_choices ON job_loop_choices.job_id = jobs.id`;
 
 function toJob(row: JobSqlRow): JobRow {
   return {
@@ -369,7 +431,7 @@ function toJob(row: JobSqlRow): JobRow {
       connectors: row.extra_connectors ? (JSON.parse(row.extra_connectors) as string[]) : [],
       skills: row.extra_skills ? (JSON.parse(row.extra_skills) as string[]) : [],
     },
-    loop: row.loop_agent === null ? null : { agentId: row.loop_agent, rounds: row.loop_rounds, minutes: row.loop_minutes },
+    loop: row.loop_agent === null ? null : { agentId: row.loop_agent, rounds: row.loop_rounds, minutes: row.loop_minutes, conversations: row.loop_conversations === "each" ? "each" : "one" },
   };
 }
 
@@ -464,6 +526,9 @@ function toTeamTask(row: TeamTaskRow): TeamTaskRecord {
 /** The most of what agents did with a workspace's mailbox that is kept. */
 const EMAIL_ACTIVITY_KEPT = 500;
 
+/** How many entries of each workspace's record of its agents' actions are kept. */
+export const ACTIVITY_KEEP = 5000;
+
 export class WorkspaceData {
   /** The person whose change is being saved, while `Store.asPerson` runs it; null for an agent or Catervas itself. */
   acting: { id: string; name: string } | null = null;
@@ -504,6 +569,12 @@ export class WorkspaceData {
          ON CONFLICT(job_id) DO UPDATE SET agent_id = excluded.agent_id, rounds = excluded.rounds, minutes = excluded.minutes`,
       )
       .run(id, loop.agentId, loop.rounds, loop.minutes);
+    this.db
+      .prepare(
+        `INSERT INTO job_loop_choices (job_id, conversations) VALUES (?, ?)
+         ON CONFLICT(job_id) DO UPDATE SET conversations = excluded.conversations`,
+      )
+      .run(id, loop.conversations);
   }
 
   /** Delete the loops of an agent that is being deleted. Those of an agent in no workspace go with the agent anyway. */
@@ -1458,6 +1529,68 @@ export class WorkspaceData {
   }
 
   /** Write a line of a card's history. */
+  /** Add what an agent of a workspace spent on model use to its month, as "YYYY-MM". */
+  addSpending(groupId: string, agent: { id: string; name: string }, month: string, usd: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_spending (group_id, agent_id, agent_name, month, usd) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(group_id, agent_id, month) DO UPDATE SET usd = usd + excluded.usd, agent_name = excluded.agent_name`,
+      )
+      .run(groupId, agent.id, agent.name, month, usd);
+  }
+
+  /** What a workspace's agents spent on model use, by month and agent, newest month first, for the last `months` months. */
+  spending(groupId: string, months: number): { month: string; agentId: string; agentName: string; usd: number }[] {
+    const rows = this.db
+      .prepare(`SELECT month, agent_id, agent_name, usd FROM workspace_spending WHERE group_id = ? ORDER BY month DESC, usd DESC`)
+      .all(groupId) as { month: string; agent_id: string; agent_name: string; usd: number }[];
+    const kept = [...new Set(rows.map((row) => row.month))].slice(0, months);
+    return rows.filter((row) => kept.includes(row.month)).map((row) => ({ month: row.month, agentId: row.agent_id, agentName: row.agent_name, usd: row.usd }));
+  }
+
+  /** Note one thing an agent of a workspace did. Only the newest `keep` of each workspace are kept. */
+  addActivity(entry: Omit<WorkspaceActivity, "id">, groupId: string, keep = ACTIVITY_KEEP): void {
+    const made = this.db
+      .prepare(
+        `INSERT INTO workspace_activity (group_id, agent_id, agent_name, at, kind, what, service, account, item_id, link, session_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(groupId, entry.agent.id, entry.agent.name, entry.at, entry.kind, entry.what, entry.service, entry.account, entry.itemId, entry.link, entry.sessionId);
+    // Trimmed now and then rather than at each entry: one entry in a hundred looks for older ones to drop.
+    if (Number(made.lastInsertRowid) % 100 === 0) {
+      const cut = this.db.prepare(`SELECT id FROM workspace_activity WHERE group_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?`).get(groupId, keep) as { id: number } | undefined;
+      if (cut) this.db.prepare(`DELETE FROM workspace_activity WHERE group_id = ? AND id <= ?`).run(groupId, cut.id);
+    }
+  }
+
+  /** A workspace's record of its agents' actions, newest first, before an entry's id when one is given. */
+  activity(groupId: string, before: number | null, limit: number): ActivityPage {
+    const rows = this.db
+      .prepare(
+        `SELECT id, agent_id, agent_name, at, kind, what, service, account, item_id, link, session_id FROM workspace_activity
+         WHERE group_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+      )
+      .all(groupId, before ?? Number.MAX_SAFE_INTEGER, limit + 1) as {
+      id: number; agent_id: string; agent_name: string; at: number; kind: ActivityKind; what: string;
+      service: string | null; account: string | null; item_id: string | null; link: string | null; session_id: string | null;
+    }[];
+    return {
+      entries: rows.slice(0, limit).map((row) => ({
+        id: row.id,
+        at: row.at,
+        agent: { id: row.agent_id, name: row.agent_name },
+        kind: row.kind,
+        what: row.what,
+        service: row.service,
+        account: row.account,
+        itemId: row.item_id,
+        link: row.link,
+        sessionId: row.session_id,
+      })),
+      more: rows.length > limit,
+    };
+  }
+
   addKanbanHistory(cardId: string, what: string, byName: string | null, byPerson: string | null): void {
     this.db.prepare(`INSERT INTO kanban_card_history (card_id, what, by_name, by_person, created_at) VALUES (?, ?, ?, ?, ?)`).run(cardId, what, byName, byPerson, Date.now());
   }
@@ -1686,6 +1819,472 @@ export class WorkspaceData {
     this.db.prepare(`UPDATE workspace_exports SET notice_card = ? WHERE group_id = ?`).run(cardId, groupId);
   }
 
+  // Visibility (visibility.ts): a workspace's settings, its chosen Search Console sites and their numbers.
+
+  getVisibility(groupId: string): VisibilityRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM visibility_settings WHERE group_id = ?`).get(groupId) as VisibilityRow | undefined;
+    return row ? toVisibility(row) : undefined;
+  }
+
+  listVisibility(): VisibilityRecord[] {
+    return (this.db.prepare(`SELECT * FROM visibility_settings ORDER BY created_at`).all() as VisibilityRow[]).map(toVisibility);
+  }
+
+  /** Make a workspace's Visibility settings, or change the parts given. */
+  saveVisibility(groupId: string, change: { brand?: VisibilityBrand; refreshTime?: string; connectedBy?: string | null }, at: number): void {
+    this.db.prepare(`INSERT OR IGNORE INTO visibility_settings (group_id, created_at) VALUES (?, ?)`).run(groupId, at);
+    if (change.brand !== undefined) this.db.prepare(`UPDATE visibility_settings SET brand = ? WHERE group_id = ?`).run(JSON.stringify(change.brand), groupId);
+    if (change.refreshTime !== undefined) this.db.prepare(`UPDATE visibility_settings SET refresh_time = ? WHERE group_id = ?`).run(change.refreshTime, groupId);
+    if (change.connectedBy !== undefined) this.db.prepare(`UPDATE visibility_settings SET connected_by = ? WHERE group_id = ?`).run(change.connectedBy, groupId);
+  }
+
+  /**
+   * Forget a workspace's Google part of Visibility: its sites, every number kept for them and the state of its
+   * readings. The brand and the daily time stay, because asking AI assistants uses the brand without Google.
+   */
+  deleteVisibility(groupId: string): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM visibility_weeks WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_days WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_sites WHERE group_id = ?`).run(groupId);
+      this.db
+        .prepare(`UPDATE visibility_settings SET connected_by = NULL, last_attempt_at = NULL, last_success_at = NULL, last_error = NULL, ready_card = NULL WHERE group_id = ?`)
+        .run(groupId);
+      // The week of the last weekly page stays, so that the AI part does not write that week's page a second time.
+      this.db.prepare(`DELETE FROM visibility_report_times WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_inspections WHERE group_id = ?`).run(groupId);
+    });
+  }
+
+  /** How a refresh went: a success clears the last error. */
+  noteVisibilityRefresh(groupId: string, result: { at: number; ok: boolean; error: string | null }): void {
+    if (result.ok) {
+      this.db.prepare(`UPDATE visibility_settings SET last_attempt_at = ?, last_success_at = ?, last_error = NULL WHERE group_id = ?`).run(result.at, result.at, groupId);
+    } else {
+      this.db.prepare(`UPDATE visibility_settings SET last_attempt_at = ?, last_error = ? WHERE group_id = ?`).run(result.at, result.error, groupId);
+    }
+  }
+
+  setVisibilityCard(groupId: string, cardId: string | null): void {
+    this.db.prepare(`UPDATE visibility_settings SET ready_card = ? WHERE group_id = ?`).run(cardId, groupId);
+  }
+
+  visibilitySites(groupId: string): VisibilitySite[] {
+    const rows = this.db
+      .prepare(`SELECT site_url, permission, added_at, imported_at FROM visibility_sites WHERE group_id = ? ORDER BY added_at, site_url`)
+      .all(groupId) as { site_url: string; permission: string; added_at: number; imported_at: number | null }[];
+    return rows.map((row) => ({ siteUrl: row.site_url, permission: row.permission, addedAt: row.added_at, importedAt: row.imported_at }));
+  }
+
+  /** Keep exactly these sites for a workspace. A site left out goes, with every number kept for it. */
+  setVisibilitySites(groupId: string, sites: { siteUrl: string; permission: string }[], at: number): void {
+    this.db.transaction(() => {
+      const keep = new Set(sites.map((site) => site.siteUrl));
+      for (const old of this.visibilitySites(groupId)) {
+        if (keep.has(old.siteUrl)) continue;
+        this.db.prepare(`DELETE FROM visibility_inspections WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
+        this.db.prepare(`DELETE FROM visibility_weeks WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
+        this.db.prepare(`DELETE FROM visibility_days WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
+        this.db.prepare(`DELETE FROM visibility_sites WHERE group_id = ? AND site_url = ?`).run(groupId, old.siteUrl);
+      }
+      for (const site of sites) {
+        this.db
+          .prepare(
+            `INSERT INTO visibility_sites (group_id, site_url, permission, added_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT(group_id, site_url) DO UPDATE SET permission = excluded.permission`,
+          )
+          .run(groupId, site.siteUrl, site.permission, at);
+      }
+    });
+  }
+
+  noteVisibilityImport(groupId: string, siteUrl: string, at: number): void {
+    this.db.prepare(`UPDATE visibility_sites SET imported_at = ? WHERE group_id = ? AND site_url = ?`).run(at, groupId, siteUrl);
+  }
+
+  /** Keep a site's totals for each day given, in place of any kept for those days. */
+  putVisibilityDays(groupId: string, siteUrl: string, days: (SearchRow & { day: string })[]): void {
+    this.db.transaction(() => {
+      const put = this.db.prepare(
+        `INSERT INTO visibility_days (group_id, site_url, day, clicks, impressions, position) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(group_id, site_url, day) DO UPDATE SET clicks = excluded.clicks, impressions = excluded.impressions, position = excluded.position`,
+      );
+      for (const day of days) put.run(groupId, siteUrl, day.day, day.clicks, day.impressions, day.position);
+    });
+  }
+
+  visibilityDays(groupId: string, siteUrl: string, from: string, to: string): (SearchRow & { day: string })[] {
+    return this.db
+      .prepare(`SELECT day, clicks, impressions, position FROM visibility_days WHERE group_id = ? AND site_url = ? AND day >= ? AND day <= ? ORDER BY day`)
+      .all(groupId, siteUrl, from, to) as (SearchRow & { day: string })[];
+  }
+
+  /** The last day a site has totals for, or null before the first import. */
+  lastVisibilityDay(groupId: string, siteUrl: string): string | null {
+    const row = this.db.prepare(`SELECT MAX(day) AS day FROM visibility_days WHERE group_id = ? AND site_url = ?`).get(groupId, siteUrl) as { day: string | null };
+    return row.day;
+  }
+
+  /** Keep a week's top searches or pages for a site, in place of those kept for that week before. */
+  putVisibilityWeek(groupId: string, siteUrl: string, week: string, dimension: SearchDimension, rows: (SearchRow & { key: string })[]): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM visibility_weeks WHERE group_id = ? AND site_url = ? AND week = ? AND dimension = ?`).run(groupId, siteUrl, week, dimension);
+      const put = this.db.prepare(
+        `INSERT OR REPLACE INTO visibility_weeks (group_id, site_url, week, dimension, key, clicks, impressions, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const row of rows) put.run(groupId, siteUrl, week, dimension, row.key, row.clicks, row.impressions, row.position);
+    });
+  }
+
+  /** How many weeks a site has top rows of one kind for, such as countries, so that a kind added later is read in full once. */
+  visibilityWeeksOf(groupId: string, siteUrl: string, dimension: SearchDimension): number {
+    const row = this.db
+      .prepare(`SELECT COUNT(DISTINCT week) AS weeks FROM visibility_weeks WHERE group_id = ? AND site_url = ? AND dimension = ?`)
+      .get(groupId, siteUrl, dimension) as { weeks: number };
+    return row.weeks;
+  }
+
+  /** The day and time of a workspace's weekly report; Monday at 08:00 until the person changes it. */
+  visibilityReportTime(groupId: string): { day: number; time: string } {
+    const row = this.db.prepare(`SELECT day, time FROM visibility_report_times WHERE group_id = ?`).get(groupId) as { day: number; time: string } | undefined;
+    return row ?? { day: 1, time: "08:00" };
+  }
+
+  setVisibilityReportTime(groupId: string, day: number, time: string): void {
+    this.db
+      .prepare(`INSERT INTO visibility_report_times (group_id, day, time) VALUES (?, ?, ?) ON CONFLICT(group_id) DO UPDATE SET day = excluded.day, time = excluded.time`)
+      .run(groupId, day, time);
+  }
+
+  /** What Google's URL Inspection last said about each page of a site that Visibility checked. */
+  visibilityInspections(groupId: string, siteUrl: string): VisibilityInspection[] {
+    const rows = this.db
+      .prepare(`SELECT page, verdict, coverage, last_crawl, link, checked_at FROM visibility_inspections WHERE group_id = ? AND site_url = ? ORDER BY page`)
+      .all(groupId, siteUrl) as { page: string; verdict: string; coverage: string; last_crawl: string | null; link: string | null; checked_at: number }[];
+    return rows.map((row) => ({ page: row.page, verdict: row.verdict, coverage: row.coverage, lastCrawl: row.last_crawl, link: row.link, checkedAt: row.checked_at }));
+  }
+
+  putVisibilityInspection(groupId: string, siteUrl: string, inspection: VisibilityInspection): void {
+    this.db
+      .prepare(
+        `INSERT INTO visibility_inspections (group_id, site_url, page, verdict, coverage, last_crawl, link, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(group_id, site_url, page) DO UPDATE SET verdict = excluded.verdict, coverage = excluded.coverage, last_crawl = excluded.last_crawl,
+           link = excluded.link, checked_at = excluded.checked_at`,
+      )
+      .run(groupId, siteUrl, inspection.page, inspection.verdict, inspection.coverage, inspection.lastCrawl, inspection.link, inspection.checkedAt);
+  }
+
+  /** The Monday of the last week whose report Visibility wrote for a workspace, and the page that holds the reports. */
+  visibilityReportWeek(groupId: string): { week: string; pageId: string | null } | undefined {
+    const row = this.db.prepare(`SELECT week, page_id FROM visibility_reports WHERE group_id = ?`).get(groupId) as { week: string; page_id: string | null } | undefined;
+    return row ? { week: row.week, pageId: row.page_id } : undefined;
+  }
+
+  noteVisibilityReport(groupId: string, week: string, pageId: string | null): void {
+    this.db
+      .prepare(`INSERT INTO visibility_reports (group_id, week, page_id) VALUES (?, ?, ?) ON CONFLICT(group_id) DO UPDATE SET week = excluded.week, page_id = excluded.page_id`)
+      .run(groupId, week, pageId);
+  }
+
+  /**
+   * A site's top searches or pages over the weeks from one Monday to another, added together. The position is the
+   * average of the weeks' positions, each counted as often as it was shown.
+   */
+  visibilityTop(groupId: string, siteUrl: string, dimension: SearchDimension, fromWeek: string, toWeek: string, limit: number): (SearchRow & { key: string })[] {
+    return this.db
+      .prepare(
+        `SELECT key, SUM(clicks) AS clicks, SUM(impressions) AS impressions,
+                CASE WHEN SUM(impressions) > 0 THEN SUM(position * impressions) / SUM(impressions) ELSE AVG(position) END AS position
+           FROM visibility_weeks
+          WHERE group_id = ? AND site_url = ? AND dimension = ? AND week >= ? AND week <= ?
+          GROUP BY key ORDER BY clicks DESC, impressions DESC, key LIMIT ?`,
+      )
+      .all(groupId, siteUrl, dimension, fromWeek, toWeek, limit) as (SearchRow & { key: string })[];
+  }
+
+  // Visibility's AI answers (visibility-ai.ts): settings, buyer questions, answers and what each call cost.
+
+  getVisibilityAi(groupId: string): AiRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM visibility_ai WHERE group_id = ?`).get(groupId) as Record<string, unknown> | undefined;
+    return row ? toAiRecord(row) : undefined;
+  }
+
+  listVisibilityAi(): AiRecord[] {
+    return (this.db.prepare(`SELECT * FROM visibility_ai ORDER BY created_at`).all() as Record<string, unknown>[]).map(toAiRecord);
+  }
+
+  /** Make a workspace's AI settings with the defaults given, or change the parts given. */
+  saveVisibilityAi(groupId: string, defaults: { models: string[]; monthlyLimit: number; askDay: number; askTime: string }, change: Partial<Omit<AiRecord, "groupId" | "createdAt">>, at: number): void {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO visibility_ai (group_id, models, monthly_limit, ask_day, ask_time, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(groupId, JSON.stringify(defaults.models), defaults.monthlyLimit, defaults.askDay, defaults.askTime, at);
+    const columns: Record<string, string> = {
+      models: "models",
+      monthlyLimit: "monthly_limit",
+      askDay: "ask_day",
+      askTime: "ask_time",
+      keyWay: "key_way",
+      lastWeek: "last_week",
+      lastRunAt: "last_run_at",
+      lastError: "last_error",
+      stopped: "stopped",
+      limitCard: "limit_card",
+    };
+    for (const [name, value] of Object.entries(change)) {
+      const column = columns[name];
+      if (!column || value === undefined) continue;
+      this.db.prepare(`UPDATE visibility_ai SET ${column} = ? WHERE group_id = ?`).run(name === "models" ? JSON.stringify(value) : (value as string | number | null), groupId);
+    }
+  }
+
+  /** Forget a workspace's AI answers: settings, questions, answers and spending. */
+  deleteVisibilityAi(groupId: string): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM visibility_answers WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_questions WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_spend WHERE group_id = ?`).run(groupId);
+      this.db.prepare(`DELETE FROM visibility_ai WHERE group_id = ?`).run(groupId);
+    });
+  }
+
+  visibilityQuestions(groupId: string): AiQuestion[] {
+    return this.db.prepare(`SELECT id, text, kind FROM visibility_questions WHERE group_id = ? ORDER BY position, created_at`).all(groupId) as AiQuestion[];
+  }
+
+  /** Keep exactly these questions, in this order. A question left out goes, with its answers. */
+  setVisibilityQuestions(groupId: string, questions: AiQuestion[], at: number): void {
+    this.db.transaction(() => {
+      const keep = new Set(questions.map((question) => question.id));
+      for (const old of this.visibilityQuestions(groupId)) {
+        if (!keep.has(old.id)) this.db.prepare(`DELETE FROM visibility_questions WHERE id = ? AND group_id = ?`).run(old.id, groupId);
+      }
+      questions.forEach((question, position) => {
+        this.db
+          .prepare(
+            `INSERT INTO visibility_questions (id, group_id, text, kind, position, created_at) VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET text = excluded.text, kind = excluded.kind, position = excluded.position WHERE group_id = excluded.group_id`,
+          )
+          .run(question.id, groupId, question.text, question.kind, position, at);
+      });
+    });
+  }
+
+  putVisibilityAnswer(groupId: string, answer: AiAnswer): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO visibility_answers (group_id, week, question_id, model, asked_at, text, citations, named, competitors, linked, recommends, cost)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        groupId,
+        answer.week,
+        answer.questionId,
+        answer.model,
+        answer.askedAt,
+        answer.text,
+        JSON.stringify(answer.citations),
+        JSON.stringify(answer.named),
+        JSON.stringify(answer.competitors),
+        answer.linked ? 1 : 0,
+        answer.recommends === null ? null : JSON.stringify(answer.recommends),
+        answer.cost,
+      );
+  }
+
+  /** The answers of a workspace, of one week or of every week from one on. */
+  visibilityAnswers(groupId: string, fromWeek: string, toWeek = "9999"): AiAnswer[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM visibility_answers WHERE group_id = ? AND week >= ? AND week <= ? ORDER BY week, question_id, model`)
+      .all(groupId, fromWeek, toWeek) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      week: row.week as string,
+      questionId: row.question_id as string,
+      model: row.model as string,
+      askedAt: row.asked_at as number,
+      text: row.text as string,
+      citations: JSON.parse(row.citations as string) as AiAnswer["citations"],
+      named: JSON.parse(row.named as string) as string[],
+      competitors: JSON.parse(row.competitors as string) as string[],
+      linked: row.linked === 1,
+      recommends: row.recommends === null ? null : (JSON.parse(row.recommends as string) as string[]),
+      cost: row.cost as number,
+    }));
+  }
+
+  /** The weeks that have answers, newest first. */
+  visibilityAnswerWeeks(groupId: string): string[] {
+    return (this.db.prepare(`SELECT DISTINCT week FROM visibility_answers WHERE group_id = ? ORDER BY week DESC LIMIT 60`).all(groupId) as { week: string }[]).map((row) => row.week);
+  }
+
+  setVisibilityRecommends(groupId: string, week: string, questionId: string, model: string, recommends: string[]): boolean {
+    const result = this.db
+      .prepare(`UPDATE visibility_answers SET recommends = ? WHERE group_id = ? AND week = ? AND question_id = ? AND model = ?`)
+      .run(JSON.stringify(recommends), groupId, week, questionId, model);
+    return result.changes > 0;
+  }
+
+  noteVisibilitySpend(groupId: string, at: number, cost: number, estimated: boolean, what: string): void {
+    this.db.prepare(`INSERT INTO visibility_spend (group_id, at, cost, estimated, what) VALUES (?, ?, ?, ?, ?)`).run(groupId, at, cost, estimated ? 1 : 0, what);
+  }
+
+  /** What a workspace's AI calls cost since a moment, in US dollars. */
+  visibilitySpendSince(groupId: string, since: number): number {
+    const row = this.db.prepare(`SELECT COALESCE(SUM(cost), 0) AS cost FROM visibility_spend WHERE group_id = ? AND at >= ?`).get(groupId, since) as { cost: number };
+    return row.cost;
+  }
+
+  /** The choices people made about Visibility's fixes, with each fix as it was then. */
+  visibilityFixes(groupId: string): KeptFix[] {
+    const rows = this.db.prepare(`SELECT * FROM visibility_fixes WHERE group_id = ? ORDER BY changed_at DESC`).all(groupId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      id: row.id as string,
+      kind: row.kind as KeptFix["kind"],
+      siteUrl: (row.site_url as string | null) ?? null,
+      subject: row.subject as string,
+      title: row.title as string,
+      why: row.why as string,
+      evidence: JSON.parse(row.evidence as string) as KeptFix["evidence"],
+      state: row.state as KeptFix["state"],
+      changedAt: row.changed_at as number,
+      changedBy: (row.changed_by as string | null) ?? null,
+    }));
+  }
+
+  putVisibilityFix(groupId: string, fix: KeptFix): void {
+    this.db
+      .prepare(
+        `INSERT INTO visibility_fixes (group_id, id, kind, site_url, subject, title, why, evidence, state, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(group_id, id) DO UPDATE SET kind = excluded.kind, site_url = excluded.site_url, subject = excluded.subject, title = excluded.title,
+           why = excluded.why, evidence = excluded.evidence, state = excluded.state, changed_at = excluded.changed_at, changed_by = excluded.changed_by`,
+      )
+      .run(groupId, fix.id, fix.kind, fix.siteUrl, fix.subject, fix.title, fix.why, JSON.stringify(fix.evidence), fix.state, fix.changedAt, fix.changedBy);
+  }
+
+  deleteVisibilityFix(groupId: string, id: string): void {
+    this.db.prepare(`DELETE FROM visibility_fixes WHERE group_id = ? AND id = ?`).run(groupId, id);
+  }
+
+  /** Visibility's drafts of a workspace, newest asked first. */
+  visibilityDrafts(groupId: string): VisibilityDraftRecord[] {
+    return (this.db.prepare(`${DRAFT_SELECT} WHERE d.group_id = ? ORDER BY d.asked_at DESC, d.id`).all(groupId) as Record<string, unknown>[]).map(toDraftRecord);
+  }
+
+  /** Every workspace's posts whose pull request waits for a merge. */
+  visibilityDraftsInReview(): VisibilityDraftRecord[] {
+    return (this.db.prepare(`${DRAFT_SELECT} WHERE d.state = 'in-review' ORDER BY p.checked_at`).all() as Record<string, unknown>[]).map(toDraftRecord);
+  }
+
+  visibilityDraft(groupId: string, id: string): VisibilityDraftRecord | undefined {
+    const row = this.db.prepare(`${DRAFT_SELECT} WHERE d.group_id = ? AND d.id = ?`).get(groupId, id) as Record<string, unknown> | undefined;
+    return row ? toDraftRecord(row) : undefined;
+  }
+
+  putVisibilityDraft(draft: VisibilityDraftRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO visibility_drafts (id, group_id, fix_id, kind, state, fix, card_id, page_id, title, description, slug, asked_by, asked_at, written_by, written_at, changed_by, changed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET fix_id = excluded.fix_id, kind = excluded.kind, state = excluded.state, fix = excluded.fix, card_id = excluded.card_id,
+           page_id = excluded.page_id, title = excluded.title, description = excluded.description, slug = excluded.slug, asked_by = excluded.asked_by,
+           asked_at = excluded.asked_at, written_by = excluded.written_by, written_at = excluded.written_at, changed_by = excluded.changed_by, changed_at = excluded.changed_at`,
+      )
+      .run(
+        draft.id,
+        draft.groupId,
+        draft.fixId,
+        draft.kind,
+        draft.state,
+        JSON.stringify(draft.fix),
+        draft.cardId,
+        draft.pageId,
+        draft.title,
+        draft.description,
+        draft.slug,
+        draft.askedBy,
+        draft.askedAt,
+        draft.writtenBy,
+        draft.writtenAt,
+        draft.changedBy,
+        draft.changedAt,
+      );
+    // What Publish added, kept beside the draft: written only once a draft has any of it.
+    if (draft.prRepo || draft.prUrl || draft.liveUrl || draft.publishedBy || draft.checkedAt || draft.note) {
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO visibility_draft_posts (draft_id, group_id, pr_repo, pr_number, pr_url, live_url, published_by, published_at, checked_at, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(draft.id, draft.groupId, draft.prRepo ?? null, draft.prNumber ?? null, draft.prUrl ?? null, draft.liveUrl ?? null, draft.publishedBy ?? null, draft.publishedAt ?? null, draft.checkedAt ?? null, draft.note ?? null);
+    } else {
+      this.db.prepare(`DELETE FROM visibility_draft_posts WHERE draft_id = ?`).run(draft.id);
+    }
+  }
+
+  deleteVisibilityDraft(groupId: string, id: string): void {
+    this.db.prepare(`DELETE FROM visibility_draft_posts WHERE group_id = ? AND draft_id = ?`).run(groupId, id);
+    this.db.prepare(`DELETE FROM visibility_drafts WHERE group_id = ? AND id = ?`).run(groupId, id);
+  }
+
+  /** How many drafts Visibility's agent may be asked for each day, and how many may wait for a person's choice. */
+  visibilityDraftLimits(groupId: string): { perDay: number; waiting: number } | undefined {
+    const row = this.db.prepare(`SELECT drafts_per_day, drafts_waiting FROM visibility_publishing WHERE group_id = ?`).get(groupId) as { drafts_per_day: number; drafts_waiting: number } | undefined;
+    return row ? { perDay: row.drafts_per_day, waiting: row.drafts_waiting } : undefined;
+  }
+
+  /** Where a workspace's blog posts go when a person presses Publish, as Visibility's Settings keep it. */
+  visibilityPublishing(groupId: string): { way: "github" | "wordpress" | null; repo: string | null; folder: string | null; base: string | null; postsUrl: string | null } {
+    const row = this.db.prepare(`SELECT way, repo, folder, base, posts_url FROM visibility_publish_ways WHERE group_id = ?`).get(groupId) as
+      | { way: string | null; repo: string | null; folder: string | null; base: string | null; posts_url: string | null }
+      | undefined;
+    return { way: row?.way === "github" || row?.way === "wordpress" ? row.way : null, repo: row?.repo ?? null, folder: row?.folder ?? null, base: row?.base ?? null, postsUrl: row?.posts_url ?? null };
+  }
+
+  setVisibilityPublishing(groupId: string, settings: { way: "github" | "wordpress" | null; repo: string | null; folder: string | null; base: string | null; postsUrl: string | null }): void {
+    this.db
+      .prepare(`INSERT OR REPLACE INTO visibility_publish_ways (group_id, way, repo, folder, base, posts_url) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(groupId, settings.way, settings.repo, settings.folder, settings.base, settings.postsUrl);
+  }
+
+  setVisibilityDraftLimits(groupId: string, limits: { perDay: number; waiting: number }): void {
+    this.db
+      .prepare(
+        `INSERT INTO visibility_publishing (group_id, drafts_per_day, drafts_waiting) VALUES (?, ?, ?)
+         ON CONFLICT(group_id) DO UPDATE SET drafts_per_day = excluded.drafts_per_day, drafts_waiting = excluded.drafts_waiting`,
+      )
+      .run(groupId, limits.perDay, limits.waiting);
+  }
+
+  visibilityWordPressSite(groupId: string): { siteUrl: string; authorizationUrl: string } | undefined {
+    const row = this.db.prepare(`SELECT site_url, authorization_url FROM visibility_wordpress_sites WHERE group_id = ?`).get(groupId) as { site_url: string; authorization_url: string } | undefined;
+    return row ? { siteUrl: row.site_url, authorizationUrl: row.authorization_url } : undefined;
+  }
+
+  setVisibilityWordPressSite(groupId: string, site: { siteUrl: string; authorizationUrl: string } | null): void {
+    if (site === null) this.db.prepare(`DELETE FROM visibility_wordpress_sites WHERE group_id = ?`).run(groupId);
+    else this.db.prepare(`INSERT OR REPLACE INTO visibility_wordpress_sites (group_id, site_url, authorization_url) VALUES (?, ?, ?)`).run(groupId, site.siteUrl, site.authorizationUrl);
+  }
+
+  visibilityWordPressPeople(groupId: string): WordPressPerson[] {
+    const rows = this.db.prepare(`SELECT * FROM visibility_wordpress_people WHERE group_id = ? ORDER BY connected_at`).all(groupId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      personId: row.person_id as string,
+      name: row.name as string,
+      userLogin: row.user_login as string,
+      roles: JSON.parse(row.roles as string) as string[],
+      canPublish: Number(row.can_publish) === 1,
+      connectedAt: row.connected_at as number,
+    }));
+  }
+
+  putVisibilityWordPressPerson(groupId: string, person: WordPressPerson): void {
+    this.db
+      .prepare(`INSERT OR REPLACE INTO visibility_wordpress_people (group_id, person_id, name, user_login, roles, can_publish, connected_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(groupId, person.personId, person.name, person.userLogin, JSON.stringify(person.roles), person.canPublish ? 1 : 0, person.connectedAt);
+  }
+
+  deleteVisibilityWordPressPerson(groupId: string, personId: string): void {
+    this.db.prepare(`DELETE FROM visibility_wordpress_people WHERE group_id = ? AND person_id = ?`).run(groupId, personId);
+  }
+
   /** Keep the person who made a change to a card, or forget the last one when an agent made it. */
   noteKanbanPerson(cardId: string, personId: string | null, created = false): void {
     this.db
@@ -1857,6 +2456,137 @@ export class WorkspaceData {
   /** Forget a workspace's mailbox activity, as when its mailbox is disconnected. */
   clearEmailActivity(groupId: string): void {
     this.db.prepare(`DELETE FROM email_activity WHERE group_id = ?`).run(groupId);
+  }
+
+  /* ---------- Email with a workspace's own domains (domain-mail.ts) ---------- */
+
+  mailReceivers(groupId: string): MailReceiverRow[] {
+    return (this.db.prepare(`SELECT * FROM mail_receivers WHERE group_id = ? ORDER BY created_at`).all(groupId) as MailReceiverSql[]).map(toReceiver);
+  }
+
+  /** Every receiver of every workspace, which Catervas connects to when it starts. */
+  allMailReceivers(): MailReceiverRow[] {
+    return (this.db.prepare(`SELECT * FROM mail_receivers ORDER BY created_at`).all() as MailReceiverSql[]).map(toReceiver);
+  }
+
+  saveMailReceiver(row: MailReceiverRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO mail_receivers (group_id, account_id, account_name, script, url, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (group_id, account_id) DO UPDATE SET account_name = excluded.account_name, script = excluded.script, url = excluded.url, version = excluded.version`,
+      )
+      .run(row.groupId, row.accountId, row.accountName, row.script, row.url, row.version, row.createdAt);
+  }
+
+  deleteMailReceiver(groupId: string, accountId: string): void {
+    this.db.prepare(`DELETE FROM mail_receivers WHERE group_id = ? AND account_id = ?`).run(groupId, accountId);
+  }
+
+  mailDomains(groupId: string): MailDomainRow[] {
+    return (this.db.prepare(`SELECT * FROM mail_domains WHERE group_id = ? ORDER BY name`).all(groupId) as MailDomainSql[]).map(toMailDomain);
+  }
+
+  addMailDomain(row: MailDomainRow): void {
+    this.db
+      .prepare(`INSERT INTO mail_domains (id, group_id, account_id, zone_id, name, status, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(row.id, row.groupId, row.accountId, row.zoneId, row.name, row.status, row.note, row.createdAt);
+  }
+
+  setMailDomainStatus(id: string, status: MailDomainRow["status"], note: string | null): void {
+    this.db.prepare(`UPDATE mail_domains SET status = ?, note = ? WHERE id = ?`).run(status, note, id);
+  }
+
+  deleteMailDomain(id: string): void {
+    this.db.prepare(`DELETE FROM mail_domains WHERE id = ?`).run(id);
+  }
+
+  mailAliases(groupId: string): MailAliasRow[] {
+    return (this.db.prepare(`SELECT * FROM mail_aliases WHERE group_id = ? ORDER BY address`).all(groupId) as MailAliasSql[]).map(toMailAlias);
+  }
+
+  addMailAlias(row: MailAliasRow): void {
+    this.db
+      .prepare(`INSERT INTO mail_aliases (id, group_id, domain_id, address, rule_id, readers, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(row.id, row.groupId, row.domainId, row.address, row.ruleId, row.readers === null ? null : JSON.stringify(row.readers), row.createdAt);
+  }
+
+  setMailAliasReaders(id: string, readers: string[] | null): void {
+    this.db.prepare(`UPDATE mail_aliases SET readers = ? WHERE id = ?`).run(readers === null ? null : JSON.stringify(readers), id);
+  }
+
+  deleteMailAlias(id: string): void {
+    this.db.prepare(`DELETE FROM mail_aliases WHERE id = ?`).run(id);
+  }
+
+  /** Keep an email that arrived. False when it was kept before, as when it is fetched twice. */
+  addDomainEmail(row: DomainEmailRow & { raw: Uint8Array }): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO domain_emails (id, group_id, remote_id, address, message_id, from_name, from_email, recipients, subject, sent_at, received_at, text, attachments, unread, raw)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.groupId,
+        row.remoteId,
+        row.address,
+        row.messageId,
+        row.fromName,
+        row.fromEmail,
+        JSON.stringify(row.recipients),
+        row.subject,
+        row.sentAt,
+        row.receivedAt,
+        row.text,
+        JSON.stringify(row.attachments),
+        row.unread ? 1 : 0,
+        Buffer.from(row.raw),
+      );
+    return Number(result.changes) > 0;
+  }
+
+  /** The emails of some addresses, newest first, a page at a time. */
+  domainEmails(groupId: string, addresses: string[], options: { limit: number; before?: number; search?: string }): DomainEmailRow[] {
+    if (addresses.length === 0) return [];
+    const marks = addresses.map(() => "?").join(", ");
+    const search = options.search?.trim() ? `%${options.search.trim().replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
+    const rows = this.db
+      .prepare(
+        `SELECT ${DOMAIN_EMAIL_COLUMNS} FROM domain_emails WHERE group_id = ? AND address IN (${marks})
+         ${options.before !== undefined ? "AND received_at < ?" : ""}
+         ${search ? "AND (subject LIKE ? ESCAPE '\\' OR from_email LIKE ? ESCAPE '\\' OR from_name LIKE ? ESCAPE '\\' OR text LIKE ? ESCAPE '\\')" : ""}
+         ORDER BY received_at DESC LIMIT ?`,
+      )
+      .all(groupId, ...addresses, ...(options.before !== undefined ? [options.before] : []), ...(search ? [search, search, search, search] : []), options.limit) as DomainEmailSql[];
+    return rows.map(toDomainEmail);
+  }
+
+  domainEmail(groupId: string, id: string): DomainEmailRow | null {
+    const row = this.db.prepare(`SELECT ${DOMAIN_EMAIL_COLUMNS} FROM domain_emails WHERE group_id = ? AND id = ?`).get(groupId, id) as DomainEmailSql | undefined;
+    return row ? toDomainEmail(row) : null;
+  }
+
+  /** How many emails, and how many unread, each address of a workspace holds. */
+  domainEmailCounts(groupId: string): Array<{ address: string; total: number; unread: number }> {
+    return this.db
+      .prepare(`SELECT address, COUNT(*) AS total, SUM(unread) AS unread FROM domain_emails WHERE group_id = ? GROUP BY address`)
+      .all(groupId)
+      .map((row) => {
+        const each = row as { address: string; total: number; unread: number | null };
+        return { address: each.address, total: Number(each.total), unread: Number(each.unread ?? 0) };
+      });
+  }
+
+  markDomainEmail(groupId: string, id: string, unread: boolean): void {
+    this.db.prepare(`UPDATE domain_emails SET unread = ? WHERE group_id = ? AND id = ?`).run(unread ? 1 : 0, groupId, id);
+  }
+
+  deleteDomainEmail(groupId: string, id: string): void {
+    this.db.prepare(`DELETE FROM domain_emails WHERE group_id = ? AND id = ?`).run(groupId, id);
+  }
+
+  deleteDomainEmailsOf(groupId: string, address: string): void {
+    this.db.prepare(`DELETE FROM domain_emails WHERE group_id = ? AND address = ?`).run(groupId, address);
   }
 
   /** Keep an email an agent asked to send, which waits for the person's answer on a card. */
@@ -2372,4 +3102,207 @@ export class WorkspaceData {
   setTeamStir(groupId: string, at: number): void {
     this.db.prepare(`INSERT INTO team_stirs (group_id, at) VALUES (?, ?) ON CONFLICT (group_id) DO UPDATE SET at = excluded.at`).run(groupId, at);
   }
+
+  /** The Discord channel of each workspace, by the workspace's id. */
+  discordWorkspaceChannels(): Map<string, string> {
+    const rows = this.db.prepare(`SELECT group_id, channel_id FROM discord_workspace_channels`).all() as {
+      group_id: string;
+      channel_id: string;
+    }[];
+    return new Map(rows.map((row) => [row.group_id, row.channel_id]));
+  }
+
+  setDiscordWorkspaceChannel(groupId: string, channelId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO discord_workspace_channels (group_id, channel_id) VALUES (?, ?)
+         ON CONFLICT(group_id) DO UPDATE SET channel_id = excluded.channel_id`,
+      )
+      .run(groupId, channelId);
+  }
 }
+
+/** A draft with what Publish added beside it, if anything. */
+const DRAFT_SELECT = `SELECT d.*, p.pr_repo, p.pr_number, p.pr_url, p.live_url, p.published_by, p.published_at, p.checked_at, p.note
+  FROM visibility_drafts d LEFT JOIN visibility_draft_posts p ON p.draft_id = d.id`;
+
+function toDraftRecord(row: Record<string, unknown>): VisibilityDraftRecord {
+  return {
+    id: row.id as string,
+    groupId: row.group_id as string,
+    fixId: row.fix_id as string,
+    kind: row.kind as VisibilityDraftRecord["kind"],
+    state: row.state as VisibilityDraftRecord["state"],
+    fix: JSON.parse(row.fix as string) as VisibilityDraftRecord["fix"],
+    cardId: (row.card_id as string | null) ?? null,
+    pageId: (row.page_id as string | null) ?? null,
+    title: row.title as string,
+    description: row.description as string,
+    slug: row.slug as string,
+    askedBy: (row.asked_by as string | null) ?? null,
+    askedAt: row.asked_at as number,
+    writtenBy: (row.written_by as string | null) ?? null,
+    writtenAt: (row.written_at as number | null) ?? null,
+    changedBy: (row.changed_by as string | null) ?? null,
+    changedAt: (row.changed_at as number | null) ?? null,
+    prRepo: (row.pr_repo as string | null) ?? null,
+    prNumber: (row.pr_number as number | null) ?? null,
+    prUrl: (row.pr_url as string | null) ?? null,
+    liveUrl: (row.live_url as string | null) ?? null,
+    publishedBy: (row.published_by as string | null) ?? null,
+    publishedAt: (row.published_at as number | null) ?? null,
+    checkedAt: (row.checked_at as number | null) ?? null,
+    note: (row.note as string | null) ?? null,
+  };
+}
+
+/* ---------- Rows of email with a workspace's own domains ---------- */
+
+export interface MailReceiverRow {
+  groupId: string;
+  accountId: string;
+  accountName: string;
+  script: string;
+  url: string;
+  version: number;
+  createdAt: number;
+}
+interface MailReceiverSql {
+  group_id: string;
+  account_id: string;
+  account_name: string;
+  script: string;
+  url: string;
+  version: number;
+  created_at: number;
+}
+const toReceiver = (row: MailReceiverSql): MailReceiverRow => ({
+  groupId: row.group_id,
+  accountId: row.account_id,
+  accountName: row.account_name,
+  script: row.script,
+  url: row.url,
+  version: Number(row.version),
+  createdAt: row.created_at,
+});
+
+export interface MailDomainRow {
+  id: string;
+  groupId: string;
+  accountId: string;
+  zoneId: string;
+  name: string;
+  status: "setting-up" | "ready" | "problem";
+  note: string | null;
+  createdAt: number;
+}
+interface MailDomainSql {
+  id: string;
+  group_id: string;
+  account_id: string;
+  zone_id: string;
+  name: string;
+  status: string;
+  note: string | null;
+  created_at: number;
+}
+const toMailDomain = (row: MailDomainSql): MailDomainRow => ({
+  id: row.id,
+  groupId: row.group_id,
+  accountId: row.account_id,
+  zoneId: row.zone_id,
+  name: row.name,
+  status: row.status === "ready" || row.status === "problem" ? row.status : "setting-up",
+  note: row.note,
+  createdAt: row.created_at,
+});
+
+export interface MailAliasRow {
+  id: string;
+  groupId: string;
+  domainId: string;
+  address: string;
+  ruleId: string;
+  /** The agents that may read this alias's mail; null for every agent of the workspace. */
+  readers: string[] | null;
+  createdAt: number;
+}
+interface MailAliasSql {
+  id: string;
+  group_id: string;
+  domain_id: string;
+  address: string;
+  rule_id: string;
+  readers: string | null;
+  created_at: number;
+}
+const toMailAlias = (row: MailAliasSql): MailAliasRow => {
+  let readers: string[] | null = null;
+  if (row.readers !== null) {
+    try {
+      const parsed = JSON.parse(row.readers) as unknown;
+      readers = Array.isArray(parsed) ? parsed.filter((each): each is string => typeof each === "string") : [];
+    } catch {
+      readers = [];
+    }
+  }
+  return { id: row.id, groupId: row.group_id, domainId: row.domain_id, address: row.address, ruleId: row.rule_id, readers, createdAt: row.created_at };
+};
+
+export interface DomainEmailRow {
+  id: string;
+  groupId: string;
+  remoteId: string;
+  address: string;
+  messageId: string | null;
+  fromName: string | null;
+  fromEmail: string | null;
+  recipients: { to: Array<{ name: string | null; email: string }>; cc: Array<{ name: string | null; email: string }> };
+  subject: string;
+  sentAt: number | null;
+  receivedAt: number;
+  text: string;
+  attachments: Array<{ name: string; type: string; size: number }>;
+  unread: boolean;
+}
+const DOMAIN_EMAIL_COLUMNS =
+  "id, group_id, remote_id, address, message_id, from_name, from_email, recipients, subject, sent_at, received_at, text, attachments, unread";
+interface DomainEmailSql {
+  id: string;
+  group_id: string;
+  remote_id: string;
+  address: string;
+  message_id: string | null;
+  from_name: string | null;
+  from_email: string | null;
+  recipients: string;
+  subject: string;
+  sent_at: number | null;
+  received_at: number;
+  text: string;
+  attachments: string;
+  unread: number;
+}
+const parseJson = <T>(text: string, fallback: T): T => {
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return fallback;
+  }
+};
+const toDomainEmail = (row: DomainEmailSql): DomainEmailRow => ({
+  id: row.id,
+  groupId: row.group_id,
+  remoteId: row.remote_id,
+  address: row.address,
+  messageId: row.message_id,
+  fromName: row.from_name,
+  fromEmail: row.from_email,
+  recipients: parseJson(row.recipients, { to: [], cc: [] }),
+  subject: row.subject,
+  sentAt: row.sent_at,
+  receivedAt: row.received_at,
+  text: row.text,
+  attachments: parseJson(row.attachments, []),
+  unread: Number(row.unread) === 1,
+});

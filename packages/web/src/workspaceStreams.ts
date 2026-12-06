@@ -40,3 +40,17 @@ export function anyLost(streams: Iterable<{ failing: boolean }>): boolean {
   for (const stream of streams) if (stream.failing) return true;
   return false;
 }
+
+/**
+ * What to do with one of an agent's events that came over its workspace's connection (scaling study, step 3):
+ * - "queue" while the events after the last one held are being read, to apply after them;
+ * - "fill" when it is not the next one after the last held, because one before it is missing: the missing ones are
+ *   read first, and it is applied after them;
+ * - "apply" when it is the next one, or one already held, which the dashboard leaves out.
+ * An event applied out of order would hide those before it for good, because the dashboard drops any event with a
+ * number below the last one it holds.
+ */
+export function liveEventStep(held: number, seq: number, filling: boolean): "queue" | "fill" | "apply" {
+  if (filling) return "queue";
+  return seq > held + 1 ? "fill" : "apply";
+}

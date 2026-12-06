@@ -13,16 +13,17 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { AgentView, GroupView } from "@catervas/daemon";
-import { ComingSoonTag } from "./comingSoon";
+import { ComingSoonTag, NewTag } from "./comingSoon";
 import { FloatingMenu, MENU_ITEM, MenuItem, MenuSeparator, anchorBelow, useContextMenu } from "./Menu";
-import { AppsSymbol, BoardSymbol, CalendarSymbol, EmailSymbol, HomeSymbol, LibrarySymbol, PagesSymbol, ScheduleSymbol, SheetsAndSlidesSymbol, WaitingSymbol, WhiteboardsSymbol } from "./placeSymbols";
-import { RAIL_APPS, movePlace, useRailLayout, type RailApp, type RailLayout } from "./railApps";
+import { AppsSymbol, BoardSymbol, CalendarSymbol, EmailSymbol, HomeSymbol, LibrarySymbol, PagesSymbol, ScheduleSymbol, SheetsAndSlidesSymbol, WaitingSymbol, WhiteboardsSymbol, VisibilitySymbol } from "./placeSymbols";
+import { RAIL_APPS, movePlace, useNewPlaces, useRailLayout, type RailApp, type RailLayout } from "./railApps";
 import { COMMAND_KEY, WorkspaceMark } from "./Rail";
 import { LOOSE_SPACE, store, useCatervas } from "./store";
 import { agentsOn, looseAgents, placeOf, type Place } from "./space";
 export { agentsOn, looseAgents, placeOf, spaceOn, type Place } from "./space";
 import { Button, LogoMark, Seal } from "./ui";
 import { PersonMark } from "./PersonMark";
+import { mayMakeWorkspaces } from "./people";
 
 /** How many questions wait for the person among these agents. */
 function asking(agents: AgentView[]): number {
@@ -59,12 +60,20 @@ export function openPlace(place: Place, space: string | null): void {
     case "board":
       if (group) store.showGroup(group.id, "board");
       return;
+    case "email":
+      // The workspace's Outlook mailbox, which an Owner connects and the workspace's agents use as an Owner allows.
+      if (group) store.showGroup(group.id, "email");
+      return;
     case "jobs":
       if (group) store.showGroup(group.id, "jobs");
       return;
     case "whiteboards":
       // The Whiteboards dashboard of the workspace: every whiteboard as a card with a picture of what is on it.
       if (group) store.showGroup(group.id, "whiteboards");
+      return;
+    case "visibility":
+      // Visibility: how Google finds the workspace's site.
+      if (group) store.showGroup(group.id, "visibility");
       return;
     case "library":
     case "voice":
@@ -82,19 +91,18 @@ const PLACES: RailEntry[] = [
   { place: "pages", label: "Pages", icon: <PagesSymbol size={20} />, workspaceOnly: true },
   { place: "files", label: "Sheets and slides", icon: <SheetsAndSlidesSymbol size={20} />, workspaceOnly: true },
   { place: "board", label: "Board", icon: <BoardSymbol size={20} />, workspaceOnly: true },
+  { place: "email", label: "Email", icon: <EmailSymbol size={20} />, workspaceOnly: true },
   { place: "jobs", label: "Schedule", icon: <ScheduleSymbol size={20} />, workspaceOnly: true },
   { place: "whiteboards", label: "Whiteboards", icon: <WhiteboardsSymbol size={20} />, workspaceOnly: true },
+  { place: "visibility", label: "Visibility", icon: <VisibilitySymbol size={20} />, workspaceOnly: true },
   { place: "library", label: "Library", icon: <LibrarySymbol size={20} /> },
 ];
 
 /**
- * Places that are coming later. The owner's decision of 29 November 2026: Catervas launches without its Calendar
- * and Email, which are shown behind Apps, greyed out with "Coming soon", and cannot be opened.
+ * Places that are coming later. The owner's decision of 29 November 2026: Catervas launches without its Calendar,
+ * which is shown behind Apps, greyed out with "Coming soon", and cannot be opened. Email came back on 5 December 2026.
  */
-const COMING_SOON: { label: string; icon: ReactNode }[] = [
-  { label: "Calendar", icon: <CalendarSymbol size={20} /> },
-  { label: "Email", icon: <EmailSymbol size={20} /> },
-];
+const COMING_SOON: { label: string; icon: ReactNode }[] = [{ label: "Calendar", icon: <CalendarSymbol size={20} /> }];
 
 /** What a place of the rail carries while it is dragged, so that only rail places can land on the rail or Apps. */
 const RAIL_DRAG_TYPE = "application/x-catervas-rail-place";
@@ -132,6 +140,8 @@ export function NavRail({ space, waiting }: { space: string | null; waiting: num
     (!each.workspaceOnly || inWorkspace) &&
     (each.place !== "waiting" || state.offers.agents) &&
     (each.place !== "jobs" || state.offers.jobs) &&
+    (each.place !== "email" || state.offers.email) &&
+    (each.place !== "visibility" || state.offers.visibility) &&
     (each.place !== "library" || state.offers.shelf || state.offers.agents);
   const entry = (place: RailApp) => PLACES.find((each) => each.place === place)!;
   const top = PLACES.filter((each) => !isRailApp(each.place) && offered(each));
@@ -379,6 +389,7 @@ function AppsPlaces({
   const button = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ top: number; left: number } | null>(null);
   const [arranging, setArranging] = useState<RailApp | null>(null);
+  const fresh = useNewPlaces();
   const open = places.find((each) => each.place === here);
   const active = open !== undefined;
   const label = open ? `Apps, ${open.label} open` : "Apps";
@@ -445,6 +456,7 @@ function AppsPlaces({
                       }}
                     >
                       {each.label}
+                      {fresh.includes(place) && <NewTag />}
                     </MenuItem>
                     <button
                       type="button"
@@ -553,7 +565,7 @@ export function TopBar({
 
 /** The button at the top left that says which workspace is on screen, and its menu of the others. */
 function WorkspaceSwitcher({ space }: { space: string | null }) {
-  const { groups, agents, offers } = useCatervas();
+  const { groups, agents, offers, me } = useCatervas();
   const opener = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ top: number; left: number } | null>(null);
   const [find, setFind] = useState("");
@@ -668,8 +680,8 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
             </>
           )}
           {shownGroups.length === 0 && shownLoose.length === 0 && <p className="px-2.5 py-2 text-[13px] text-ink-3">Nothing has that name.</p>}
-          <MenuSeparator />
-          {making === null ? (
+          {mayMakeWorkspaces(me) && <MenuSeparator />}
+          {!mayMakeWorkspaces(me) ? null : making === null ? (
             <button role="menuitem" tabIndex={-1} className={MENU_ITEM} onClick={() => setMaking("")}>
               <Plus size={15} aria-hidden className="text-ink-3" />
               New workspace
@@ -710,7 +722,7 @@ export function PhonePlaces({ space, waiting }: { space: string | null; waiting:
   const state = useCatervas();
   const here = placeOf(state);
   const inWorkspace = space !== null && space !== LOOSE_SPACE;
-  const shown = [...PLACES.filter((each) => !each.workspaceOnly || inWorkspace), { place: "settings" as const, label: "Settings", icon: <SettingsIcon size={20} aria-hidden /> }];
+  const shown = [...PLACES.filter((each) => (!each.workspaceOnly || inWorkspace) && (each.place !== "email" || state.offers.email)), { place: "settings" as const, label: "Settings", icon: <SettingsIcon size={20} aria-hidden /> }];
   return (
     <ul aria-label="Places" className="grid grid-cols-4 gap-1 border-b border-line p-2 md:hidden">
       {shown.map((each) => (

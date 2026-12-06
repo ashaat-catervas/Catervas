@@ -19,6 +19,22 @@ export interface Me {
   workspaces: { groupId: string; role: Role }[];
   /** Whether more than one person can sign in to this Catervas. Missing from a daemon that does not say. */
   severalPeople?: boolean;
+  /**
+   * Whether they may make workspaces and invite people. The cloud in its invited phase lets only its first Owners do
+   * either. Missing from a host that does not say, which lets everyone.
+   */
+  mayMakeWorkspaces?: boolean;
+  mayInvite?: boolean;
+}
+
+/** Whether this person may make a workspace here. */
+export function mayMakeWorkspaces(me: Me | null): boolean {
+  return me?.mayMakeWorkspaces !== false;
+}
+
+/** Whether this person may invite people here, where they also run the workspace's people. */
+export function mayInvite(me: Me | null): boolean {
+  return me?.mayInvite !== false;
 }
 
 /** A workspace's people, as every Members route answers. */
@@ -269,3 +285,23 @@ export function addAgentRefusal(people: Members | undefined, workspace: string):
   if (!people || people.you.role === "owner") return null;
   return `Only an Owner of ${workspace} can add agents to it. Ask an Owner to add the agent, or to make you an Owner.`;
 }
+
+/**
+ * The people a card of a workspace's board can be given to: the workspace's members, which the dashboard keeps, or
+ * the board's own list where it still sends one (the cloud). The installed Catervas leaves the people out of a board
+ * read a page at a time, because at 1,000 people the list made every read of the board long.
+ */
+export function boardPeople(
+  board: { people?: { id: string; name: string; role: Role }[] } | null | undefined,
+  members: Members | undefined,
+): { id: string; name: string; role: Role }[] {
+  if (members && members.members.length > 0) return members.members.map((member) => ({ id: member.personId, name: member.name, role: member.role }));
+  return board?.people ?? [];
+}
+
+/**
+ * What a Member can reach through an agent. A Member cannot add connections, but can ask an agent to use the ones an
+ * Owner added, and answer the agent's questions, so a Member reaches what the agent reaches (gap 9 of the cloud audit).
+ */
+export const MEMBER_REACH =
+  "Caution: Add as Members only people whom you trust with the workspace's connections and GitHub account. A Member can ask an agent to do anything that the agent can do, and approve it.";

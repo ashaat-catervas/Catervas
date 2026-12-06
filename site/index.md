@@ -1,10 +1,10 @@
 ---
 layout: page
-title: Every project gets its own agent
-titleTemplate: Catervas
-sidebar: false
+title: Catervas docs
+titleTemplate: false
+description: Learn how to give every project its own workspace and its own AI agent, on your own computer. Written for people with no technical training, and for AI agents.
 aside: false
 ---
 
-<!-- The landing page is drawn by .vitepress/theme/Landing.vue. -->
-<Landing />
+<!-- The first page is drawn by .vitepress/theme/DocsHome.vue. -->
+<DocsHome />

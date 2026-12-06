@@ -17,7 +17,8 @@ describe("the program of a new workspace's agent", () => {
     expect(defaultWorkspaceProgram([agent("claude-code", 1), agent("codex", 2), agent("claude-code", 3, true)], harnesses)).toBe("codex");
   });
 
-  it("offers Claude Code, then the first usable program, when the most recent one cannot be used", () => {
+  it("offers Goose, then the first usable program, when the most recent one cannot be used", () => {
+    expect(defaultWorkspaceProgram([agent("hermes", 5)], [harness("claude-code"), harness("goose")])).toBe("goose");
     expect(defaultWorkspaceProgram([agent("hermes", 5)], harnesses)).toBe("claude-code");
     expect(defaultWorkspaceProgram([], [harness("codex")])).toBe("codex");
     expect(defaultWorkspaceProgram([], [harness("codex", false)])).toBeNull();

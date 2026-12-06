@@ -54,7 +54,9 @@ export class Accounts {
   /**
    * A person has made a call. A person not seen before is kept, and every invitation sent to their email address
    * becomes a membership. Their name and email address are brought up to date when the call gives them, and the
-   * last time they were seen is written at most once a minute.
+   * last time they were seen is written at most once a minute. A person already known costs one query on most calls:
+   * waiting invitations to their address are looked for only once a minute, as an invitation to a known address
+   * becomes a membership at once (see `invite`), and the person is read again only when something was written.
    */
   async arrive(person: Person, at = Date.now()): Promise<PersonRecord> {
     const email = person.email ? sameEmail(person.email) : null;
@@ -67,14 +69,16 @@ export class Accounts {
           .prepare(`INSERT INTO people (id, email, name, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
           .bind(person.id, email, name, at, at),
       );
-    } else if ((email && email !== known.email) || (name && name !== known.name) || (known.last_seen_at ?? 0) < at - 60_000) {
+    }
+    const stale = known !== null && (known.last_seen_at ?? 0) < at - 60_000;
+    if (known && ((email && email !== known.email) || (name && name !== known.name) || stale)) {
       steps.push(
         this.db
           .prepare(`UPDATE people SET email = COALESCE(?, email), name = COALESCE(?, name), last_seen_at = ? WHERE id = ?`)
           .bind(email, name, at, person.id),
       );
     }
-    if (email && (!known || known.email !== email || (await this.hasInvitations(email)))) {
+    if (email && (!known || known.email !== email || (stale && (await this.hasInvitations(email))))) {
       // Only an invitation that has not ended yet becomes a membership. Every invitation to the address is then
       // taken away, the ended ones too, since the person is known from now on and is added at once when asked again.
       steps.push(
@@ -87,7 +91,8 @@ export class Accounts {
         this.db.prepare(`DELETE FROM invitations WHERE email = ?`).bind(email),
       );
     }
-    if (steps.length > 0) await this.db.batch(steps);
+    if (steps.length === 0) return personOf(known!);
+    await this.db.batch(steps);
     const row = await this.db.prepare(`SELECT * FROM people WHERE id = ?`).bind(person.id).first<PersonRow>();
     return personOf(row!);
   }
@@ -197,6 +202,22 @@ export class Accounts {
       .bind(workspaceId)
       .all<InvitationRow>();
     return results.map(invitationOf);
+  }
+
+  /**
+   * How many people a person invited since a moment, in every workspace: the invitations still waiting and the
+   * memberships they brought, which an invitation becomes when its person signs in. An invitation asked again counts
+   * from when it was last asked.
+   */
+  async invitationsSentSince(personId: string, since: number): Promise<number> {
+    const row = await this.db
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM invitations WHERE invited_by = ?1 AND created_at > ?2)
+              + (SELECT COUNT(*) FROM memberships WHERE invited_by = ?1 AND created_at > ?2) AS sent`,
+      )
+      .bind(personId, since)
+      .first<{ sent: number }>();
+    return row?.sent ?? 0;
   }
 
   /**

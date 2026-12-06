@@ -15,8 +15,11 @@ describe("what the dashboard reads, by what this Catervas offers", () => {
     expect(Object.keys(reads).filter((route) => reads[route])).toEqual(["/api/groups", "/api/goals"]);
   });
 
-  it("opens on Home with agents, on the first workspace where agents are not offered, and else where the first agent is made", () => {
-    expect(firstPage(2, EVERYTHING_OFFERED, "grp_1")).toEqual({ page: "home" });
+  // Until 2026-12-03 a fresh session opened on the old Home of every agent (Home.tsx), while the rail's Home opens
+  // the Home of the workspace on screen. The owner reported it as a bug: a new session must show the workspace's Home.
+  it("opens on the Home of the workspace on screen, on Home for agents in no workspace, and else where the first agent is made", () => {
+    expect(firstPage(2, EVERYTHING_OFFERED, "grp_1")).toEqual({ page: "groups", groupId: "grp_1" });
+    expect(firstPage(2, EVERYTHING_OFFERED, null)).toEqual({ page: "home" });
     expect(firstPage(0, EVERYTHING_OFFERED, "grp_1")).toEqual({ page: "agents" });
     expect(firstPage(0, nothing, "grp_1")).toEqual({ page: "groups", groupId: "grp_1" });
     expect(firstPage(0, nothing, null)).toEqual({ page: "agents" });

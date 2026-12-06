@@ -1,0 +1,431 @@
+{
+  "_comment": "FORMAT EXAMPLE ONLY. The business, the findings and the reference sites below are made up to show the shape of the file. A real blueprint uses real research with real links.",
+  "project": "Noor Physiotherapy",
+  "tagline": "A clinic site that turns people searching for back and sports pain treatment in Ramallah into booked first visits.",
+  "date": "2026-11-27",
+  "lang": "en",
+  "dir": "ltr",
+  "brief": {
+    "purpose": "Get new patients to book a first assessment",
+    "scope": "full",
+    "audience": [
+      "Adults with back or neck pain",
+      "Amateur athletes after an injury",
+      "Family members booking for a parent"
+    ],
+    "primary_action": "Book an assessment",
+    "secondary_action": "WhatsApp the clinic",
+    "languages": [
+      "Arabic (right to left, default)",
+      "English"
+    ],
+    "tone": "Calm, clinical, warm. Real photos of the clinic and the team.",
+    "stack": "Astro static site, small booking form, GSAP for motion",
+    "editing": "The clinic manager, through a simple password editor"
+  },
+  "research": {
+    "summary": "What works for local clinic sites, and the sites we borrowed ideas from. Ideas only: nothing is copied.",
+    "findings": [
+      {
+        "title": "Say the treatment and the city in the first screen",
+        "detail": "People arrive from a search for a symptom plus a place. The headline should confirm both before anything else.",
+        "source": "Example source",
+        "url": "https://example.com/source-1"
+      },
+      {
+        "title": "One booking action, repeated, never competing",
+        "detail": "The same button label everywhere. WhatsApp is the quiet second choice for people who will not fill a form.",
+        "source": "Example source",
+        "url": "https://example.com/source-2"
+      },
+      {
+        "title": "Show the people, not stock photos",
+        "detail": "Trust in healthcare comes from named therapists with qualifications and real rooms.",
+        "source": "Example source",
+        "url": "https://example.com/source-3"
+      },
+      {
+        "title": "One page per condition",
+        "detail": "Each condition page answers one search and links to booking. This is where most search traffic lands.",
+        "source": "Example source",
+        "url": "https://example.com/source-4"
+      }
+    ],
+    "references": [
+      {
+        "name": "Example reference A",
+        "source": "Awwwards, health category",
+        "take": "A slow, quiet first screen with one sentence and one button.",
+        "leave": "The long intro animation: patients in pain will not wait for it.",
+        "url": "https://example.com/reference-a"
+      },
+      {
+        "name": "Example reference B",
+        "source": "Direct competitor in the region",
+        "take": "Condition pages written in the patient's own words.",
+        "leave": "The crowded menu with eleven items.",
+        "url": "https://example.com/reference-b"
+      },
+      {
+        "name": "Example reference C",
+        "source": "Land-book",
+        "take": "Therapist cards that open to a short story about how they treat.",
+        "leave": "Star ratings with no source.",
+        "url": "https://example.com/reference-c"
+      }
+    ]
+  },
+  "navigation": {
+    "logo": "Noor Physiotherapy",
+    "items": [
+      {
+        "label": "Treatments",
+        "children": [
+          "Back and neck",
+          "Sports injuries",
+          "After surgery"
+        ]
+      },
+      "Our team",
+      "Your first visit",
+      "Advice",
+      "Contact"
+    ],
+    "cta": "Book an assessment",
+    "note": "The logo goes home, so there is no Home item. The booking button stays visible while scrolling.",
+    "footer": [
+      {
+        "heading": "Treatments",
+        "links": [
+          "Back and neck",
+          "Sports injuries",
+          "After surgery"
+        ]
+      },
+      {
+        "heading": "Clinic",
+        "links": [
+          "Our team",
+          "Your first visit",
+          "Prices"
+        ]
+      },
+      {
+        "heading": "Contact",
+        "links": [
+          "Address and map",
+          "WhatsApp",
+          "Opening hours"
+        ]
+      },
+      {
+        "heading": "Small print",
+        "links": [
+          "Privacy",
+          "Terms"
+        ]
+      }
+    ]
+  },
+  "sitemap": {
+    "summary": "Every page has one job and leads to one action. Nothing is here just to fill the menu.",
+    "root": {
+      "id": "home",
+      "title": "Home",
+      "path": "/",
+      "job": "Confirm they are in the right place and get them to book.",
+      "cta": "Book an assessment",
+      "children": [
+        {
+          "id": "treatments",
+          "title": "Treatments",
+          "path": "/treatments/",
+          "job": "Help people find their own problem in the list.",
+          "cta": "Open a treatment",
+          "children": [
+            {
+              "id": "condition",
+              "title": "Condition page",
+              "path": "/treatments/back-pain/",
+              "job": "Answer one search fully and lead to booking.",
+              "cta": "Book an assessment",
+              "count": 6,
+              "template": "one design"
+            }
+          ]
+        },
+        {
+          "title": "Our team",
+          "path": "/team/",
+          "job": "Show who will treat them and why to trust them.",
+          "cta": "Book with a therapist",
+          "children": [
+            {
+              "title": "Therapist profile",
+              "path": "/team/name/",
+              "job": "Qualifications, approach, languages.",
+              "count": 4,
+              "template": "one design"
+            }
+          ]
+        },
+        {
+          "title": "Your first visit",
+          "path": "/first-visit/",
+          "job": "Remove the fear of the unknown: what happens, how long, how much.",
+          "cta": "Book an assessment"
+        },
+        {
+          "title": "Advice",
+          "path": "/advice/",
+          "job": "Useful articles that bring search visitors and show expertise.",
+          "cta": "Read, then book",
+          "phase": 2,
+          "children": [
+            {
+              "title": "Article",
+              "path": "/advice/title/",
+              "job": "One question answered well.",
+              "count": "many",
+              "template": "one design",
+              "phase": 2
+            }
+          ]
+        },
+        {
+          "title": "Contact and booking",
+          "path": "/book/",
+          "job": "Take the booking with as few fields as possible.",
+          "cta": "Send booking"
+        }
+      ]
+    },
+    "languages": [
+      {
+        "name": "Arabic",
+        "path": "/",
+        "default": true
+      },
+      {
+        "name": "English",
+        "path": "/en/"
+      }
+    ],
+    "utility": [
+      {
+        "title": "Thank you",
+        "path": "/book/thanks/",
+        "job": "Confirms the booking and says what happens next."
+      },
+      {
+        "title": "Privacy",
+        "path": "/privacy/",
+        "job": "Required wherever a form collects personal details."
+      },
+      {
+        "title": "Not found",
+        "path": "/404",
+        "job": "Sends lost visitors back to treatments or booking."
+      }
+    ]
+  },
+  "pages": [
+    {
+      "id": "home",
+      "title": "Home",
+      "path": "/",
+      "goal": "A visitor in pain should know in five seconds that this clinic treats their problem, see who will treat them, and book.",
+      "sections": [
+        {
+          "name": "First screen",
+          "type": "hero",
+          "job": "Do you treat my problem, and where are you?",
+          "content": [
+            "Headline naming the treatment and the city",
+            "One sentence on how the first visit works",
+            "Photo of a therapist with a patient in the clinic"
+          ],
+          "cta": "Book an assessment (WhatsApp as the quiet second button)",
+          "motion": "Headline and photo settle in once. Nothing loops.",
+          "mobile": "Button stays in thumb reach; photo moves under the text."
+        },
+        {
+          "name": "What we treat",
+          "type": "features",
+          "job": "Is my exact problem on your list?",
+          "content": [
+            "Six conditions as cards, each in the patient's own words",
+            "Each card opens its condition page"
+          ],
+          "cta": "Open a condition page"
+        },
+        {
+          "name": "Your first visit, step by step",
+          "type": "steps",
+          "job": "What will actually happen to me?",
+          "content": [
+            "Assessment, plan, first treatment",
+            "How long it takes and what to bring"
+          ],
+          "motion": "Steps light up one at a time as you scroll."
+        },
+        {
+          "name": "The team",
+          "type": "team",
+          "job": "Who will be treating me?",
+          "content": [
+            "Four therapists with real photos, qualification and languages spoken"
+          ],
+          "cta": "See a therapist's profile"
+        },
+        {
+          "name": "A patient's story",
+          "type": "testimonial",
+          "job": "Has this worked for someone like me?",
+          "content": [
+            "One real, named story with the condition and the result"
+          ],
+          "proof": "Written consent from two patients (clinic to supply)",
+          "note": "If no consented story arrives, this section is removed, not filled with a made-up quote."
+        },
+        {
+          "name": "Prices and insurance",
+          "type": "pricing",
+          "job": "Can I afford it?",
+          "content": [
+            "Assessment price, session price, package of six",
+            "Which insurers are accepted"
+          ],
+          "proof": "Price list and insurer list from the clinic (still owed)"
+        },
+        {
+          "name": "Questions people ask",
+          "type": "faq",
+          "job": "What about my last doubt?",
+          "content": [
+            "Do I need a doctor's referral?",
+            "How many sessions will I need?",
+            "Do you treat at home?"
+          ]
+        },
+        {
+          "name": "Book",
+          "type": "form",
+          "job": "How do I book right now?",
+          "content": [
+            "Name, phone, what hurts, preferred time",
+            "Map, opening hours and WhatsApp beside the form"
+          ],
+          "cta": "Send booking",
+          "mobile": "Four fields only; phone keyboard opens on the phone field."
+        },
+        {
+          "name": "Footer",
+          "type": "footer",
+          "job": "Where is everything else?",
+          "content": [
+            "Treatments, clinic, contact, small print"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "condition",
+      "title": "Condition page",
+      "path": "/treatments/back-pain/",
+      "goal": "Someone who searched for this condition gets a straight answer and a way to book.",
+      "sections": [
+        {
+          "name": "First screen",
+          "type": "hero-center",
+          "job": "Is this page about my pain?",
+          "content": [
+            "The condition in plain words",
+            "Who it affects and that it is treatable"
+          ],
+          "cta": "Book an assessment"
+        },
+        {
+          "name": "Why it happens",
+          "type": "text",
+          "job": "What is wrong with me?",
+          "content": [
+            "Causes and signs, in short paragraphs"
+          ]
+        },
+        {
+          "name": "How we treat it",
+          "type": "split",
+          "job": "What will you do about it?",
+          "content": [
+            "The treatment plan with a real photo of the method"
+          ]
+        },
+        {
+          "name": "Questions about this condition",
+          "type": "faq",
+          "job": "What else should I know?",
+          "content": [
+            "Three to five questions people really search for"
+          ]
+        },
+        {
+          "name": "Book",
+          "type": "cta",
+          "job": "What do I do now?",
+          "content": [
+            "One sentence and the booking button"
+          ],
+          "cta": "Book an assessment"
+        }
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "text": "Arabic is the default language",
+      "why": "Most searches for the clinic are in Arabic."
+    },
+    {
+      "text": "Advice articles come in a second phase",
+      "why": "The clinic has no articles written yet; an empty blog hurts trust."
+    },
+    {
+      "text": "No online payment",
+      "why": "Patients pay at the clinic."
+    }
+  ],
+  "needs": [
+    {
+      "text": "Photos of the clinic and each therapist",
+      "why": "Real photos only. No stock."
+    },
+    {
+      "text": "Prices and the list of accepted insurers"
+    },
+    {
+      "text": "Two patient stories with written consent"
+    },
+    {
+      "text": "The six conditions to launch with"
+    }
+  ],
+  "build": [
+    {
+      "text": "Direction and layout",
+      "why": "frontend-design, design-taste-frontend, impeccable"
+    },
+    {
+      "text": "Motion",
+      "why": "awwwards, gsap-scrolltrigger, design-motion-principles"
+    },
+    {
+      "text": "Arabic and right-to-left",
+      "why": "localization-design"
+    },
+    {
+      "text": "Checks before launch",
+      "why": "audit-ai-design-slop, accessibility, web-perf, seo, ai-seo"
+    }
+  ]
+}

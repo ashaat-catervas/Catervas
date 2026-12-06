@@ -3,7 +3,7 @@ import { exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
 import { modelHeaders, OAUTH_BETA, STAND_INS, TOKEN_WORDS, type ProxyProps } from "../src/proxy.js";
-import { MODEL_KEY_WORDS, modelKeyFrom, modelKeyKind } from "../src/workspace-object.js";
+import { MODEL_KEY_WORDS, modelKeyFrom, modelKeyKind, TOKEN_NOT_TAKEN, type WorkspaceObject } from "../src/workspace-object.js";
 import { StandInBox } from "./stand-in-box.js";
 import { internet } from "./worker.js";
 
@@ -104,6 +104,27 @@ describe("a token kept before the two kinds were told apart", () => {
     await call("ada", "PUT", `/api/groups/${groupId}/model-key`, { key: API_KEY });
     await runInDurableObject(env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId)), (_, state) => state.storage.kv.delete("catervas.model-key-kind"));
     expect((await call("ada", "GET", `/api/groups/${groupId}/model-key`)).body.kind).toBe("api-key");
+  });
+});
+
+// Gap 7 of the cloud audit: a token pasted while the deployment took them kept working, with no spending limit,
+// after the setting was switched off.
+describe("a token kept from before the deployment stopped taking them", () => {
+  it("is refused in plain words and never given to the proxy, and an API key still works", async () => {
+    const { groupId, agentId } = await workspace();
+    await call("ada", "PUT", `/api/groups/${groupId}/model-key`, { key: TOKEN });
+    const stub = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+    await runInDurableObject(stub, async (instance: WorkspaceObject) => {
+      expect(await instance.mayCallModel(agentId)).toEqual({ allowed: true });
+      // The deployment stops taking tokens, as on any deployment but staging.
+      const self = instance as unknown as { env: Record<string, unknown> };
+      self.env = { ...self.env, CLAUDE_SUBSCRIPTION_TOKENS: undefined };
+      expect(await instance.mayCallModel(agentId)).toEqual({ allowed: false, reason: TOKEN_NOT_TAKEN });
+      expect(await instance.modelCredentialFor(agentId)).toBeNull();
+      await instance.saveModelKey(API_KEY, "ada");
+      expect(await instance.modelCredentialFor(agentId)).toEqual({ key: API_KEY, kind: "api-key" });
+      expect((await instance.mayCallModel(agentId)).allowed).toBe(true);
+    });
   });
 });
 

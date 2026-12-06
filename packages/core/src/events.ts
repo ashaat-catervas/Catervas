@@ -72,6 +72,8 @@ export const AgentEvent = z.discriminatedUnion("type", [
     type: z.literal("message.delta"),
     role: z.enum(["assistant", "user"]),
     text: z.string(),
+    /** A person's message that reached the agent in the middle of its work, which it read without stopping. */
+    steer: z.literal(true).optional(),
   }),
   z.object({ type: z.literal("thought.delta"), text: z.string() }),
   z.object({
@@ -112,6 +114,12 @@ export const AgentEvent = z.discriminatedUnion("type", [
     /** The chosen option id, or null when the request was cancelled. */
     choice: z.string().nullable(),
   }),
+  /**
+   * What the conversation's model use has cost so far, in US dollars, as the agent program reports it at the end of
+   * a reply, as Claude Code's bridge does from Claude Code's own result. A running total for the
+   * conversation, which starts again when the program does; Catervas works out each reply's part (card kcard_b5862c31bc).
+   */
+  z.object({ type: z.literal("cost.total"), usd: z.number() }),
   z.object({
     type: z.literal("usage"),
     inputTokens: z.number(),
@@ -197,6 +205,17 @@ export const AgentEvent = z.discriminatedUnion("type", [
     answers: z.array(ChatAnswer),
     personId: z.string().nullable(),
     name: z.string().nullable(),
+  }),
+  /**
+   * Catervas refused a connector tool call because the person set its category to Denied. The person sees one
+   * quiet line saying so; the agent is told in the tool's answer.
+   */
+  z.object({
+    type: z.literal("access.refused"),
+    connector: z.string(),
+    title: z.string(),
+    category: z.string(),
+    tool: z.string(),
   }),
   z.object({ type: z.literal("turn.start") }),
   z.object({

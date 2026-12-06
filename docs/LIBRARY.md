@@ -272,8 +272,8 @@ From 2026-11-16 on, a connector is only added together with its service's logo, 
 | Twilio, Stack Overflow, dbt, Snyk, Brave, Perplexity, Turso, Metabase | No usable sign-in details were published at the address tried, or the address did not answer. Brave and Perplexity are offered as programs on this machine. |
 | The older reference servers for Postgres, SQLite, Slack, Puppeteer and Google Maps | Their publisher has stopped maintaining them. DBHub and Playwright are offered in their place. |
 | Slack (2026-11-25) | Slack lets no program introduce itself, so an app has to be registered with Slack. Since 2026-11-27 (owner) the Catervas people install carries no app of its own: Catervas signs people in through Catervas's sign-in relay (`sign-in-relay.ts`), or with an app of the person's own made from the manifest the dashboard shows (with `pkce_enabled`), whose Client ID they paste (`packages/daemon/src/own-apps.ts`; `CATERVAS_SLACK_CLIENT_ID` as a setting wins). It signs in with the one-time code check (PKCE) and no secret, as Slack allows for an app on a person's own computer, asks only for the person's own permissions (`user_scope`: `channels:read groups:read im:read mpim:read channels:history groups:history im:history mpim:history search:read users:read`), comes back to `http://localhost:<port>/api/oauth/callback` as Slack's page for such apps names, and keeps each new renewal key Slack gives. Catervas answers six reading tools itself (`packages/daemon/src/slack-messages.ts`): list conversations, read messages, read a thread, search messages, list people, read a person. The sign-in is only ever sent to `https://slack.com/api`. Slack lets apps not listed in its directory read about one page of at most 15 messages a minute (Slack's changelog of 2025-05-29), so reading asks for 15 and the agent is told to search first. It is offered on a person's own computer, where the first Connect shows the steps for the app, and not yet in the cloud. Posting waits for the levels of access to connectors. No mark: Simple Icons 16.38.1 has none for Slack, so its card shows its initial. This is separate from the Slack chat bridge, where each agent has a Slack app of the person's own. |
-| Outlook Calendar (2026-11-25) | Microsoft's own mail and calendar connectors (Work IQ) serve only companies on Microsoft 365 whose administrator allows them, and the community ones need an app each person registers. So Catervas answers the same four reading tools as for Google Calendar itself (`packages/daemon/src/outlook-calendar.ts`), through Microsoft Graph with `Calendars.Read` and `offline_access`. Work and personal accounts both sign in, through the "common" sign-in address. Other people's busy times come from Graph's getSchedule, which Microsoft offers only to work or school accounts; the account's own busy times are worked out from its events, so they work for personal accounts too. Catervas's own app with Microsoft was registered on 2026-11-26 and its ID was built in, until 2026-11-27, when the owner decided that the Catervas people install carries no client ID: Catervas signs people in through Catervas's sign-in relay at auth.catervas.com (`sign-in-relay.ts`; the relay itself is `auth-relay/` in the operations repository), or with an app of the person's own (`own-apps.ts`), whose return address is given to Microsoft under the name localhost, which Microsoft accepts for a desktop app on any port. Not yet in the cloud. **Moved to the workspace's Calendar on 2026-11-26.** A calendar is the whole workspace's, not one agent's: the owner asked to sign in to Outlook on the Calendar screen, not on an agent's Connectors tab. So the workspace signs in once there (`packages/daemon/src/calendar-sources.ts`, with `User.Read` as well, to show the account), its events show beside Catervas's own, and every agent of the workspace reads them with `list_calendar_events`. It is no longer in the library; an agent that added it before keeps it, because its connector is on the shelf and still answered, and it still asks only for `Calendars.Read`. **Writing from the Calendar on 2026-11-26** (owner's decision): the workspace's sign-in asks for `Calendars.ReadWrite` instead of `Calendars.Read`, the person and the agents add, move, change and delete events in shown calendars Graph marks `canEdit`, and an agent's change, move, deletion or invitation waits for the person's yes on Waiting on you (`calendar-writes.ts`). A workspace signed in with `Calendars.Read` before then is asked on the Calendars panel to sign in again; the permissions granted are read from the token answer's `scope`. **The Calendar place left Catervas for its launch on 2026-11-29** (owner), with the Email place; both are coming soon, and their code is kept on the branch `parked/email-and-calendar`. An agent that added this connector before still keeps it. |
-| Google Calendar (2026-11-25) | Google runs no Calendar connector that Catervas may pass requests to (its Workspace preview may not serve customers), so Catervas answers four reading tools itself (`packages/daemon/src/google-calendar.ts`): list calendars, list events, read an event, find busy times. It asks Google only for `calendar.readonly`. Since 2026-11-27 Catervas signs people in through Catervas's sign-in relay (`sign-in-relay.ts`), or with a Desktop app of the person's own in Google's personal mode, with its Client ID and Client secret (`own-apps.ts`), because Google asks for the secret at the exchange; not yet in the cloud. Creating, moving and answering events wait for the levels of access to connectors. No mark yet: Simple Icons' Google Calendar mark was not checked. **Moved to the workspace's Calendar on 2026-11-26**, as Outlook Calendar was: it is signed in to once for the whole workspace on its Calendar screen,  and is no longer in the library. The workspace's sign-in asks for `calendar.events` beside `calendar.readonly` since the same day, and writes to calendars whose `accessRole` is `owner` or `writer`, as for Outlook. **The Calendar place left Catervas for its launch on 2026-11-29** (owner), with the Email place; both are coming soon, and their code is kept on the branch `parked/email-and-calendar`. An agent that added this connector before still keeps it. |
+| Outlook Calendar (2026-11-25) | Microsoft's own mail and calendar connectors (Work IQ) serve only companies on Microsoft 365 whose administrator allows them, and the community ones need an app each person registers. So Catervas answers the same four reading tools as for Google Calendar itself (`packages/daemon/src/outlook-calendar.ts`), through Microsoft Graph with `Calendars.Read` and `offline_access`. Work and personal accounts both sign in, through the "common" sign-in address. Other people's busy times come from Graph's getSchedule, which Microsoft offers only to work or school accounts; the account's own busy times are worked out from its events, so they work for personal accounts too. Catervas's own app with Microsoft was registered on 2026-11-26 and its ID was built in, until 2026-11-27, when the owner decided that the Catervas people install carries no client ID: Catervas signs people in through Catervas's sign-in relay at auth.catervas.com (`sign-in-relay.ts`; the relay itself is `auth-relay/` in the operations repository), or with an app of the person's own (`own-apps.ts`), whose return address is given to Microsoft under the name localhost, which Microsoft accepts for a desktop app on any port. Not yet in the cloud. **Moved to the workspace's Calendar on 2026-11-26.** A calendar is the whole workspace's, not one agent's: the owner asked to sign in to Outlook on the Calendar screen, not on an agent's Connectors tab. So the workspace signs in once there (`packages/daemon/src/calendar-sources.ts`, with `User.Read` as well, to show the account), its events show beside Catervas's own, and every agent of the workspace reads them with `list_calendar_events`. It is no longer in the library; an agent that added it before keeps it, because its connector is on the shelf and still answered, and it still asks only for `Calendars.Read`. **Writing from the Calendar on 2026-11-26** (owner's decision): the workspace's sign-in asks for `Calendars.ReadWrite` instead of `Calendars.Read`, the person and the agents add, move, change and delete events in shown calendars Graph marks `canEdit`, and an agent's change, move, deletion or invitation waits for the person's yes on Waiting on you (`calendar-writes.ts`). A workspace signed in with `Calendars.Read` before then is asked on the Calendars panel to sign in again; the permissions granted are read from the token answer's `scope`. **The Calendar place left Catervas for its launch on 2026-11-29** (owner), with the Email place; the Calendar is coming soon, and its code is kept on the branch `parked/email-and-calendar`. The Email place came back on 2026-12-05, with one Outlook mailbox owned by each workspace and connected by an Owner (`email-sources.ts`, with `Mail.ReadWrite` and `Mail.Send`). An agent that added this connector before still keeps it. |
+| Google Calendar (2026-11-25) | Google runs no Calendar connector that Catervas may pass requests to (its Workspace preview may not serve customers), so Catervas answers four reading tools itself (`packages/daemon/src/google-calendar.ts`): list calendars, list events, read an event, find busy times. It asks Google only for `calendar.readonly`. Since 2026-11-27 Catervas signs people in through Catervas's sign-in relay (`sign-in-relay.ts`), or with a Desktop app of the person's own in Google's personal mode, with its Client ID and Client secret (`own-apps.ts`), because Google asks for the secret at the exchange; not yet in the cloud. Creating, moving and answering events wait for the levels of access to connectors. No mark yet: Simple Icons' Google Calendar mark was not checked. **Moved to the workspace's Calendar on 2026-11-26**, as Outlook Calendar was: it is signed in to once for the whole workspace on its Calendar screen,  and is no longer in the library. The workspace's sign-in asks for `calendar.events` beside `calendar.readonly` since the same day, and writes to calendars whose `accessRole` is `owner` or `writer`, as for Outlook. **The Calendar place left Catervas for its launch on 2026-11-29** (owner), with the Email place; the Calendar is coming soon, and its code is kept on the branch `parked/email-and-calendar`. The Email place came back on 2026-12-05, with one Outlook mailbox owned by each workspace and connected by an Owner (`email-sources.ts`, with `Mail.ReadWrite` and `Mail.Send`). An agent that added this connector before still keeps it. |
 | Cal.com's other tools (2026-11-23) | Cal.com's connector has about 87 tools. Its address ends in `?toolsets=bookings,availability,event-types`, which Cal.com's own documentation (cal.com/docs/mcp-server) gives as the way to offer only some groups, so an agent sees only free times, bookings and the kinds of meeting it can book. Teams, organisations, routing forms and contacts are left out. |
 | Hugging Face (until 2026-11-16) | Left out on 2026-11-11 because its address answered with no sign-in at all. Its own documentation now gives an address ending in `?login`, which signs in through the browser, and it was added on 2026-11-16. |
 | context.dev (2026-11-27: the connector check passed, but who publishes it could not be confirmed and it has no logo), Ahrefs (sign-in checked, waiting for a logo), beehiiv (sign-in checked; its official server is at `https://mcp.beehiiv.com/mcp`, waiting for a logo), Sprout Social and Typefully (no official server could be confirmed), Google Ads (its official server is read-only and Google needs an app registered first) | Not added yet. Ahrefs and beehiiv sign in through the browser but have no logo that may be used. |
@@ -314,7 +314,9 @@ From 2026-11-16 on, a connector is only added together with its service's logo, 
 | Netdata, Weights & Biases, Kagi, Rippling, Tinybird, Zillow, Elastic, Unsplash, Eventbrite, Kayak (2026-11-22) | Netdata, Weights & Biases, Kagi, Rippling and Tinybird publish no sign-in details. Zillow publishes no address for a program to introduce itself. Elastic and Unsplash accept only client metadata documents, which Catervas does not support yet. Eventbrite and Kayak answer as ordinary web pages. |
 | JFrog, Gitpod, Lemon Squeezy, E2B, Northflank (2026-11-22) | Their addresses did not answer the check. |
 
-## Skills: 302 in thirteen groups
+## Skills: 296 in thirteen groups
+
+On 2026-12-03 nine skills about security testing were taken out: security-review, security-best-practices, gha-security-review, security-model, security-threat-model, security-audit, security-and-hardening, skill-scanner and mcp-security-audit. Their guides quoted attack commands as examples, and npm's malware check flagged the package that held them. The notes below still tell how they first came in. A few other skills still name them, and an agent that follows such a line will not find the skill.
 
 The first 82 skills were chosen on 2026-11-11 from the most installed collections on the public leaderboard at skills.sh and the most starred collections on GitHub. On 2026-11-15 the leaderboard was read again and 120 more were added: more from the same eleven collections, and skills from four new ones. Collections that only make sense with one company's product were mostly passed over in favour of skills that are useful whatever tools an agent has. Two headings were added for the new skills, "AI and machine learning" and "Science and research".
 
@@ -327,29 +329,29 @@ On 2026-11-16 the daily search added 31 more: 30 from four new collections and o
 | Collection | Licence | Skills taken |
 | --- | --- | --- |
 | anthropics/knowledge-work-plugins | Apache-2.0 | 65 |
-| addyosmani/agent-skills | MIT | 21 |
+| addyosmani/agent-skills | MIT | 20 |
 | mattpocock/skills | MIT | 16 |
 | coreyhaines31/marketingskills | MIT | 14 |
 | obra/superpowers | MIT | 13 |
 | wshobson/agents | MIT | 12 |
 | anthropics/skills | Apache-2.0 | 11 |
-| getsentry/skills | Apache-2.0 | 11 |
+| getsentry/skills | Apache-2.0 | 7 |
 | K-Dense-AI/claude-scientific-skills | MIT | 9 |
-| openai/skills | Apache-2.0 (each skill carries its own licence file) | 8 |
+| openai/skills | Apache-2.0 (each skill carries its own licence file) | 6 |
 | emilkowalski/skills | MIT | 6 |
 | huggingface/skills | Apache-2.0 | 6 |
 | vercel-labs/agent-skills | MIT | 4 |
 | kepano/obsidian-skills | MIT | 4 |
 | supabase/agent-skills | MIT | 2 |
 | phuryn/pm-skills | MIT | 14 |
-| github/awesome-copilot | MIT | 14 |
-| cloudflare/security-audit-skill | MIT | 1 |
+| github/awesome-copilot | MIT | 13 |
 | anthropics/claude-plugins-official | Apache-2.0 (each plugin carries its own licence file) | 1 |
 | Orchestra-Research/AI-Research-SKILLs | MIT | 1 |
 | JimLiu/baoyu-skills | MIT | 2 |
 | mcollina/skills | MIT | 2 |
 | jakubkrehel/make-interfaces-feel-better | MIT | 1 |
 | currents-dev/playwright-best-practices-skill | MIT | 1 |
+| twostraws/SwiftUI-Agent-Skill | MIT | 1 |
 | DietrichGebert/ponytail | MIT | 1 |
 | Written for Catervas | Apache-2.0 | 1 |
 | addyosmani/web-quality-skills | MIT | 2 |
@@ -409,6 +411,7 @@ Two notes on the skills added on 2026-11-15. Several of K-Dense's research skill
 | node | MIT | mcollina/skills |
 | typescript-magician | MIT | mcollina/skills |
 | playwright-best-practices | MIT | currents-dev/playwright-best-practices-skill |
+| swiftui-pro | MIT | twostraws/SwiftUI-Agent-Skill |
 | core-web-vitals | MIT | addyosmani/web-quality-skills |
 | web-quality-audit | MIT | addyosmani/web-quality-skills |
 | nestjs | MIT | nestjs/agent-skills |
@@ -429,23 +432,16 @@ Two notes on the skills added on 2026-11-15. Several of K-Dense's research skill
 | code-review-and-quality | MIT | addyosmani/agent-skills |
 | git-workflow-and-versioning | MIT | addyosmani/agent-skills |
 | ci-cd-and-automation | MIT | addyosmani/agent-skills |
-| security-and-hardening | MIT | addyosmani/agent-skills |
 | commit | Apache-2.0 | getsentry/skills |
 | find-bugs | Apache-2.0 | getsentry/skills |
-| security-review | Apache-2.0 AND CC-BY-SA-4.0 | getsentry/skills. Its reference material is from the OWASP Cheat Sheet Series under CC BY-SA 4.0 (the folder's `LICENSE`); Sentry's own part is Apache-2.0 (`LICENSE-APACHE.txt`). |
 | gh-fix-ci | Apache-2.0 | openai/skills |
 | gh-address-comments | Apache-2.0 | openai/skills |
-| security-threat-model | Apache-2.0 | openai/skills |
 | triage | MIT | mattpocock/skills |
 | git-guardrails-claude-code | MIT | mattpocock/skills |
 | shipping-and-launch | MIT | addyosmani/agent-skills |
 | iterate-pr | Apache-2.0 | getsentry/skills |
 | pr-writer | Apache-2.0 | getsentry/skills |
-| gha-security-review | Apache-2.0 | getsentry/skills |
-| security-model | Apache-2.0 | getsentry/skills |
-| security-best-practices | Apache-2.0 | openai/skills |
 | deploy-checklist | Apache-2.0 | anthropics/knowledge-work-plugins |
-| security-audit | MIT | cloudflare/security-audit-skill |
 
 ### Planning and working with agents
 
@@ -469,6 +465,7 @@ Two notes on the skills added on 2026-11-15. Several of K-Dense's research skill
 | plan-in-files | MIT | Written for Catervas |
 | cook | MIT | Leonxlnx/cook |
 | claude-ready | MIT | shifulegend/claude-ready |
+| instruction-audit | MIT | Written for Catervas |
 
 ### Design
 
@@ -476,6 +473,7 @@ Two notes on the skills added on 2026-11-15. Several of K-Dense's research skill
 | --- | --- | --- |
 | frontend-design | Apache-2.0 | anthropics/skills |
 | unslop-ui | MIT | felipebasurto/unslop-ui |
+| best-practise-website | MIT | Baraa-said/best-practise-website |
 | design-critique | Apache-2.0 | anthropics/knowledge-work-plugins |
 | baoyu-compress-image | MIT | JimLiu/baoyu-skills |
 | accessibility-review | Apache-2.0 | anthropics/knowledge-work-plugins |
@@ -707,8 +705,6 @@ Two notes on the skills added on 2026-11-15. Several of K-Dense's research skill
 | writing-for-agents | MIT | mattpocock/skills |
 | agents-md | Apache-2.0 | getsentry/skills |
 | prompt-optimizer | Apache-2.0 | getsentry/skills |
-| skill-scanner | Apache-2.0 | getsentry/skills |
-| mcp-security-audit | MIT | github/awesome-copilot |
 | self-learning | MIT | Kulaxyz/self-learning-skills |
 
 On 2026-11-17 a second daily run added three skills: `instructor` from Orchestra-Research/AI-Research-SKILLs (folder `16-prompt-engineering/instructor`, 52 KB), and `baoyu-translate` (84 KB) and `baoyu-compress-image` (24 KB) from JimLiu/baoyu-skills. Each licence file was read and says MIT. The security scanner reported no findings for any of them, and each was read in full. None needed rewriting. These notes are not defects, but they are what a person should know about them. `baoyu-translate` and `baoyu-compress-image` start the bun runtime through `npx -y bun`, which fetches bun from npm the first time it runs; that is the skill's documented way to start. `baoyu-translate` writes a settings file under the person's home folder, after asking. `baoyu-compress-image` renames each original to `<name>_original` before it writes the compressed file, unless the person asks to keep the original, so an original is never deleted. `instructor` contains only documentation links and an example address on this machine.
@@ -743,10 +739,16 @@ On 2026-11-29 two skills were added after their licence files were read, both MI
 
 On 2026-11-30 the daily search added eight skills from three new collections, each copied from its newest version on that day, after its licence file was read. Under "Development" come six skills from the NestJS framework's own team (nestjs/agent-skills, MIT): `nestjs`, `nestjs-feature`, `nestjs-auth`, `nestjs-data`, `nestjs-testing` and `nestjs-production`, for building Node.js back ends with NestJS. Under "Product management" comes `user-interview-guide` (uxpilot-ai/user-interview-skill, Apache-2.0, with its NOTICE file kept), which writes neutral guides for one-to-one user interviews. Under "Planning and working with agents" comes `claude-ready` (shifulegend/claude-ready, MIT), which looks over a repository and writes a short CLAUDE.md, rules and permission settings. Only its SKILL.md was taken; the repository's install script was not. The security scanner found nothing in user-interview-guide. In the NestJS skills it raised three alerts, and all three are false alarms: one flags example code that is only shown as text, and two flag the sample password "correct horse battery" in an example test. In claude-ready it raised four alerts about commands that run when the skill loads. They only look around (`git rev-parse`, `git status --short` and `ls -1A`), and the skill waits for the person's approval before it writes any file. Every file taken was read in full. Nothing in them asks for a key, sends data elsewhere, reads private files, hides text or tells the agent to ignore the person. No skill was rewritten, and the existing collections were copied again from the same versions as before, so the 294 skills already in the library did not change.
 
+On 2026-12-03 the daily search added two skills. The first is `best-practise-website`, from Baraa-said/best-practise-website (MIT, licence file read, copied at commit 1dd8eec), under "Design". It plans a website before anyone builds it: a brief, research, a site map and the content of each page. Only its skill folder was taken, without the plugin files and the PNG pictures. The security scanner listed only placeholder links in an example. Its one script builds an HTML plan page on this machine and uses only the local Chrome to take a picture of it. The second is `instruction-audit`, written for Catervas from scratch under "Planning and working with agents" with Catervas's MIT licence. It was inspired by tornikeo/declaude (MIT), which was not copied because its script reads every conversation log under `~/.claude/projects` and its description tells the person never to run it with a Claude model. The new skill reads only instruction, memory and settings files, has no script, and changes nothing until the person agrees. No connector was added, so no logo changed. The existing collections were copied again from the same versions, so the 293 skills already in the library did not change.
+
+On 2026-12-04 the daily search added one skill, `swiftui-pro`, from twostraws/SwiftUI-Agent-Skill (MIT, licence file read, copied at commit f2920b6), under "Development". It reviews and guides code for Apple apps written in SwiftUI. The security scanner found nothing, and the skill holds no scripts. Its PNG icon was left out. Looked at and left out that day: cloudflare/security-audit-skill, because security-testing skills were taken out on 2026-12-03. Also left out were book-to-skill and MengTo/Skills (over 1 MB), and social-media-research-skills (it needs the paid ScrapeCreators service). OpenMontage and two slide collections were left out because they use the AGPL licence. No connector was added: Asana's address gave no connector answer, and Zapier is already in the library.
+
 ### Looked at and left out
 
 | Collection | Why nothing was taken |
 | --- | --- |
+| tornikeo/declaude (2026-12-03) | Its script reads every conversation log under `~/.claude/projects`, and its description tells the person never to run it with a Claude model. Catervas's own `instruction-audit` was written from scratch for the same purpose, with none of its text. |
+| mameikagou/oh-my-search (2026-12-03) | The skill only drives its own program, which must be installed. It tells the agent to collect search keys from the person, updates itself and sends every search to many outside services. |
 | cloudflare/skills (four skills taken: cloudflare, workers-best-practices, durable-objects, agents-sdk) | Added on 2026-11-19 at the person's request: Apache-2.0, copied at commit 5108325. The other skills in the collection are about one company's tools and were left out. |
 | kunchenguid/headless | MIT and carefully built to keep passwords away from the agent, but on Linux it downloads a NixOS image and replaces the machine's whole operating system, and on Mac it runs the Nix installer as administrator. A rewrite with the same purpose would carry the same risk, so it was not rewritten. (2026-11-29) |
 | Jakeschincariol/whale-skill (2026-12-02) | MIT, and the safety check found no concern: the scanner raised only alerts about bundled test files, and the scripts use only Python's standard library and send nothing over the network. Nothing was taken because one of its eleven skills is named `pricing`, and the library already holds a skill of that name. The eleven skills work as one chain: `pre-sale` and `offer-builder` stop with "no price yet" until the `pricing` skill's own script records a price. The skill text cannot be changed when it is copied, so leaving out `pricing` alone breaks the chain. This collection is waiting for the owner to choose: replace the present `pricing` skill, take only the skills that do not need a price, or leave the collection out. |

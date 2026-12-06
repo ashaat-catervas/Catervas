@@ -319,6 +319,8 @@ export function ConversationBar({
   );
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  /** Whether the person asked to see the finished conversations older than the newest 20. */
+  const [showOlder, setShowOlder] = useState(false);
   /** The conversation whose delete button was pressed, now asking to be sure. */
   const [asking, setAsking] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -339,6 +341,7 @@ export function ConversationBar({
   useEffect(() => {
     if (!open) return;
     setQuery("");
+    setShowOlder(false);
     // The keyboard goes to the search box, or to the first conversation when there is no box. On a touch screen
     // the panel itself takes it instead, so that the phone's keyboard does not rise over the list.
     const touch = window.matchMedia("(pointer: coarse)").matches;
@@ -347,7 +350,7 @@ export function ConversationBar({
   // An agent that sleeps can be written to while asleep: a new conversation wakes it.
   const running = canWrite(agent);
   const previews = usePreviews(agent);
-  const groups = useMemo(() => conversationGroups(sessions, query, new Date()), [sessions, query]);
+  const groups = useMemo(() => conversationGroups(sessions, query, new Date(), showOlder), [sessions, query, showOlder]);
   const busy = sessions.filter(isWorking).length;
   const pick = (id: string) => {
     store.selectSession(agent.id, id);
@@ -492,6 +495,22 @@ export function ConversationBar({
                   <ul className="space-y-0.5">{items.map(row)}</ul>
                 </section>
               ))}
+              {groups.older > 0 && (
+                <button
+                  type="button"
+                  data-row
+                  className="mt-1 flex h-8 w-full cursor-pointer items-center rounded-md px-2 text-left text-[13px] text-ink-2 transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-none pointer-coarse:h-11"
+                  onClick={(event) => {
+                    // The keyboard moves on to the first older conversation, which takes the button's place.
+                    const rows = [...panel.current!.querySelectorAll<HTMLElement>("[data-row]")];
+                    const place = rows.indexOf(event.currentTarget);
+                    setShowOlder(true);
+                    requestAnimationFrame(() => panel.current?.querySelectorAll<HTMLElement>("[data-row]")[place]?.focus());
+                  }}
+                >
+                  Show older ({groups.older})
+                </button>
+              )}
             </nav>
           </div>,
           document.body,

@@ -5,6 +5,7 @@ import { PR_SIGNATURE, SOUL } from "@catervas/core";
 import { CATALOG } from "../../daemon/src/catalog.js";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
 import { CLAUDE_CODE_IN_BOX, wakeRefusal } from "../src/agent-object.js";
+import { CAP_WORDS } from "../src/workspace-object.js";
 import { cloudConnectorOf } from "../src/ecosystems.js";
 import { INSTRUCTIONS_FILE, StandInBox } from "./stand-in-box.js";
 
@@ -223,15 +224,21 @@ describe("ecosystems in the cloud", () => {
 });
 
 // Row 9.1 of the complete test on staging: Wake up, pressed while the cloud had as many agents awake as it may,
-// answered "Your message is kept", though no message had been sent.
+// answered "Your message is kept", though no message had been sent. Since card kcard_63d1d7a386 a message waits, and
+// the agent wakes by itself when a place frees.
 describe("a waking refused because too many agents are awake", () => {
-  const reason = "Catervas in the cloud has as many agents awake as it may have at once just now. Your message is kept; try again in a few minutes.";
-  it("speaks of the message only when a message woke the agent", () => {
-    expect(wakeRefusal(reason, "a message")).toBe(reason);
+  const reason = CAP_WORDS.deployment;
+  it("speaks of the message only when a message woke the agent, and of waiting only when something waits", () => {
+    expect(wakeRefusal(reason, "a message", true, true)).toBe(`${reason} Your message waits, and the agent wakes by itself to answer it when a place frees.`);
+    expect(wakeRefusal(reason, "a notice from Catervas", true, true)).toBe(`${reason} The agent wakes by itself when a place frees.`);
     for (const why of ["asked", "a terminal", "a new conversation"]) {
-      expect(wakeRefusal(reason, why)).toBe("Catervas in the cloud has as many agents awake as it may have at once just now. Try again in a few minutes.");
+      expect(wakeRefusal(reason, why, true)).toBe("Catervas in the cloud has as many agents awake as it may have at once just now. Try again in a few minutes.");
     }
+    // The caps of a workspace and of an organisation speak the same way.
+    expect(wakeRefusal(CAP_WORDS.workspace(5), "asked", true)).toBe("This workspace already has 5 agents awake, which is as many as it may have at once. Try again in a few minutes.");
+    expect(wakeRefusal(CAP_WORDS.organisation(15), "a terminal", true)).toBe("Your organisation already has 15 agents awake across its workspaces, which is as many as it may have at once. Try again in a few minutes.");
     // Any other refusal is passed on as it is.
     expect(wakeRefusal("This workspace may not wake agents.", "asked")).toBe("This workspace may not wake agents.");
+    expect(wakeRefusal("This workspace may not wake agents.", "a message")).toBe("This workspace may not wake agents.");
   });
 });

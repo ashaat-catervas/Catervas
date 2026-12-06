@@ -33,9 +33,13 @@
   --catervas-line: rgba(20, 22, 26, 0.08);
   --catervas-line-2: #e3e3e0;
   --catervas-line-strong: #7a7e86;
-  --catervas-link: #2450c8;
-  --catervas-link-hover: #1a3c9c;
-  --catervas-link-soft: rgba(36, 80, 200, 0.1);
+  /* Links are Ink with a line under them since 3 December 2026 (the owner's wish), not blue. */
+  --catervas-link: #14161a;
+  --catervas-link-hover: #3a3e45;
+  --catervas-link-soft: rgba(20, 22, 26, 0.06);
+  --catervas-link-line: rgba(20, 22, 26, 0.45);
+  /* The keyboard ring stays Link blue, so a person who uses the keyboard always sees where they are. */
+  --catervas-focus: #2450c8;
   --catervas-primary: #14161a;
   --catervas-primary-hover: #2c3038;
   --catervas-primary-text: #f7f4ee;
@@ -110,9 +114,11 @@
   --catervas-line: rgba(247, 244, 238, 0.08);
   --catervas-line-2: #363b43;
   --catervas-line-strong: #757b84;
-  --catervas-link: #7fa6ff;
-  --catervas-link-hover: #a8c3ff;
-  --catervas-link-soft: rgba(127, 166, 255, 0.14);
+  --catervas-link: #f7f4ee;
+  --catervas-link-hover: #c4c1ba;
+  --catervas-link-soft: rgba(247, 244, 238, 0.08);
+  --catervas-link-line: rgba(247, 244, 238, 0.5);
+  --catervas-focus: #7fa6ff;
   --catervas-primary: #f7f4ee;
   --catervas-primary-hover: #ffffff;
   --catervas-primary-text: #14161a;
@@ -135,19 +141,14 @@
 
 /* The keyboard ring is Link blue everywhere, as in the dashboard. */
 :focus-visible {
-  outline: 2px solid var(--catervas-link);
+  outline: 2px solid var(--catervas-focus);
   outline-offset: 2px;
 }
 
-/* The selected row in the sidebar and the current page in the top bar stay
-   neutral: they are shown in full-strength text and a heavier weight, not in blue. */
-.VPSidebarItem.is-active > .item .link > .text,
+/* The current page in the top bar stays neutral: full-strength text and a heavier weight, not blue. */
 .VPNavBarMenuLink.active {
   color: var(--vp-c-text-1) !important;
   font-weight: 600 !important;
-}
-.VPSidebarItem.is-active > .item .indicator {
-  background-color: var(--vp-c-text-1);
 }
 
 body {
@@ -171,10 +172,19 @@ body {
   letter-spacing: -0.02em;
 }
 
-/* Links in running text stay underlined, so they are not told apart by colour alone. */
+/* Links in running text are Ink with a line under them, so the line, not a colour, says that they are links. */
 .vp-doc a {
+  color: var(--catervas-link);
+  font-weight: 500;
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration-color: var(--catervas-link-line);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.12s;
+}
+.vp-doc a:hover {
+  color: var(--catervas-link);
+  text-decoration-color: currentColor;
 }
 
 /* The top bar: a thin line underneath. */
@@ -195,11 +205,143 @@ body {
   height: 22px;
 }
 
-/* The sidebar's section names are quiet Geist in sentence case, as in the dashboard. */
+/* ------------------------------------------------------------------------------------------------------------------
+ * The sidebar, in the shape of Linear's docs (3 December 2026): a column 280 pixels wide against the left edge with a
+ * thin line beside it, small grey group names, every page after a small line symbol, the open page on a pale pill,
+ * and a block of links fixed at its foot (SidebarFoot.vue). The same sidebar is on every page, the docs home too.
+ * ------------------------------------------------------------------------------------------------------------------ */
+:root {
+  --vp-sidebar-width: 280px;
+  /* The layout fills the window, so the sidebar sits against the left edge at every width, as Linear's does. */
+  --vp-layout-max-width: 100vw;
+}
+@media (min-width: 960px) {
+  .VPSidebar {
+    padding: var(--vp-nav-height) 12px 0 !important;
+    border-right: 1px solid var(--vp-c-divider);
+    display: flex;
+    flex-direction: column;
+  }
+  .VPSidebar .curtain {
+    margin-left: -12px;
+    margin-right: -12px;
+  }
+  /* The title over the sidebar keeps the sidebar's line beside it, so the column runs from top to bottom. */
+  .VPNavBar.has-sidebar div.title {
+    width: var(--vp-sidebar-width) !important;
+    padding-left: 22px !important;
+    box-sizing: border-box;
+    border-right: 1px solid var(--vp-c-divider);
+  }
+  .VPNavBar.has-sidebar .content {
+    padding-left: var(--vp-sidebar-width) !important;
+  }
+}
+.VPSidebar .nav {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding-top: 12px;
+}
+/* No lines between the groups: space and the group's name are enough. */
+.VPSidebar .group + .group {
+  border-top: 0 !important;
+  padding-top: 0 !important;
+}
+.VPSidebarItem.level-0 {
+  padding-bottom: 18px !important;
+}
+.VPSidebarItem.level-0 > .item {
+  padding: 0 10px 2px !important;
+}
 .VPSidebarItem.level-0 > .item .text {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 24px !important;
+  color: var(--vp-c-text-3) !important;
+}
+.VPSidebarItem.level-1 > .item {
+  padding: 0 !important;
+}
+.VPSidebarItem.level-1 .indicator {
+  display: none !important;
+}
+.VPSidebarItem.level-1 .link {
+  display: flex;
+  align-items: center;
+  margin: 1px 0;
+  padding: 0 10px;
+  min-height: 32px;
+  border-radius: 8px;
+  transition: background-color 0.12s;
+}
+.VPSidebarItem.level-1 .link:hover {
+  background: var(--vp-c-default-soft);
+}
+.VPSidebarItem.level-1 .text {
+  display: flex !important;
+  align-items: center;
+  gap: 10px;
+  padding: 0 !important;
+  font-size: 14px !important;
+  font-weight: 450 !important;
+  line-height: 20px !important;
+  color: var(--vp-c-text-2) !important;
+}
+.VPSidebarItem.level-1 .sb-icon {
+  flex-shrink: 0;
   color: var(--vp-c-text-3);
+}
+.VPSidebarItem.level-1.is-active > .item .link {
+  background: var(--vp-c-default-soft);
+}
+.VPSidebarItem.level-1.is-active > .item .text,
+.VPSidebarItem.level-1.is-active > .item .sb-icon {
+  color: var(--vp-c-text-1) !important;
+}
+.VPSidebarItem.level-1.is-active > .item .text {
+  font-weight: 550 !important;
+}
+/* The fixed links at the foot of the sidebar. */
+.sb-foot {
+  position: sticky;
+  bottom: 0;
+  margin: auto -12px 0;
+  padding: 10px 12px 14px;
+  border-top: 1px solid var(--vp-c-divider);
+  background: var(--vp-sidebar-bg-color);
+}
+.sb-foot-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 450;
+  color: var(--vp-c-text-2);
+  text-decoration: none;
+  transition: background-color 0.12s;
+}
+.sb-foot-link:hover {
+  background: var(--vp-c-default-soft);
+  color: var(--vp-c-text-1);
+}
+.sb-foot-icon {
+  display: inline-flex;
+  color: var(--vp-c-text-3);
+}
+/* "Catervas | Docs" over the sidebar, with a thin line between the mark and the word. */
+.VPNavBarTitle .title {
+  gap: 10px;
+}
+.VPNavBarTitle .title > span {
+  padding-left: 10px;
+  border-left: 1px solid var(--vp-c-divider);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
 }
 
 .VPButton {
@@ -221,648 +363,4 @@ body {
 .VPFooter .copyright {
   font-family: var(--vp-font-family-mono);
   font-size: 12px;
-}
-
-/* ------------------------------------------------------------------------ */
-/* The landing page (Landing.vue).                                          */
-/* ------------------------------------------------------------------------ */
-
-.dl {
-  color: var(--catervas-text);
-  overflow: hidden;
-}
-.dl-wrap {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0 24px;
-}
-.dl-mono {
-  font-family: var(--vp-font-family-mono);
-  font-size: 12px;
-  letter-spacing: 0.02em;
-}
-.dl-dim {
-  color: var(--catervas-text-3);
-}
-.dl-quiet {
-  color: var(--catervas-text-3);
-}
-
-/* The pill label that opens each section. */
-.dl-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  height: 30px;
-  margin: 0;
-  padding: 0 14px 0 6px;
-  border: 1px solid var(--catervas-line-2);
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--catervas-text-2);
-}
-.dl-pill-mark {
-  width: 11px;
-  height: 11px;
-  margin-left: 6px;
-}
-.dl-pill-mark-a {
-  fill: var(--catervas-text);
-}
-.dl-pill-mark-b {
-  fill: var(--catervas-yellow);
-}
-.dl-num {
-  display: inline-grid;
-  place-items: center;
-  min-width: 22px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--catervas-link-soft);
-  color: var(--catervas-link);
-  letter-spacing: 0;
-}
-
-.dl-h1 {
-  margin: 28px 0 0;
-  font-family: var(--catervas-font-display);
-  /* The height term keeps the headline from pushing the example agents below
-     the first screen on short laptop screens. */
-  font-size: clamp(44px, min(7.4vw, 11vh), 96px);
-  font-weight: 700;
-  line-height: 0.98;
-  letter-spacing: -0.035em;
-  /* The one-line headline breaks into two even lines, clear of the logo drawing behind it. */
-  text-wrap: balance;
-}
-.dl-h2 {
-  margin: 22px 0 0;
-  max-width: 15ch;
-  font-family: var(--catervas-font-display);
-  font-size: clamp(32px, 4.4vw, 56px);
-  font-weight: 700;
-  line-height: 1.02;
-  letter-spacing: -0.02em;
-  text-wrap: balance;
-}
-.dl-h2-wide {
-  max-width: 22ch;
-}
-.dl-lede {
-  max-width: 40rem;
-  margin: 24px 0 0;
-  font-size: 19px;
-  line-height: 1.55;
-  color: var(--catervas-text-2);
-}
-.dl-prose p,
-.dl-prose-short {
-  margin: 0 0 16px;
-  max-width: 36rem;
-  font-size: 17px;
-  line-height: 1.6;
-  color: var(--catervas-text-2);
-}
-.dl-prose-short {
-  margin-top: 20px;
-}
-
-.dl-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 32px;
-}
-.dl-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 46px;
-  padding: 0 20px;
-  border-radius: 8px;
-  font-size: 15px;
-  font-weight: 500;
-  text-decoration: none !important;
-  transition: background-color 0.2s var(--catervas-ease), border-color 0.2s var(--catervas-ease), color 0.2s var(--catervas-ease);
-}
-.dl-btn-primary {
-  background: var(--catervas-primary);
-  color: var(--catervas-primary-text) !important;
-}
-.dl-btn-primary:hover {
-  background: var(--catervas-primary-hover);
-}
-.dl-btn-ghost {
-  border: 1px solid var(--catervas-line-strong);
-  color: var(--catervas-text) !important;
-}
-.dl-btn-ghost:hover {
-  border-color: var(--catervas-text);
-}
-.dl a:focus-visible {
-  outline: 2px solid var(--catervas-link);
-  outline-offset: 3px;
-}
-
-/* Hero */
-.dl-hero {
-  position: relative;
-  padding: 64px 0 96px;
-}
-.dl-hero-copy {
-  position: relative;
-}
-/* The split-form mark, very large and quiet behind the hero, as in the kit's mock-up. */
-.dl-hero-art {
-  position: absolute;
-  top: 40px;
-  right: -120px;
-  width: min(620px, 52vw);
-  pointer-events: none;
-}
-.dl-frag-a {
-  fill: var(--catervas-frag-a);
-}
-.dl-frag-b {
-  fill: var(--catervas-frag-b);
-}
-@media (max-width: 860px) {
-  .dl-hero-art {
-    opacity: 0.6;
-    right: -45vw;
-    width: 90vw;
-  }
-}
-
-.dl-agents {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin: 48px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.dl-agent {
-  padding: 20px;
-  border: 1px solid var(--catervas-line-2);
-  border-radius: 12px;
-  background: var(--catervas-surface);
-  transition: border-color 0.2s var(--catervas-ease), transform 0.2s var(--catervas-ease);
-}
-.dl-agent:hover {
-  border-color: var(--catervas-line-strong);
-}
-.dl-agent-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  row-gap: 2px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--catervas-line);
-}
-.dl-agent-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-family: var(--catervas-font-display);
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-/* The kind of project, under its name. */
-.dl-ws-kind {
-  flex-basis: 100%;
-  padding-left: 38px;
-  font-size: 14px;
-}
-.dl-agent-name svg {
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.dl-agent-facts {
-  margin: 14px 0 0;
-}
-.dl-agent-facts div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 5px 0;
-  font-size: 14px;
-}
-.dl-agent-facts dt {
-  color: var(--catervas-text-3);
-}
-.dl-agent-facts dd {
-  margin: 0;
-  color: var(--catervas-text);
-  text-align: right;
-}
-/* The skills are named, one small tag each, so the cards show that the agents
-   know different things. */
-.dl-agent-skills {
-  align-items: flex-start;
-}
-.dl-agent-skills dt {
-  padding-top: 3px;
-}
-.dl-agent-skills ul {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.dl-agent-skills li {
-  padding: 2px 9px;
-  border: 1px solid var(--catervas-line-strong);
-  border-radius: 999px;
-  font-size: 13px;
-  line-height: 1.5;
-  white-space: nowrap;
-}
-
-/* Bands */
-.dl-band {
-  padding: 112px 0;
-  border-top: 1px solid var(--catervas-line);
-}
-.dl-band-inverse {
-  background: var(--catervas-inverse-bg);
-  color: var(--catervas-inverse-text);
-  border-top: 0;
-  --catervas-text: var(--catervas-inverse-text);
-  --catervas-text-2: var(--catervas-inverse-text-2);
-  --catervas-text-3: var(--catervas-inverse-text-2);
-  --catervas-line: var(--catervas-inverse-line);
-  --catervas-line-2: var(--catervas-inverse-line);
-  --catervas-surface: var(--catervas-inverse-surface);
-  --catervas-raised: var(--catervas-inverse-surface);
-  /* Link blue swaps to its partner for the other background, so it stays readable. */
-  --catervas-link: var(--catervas-inverse-link);
-  --catervas-link-soft: var(--catervas-inverse-link-soft);
-}
-.dl-band-inverse + .dl-band {
-  border-top: 0;
-}
-.dl-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  gap: 64px;
-  align-items: end;
-}
-.dl-split-top {
-  align-items: center;
-}
-
-.dl-bounds {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0;
-  margin: 56px 0 0;
-  padding: 0;
-  list-style: none;
-  border-top: 1px solid var(--catervas-line);
-}
-.dl-bounds li {
-  padding: 24px 24px 8px 0;
-}
-.dl-bounds li + li {
-  padding-left: 24px;
-  border-left: 1px solid var(--catervas-line);
-}
-.dl-bounds h3 {
-  margin: 14px 0 8px;
-  font-family: var(--catervas-font-display);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-.dl-bounds p {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.55;
-  color: var(--catervas-text-2);
-}
-.dl-footnote {
-  margin: 40px 0 0;
-  font-size: 14px;
-  color: var(--catervas-text-3);
-}
-.dl-footnote a {
-  color: var(--catervas-text);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-/* A sketch of the dashboard, drawn with the dashboard's own colours. */
-.dl-screen {
-  margin: 0;
-  border: 1px solid var(--catervas-line-2);
-  border-radius: 12px;
-  background: var(--catervas-surface);
-  overflow: hidden;
-}
-.dl-screen-bar {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 20px;
-  border-bottom: 1px solid var(--catervas-line);
-  font-size: 13px;
-}
-.dl-screen-title {
-  font-family: var(--catervas-font-display);
-  font-size: 18px;
-  font-weight: 700;
-}
-.dl-screen ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.dl-row {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) minmax(0, 0.8fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 20px;
-  font-size: 14px;
-}
-.dl-row + .dl-row {
-  border-top: 1px solid var(--catervas-line);
-}
-.dl-seal {
-  display: inline-grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  background: var(--ws, var(--catervas-raised));
-  font-family: var(--catervas-font-display);
-  font-size: 13px;
-  font-weight: 700;
-  color: #ffffff;
-}
-/* A workspace's tile, in its colour with its first letter in white, as in the dashboard. */
-.dl-ws-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: var(--ws);
-  font-size: 15px;
-  color: #ffffff;
-}
-.dl-row-name {
-  font-weight: 500;
-}
-.dl-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--catervas-text-2);
-}
-.dl-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  border: 1.5px solid var(--catervas-text-3);
-}
-.dl-state-wait .dl-dot {
-  background: var(--catervas-wait);
-  border-color: var(--catervas-wait);
-}
-.dl-state-work .dl-dot {
-  border-color: var(--catervas-work);
-  border-right-color: transparent;
-}
-.dl-state-run .dl-dot {
-  background: var(--catervas-run);
-  border-color: var(--catervas-run);
-}
-
-.dl-caps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin: 56px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.dl-caps a {
-  display: block;
-  height: 100%;
-  padding: 24px;
-  border: 1px solid var(--catervas-line-2);
-  border-radius: 12px;
-  background: var(--catervas-surface);
-  color: inherit;
-  text-decoration: none;
-  transition: border-color 0.2s var(--catervas-ease);
-}
-.dl-caps a:hover {
-  border-color: var(--catervas-line-strong);
-}
-.dl-caps h3 {
-  margin: 28px 0 8px;
-  font-family: var(--catervas-font-display);
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-.dl-caps p {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.55;
-  color: var(--catervas-text-2);
-}
-
-.dl-cta {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 48px;
-  align-items: center;
-  padding: 56px;
-  border: 1px solid var(--catervas-line-2);
-  border-radius: 16px;
-  background: var(--catervas-surface);
-}
-.dl-code {
-  margin: 0;
-  padding: 24px;
-  border: 1px solid var(--catervas-line);
-  border-radius: 10px;
-  background: var(--catervas-bg);
-  font-family: var(--vp-font-family-mono);
-  font-size: 13.5px;
-  line-height: 1.9;
-  color: var(--catervas-text);
-  /* The clone address is long; it wraps rather than hiding behind a scroll bar. */
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* The closing wordmark, oversized, as editorial sites end their pages. */
-.dl-sign {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  padding-top: 48px;
-  padding-bottom: 64px;
-}
-.dl-sign img {
-  width: min(560px, 80vw);
-  height: auto;
-}
-.dl-sign-dark {
-  display: none;
-}
-.dark .dl-sign-dark {
-  display: block;
-}
-.dark .dl-sign-light {
-  display: none;
-}
-
-/* Sections appear with a short rise, and not at all for people who ask for less motion. */
-@media (prefers-reduced-motion: no-preference) {
-  .dl-hero-copy,
-  .dl-agent {
-    animation: dl-rise 0.6s var(--catervas-ease) both;
-  }
-  .dl-agent:nth-child(2) {
-    animation-delay: 0.08s;
-  }
-  .dl-agent:nth-child(3) {
-    animation-delay: 0.16s;
-  }
-  .dl-frag-a {
-    animation: dl-fade 0.9s var(--catervas-ease) both;
-  }
-  .dl-frag-b {
-    animation: dl-fade 0.9s var(--catervas-ease) 0.2s both;
-  }
-}
-@keyframes dl-rise {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-}
-@keyframes dl-fade {
-  from {
-    opacity: 0;
-  }
-}
-
-@media (max-width: 960px) {
-  .dl-split,
-  .dl-cta {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 32px;
-  }
-  .dl-bounds {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .dl-bounds li:nth-child(3n + 1) {
-    padding-left: 0;
-    border-left: 0;
-  }
-  .dl-caps {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 640px) {
-  .dl-hero {
-    padding: 40px 0 72px;
-  }
-  .dl-agents {
-    margin-top: 40px;
-  }
-  .dl-band {
-    padding: 80px 0;
-  }
-  .dl-wrap {
-    padding: 0 16px;
-  }
-  .dl-agents,
-  .dl-caps,
-  .dl-bounds {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .dl-bounds li,
-  .dl-bounds li + li {
-    padding: 20px 0 8px;
-    border-left: 0;
-  }
-  .dl-bounds li + li {
-    border-top: 1px solid var(--catervas-line);
-  }
-  .dl-cta {
-    padding: 24px;
-  }
-  .dl-row {
-    grid-template-columns: 28px minmax(0, 1fr) auto;
-  }
-  .dl-row-ws {
-    display: none;
-  }
-  .dl-lede {
-    font-size: 17px;
-  }
-}
-
-/* On short screens, such as a laptop with a browser's bars or a small phone,
-   the hero's spacing tightens so that the whole of the first example agent,
-   with its account, connections and skills, still shows before any scrolling. */
-@media (max-height: 800px) {
-  .dl-hero {
-    padding-top: 32px;
-  }
-  .dl-h1 {
-    margin-top: 18px;
-    font-size: clamp(40px, min(7.4vw, 10vh), 96px);
-  }
-  .dl-lede {
-    margin-top: 16px;
-  }
-  .dl-actions {
-    margin-top: 22px;
-  }
-  .dl-agents {
-    margin-top: 28px;
-  }
-  .dl-agent {
-    padding: 14px 18px;
-  }
-  .dl-agent-head {
-    padding-bottom: 10px;
-  }
-  .dl-agent-facts {
-    margin-top: 8px;
-  }
-  .dl-agent-facts div {
-    padding: 3px 0;
-  }
-}
-
-/* The landing page's headline, 0.01em looser for Schibsted Grotesk, as the headings above. */
-.dl-h1 {
-  letter-spacing: -0.025em;
 }

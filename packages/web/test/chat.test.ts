@@ -389,3 +389,37 @@ describe("what the agent made or changed during its reply", () => {
     ]);
   });
 });
+
+describe("a message sent into the agent's work", () => {
+  it("is shown whole and marked where the agent read it, and the agent's words after it start a new bubble", () => {
+    const { items, busy } = buildTranscript(
+      history("s1", [
+        { type: "message.delta", role: "user", text: "do five steps" },
+        { type: "turn.start" },
+        { type: "message.delta", role: "assistant", text: "Step one is done. " },
+        { type: "message.delta", role: "user", text: "skip the rest", steer: true },
+        { type: "message.delta", role: "assistant", text: "Stopping after step one." },
+      ]),
+      "s1",
+    );
+    expect(busy).toBe(true);
+    expect(items.map((item) => [item.kind, "text" in item ? item.text : null, item.kind === "user" ? item.steered ?? null : null])).toEqual([
+      ["user", "do five steps", null],
+      ["assistant", "Step one is done. ", null],
+      ["user", "skip the rest", true],
+      ["assistant", "Stopping after step one.", null],
+    ]);
+  });
+
+  it("is never joined to a message of the person's just before it", () => {
+    const { items } = buildTranscript(
+      history("s1", [
+        { type: "message.delta", role: "user", text: "do five steps" },
+        { type: "turn.start" },
+        { type: "message.delta", role: "user", text: "and be quick", steer: true },
+      ]),
+      "s1",
+    );
+    expect(items.filter((item) => item.kind === "user").map((item) => ("text" in item ? item.text : null))).toEqual(["do five steps", "and be quick"]);
+  });
+});

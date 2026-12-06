@@ -10,15 +10,20 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-303840?labelColor=161A1E"></a>
   <a href="package.json"><img alt="Node.js 22+" src="https://img.shields.io/badge/node-%3E%3D22-303840?labelColor=161A1E"></a>
-  <a href="https://docs.catervas.com/guide/status"><img alt="Status: pre-release" src="https://img.shields.io/badge/status-pre--release-697C70?labelColor=161A1E"></a>
+  <a href="https://docs.catervas.com/guide/status"><img alt="Status: released, version 0.1.0" src="https://img.shields.io/badge/status-released%200.1.0-169B66?labelColor=161A1E"></a>
 </p>
 
 <p align="center">
   <a href="https://docs.catervas.com"><strong>Docs</strong></a> ·
   <a href="https://docs.catervas.com/guide/getting-started">Get started</a> ·
-  <a href="https://catervas.com">Website</a> ·
+  <a href="https://catervas.com/products/catervas">Website</a> ·
   <a href="https://github.com/ashaat-catervas/Catervas/issues">Issues</a>
 </p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/dashboard-dark.webp">
+  <img src="docs/pictures/dashboard-light.webp" width="100%" alt="The Catervas dashboard with a made-up workspace called Acme Corp website. On the left, the bar of places: Home, Waiting on you, Pages, Sheets and slides, Library and Apps. Beside it, the workspace's board, schedule, agent and pages. On the right, the workspace's Home: a greeting, a box to ask the agent to do something, a card waiting for an answer, and the newest pages and spreadsheets.">
+</picture>
 
 ---
 
@@ -40,7 +45,7 @@ Catervas provides no AI model. You bring your own Claude Code, Codex or other ag
 You need Node.js 22 or newer and Git, on macOS, Linux or Windows (through WSL).
 
 ```bash
-git clone https://github.com/ashaat-catervas/Catervas.git
+git clone --branch main https://github.com/ashaat-catervas/Catervas.git
 cd Catervas
 scripts/start.sh
 ```

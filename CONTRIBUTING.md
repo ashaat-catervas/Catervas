@@ -1,6 +1,6 @@
 # Contributing to Catervas
 
-This page is for people who want to change Catervas. [`AGENTS.md`](AGENTS.md) holds the same working rules, written for AI agents and people together. Before you change anything, read the user guide at [docs.catervas.com](https://docs.catervas.com), which describes what Catervas does and how a person uses it.
+This page is for people who want to change Catervas. [`AGENTS.md`](AGENTS.md) holds the same working rules, written for AI agents and people together, and [`AI_POLICY.md`](AI_POLICY.md) says how to use AI tools for a contribution. Before you change anything, read the user guide at [docs.catervas.com](https://docs.catervas.com), which describes what Catervas does and how a person uses it.
 
 ## What you need and how to set up
 
@@ -29,9 +29,33 @@ Each folder under `packages/` is a separate piece of the product:
 
 Outside `packages/`, `docs/` holds the guide to adding a harness, the specs and the notes on past work, `scripts/` holds the programs that build and check the installable package, and `site/` holds the user guide, published at https://docs.catervas.com, and its landing page. `site/README.md` describes how to work on it.
 
-## How changes reach `main`
+## How a change reaches users
 
-Every change goes on its own branch and reaches `main` through a pull request. Nobody pushes to `main` directly. Make your branch from an up-to-date `main`, keep the pull request about one thing, run `pnpm test` before you push, and say in the pull request what changed, why, and what was tried by running it. Never force-push `main`. The exact rules are in [`AGENTS.md`](AGENTS.md).
+The repository has three long-lived branches:
+
+- `development` is where every change lands first. It is the branch GitHub shows first. When the maintainers switch it on, each merge also publishes a test package, `catervas@next`, on npm.
+- `main` holds released code. Each release of `catervas` on npm comes from it.
+- `production` is the code the hosted service runs. It takes no pull requests.
+
+## How to send a change
+
+Start with an issue, before you write code. For a fault, open a "Fault" issue with the steps that make it happen. For a new feature, open an "Idea" issue and wait for a maintainer to agree. A pull request for a new feature that nobody agreed to can be closed, so this step saves your time.
+
+Then:
+
+1. Fork the repository on GitHub, that is, make your own copy of it.
+2. In your fork, make a branch from an up-to-date `development`.
+3. Make the change. Keep it about one thing, and run `pnpm test` before you push.
+4. Open the pull request against `development` in this repository. Fill in the template: what changed, why, how you tested it, and the issue it is for.
+5. For a change that a person can see, attach screenshots to the pull request. Never add picture files to the repository.
+6. For a first contribution, a maintainer looks at the change before GitHub runs the tests on it. This is GitHub's normal rule for first-time contributors.
+7. A maintainer reviews the change and can ask for changes. The owner of the project approves each outside pull request before it is merged.
+
+Your name stays on your commits after the merge.
+
+## How a release is made
+
+When `development` is ready, a maintainer opens a release pull request from `development` into `main`. An urgent fix goes on a `hotfix/` branch made from `main`, into `main`, and `main` is then merged back into `development`. Nobody pushes to `development`, `main` or `production` directly, and GitHub enforces these rules. The rules are in [`.github/rulesets/`](.github/rulesets/README.md), and the exact steps for agents are in [`AGENTS.md`](AGENTS.md).
 
 ## Checking your work
 
@@ -39,13 +63,13 @@ The tests use a stand-in harness, so that they need no model and no account. The
 
 ## Where documents live
 
-Documents about the repository are kept in the repository and updated in the same change as the code they describe. These are `README.md`, `CONTRIBUTING.md`, `AGENTS.md` and `docs/ADDING_A_HARNESS.md`. To add support for another harness, follow [`docs/ADDING_A_HARNESS.md`](docs/ADDING_A_HARNESS.md).
+Documents about the repository are kept in the repository and updated in the same change as the code they describe. These are `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `AI_POLICY.md` and `docs/ADDING_A_HARNESS.md`. To add support for another harness, follow [`docs/ADDING_A_HARNESS.md`](docs/ADDING_A_HARNESS.md).
 
 The user guide on the public website is kept in `site/guide/` and updated in the same change as the code it describes.
 
 ## Reporting problems and asking for features
 
-Open an issue on GitHub for a fault or an idea. Say what you did, what you expected and what `catervas doctor` printed, and remove any keys or dashboard links from what you paste. A security problem is never reported in an issue: follow [`SECURITY.md`](SECURITY.md) instead.
+Open an issue on GitHub for a fault or an idea, with the "Fault" or the "Idea" form. Say what you did, what you expected and what `catervas doctor` printed, and remove any keys or dashboard links from what you paste. A security problem is never reported in an issue: follow [`SECURITY.md`](SECURITY.md) instead.
 
 ## The licence of what you contribute
 

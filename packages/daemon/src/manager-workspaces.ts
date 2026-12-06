@@ -1,4 +1,8 @@
 import { WorkspaceExports } from "./workspace-exports.js";
+import { Visibility } from "./visibility.js";
+import { VisibilityAi, type ClaudeAgentRoute } from "./visibility-ai.js";
+import { VisibilityDrafts } from "./visibility-drafts.js";
+import { VisibilityWordPress } from "./visibility-wordpress.js";
 import type { ExportSource } from "./workspace-export.js";
 import { CardMoves } from "./kanban-moves.js";
 import fs from "node:fs";
@@ -42,7 +46,8 @@ import type { ManagerViews } from "./manager-views.js";
 import { newId } from "./names.js";
 import type { ConnectorSignIn, SignInTarget } from "./oauth.js";
 import type { AgentRecord, BoardEntry, Store } from "./store.js";
-import { Notices } from "./notices.js";
+import { Notices, chatAgentOf } from "./notices.js";
+import { PullRequestCommentWatch } from "./pr-comment-watch.js";
 import type { Secrets } from "./vault.js";
 
 /**
@@ -128,6 +133,14 @@ export interface WorkspaceManagerOptions {
   notices?: ManagerOptions["notices"];
   /** Whether a workspace may do something, and what happened that costs money. */
   sockets: Pick<Sockets, "limits" | "usage">;
+  /** Google's Search Console service, which Visibility reads; a stand-in in the tests. */
+  searchConsoleUrl?: string;
+  /** OpenRouter, which Visibility asks AI questions through; a stand-in in the tests. */
+  openRouterUrl?: string;
+  /** This Catervas's own address, where OpenRouter's sign-in sends the browser back. Without it, no AI part. */
+  baseUrl?: () => string;
+  /** Visibility's route to Claude through a workspace's own agent. Without it, the route is not offered. */
+  claudeAgents?: ClaudeAgentRoute;
 }
 
 /**
@@ -159,6 +172,10 @@ export class WorkspaceManager {
   readonly cardMoves: CardMoves;
   /** Each workspace's export on a schedule into storage the company owns. */
   readonly exports: WorkspaceExports;
+  /** Each workspace's Visibility: how Google finds its site. */
+  readonly visibility: Visibility;
+  /** Looks once a minute for pull request comments that wake a job (card kcard_716c18fa97). */
+  readonly pullRequestComments: PullRequestCommentWatch;
   /** The pictures of every workspace. */
   readonly files: WorkspaceFiles;
   /** Requests to agents about a design, sent from the design's own page. */
@@ -187,6 +204,45 @@ export class WorkspaceManager {
       followCard: (agentId, cardId, conversation) => this.notices.followCard(agentId, cardId, conversation),
     }, (groupId) => this.store.account.members(groupId).map((member) => ({ id: member.personId, name: member.name, role: member.role })));
     this.exports = new WorkspaceExports(this.store, this.vault, this.kanban, (groupId) => this.exportSource(groupId));
+    this.visibility = new Visibility(this.store, this.signIn, this.kanban, this.items, options.searchConsoleUrl);
+    {
+      const visibility = this.visibility;
+      visibility.drafts = new VisibilityDrafts(
+        this.store,
+        this.items,
+        this.kanban,
+        (groupId) => visibility.fixes(groupId),
+        (groupId) => {
+          const agent = chatAgentOf(this.members(groupId));
+          return agent ? { id: agent.id, name: agent.name } : null;
+        },
+        undefined,
+        {
+          github: this.github,
+          accountOf: (groupId) => {
+            const spec = this.store.listGroups().find((group) => group.spec.id === groupId)?.spec;
+            return spec?.github ? { accountId: spec.github.accountId, repositories: spec.repositories ?? null } : null;
+          },
+        },
+        // WordPress sends the browser back to Catervas, so it is offered only where Catervas knows its own address.
+        options.baseUrl ? new VisibilityWordPress(this.store, this.vault, options.baseUrl) : null,
+      );
+    }
+    if (options.baseUrl) {
+      const visibility = this.visibility;
+      visibility.ai = new VisibilityAi(
+        this.store,
+        this.vault,
+        this.kanban,
+        options.baseUrl,
+        (groupId) => visibility.brandOf(groupId),
+        options.openRouterUrl,
+        undefined,
+        undefined,
+        options.claudeAgents ?? null,
+        (groupId) => visibility.brandDocuments(groupId),
+      );
+    }
     this.cardMoves = new CardMoves(
       this.store,
       this.kanban,
@@ -240,6 +296,20 @@ export class WorkspaceManager {
       },
       options.jobs,
     );
+    // A card that lands in a column starts the jobs that wake for it (card kcard_716c18fa97).
+    this.kanban.on("landed", (landing) => this.jobs.onCardLanded(landing));
+    // So does a comment on a pull request of the workspace's repositories, found by asking GitHub once a minute.
+    this.pullRequestComments = new PullRequestCommentWatch({
+      watches: () => this.jobs.pullRequestWatches(),
+      account: (groupId) => {
+        const spec = this.store.listGroups().find((group) => group.spec.id === groupId)?.spec;
+        if (!spec?.github) return null;
+        const account = this.github.accounts().find((each) => each.id === spec.github!.accountId);
+        return account ? { accountId: account.id, login: account.login, repositories: spec.repositories ?? null } : null;
+      },
+      commentsSince: (accountId, repository, since) => this.github.pullRequestCommentsSince(accountId, repository, since),
+      deliver: (groupId, comment) => this.jobs.onPullRequestComment(groupId, comment),
+    });
     this.jobBook = new JobBook(
       this.store,
       this.jobs,
@@ -254,6 +324,10 @@ export class WorkspaceManager {
         ...(agents.jobShelf && { shelf: () => agents.jobShelf!() }),
         ...(agents.jobMissingKeys && { missingKeys: (jobId: string, name: string) => agents.jobMissingKeys!(jobId, name) }),
         ...(agents.forgetJobKeys && { forgetKeys: (jobId: string) => agents.forgetJobKeys!(jobId) }),
+        pullRequestRepositories: (groupId: string) => {
+          const spec = this.store.listGroups().find((group) => group.spec.id === groupId)?.spec;
+          return spec?.github ? (spec.repositories ?? null) : null;
+        },
       },
       options.jobs?.now,
     );
@@ -349,6 +423,7 @@ export class WorkspaceManager {
       repositories: null,
       goal: NO_GOAL,
       kanban: DEFAULT_KANBAN_RULES,
+      access: {},
     };
     // A new workspace starts with no whiteboard; one is made only when asked for.
     this.store.saveGroup(spec);

@@ -7,7 +7,7 @@ export function workspacePrograms(harnesses: HarnessView[]): HarnessView[] {
 
 /**
  * The program offered first for a new workspace's agent: the one of the person's most recent agent they talk to, as the
- * service would choose when asked nothing, or else Claude Code, or else the first program that can be used. Null when
+ * service would choose when asked nothing, or else Goose, the default agent program, or else the first program that can be used. Null when
  * no program can be used here.
  */
 export function defaultWorkspaceProgram(agents: Pick<AgentView, "harness" | "jobsOnly" | "createdAt">[], harnesses: HarnessView[]): string | null {
@@ -17,7 +17,7 @@ export function defaultWorkspaceProgram(agents: Pick<AgentView, "harness" | "job
     .filter((agent) => !agent.jobsOnly)
     .reduce<Pick<AgentView, "harness" | "createdAt"> | null>((last, agent) => (last === null || agent.createdAt >= last.createdAt ? agent : last), null);
   if (latest && ids.has(latest.harness.id)) return latest.harness.id;
-  if (ids.has("claude-code")) return "claude-code";
+  if (ids.has("goose")) return "goose";
   return usable[0]?.id ?? null;
 }
 

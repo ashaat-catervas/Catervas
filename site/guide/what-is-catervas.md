@@ -1,43 +1,57 @@
+---
+description: Catervas gives every project its own workspace and its own AI agent, on your own computer. This page says what it does, what it keeps apart and what it does not do.
+---
+
 # What is Catervas?
 
-**Catervas** is a program you run on your own computer. It gives every project you work on its own workspace, with its own AI agent, and nothing from one project reaches another. You manage your workspaces from one dashboard in your web browser.
+**Catervas** is a free program that runs on your own computer. It gives each project that you work on a workspace of its own, with its own AI agent. Nothing from one project reaches another project. You run all your workspaces from one dashboard in your web browser.
 
-## The words used in this guide
+Catervas is open source under the MIT License, and version 0.1.0 is released. [Release status](/guide/status) lists what is tried and what is not.
 
-An **agent program** is the program that wraps an AI model and gives it tools, such as Claude Code, Codex or Hermes. OpenClaw comes in a later update. Catervas does not include one. It runs the ones already installed on your computer, and offers to install a missing one with the command its makers publish.
+## Who it is for
 
-An **agent** is one agent program plus everything attached to it: its settings, its sign-ins, its connections, its skills, its conversations and the folder it works in. Two agents on the same agent program are as separate as two agents on different ones.
+Catervas is for people who use AI agents on more than one project and want each project kept apart. For example:
 
-A **connector** is an outside service or a local program that an agent can use, such as Notion, a database or a web browser. Under the hood, a connector is an MCP server, MCP (Model Context Protocol) being the common standard for giving an agent extra tools.
+- A freelancer or an agency with several clients. One client's code, keys and files must never reach the work for another client.
+- A founder with several products, each with its own GitHub account.
+- A person who contributes to many open source projects at the same time.
+- A person who prefers a chat window and buttons to terminal windows and settings files.
 
-A **skill** is a set of written instructions an agent can call on when a task needs it, for example how to review code or how to write a product specification.
+## What a workspace keeps apart
 
-A **workspace** holds the work for one project: its GitHub account, its connectors, its skills, its pages and board, and its agent. A workspace has one agent that you talk to, and beside it, if you like, agents that only run jobs, which are pieces of work that start by themselves on a schedule.
+Each workspace keeps these things for its own project:
 
-## How you tell agents apart
-
-Each agent is shown by **Cato**, a small square with two eyes taken from the Catervas logo. Cato's body takes the colour of the agent program the agent runs on: orange for Claude Code, white for Codex, pale white for Hermes and red for OpenClaw. The small tuft on its head takes the colour of the agent's workspace, the same colour as the workspace's tile, so you can see which project an agent works for. An agent in no workspace takes a colour of its own instead. The agent's name always appears beside its Cato.
-
-## What is kept separate for each agent
-
-| What | How it is kept separate |
+| What | How Catervas keeps it apart |
 | --- | --- |
-| Settings, history and memory | Each agent has its own home folder, and its agent program keeps everything there |
-| Connectors and their sign-ins | Each agent has its own copies and its own sign-ins |
-| Skills | Each agent has its own copies |
-| GitHub account | Chosen for each agent |
-| The files it works on | Each agent has its own project folder |
-| Keys in your own environment | Not passed to agents. An agent only gets what it was given |
-| Starting and stopping | Each agent on its own. One stopping or failing never touches another |
+| GitHub account | Each workspace or agent signs in to its own account. Its commits carry that account's name. |
+| Connections to services | Each agent has its own sign-ins to services such as Notion, Linear or Stripe. |
+| Skills | Each agent has its own copies of its written instructions. |
+| Memory and history | Each agent has its own home folder, and its agent program keeps its settings and history there. |
+| Files | Each agent has its own project folder. |
+| Keys on your computer | Catervas does not pass them to agents. An agent gets only what you give it. |
+| Start and stop | Each agent starts and stops alone. A problem in one agent does not stop another. |
 
-An agent uses the GitHub account, connectors and skills of its own [workspace](/guide/workspaces), and nothing from any other workspace.
+[Concepts](/guide/concepts) explains each of these words.
 
-## What Catervas is not
+## What you do in Catervas
 
-Catervas is not a hosted service. It runs on your computer, and the dashboard is only reachable from that computer. Nobody else can open it, and there is no Catervas account to sign up for. A version of Catervas in the cloud is being tested, with invited people only; it is not open to sign up for.
+- Talk to each agent in a chat window that looks the same for every agent program.
+- Approve each file change or command before the agent does it, or let the agent work without asking.
+- Answer your agents from Discord or Slack when you are away from your computer.
+- Keep pages, spreadsheets, slides, whiteboards and a board of cards that you and the agent both read and change.
+- Make jobs: work that starts by itself on a schedule and asks you where it needs an answer.
+- Run an agent as a normal program on your computer, or inside its own Docker container.
 
-Catervas does not provide an AI model. It does not include, resell or charge for model use. Each agent uses the account or key you give it from the company that makes the model, such as Anthropic for Claude Code or OpenAI for Codex, and you pay that company directly.
+## What Catervas does not do
+
+Catervas provides no AI model. It does not include, resell or charge for model use. Each agent uses your own account or key from the company that makes the model, such as Anthropic for Claude Code or OpenAI for Codex. You pay that company directly.
+
+Catervas is not a hosted service. It runs on your computer, and only that computer can open the dashboard. You do not need a Catervas account. A version of Catervas in the cloud is in testing with invited people only, and nobody can sign up for it yet.
+
+Catervas does not make a team of agents. Each workspace has one agent that you talk to. A workspace can also have agents that only run its jobs.
+
+Warning: Do not treat an agent in local mode as sealed. It runs under your user account. Catervas does not give it the sign-ins of other agents, but a program that sets out to read your other files can read them. For a much stronger wall, run the agent in a Docker container. [Where agents run](/guide/where-agents-run) explains the two modes.
 
 ## Next step
 
-[Install Catervas and start it](/guide/getting-started).
+[Install Catervas](/guide/getting-started). The first time takes about 20 minutes.

@@ -207,12 +207,25 @@ describe("the agents' tools, as the requirements name them", () => {
       expect(names).toContain(name);
     }
     const old = ["create_document", "read_document", "write_document", "edit_document", "append_to_document", "add_page", "change_page", "delete_page"];
-    // The calendar and email tools left with those places for the launch (owner, 29 November 2026): they are coming soon.
-    const comingSoon = ["list_calendar_events", "create_calendar_event", "change_calendar_event", "delete_calendar_event", "list_email_folders", "list_emails", "read_email", "write_email", "reply_to_email", "change_email_draft", "delete_email_draft", "send_email"];
-    expect(Object.keys(REMOVED_TOOLS).sort()).toEqual([...old, ...comingSoon].sort());
+    // The calendar tools left with the Calendar for the launch (owner, 29 November 2026): they are coming soon.
+    const comingSoon = ["list_calendar_events", "create_calendar_event", "change_calendar_event", "delete_calendar_event"];
+    // The email tools came back with the Email place on 5 December 2026. A Catervas that offers no mailbox, as the
+    // cloud, answers them with that; this one offers them.
+    const email = ["list_email_folders", "list_emails", "read_email", "write_email", "reply_to_email", "change_email_draft", "delete_email_draft", "send_email"];
+    // The mail of a workspace's own domains came on 5 December 2026 too, offered where the mailbox is.
+    const domainEmail = ["list_domain_aliases", "list_domain_emails", "read_domain_email"];
+    expect(Object.keys(REMOVED_TOOLS).sort()).toEqual([...old, ...comingSoon, ...email, ...domainEmail].sort());
+    for (const name of domainEmail) {
+      expect(names).toContain(name);
+      expect(REMOVED_TOOLS[name]).toMatch(/offers no email with the workspace's own domains/);
+    }
     for (const name of comingSoon) {
       expect(names).not.toContain(name);
-      expect((await mcp.call(name, {})).error, name).toMatch(/calendar and email are not in Catervas yet: they are coming soon/);
+      expect((await mcp.call(name, {})).error, name).toMatch(/calendar is not in Catervas yet: it is coming soon/);
+    }
+    for (const name of email) {
+      expect(names).toContain(name);
+      expect(REMOVED_TOOLS[name]).toMatch(/offers no workspace mailbox/);
     }
     for (const name of old) {
       expect(names).not.toContain(name);

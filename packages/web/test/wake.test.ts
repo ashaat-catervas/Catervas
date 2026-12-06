@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentView } from "@catervas/daemon";
 import { statusOf } from "../src/ui";
 import { SLOW_WAKE_MS, asHostSaid, canWrite, isChanging, sleepNotice, wakeButtons, wakeWords, withWakes } from "../src/wake";
-import { QUICK_MS, SLOW_MS, HIDDEN_MS, pollDelay, readAfter } from "../src/polling";
+import { QUICK_MS, SLOW_MS, HIDDEN_MS, nextPoll, pollDelay, readAfter } from "../src/polling";
 
 /** An agent as the cloud host answers, or as a computer's own Catervas does when `asleep` is left out. */
 const agent = (over: Partial<AgentView>): AgentView =>
@@ -62,6 +62,27 @@ describe("asking a host without a live connection again", () => {
     expect(pollDelay(agent({ state: "stopped", waiting: 0 }), false)).toBe(SLOW_MS);
     expect(pollDelay(agent({}), false)).toBe(SLOW_MS);
     expect(pollDelay(agent({ activity: "busy" }), true)).toBe(HIDDEN_MS);
+  });
+
+  it("asks nothing while the workspaces' live connections are open and the open agent is quiet", () => {
+    // The connections bring the agents' changes and the notices, so an idle tab makes no calls.
+    expect(nextPoll(agent({}), false, true)).toBeNull();
+    expect(nextPoll(agent({ state: "stopped", waiting: 0 }), true, true)).toBeNull();
+    expect(nextPoll(undefined, false, true)).toBeNull();
+    // While the open agent works, wakes or has something waiting, its chat is read quickly.
+    expect(nextPoll(agent({ activity: "busy" }), false, true)).toBe(QUICK_MS);
+    expect(nextPoll(agent({ state: "starting" }), false, true)).toBe(QUICK_MS);
+    expect(nextPoll(agent({ state: "stopped", waiting: 1 }), false, true)).toBe(QUICK_MS);
+    expect(nextPoll(agent({ activity: "busy" }), true, true)).toBe(HIDDEN_MS);
+    // Without the connections, as before.
+    expect(nextPoll(agent({}), false, false)).toBe(SLOW_MS);
+  });
+
+  it("asks nothing even while the open agent works, once its chat comes over its workspace's connection", () => {
+    expect(nextPoll(agent({ activity: "busy" }), false, true, true)).toBeNull();
+    expect(nextPoll(agent({ state: "starting" }), false, true, true)).toBeNull();
+    // A connection that is down brings nothing, so the dashboard asks as before.
+    expect(nextPoll(agent({ activity: "busy" }), false, false, true)).toBe(QUICK_MS);
   });
 
   it("reads events only when the host has newer ones than are held", () => {

@@ -1,3 +1,4 @@
+import { placeAt } from "./address";
 /**
  * A small reader for the Markdown that agents write: headings, paragraphs,
  * lists, quotes, tables, code blocks, and bold, italic, code and links inside
@@ -10,7 +11,8 @@ export type Inline =
   | { kind: "code"; text: string }
   | { kind: "bold"; children: Inline[] }
   | { kind: "italic"; children: Inline[] }
-  | { kind: "link"; href: string; children: Inline[] };
+  /** A link to a place in the dashboard itself, such as /workspaces/grp_1/visibility, has `inside`. */
+  | { kind: "link"; href: string; children: Inline[]; inside?: true };
 
 export interface ListItem {
   /** How far the item is indented under the one above it. */
@@ -34,6 +36,16 @@ export type Block =
 /** Only ordinary web and mail links are followed. Anything else is shown as plain text. */
 function safeLink(href: string): boolean {
   return /^(https?:\/\/|mailto:)/i.test(href);
+}
+
+/**
+ * A link to a place in the dashboard, which an agent gives to lead the person there, such as read_visibility's link
+ * to Visibility. Only an address that names a dashboard place counts, never one to another site.
+ */
+export function dashboardLink(href: string): boolean {
+  if (!href.startsWith("/") || href.startsWith("//") || href.includes("\\")) return false;
+  const [path, search = ""] = href.split("?", 2);
+  return placeAt(path!, search ? `?${search}` : "") !== null;
 }
 
 /**
@@ -61,6 +73,7 @@ export function parseInline(text: string): Inline[] {
       out.push({ kind: "italic", children: parseInline((em ?? emAlt)!) });
     } else if (label !== undefined && href !== undefined) {
       if (safeLink(href)) out.push({ kind: "link", href, children: parseInline(label) });
+      else if (dashboardLink(href)) out.push({ kind: "link", href, children: parseInline(label), inside: true });
       else out.push({ kind: "text", text: whole });
     } else if (bare !== undefined) {
       out.push({ kind: "link", href: bare, children: [{ kind: "text", text: bare }] });

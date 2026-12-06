@@ -126,7 +126,7 @@ export function Rail({
   const place = placeOf({ page, workspaceTab, selectedItem, groups });
   const heading = place ? PLACE_HEADINGS[place] : "Home";
   // Pages, Sheets and slides, and Whiteboards each open a column of their own kind only (the owner's wish of 22
-  // November, after ClickUp; Sheets and slides since 25 November, so that an open spreadsheet is listed beside it).
+  // November; Sheets and slides since 25 November, so that an open spreadsheet is listed beside it).
   const hasItems = shownGroup !== undefined && itemsOf(shownGroup) !== null;
   const column =
     hasItems && place === "pages" ? "pages" : hasItems && place === "files" ? "files" : shownGroup && place === "whiteboards" ? "whiteboards" : null;
@@ -399,8 +399,10 @@ const PLACE_HEADINGS: Record<Place, string> = {
   pages: "Pages",
   files: "Sheets and slides",
   board: "Board",
+  email: "Email",
   jobs: "Schedule",
   whiteboards: "Whiteboards",
+  visibility: "Visibility",
   library: "Library",
   voice: "Voice",
   settings: "Settings",

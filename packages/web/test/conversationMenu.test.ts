@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buttonTitle, conversationGroups, isWorking, shownSessions, type ListedSession } from "../src/conversationMenu.js";
+import { buttonTitle, conversationGroups, isWorking, NEWEST_SHOWN, shownSessions, type ListedSession } from "../src/conversationMenu.js";
 
 const now = new Date(2026, 10, 25, 15, 0);
 const at = (day: number, hour = 12) => new Date(2026, 10, day, hour).getTime();
@@ -74,6 +74,37 @@ describe("the menu of an agent's conversations", () => {
   it("searches an untitled conversation by the words shown for it", () => {
     const groups = conversationGroups([session("x", at(25), "done", null)], "new conv", now);
     expect(groups.bands[0]?.items.map((each) => each.id)).toEqual(["x"]);
+  });
+
+  it("lists only the newest 20 finished conversations, and says how many older ones are left out", () => {
+    const finished = Array.from({ length: 25 }, (_, n) => ({ ...session(`f${n}`, at(1)), lastActiveAt: at(25, 14) - n * 60_000 }));
+    const groups = conversationGroups([session("busy", at(2), "working"), ...finished], "", now);
+    const listed = groups.bands.flatMap((group) => group.items.map((each) => each.id));
+    expect(NEWEST_SHOWN).toBe(20);
+    expect(listed).toEqual(finished.slice(0, 20).map((each) => each.id));
+    expect(groups.working.map((each) => each.id)).toEqual(["busy"]);
+    expect(groups.older).toBe(5);
+  });
+
+  it("lists every finished conversation once the person asks for older ones", () => {
+    const finished = Array.from({ length: 25 }, (_, n) => ({ ...session(`f${n}`, at(1)), lastActiveAt: at(25, 14) - n * 60_000 }));
+    const groups = conversationGroups(finished, "", now, true);
+    expect(groups.bands.flatMap((group) => group.items).length).toBe(25);
+    expect(groups.older).toBe(0);
+  });
+
+  it("searches through the older conversations too", () => {
+    const finished = Array.from({ length: 25 }, (_, n) => ({ ...session(`f${n}`, at(1), "done", n === 24 ? "Old invoice" : `Chat ${n}`), lastActiveAt: at(25, 14) - n * 60_000 }));
+    const groups = conversationGroups(finished, "invoice", now);
+    expect(groups.bands.flatMap((group) => group.items.map((each) => each.id))).toEqual(["f24"]);
+    expect(groups.older).toBe(0);
+  });
+
+  it("never leaves out a conversation the agent is busy in", () => {
+    const busy = Array.from({ length: 22 }, (_, n) => session(`b${n}`, at(25, 9) - n * 60_000, "working"));
+    const groups = conversationGroups(busy, "", now);
+    expect(groups.working.length).toBe(22);
+    expect(groups.older).toBe(0);
   });
 
   it("counts a conversation waiting for the person's answer as one the agent is busy in, and a finished one not", () => {

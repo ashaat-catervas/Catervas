@@ -33,6 +33,8 @@ describe("signing a harness in", () => {
       hasKey: false,
       keyHelp: "Any text will do.",
       saved: null,
+      signingIn: null,
+      signedIn: null,
     });
   });
 

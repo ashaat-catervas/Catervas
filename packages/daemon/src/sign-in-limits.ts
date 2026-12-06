@@ -1,7 +1,10 @@
 import { CatervasError } from "./errors.js";
 import { CALENDAR_EVENTS_SCOPE, CALENDAR_READ_SCOPE } from "./google-calendar.js";
 import { OUTLOOK_PROFILE_SCOPE, OUTLOOK_READ_SCOPE, OUTLOOK_WRITE_SCOPE } from "./outlook-calendar.js";
+import { OUTLOOK_MAIL_SCOPE, OUTLOOK_SEND_SCOPE } from "./outlook-mail.js";
 import { SLACK_READ_SCOPES } from "./slack-messages.js";
+import { SEARCH_CONSOLE_SCOPE } from "./visibility.js";
+import { CLOUDFLARE_SCOPES } from "./cloudflare-api.js";
 
 /*
  * What a sign-in may ask for and where it may go, after the security audit of 26 November 2026 (findings F2 and F3,
@@ -10,17 +13,18 @@ import { SLACK_READ_SCOPES } from "./slack-messages.js";
  * and token address that borrowed Catervas's own app and sent the finished sign-in to itself.
  */
 
-type Provider = "google" | "microsoft" | "slack";
-const PROVIDER_NAME: Record<Provider, string> = { google: "Google", microsoft: "Microsoft", slack: "Slack" };
+type Provider = "google" | "microsoft" | "slack" | "cloudflare";
+const PROVIDER_NAME: Record<Provider, string> = { google: "Google", microsoft: "Microsoft", slack: "Slack", cloudflare: "Cloudflare" };
 
 /**
  * The permissions Catervas's own apps may ask each service for: those its own features use, and nothing else. A
  * feature that needs another permission adds it here, where a reviewer sees it.
  */
 export const ALLOWED_SCOPES: Record<Provider, ReadonlySet<string>> = {
-  microsoft: new Set([OUTLOOK_PROFILE_SCOPE, OUTLOOK_READ_SCOPE, OUTLOOK_WRITE_SCOPE, "offline_access"]),
-  google: new Set([CALENDAR_READ_SCOPE, CALENDAR_EVENTS_SCOPE]),
+  microsoft: new Set([OUTLOOK_PROFILE_SCOPE, OUTLOOK_READ_SCOPE, OUTLOOK_WRITE_SCOPE, OUTLOOK_MAIL_SCOPE, OUTLOOK_SEND_SCOPE, "offline_access"]),
+  google: new Set([CALENDAR_READ_SCOPE, CALENDAR_EVENTS_SCOPE, SEARCH_CONSOLE_SCOPE]),
   slack: new Set<string>(SLACK_READ_SCOPES),
+  cloudflare: new Set<string>(CLOUDFLARE_SCOPES),
 };
 
 /** Refuse a sign-in with Catervas's own app that asks for a permission Catervas's own features do not use. */

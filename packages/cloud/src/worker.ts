@@ -16,6 +16,7 @@ import {
   roleMay,
   type HostOffers,
   type Right,
+  type FirstReader,
 } from "@catervas/core";
 import { ROUTE_ACCESS, type Access } from "../../daemon/src/access.js";
 import type { HarnessView } from "../../daemon/src/manager-shared.js";
@@ -39,7 +40,25 @@ import { modelKeyFrom, PEOPLE_HEADER, PERSON_HEADER, type CloudEnv } from "./wor
 export interface WorkerPieces {
   /** Who is making each call. The cloud package has no sign-in of its own; a deployment gives one. */
   identity: Identity;
+  /**
+   * Whether a person is one of the deployment's first Owners, who alone make workspaces and send invitations while
+   * the deployment is in its invited phase. Left out, every signed-in person may. Without it, an invited person can
+   * make a workspace and invite anyone, who can invite more (gap 2 of the cloud audit, production plan step 1).
+   */
+  firstOwner?: (person: Person, env: CloudEnv) => boolean;
 }
+
+/** How many invitations one person may send in a day when the deployment sets no number of its own. */
+export const INVITATIONS_PER_DAY = 20;
+
+/** The number of invitations a day from the deployment's `INVITATIONS_PER_DAY`, or the default. */
+export function invitationsPerDay(env: Pick<CloudEnv, "INVITATIONS_PER_DAY">): number {
+  const set = Number(env.INVITATIONS_PER_DAY);
+  return Number.isInteger(set) && set > 0 ? set : INVITATIONS_PER_DAY;
+}
+
+export const ONLY_FIRST_OWNERS_MAKE = "Only the first Owners of this Catervas make workspaces for now, while it is open to invited people only.";
+export const ONLY_FIRST_OWNERS_INVITE = "Only the first Owners of this Catervas invite people for now, while it is open to invited people only.";
 
 /**
  * What the cloud host offers the dashboard, as it stands: the workspaces, with their pages, spreadsheets, designs,
@@ -62,8 +81,17 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     // Loops are kept and run by each workspace's object, beside its jobs. The limits every loop has unless it has its
     // own are not offered, as the rest of Settings is not: a loop has 20 rounds or 2 hours unless given its own.
     loops: Boolean(env.AGENTS),
+    // The cloud counts spending itself, through its proxy, on "Model and spending".
+    monthSpending: false,
+    // The record of a workspace's agents' actions is kept by the installed Catervas only, for now.
+    activity: false,
+    // The Email place in the cloud is a piece of work of its own (card kcard_8cd3d55a6f).
+    email: false,
     // The export in the cloud is to be made in parts, through Catervas's own file storage; it is not built yet.
     exports: false,
+    // Levels of access to connectors are checked by the installed Catervas only; the cloud's check is not built yet.
+    connectorAccess: false,
+    visibility: false,
     firstUse: false,
     settings: false,
     live: false,
@@ -82,10 +110,25 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
 }
 
 /**
- * The agent programs an agent in the cloud can run, in the form of the daemon's `HarnessView`: Claude Code only, for
- * now, which the shared image holds, so it is always installed and never installed by a person.
+ * The agent programs an agent in the cloud can run, in the form of the daemon's `HarnessView`. The shared image holds
+ * both, so each is always installed and never installed by a person. Which ones new agents may run is the
+ * deployment's choice (`CLOUD_PROGRAMS`): Goose only, unless it says otherwise (owner, 5 December 2026). Staging also
+ * offers Claude Code since the owner's word of 6 December 2026; production offers it only after Anthropic's Commercial Terms.
  */
-export const CLOUD_HARNESSES: HarnessView[] = [
+const ALL_CLOUD_HARNESSES: HarnessView[] = [
+  {
+    id: "goose",
+    name: "Goose",
+    installed: true,
+    version: null,
+    supported: true,
+    reason: null,
+    container: true,
+    context: [],
+    install: null,
+    effort: null,
+    extraFiles: false,
+  },
   {
     id: "claude-code",
     name: "Claude Code",
@@ -99,6 +142,26 @@ export const CLOUD_HARNESSES: HarnessView[] = [
     effort: null,
   },
 ];
+
+/** The programs new agents of this deployment may run, Goose first. */
+export function cloudHarnesses(env: { CLOUD_PROGRAMS?: string }): HarnessView[] {
+  const allowed = (env.CLOUD_PROGRAMS ?? "goose").split(",").map((each) => each.trim());
+  return ALL_CLOUD_HARNESSES.filter((harness) => allowed.includes(harness.id));
+}
+
+/** How many agents one workspace may have when the deployment sets no number of its own. */
+export const AGENTS_PER_WORKSPACE = 10;
+
+/** The most agents in one workspace, from the deployment's `AGENTS_PER_WORKSPACE`, or the default. */
+export function agentsPerWorkspace(env: Pick<CloudEnv, "AGENTS_PER_WORKSPACE">): number {
+  const set = Number(env.AGENTS_PER_WORKSPACE);
+  return Number.isInteger(set) && set > 0 ? set : AGENTS_PER_WORKSPACE;
+}
+
+/** The refusal of a program the deployment does not offer, naming those it does. */
+function notOffered(env: { CLOUD_PROGRAMS?: string }): CatervasError {
+  return new CatervasError(400, `Agents in the cloud run ${cloudHarnesses(env).map((harness) => harness.name).join(" or ")} for now.`);
+}
 
 const SIGNED_OUT = { error: "Not signed in.", signedOut: true };
 const NOT_HERE = "This is not offered by Catervas in the cloud yet.";
@@ -155,6 +218,29 @@ function cookiesOf(header: string | null): Record<string, string> {
  * A call to a route the daemon serves that the cloud host does not offer yet is answered "not offered yet"; one
  * to no route at all, "nothing at this address".
  */
+export const ANOTHER_SITE = "Catervas refused this request because it came from a page on another site.";
+
+/**
+ * Whether a request that changes something, or opens a live connection, came from a page on another site. A browser
+ * sends its cookies, the sign-in among them, with such a request too, so without this check a hostile page could open
+ * an agent's terminal or start an agent for a person who is signed in. A browser always says where such a request
+ * comes from, in `Origin`; a request with neither `Origin` nor `Sec-Fetch-Site` comes from a program, such as our
+ * own checks, which a page cannot be. Reading with GET passes, as do the sign-in pages that another site sends back.
+ */
+export function fromAnotherSite(request: Request): boolean {
+  const method = request.method.toUpperCase();
+  const live = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+  if (!live && (method === "GET" || method === "HEAD" || method === "OPTIONS")) return false;
+  const origin = request.headers.get("origin");
+  if (origin === null) return request.headers.get("sec-fetch-site") === "cross-site";
+  try {
+    return new URL(origin).host !== new URL(request.url).host;
+  } catch {
+    // "null", from a sandboxed page or a file, is another site too.
+    return true;
+  }
+}
+
 export function cloudWorker(pieces: WorkerPieces): ExportedHandler<CloudEnv> {
   return {
     async fetch(request, env) {
@@ -167,6 +253,8 @@ async function answer(pieces: WorkerPieces, request: Request, env: CloudEnv): Pr
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/api/")) return Response.json({ error: "There is nothing at this address." }, { status: 404 });
   if (url.pathname === "/api/health") return Response.json({ ok: true });
+  // A page on another site that a signed-in person visits must not act for them (gap 8 of the cloud audit).
+  if (fromAnotherSite(request)) return Response.json({ error: ANOTHER_SITE }, { status: 403 });
   const accounts = new Accounts(env.ACCOUNTS);
   // Headers of Catervas's own, which only the Worker writes, are never taken from the caller.
   const clean = new Headers(request.headers);
@@ -176,7 +264,7 @@ async function answer(pieces: WorkerPieces, request: Request, env: CloudEnv): Pr
     const found = await pieces.identity.who(call);
     if (!found) return Response.json(SIGNED_OUT, { status: 401 });
     const person = await accounts.arrive(found);
-    const own = await ownAnswer(person, request, env, accounts);
+    const own = await ownAnswer(person, request, env, accounts, pieces);
     if (own) return own;
 
     // A command line in an agent's container, over a WebSocket: only an Owner of the agent's workspace opens one.
@@ -201,13 +289,14 @@ async function answer(pieces: WorkerPieces, request: Request, env: CloudEnv): Pr
     if (groupId === null) return Response.json({ error: NOT_HERE }, { status: 404 });
     if (groupId === undefined) return Response.json({ error: "There is nothing at this address." }, { status: 404 });
 
-    const members = await accounts.members(groupId);
-    const me = members.find((member) => member.personId === person.id);
-    if (!me) throw refusal(access.right ?? "converse", false);
-    if (access.right && !roleMay(me.role, access.right)) throw refusal(access.right, true);
+    // Only the caller's own membership is read, in one query, whatever the number of people in the workspace.
+    const role = await accounts.roleIn(groupId, person.id);
+    if (role === undefined) throw refusal(access.right ?? "converse", false);
+    if (access.right && !roleMay(role, access.right)) throw refusal(access.right, true);
 
     clean.set(PERSON_HEADER, JSON.stringify({ id: person.id, email: person.email, name: person.name }));
-    clean.set(PEOPLE_HEADER, JSON.stringify(members.map((member) => ({ id: member.personId, name: member.name, role: member.role }))));
+    // Only the caller goes with the call; the workspace's object keeps the whole list (setPeople on every change).
+    clean.set(PEOPLE_HEADER, JSON.stringify([{ id: person.id, name: personName(person, role), role }]));
     const stub = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
     // An agent's loops are jobs of its workspace, so their calls go to the workspace's object.
     const loopCall = route?.route.path.startsWith("/api/agents/:id/loop") === true;
@@ -265,8 +354,10 @@ async function workspaceOf(access: Access, params: Record<string, string>, accou
  * The calls the Worker answers itself from the account database: who the caller is, the list of their
  * workspaces and their goals, making and deleting a workspace, and the people of a workspace. Undefined for any other.
  */
-async function ownAnswer(person: Person, request: Request, env: CloudEnv, accounts: Accounts): Promise<Response | undefined> {
+async function ownAnswer(person: Person, request: Request, env: CloudEnv, accounts: Accounts, pieces: WorkerPieces): Promise<Response | undefined> {
   const table = new RouteTable();
+  // In the invited phase only the first Owners bring people in, so that "invited only" stays true.
+  const firstOwner = pieces.firstOwner ? pieces.firstOwner(person, env) : true;
   const stubOf = (groupId: string) => env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
   const role = async (groupId: string, right: Right) => {
     if (!(await accounts.workspace(groupId))) throw new CatervasError(404, "There is no such workspace.");
@@ -297,6 +388,9 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     ownsThisCatervas: false,
     // More than one person can always sign in to the cloud host.
     severalPeople: true,
+    // Whether this person may make workspaces and invite people (only the first Owners, in the invited phase).
+    mayMakeWorkspaces: firstOwner,
+    mayInvite: firstOwner,
     workspaces: await accounts.workspacesOf(person.id),
   }));
   table.get("/api/groups", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).view())));
@@ -307,7 +401,7 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
   const makeAgent = env.AGENTS
     ? async (groupId: string, input: Pick<CreateAgentInput, "name" | "harness" | "settings" | "approvals" | "jobsOnly">): Promise<CloudAgentView> => {
         const agents = env.AGENTS!;
-        if (input.harness.id !== "claude-code") throw new CatervasError(400, "Agents in the cloud run Claude Code for now.");
+        if (!cloudHarnesses(env).some((harness) => harness.id === input.harness.id)) throw notOffered(env);
         const taken = new Set((await accounts.agentsOf(groupId)).map((agent) => agent.name.toLowerCase()));
         let name = input.name ?? "Agent";
         for (let count = 2; input.name === undefined && taken.has(name.toLowerCase()); count++) name = `Agent ${count}`;
@@ -361,10 +455,11 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     return { moved: received.present.length, toGroupId: body.toGroupId };
   });
   table.post("/api/groups", async (call: RouteRequest, reply) => {
+    if (!firstOwner) throw new CatervasError(403, ONLY_FIRST_OWNERS_MAKE);
     const input = CreateGroupInput.parse(call.body);
     // Refused before anything is made, so that no workspace is left without the agent that was asked for.
-    if (input.firstAgent && input.agentHarness !== undefined && input.agentHarness !== "claude-code") {
-      throw new CatervasError(400, "Agents in the cloud run Claude Code for now.");
+    if (input.firstAgent && input.agentHarness !== undefined && !cloudHarnesses(env).some((harness) => harness.id === input.agentHarness)) {
+      throw notOffered(env);
     }
     const spec = GroupSpec.parse({
       id: newId("grp"),
@@ -380,12 +475,14 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     });
     await accounts.createWorkspace(spec, person.id);
     let view = await stubOf(spec.id).setUp(spec, await peopleOf(spec.id));
-    // As on a person's computer: the workspace's first agent, named after it, and its Welcome page. The cloud runs
-    // Claude Code only. An agent that cannot be made is only logged, and the workspace is made all the same.
+    // As on a person's computer: the workspace's first agent, named after it, and its Welcome page, on the program
+    // asked for, or else the first the deployment offers (Goose). An agent that cannot be made is only logged, and the
+    // workspace is made all the same.
     let agentName: string | null = null;
     if (input.firstAgent && makeAgent) {
       try {
-        agentName = (await makeAgent(spec.id, { name: workspaceAgentName(spec.name), harness: { id: "claude-code" } })).name;
+        const program = input.agentHarness ?? cloudHarnesses(env)[0]?.id ?? "goose";
+        agentName = (await makeAgent(spec.id, { name: workspaceAgentName(spec.name), harness: { id: program } })).name;
       } catch (error) {
         console.error(JSON.stringify({ workspace: "first-agent-not-made", message: String(error) }));
       }
@@ -407,7 +504,7 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
   if (env.AGENTS) {
     const agents = env.AGENTS;
     const agentStub = (agentId: string) => agents.get(agents.idFromName(agentId));
-    table.get("/api/harnesses", async () => CLOUD_HARNESSES);
+    table.get("/api/harnesses", async () => cloudHarnesses(env));
     // The ready-made lists, read by the Ecosystems section for each part's name and description, and the bundles,
     // with the parts an agent in the cloud cannot be given yet and why.
     table.get("/api/catalog", async () => CATALOG);
@@ -415,22 +512,50 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     table.get("/api/ecosystems", async () => cloudEcosystems());
     // The library connectors an agent in the cloud cannot be given yet, each with why.
     table.get("/api/catalog/not-here", async () => cloudLibraryNotHere());
+    // The list of agents: one call to each workspace's object, which keeps every agent's last view, rather than one
+    // call to each agent's own object, one after another. An agent whose view the workspace does not hold yet, such
+    // as one made before 3 December 2026 that has not changed since, is asked itself, once, and its workspace keeps it.
     table.get("/api/agents", async () => {
       const views: CloudAgentView[] = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
-        const people = await peopleOf(entry.spec.id);
-        for (const agent of await accounts.agentsOf(entry.spec.id)) views.push(withFirstReaders(await agentStub(agent.id).view(), people));
+        const kept = new Map((await stubOf(entry.spec.id).agentViews()).map((view) => [view.id, view]));
+        let people: Awaited<ReturnType<typeof peopleOf>> | null = null;
+        for (const agent of await accounts.agentsOf(entry.spec.id)) {
+          const view = kept.get(agent.id);
+          if (view) {
+            views.push(view);
+            continue;
+          }
+          const read = await agentStub(agent.id).view();
+          await stubOf(entry.spec.id).keepAgentView(read);
+          views.push(withFirstReaders(read, (people ??= await peopleOf(entry.spec.id))));
+        }
       }
       return views;
     });
     // The Inbox: what every agent of the caller's workspaces waits on, those put to the caller first at the top,
     // and what people answered lately, as on the daemon.
+    // One call to each workspace's object, which keeps every agent's last view and the requests people answered
+    // lately (scaling study, step 3). An agent the workspace holds neither for, such as one that has not changed
+    // since before the workspace kept them, is asked itself, as before.
     table.get("/api/approvals", async () => {
       const waiting = [];
       const answered = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
-        const people = await peopleOf(entry.spec.id);
+        const inbox = await stubOf(entry.spec.id).inbox();
+        const views = new Map(inbox.views.map((view) => [view.id, view]));
+        const sentAnswers = new Set(inbox.answeredBy);
+        answered.push(...inbox.answered);
+        let people: Awaited<ReturnType<typeof peopleOf>> | null = null;
         for (const agent of await accounts.agentsOf(entry.spec.id)) {
+          const view = views.get(agent.id);
+          if (view && sentAnswers.has(agent.id)) {
+            for (const request of view.pendingPermissions as (typeof view.pendingPermissions[number] & { askFirst: FirstReader })[]) {
+              waiting.push({ ...request, agentId: agent.id, agentName: agent.name, groupId: entry.spec.id, asksYou: asksYou(request.askFirst, person.id) });
+            }
+            continue;
+          }
+          people ??= await peopleOf(entry.spec.id);
           const stub = agentStub(agent.id);
           // For some minutes after a release, a running agent's object still has the code from before, which has
           // no list of answers: what it waits on is read from its view, and its answers are left out until then.
@@ -449,6 +574,11 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       const input = CreateAgentInput.parse(call.body);
       if (!input.groupId) throw new CatervasError(400, "In the cloud every agent is made in a workspace. Say which one.");
       await role(input.groupId, "manage-agents");
+      // A cap on agents in one workspace, so that one Owner cannot make agents without end (gap 11 of the cloud audit).
+      const most = agentsPerWorkspace(env);
+      if ((await accounts.agentsOf(input.groupId)).length >= most) {
+        throw new CatervasError(409, `This workspace has ${most} agents, the most that one workspace can have in the cloud. Delete an agent to make another.`);
+      }
       return reply.code(201).send(await makeAgent!(input.groupId, input));
     });
     /** The workspace of an agent, checking that the caller holds the right there. */
@@ -554,6 +684,29 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       if ("refused" in done) return page(done.refused.message.replace(/[<>&]/g, ""), done.refused.status);
       return page(`${done.value.connector.replace(/[<>&]/g, "")} is connected. You can close this page; the agent uses it from its next waking.`);
     });
+    // A person's own OpenRouter account for an agent on Goose (owner, 5 December 2026): the page to open, and the
+    // address OpenRouter sends the browser back to, with a one-time code that the agent's object trades for a key.
+    table.post<{ Params: { id: string } }>("/api/agents/:id/harness/openrouter", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).beginOpenRouterSignIn(new URL(request.url).origin)),
+    );
+    // A person's own ChatGPT plan for an agent on Goose: the sign-in starts inside the agent's container, and the
+    // address ChatGPT then sends the person's browser to (localhost:1455) is pasted back here and passed on.
+    table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).beginChatGptSignIn({ id: person.id, name: person.name, email: person.email })),
+    );
+    table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/return", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).returnChatGptSignIn((call.body as { address?: unknown } | undefined)?.address)),
+    );
+    table.get<{ Params: { agent: string } }>("/api/openrouter/callback/:agent", async (call, reply) => {
+      const query = (call.query ?? {}) as Record<string, string>;
+      const page = (words: string, status = 200) =>
+        reply.code(status).header("content-type", "text/html; charset=utf-8").send(`<!doctype html><meta charset="utf-8"><title>Catervas</title><p style="font:16px system-ui;margin:3em">${words}</p>`);
+      if (!query.state || !query.code) return page("OpenRouter did not send Catervas a sign-in. Close this page and try again.", 400);
+      const stub = await agentIn(call.params.agent, "manage-connections");
+      const done = await stub.completeOpenRouterSignIn(query.state, query.code, { id: person.id, name: person.name, email: person.email });
+      if ("refused" in done) return page(done.refused.message.replace(/[<>&]/g, ""), done.refused.status);
+      return page(`${done.value.agent.replace(/[<>&]/g, "")} now uses your OpenRouter account. You can close this page.`);
+    });
     table.delete<{ Params: { id: string } }>("/api/agents/:id", async (call, reply) => {
       const groupId = await accounts.workspaceOfAgent(call.params.id);
       if (!groupId) throw new CatervasError(404, "There is no such agent.");
@@ -608,7 +761,12 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
   table.post<{ Params: { id: string } }>("/api/groups/:id/invitations", async (call, reply) => {
     const groupId = call.params.id;
     await role(groupId, "manage-people");
+    if (!firstOwner) throw new CatervasError(403, ONLY_FIRST_OWNERS_INVITE);
     const body = InviteBody.parse(call.body);
+    const most = invitationsPerDay(env);
+    if ((await accounts.invitationsSentSince(person.id, Date.now() - 24 * 60 * 60 * 1000)) >= most) {
+      throw new CatervasError(429, `You invited ${most} people in the last day, the most for one day. Invite more tomorrow.`);
+    }
     await accounts.invite(groupId, body.email, body.role, person.id);
     await stubOf(groupId).setPeople(await peopleOf(groupId));
     return reply.code(201).send(await membersFor(groupId));

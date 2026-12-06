@@ -56,11 +56,20 @@ const machine: Access = { right: null, where: "machine" };
 const signedIn: Access = { right: null, where: "signed-in" };
 const at = (where: Where, right: Right, refused?: string): Access => ({ right, where, ...(refused && { refused }) });
 
+/**
+ * The refusal for a Member who tries to open the workspace's mailbox. The mailbox belongs to the workspace, and only
+ * its Owners connect, read and disconnect it; no person connects a private mailbox (owner, 5 December 2026).
+ */
+const MAILBOX_REFUSED = "Only an Owner of this workspace can open its mailbox. The mailbox belongs to the workspace, and its Owners look after it.";
+
 /** Who may call each route, by its method and path. */
 export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/health": open,
   "POST /api/auth": open,
   "GET /api/oauth/callback": open,
+  "GET /api/openrouter/callback": open,
+  "GET /api/visibility/openrouter/back/:state": open,
+  "GET /api/visibility/wordpress/back/:state": open,
 
   // What any signed-in person may read: what Catervas offers, and the lists cut to what they may see.
   "GET /api/harnesses": signedIn,
@@ -127,6 +136,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/agents/:id/sessions": at("agent", "converse"),
   "DELETE /api/agents/:id/sessions/:session": at("agent", "converse"),
   "POST /api/agents/:id/sessions/:session/prompt": at("agent", "converse"),
+  "POST /api/agents/:id/sessions/:session/steer": at("agent", "converse"),
   "POST /api/agents/:id/uploads": at("agent", "converse"),
   "POST /api/agents/:id/sessions/:session/cancel": at("agent", "converse"),
   "GET /api/agents/:id/sessions/:session/history": at("agent", "converse"),
@@ -151,11 +161,15 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/agents/:id/connectors": at("agent", "manage-connections"),
   "POST /api/agents/:id/ecosystems": at("agent", "manage-connections"),
   "DELETE /api/agents/:id/connectors/:name": at("agent", "manage-connections"),
+  "GET /api/agents/:id/access": at("agent", "manage-connections"),
+  "PUT /api/agents/:id/access/:name": at("agent", "manage-connections"),
   "PUT /api/agents/:id/connectors/:name/keys": at("agent", "manage-connections"),
   "POST /api/agents/:id/connectors/:name/sign-in": at("agent", "manage-connections"),
   "DELETE /api/agents/:id/connectors/:name/sign-in": at("agent", "manage-connections"),
   "POST /api/agents/:id/harness/sign-in": at("agent", "manage-connections"),
   "PUT /api/agents/:id/harness/key": at("agent", "manage-connections"),
+  "POST /api/agents/:id/harness/openrouter": at("agent", "manage-connections"),
+  "DELETE /api/agents/:id/harness/sign-in/:method": at("agent", "manage-connections"),
   "PUT /api/agents/:id/slack": at("agent", "manage-connections"),
   "DELETE /api/agents/:id/slack": at("agent", "manage-connections"),
   "GET /api/agents/:id/jobs": at("agent", "write"),
@@ -175,6 +189,10 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   // A workspace and its people.
   "PATCH /api/groups/:id": at("group", "settings"),
   "DELETE /api/groups/:id": at("group", "delete-workspace"),
+  // Handing a workspace over to its client when the work ends (card kcard_81607cadb1): the whole workspace as one
+  // file, and closing it with its agents and sign-ins. Both are for whoever may delete the workspace.
+  "GET /api/groups/:id/export/download": at("group", "delete-workspace"),
+  "POST /api/groups/:id/close": at("group", "delete-workspace"),
   // Which repositories the workspace's agents work on is a setting of the workspace, like its GitHub account.
   "GET /api/groups/:id/repositories": at("group", "converse"),
   "PUT /api/groups/:id/repositories": at("group", "settings"),
@@ -186,6 +204,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "DELETE /api/groups/:id/members/:person": at("group", "manage-people"),
   "POST /api/groups/:id/connectors": at("group", "manage-connections"),
   "DELETE /api/groups/:id/connectors/:name": at("group", "manage-connections"),
+  "GET /api/groups/:id/access": at("group", "manage-connections"),
+  "PUT /api/groups/:id/access/:name": at("group", "manage-connections"),
   "PUT /api/groups/:id/connectors/:name/keys": at("group", "manage-connections"),
   "POST /api/groups/:id/connectors/:name/sign-in": at("group", "manage-connections"),
   "DELETE /api/groups/:id/connectors/:name/sign-in": at("group", "manage-connections"),
@@ -241,6 +261,10 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/items/:id/versions/:number/restore": at("item", "write"),
   "POST /api/items/:id/seen": at("item", "write"),
   "GET /api/groups/:id/kanban": at("group", "write"),
+  // What the workspace's agents spent on model use this month (card kcard_b5862c31bc).
+  "GET /api/groups/:id/spending-by-month": at("group", "write"),
+  // The record of what the workspace's agents did, which anyone in the workspace may read (card kcard_0ccf1ad774).
+  "GET /api/groups/:id/activity": at("group", "write"),
   "POST /api/groups/:id/kanban/columns": at("group", "write"),
   "PATCH /api/groups/:id/kanban/columns/:column": at("group", "write"),
   "DELETE /api/groups/:id/kanban/columns/:column": at("group", "write"),
@@ -250,6 +274,41 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/groups/:id/kanban/cards/:card/move": at("group", "write"),
   // Checked again in the route: the person must be an Owner of both workspaces.
   "POST /api/groups/:id/kanban/move-to-workspace": at("group", "settings"),
+  // Visibility: everyone in the workspace reads the report and describes the brand; connecting Google and choosing
+  // its sites is a connection, like the workspace's other sign-ins.
+  "GET /api/groups/:id/visibility": at("group", "write"),
+  "GET /api/groups/:id/visibility/report": at("group", "write"),
+  "GET /api/groups/:id/visibility/fixes": at("group", "write"),
+  "PUT /api/groups/:id/visibility/fixes/:fix": at("group", "write"),
+  "POST /api/groups/:id/visibility/fixes/:fix/draft": at("group", "write"),
+  "GET /api/groups/:id/visibility/drafts": at("group", "write"),
+  "PUT /api/groups/:id/visibility/drafts/limits": at("group", "manage-connections"),
+  "PUT /api/groups/:id/visibility/publishing": at("group", "manage-connections"),
+  "GET /api/groups/:id/visibility/wordpress": at("group", "write"),
+  "POST /api/groups/:id/visibility/wordpress/connect": at("group", "write"),
+  "PUT /api/groups/:id/visibility/wordpress/account": at("group", "write"),
+  "DELETE /api/groups/:id/visibility/wordpress/account": at("group", "write"),
+  "POST /api/groups/:id/visibility/drafts/:draft/publish": at("group", "write"),
+  "PUT /api/groups/:id/visibility/drafts/:draft/state": at("group", "write"),
+  "PUT /api/groups/:id/visibility/drafts/:draft": at("group", "write"),
+  "DELETE /api/groups/:id/visibility/drafts/:draft": at("group", "write"),
+  "PUT /api/groups/:id/visibility/brand": at("group", "write"),
+  "PUT /api/groups/:id/visibility/settings": at("group", "write"),
+  "POST /api/groups/:id/visibility/refresh": at("group", "write"),
+  "POST /api/groups/:id/visibility/connect": at("group", "manage-connections"),
+  "DELETE /api/groups/:id/visibility/connect": at("group", "manage-connections"),
+  "GET /api/groups/:id/visibility/google-sites": at("group", "manage-connections"),
+  "PUT /api/groups/:id/visibility/sites": at("group", "manage-connections"),
+  "POST /api/groups/:id/visibility/openrouter": at("group", "manage-connections"),
+  "PUT /api/groups/:id/visibility/openrouter": at("group", "manage-connections"),
+  "DELETE /api/groups/:id/visibility/openrouter": at("group", "manage-connections"),
+  "PUT /api/groups/:id/visibility/ai": at("group", "manage-connections"),
+  "PUT /api/groups/:id/visibility/questions": at("group", "write"),
+  "POST /api/groups/:id/visibility/questions/suggest": at("group", "write"),
+  "POST /api/groups/:id/visibility/brand/suggest": at("group", "write"),
+  "POST /api/groups/:id/visibility/ask": at("group", "write"),
+  "GET /api/groups/:id/visibility/answers": at("group", "write"),
+  "PUT /api/groups/:id/visibility/answers/recommends": at("group", "write"),
   "GET /api/groups/:id/export": at("group", "settings"),
   "PUT /api/groups/:id/export": at("group", "settings"),
   "DELETE /api/groups/:id/export": at("group", "settings"),
@@ -259,6 +318,36 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "DELETE /api/groups/:id/kanban/cards/:card": at("group", "write"),
   "POST /api/groups/:id/kanban/cards/:card/files": at("group", "write"),
   "DELETE /api/groups/:id/kanban/cards/:card/files/:fileId": at("group", "write"),
+  // The workspace's mailbox. Anyone in the workspace may see whether one is connected; everything else is an
+  // Owner's: reading it, writing and sending, and signing in.
+  "GET /api/groups/:id/email": at("group", "write"),
+  "POST /api/groups/:id/email/sign-in": at("group", "manage-connections", MAILBOX_REFUSED),
+  "DELETE /api/groups/:id/email/sign-in": at("group", "manage-connections", MAILBOX_REFUSED),
+  "PUT /api/groups/:id/email/settings": at("group", "manage-connections", MAILBOX_REFUSED),
+  "GET /api/groups/:id/email/messages": at("group", "manage-connections", MAILBOX_REFUSED),
+  "POST /api/groups/:id/email/message": at("group", "manage-connections", MAILBOX_REFUSED),
+  "POST /api/groups/:id/email/compose": at("group", "manage-connections", MAILBOX_REFUSED),
+  "PATCH /api/groups/:id/email/drafts": at("group", "manage-connections", MAILBOX_REFUSED),
+  "POST /api/groups/:id/email/drafts/send": at("group", "manage-connections", MAILBOX_REFUSED),
+  "POST /api/groups/:id/email/drafts/delete": at("group", "manage-connections", MAILBOX_REFUSED),
+  "POST /api/groups/:id/email/archive": at("group", "manage-connections", MAILBOX_REFUSED),
+  "POST /api/groups/:id/email/mark": at("group", "manage-connections", MAILBOX_REFUSED),
+  // Email with the workspace's own domains, as the Outlook mailbox: anyone in the workspace may see which domains it
+  // has; signing in to Cloudflare, changing domains and aliases, and reading the mail are an Owner's.
+  "GET /api/groups/:id/email/domains": at("group", "write"),
+  "POST /api/groups/:id/email/domains/sign-in": at("group", "manage-connections", MAILBOX_REFUSED),
+  "DELETE /api/groups/:id/email/domains/sign-in": at("group", "manage-connections", MAILBOX_REFUSED),
+  "GET /api/groups/:id/email/domains/zones": at("group", "manage-connections", MAILBOX_REFUSED),
+  "POST /api/groups/:id/email/domains": at("group", "manage-connections", MAILBOX_REFUSED),
+  "POST /api/groups/:id/email/domains/check": at("group", "manage-connections", MAILBOX_REFUSED),
+  "DELETE /api/groups/:id/email/domains/:domain": at("group", "manage-connections", MAILBOX_REFUSED),
+  "POST /api/groups/:id/email/domains/:domain/aliases": at("group", "manage-connections", MAILBOX_REFUSED),
+  "PUT /api/groups/:id/email/aliases/:alias": at("group", "manage-connections", MAILBOX_REFUSED),
+  "DELETE /api/groups/:id/email/aliases/:alias": at("group", "manage-connections", MAILBOX_REFUSED),
+  "GET /api/groups/:id/email/aliases/:alias/messages": at("group", "manage-connections", MAILBOX_REFUSED),
+  "GET /api/groups/:id/email/domain-messages/:message": at("group", "manage-connections", MAILBOX_REFUSED),
+  "PATCH /api/groups/:id/email/domain-messages/:message": at("group", "manage-connections", MAILBOX_REFUSED),
+  "DELETE /api/groups/:id/email/domain-messages/:message": at("group", "manage-connections", MAILBOX_REFUSED),
 };
 
 /**

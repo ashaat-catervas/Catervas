@@ -26,7 +26,10 @@ export class TestAgentProxy extends AgentProxy {
 }
 
 /** What the tests change for every agent's object: the image's version, as after a release, and the idle time. */
-export const agentSettings = { imageVersion: "v1", idleMs: 1_000 as number | undefined, subscriptions: true };
+export const agentSettings = { imageVersion: "v1", idleMs: 1_000 as number | undefined, subscriptions: true, waitRetryMs: 60_000, waitLimitMs: 3_600_000 };
+
+/** The cap on agents awake in each workspace of `WorkspaceObject`, the binding agents use. None unless a test sets one. */
+export const workspaceCaps: { workspace?: number; organisation?: number } = {};
 
 /**
  * Stand-ins for GitHub and for a connector's service with a browser sign-in, which the agents' objects reach in
@@ -41,6 +44,8 @@ export const services = {
   models: {} as Record<string, string[]>,
   /** The keys the model provider was asked about, in order. */
   modelKeysAsked: [] as string[],
+  /** What OpenRouter's key exchange was sent, in order. */
+  openRouterAsks: [] as { code: string; code_verifier: string; code_challenge_method: string }[],
 };
 
 async function standInServices(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -67,6 +72,13 @@ async function standInServices(input: string | URL | Request, init?: RequestInit
     return json({ data: ids.map((id) => ({ type: "model", id, display_name: id })), has_more: false });
   }
   if (url.host === "api.github.test" && url.pathname === "/user") return json({ login: "ada-on-github" });
+  // OpenRouter's key exchange: a key for the code "good-code" with any secret, which the test checks separately.
+  if (url.host === "openrouter.test" && url.pathname === "/api/v1/auth/keys" && request.method === "POST") {
+    const asked = (await request.json()) as { code: string; code_verifier: string; code_challenge_method: string };
+    services.openRouterAsks.push(asked);
+    if (asked.code !== "good-code") return json({ error: "bad code" }, 403);
+    return json({ key: "sk-or-v1-stand-in-openrouter-key" });
+  }
   // A service of a person's own that takes a key rather than a browser sign-in, in the header its maker names.
   if (url.host === "keyed.test" && url.pathname === "/mcp") {
     const given = request.headers.get("x-api-key") ?? request.headers.get("authorization");
@@ -111,7 +123,20 @@ export class TestAgentObject extends AgentObject {
       // As where the proxy adds the keys: the agents are given Catervas's own tools through it.
       keysOutside: true,
       send: standInServices,
-      timings: { ...AGENT_TIMINGS, lookMs: 150, idleMs: 60_000, projectSaveMs: 400, bootMs: 2_000, stopMs: 500 },
+      timings: {
+        ...AGENT_TIMINGS,
+        lookMs: 150,
+        idleMs: 60_000,
+        projectSaveMs: 400,
+        bootMs: 2_000,
+        stopMs: 500,
+        get waitRetryMs() {
+          return agentSettings.waitRetryMs;
+        },
+        get waitLimitMs() {
+          return agentSettings.waitLimitMs;
+        },
+      },
     };
   }
 }
@@ -128,7 +153,7 @@ export const TEST_PRICES: PriceTable = {
 /** A workspace's object as a deployment plugs its prices in. */
 export class WorkspaceObject extends CloudWorkspaceObject {
   protected override pieces(): WorkspacePieces {
-    return { ...super.pieces(), prices: TEST_PRICES };
+    return { ...super.pieces(), prices: TEST_PRICES, containerCaps: workspaceCaps };
   }
 }
 
@@ -139,8 +164,22 @@ export class CeilingWorkspaceObject extends CloudWorkspaceObject {
   }
 }
 
+/** The organisation of each workspace that `CappedWorkspaceObject` counts together, by the workspace's id. */
+export const organisations: Record<string, string> = {};
+
+/** A workspace's object with caps of its own: two containers awake in a workspace, three in an organisation. */
+export class CappedWorkspaceObject extends CloudWorkspaceObject {
+  protected override pieces(): WorkspacePieces {
+    return { ...super.pieces(), containerCaps: { workspace: 2, organisation: 3 }, organisationOf: async (groupId) => organisations[groupId] ?? null };
+  }
+}
+
 /** The Worker, with the stand-in people of the tests in place of a sign-in. */
+/** The first Owners of the test deployment, by person id. Null, as in most tests, lets everyone make and invite. */
+export const invitedPhase: { firstOwners: Set<string> | null } = { firstOwners: null };
+
 export default cloudWorker({
+  firstOwner: (person) => invitedPhase.firstOwners === null || invitedPhase.firstOwners.has(person.id),
   identity: new StandInPeople({
     ada: { email: "ada@example.com", name: "Ada" },
     bo: { email: "bo@example.com", name: "Bo" },

@@ -65,6 +65,8 @@ export class StandInBox implements AgentBox {
   saved: string[] = [];
   /** Whether Claude Code inside is signed in to a Claude subscription. A new container starts signed out. */
   claudeSignedIn = false;
+  /** Whether the harness inside can read a message in the middle of its work, as Claude Code and Goose can. */
+  canSteer = true;
   /** The code the stand-in for Anthropic's sign-in page gives, which signs Claude Code in when typed. */
   static readonly SIGN_IN_CODE = "stand-in-code-from-anthropic";
   /** The object waiting for the container to end, as `ended()` was asked while it ran. */
@@ -131,11 +133,15 @@ export class StandInBox implements AgentBox {
           commands: this.commands,
           runner: this.runner !== null,
         } satisfies BoxStats);
-      case "/instructions":
-        // As the box program does: the instructions file in the home folder, read with GET and written with POST.
-        if ((init?.method ?? "GET") === "GET") return Response.json({ content: this.disk.home.get(INSTRUCTIONS_FILE) ?? "" });
-        this.disk.home.set(INSTRUCTIONS_FILE, String(body.content ?? ""));
+      case "/instructions": {
+        // As the box program does: the harness's instructions file in the home folder (Claude Code's or Goose's),
+        // read with GET and written with POST.
+        const file = (url.searchParams.get("file") ?? `~/${INSTRUCTIONS_FILE}`).replace(/^~\//, "");
+        if (![INSTRUCTIONS_FILE, ".goose/config/AGENTS.md"].includes(file)) return Response.json({ error: "That is not an instructions file." }, { status: 400 });
+        if ((init?.method ?? "GET") === "GET") return Response.json({ content: this.disk.home.get(file) ?? "" });
+        this.disk.home.set(file, String(body.content ?? ""));
         return Response.json({ ok: true });
+      }
       case "/launch":
         for (const file of (body.files as { path: string; content: string }[] | undefined) ?? []) this.disk.home.set(file.path.replace(/^~\//, ""), file.content);
         this.launches.push({ skills: (body.skills as string[] | undefined) ?? null, launch: body.launch as RunnerLaunch });
@@ -162,6 +168,20 @@ export class StandInBox implements AgentBox {
         this.claudeSignedIn = false;
         this.disk.home.delete(CLAUDE_SIGN_IN);
         return Response.json({ code: 0, out: "" });
+      // As the box program does for Goose's ChatGPT sign-in: the pages its BROWSER program was asked to open, and the
+      // return address passed on to it. The stand-in Goose (StandInRunner) waits for the return to finish.
+      case "/browser-pages":
+        return Response.json({ pages: [...this.browserPages] });
+      case "/browser-pages-clear":
+        this.browserPages = [];
+        return Response.json({ ok: true });
+      case "/sign-in-return": {
+        const given = String(body.path ?? "");
+        if (!/^\/auth\/callback\?/.test(given)) return Response.json({ error: "That is not a sign-in's return address." });
+        this.signInReturns.push(given);
+        this.finishSignIn?.(given);
+        return Response.json({ status: 200 });
+      }
       case "/stop-runner": {
         const stopped = this.runner !== null;
         this.runner?.gone();
@@ -180,6 +200,11 @@ export class StandInBox implements AgentBox {
 
   /** The turn ids the agent's object gave the box program, in order. */
   turns: string[] = [];
+  /** The pages the harness asked its BROWSER program to open, and the sign-in return addresses passed on to it. */
+  browserPages: string[] = [];
+  signInReturns: string[] = [];
+  /** Set while the stand-in Goose waits for its ChatGPT sign-in to come back. */
+  finishSignIn: ((path: string) => void) | null = null;
   private changedSinceSave = true;
 
   markChanged(): void {
@@ -325,7 +350,8 @@ export class StandInBox implements AgentBox {
  *   in its asking mode ("mode": "ask"); otherwise it writes without asking, as a real harness does. Woken and told
  *   to carry on, it asks again for the same file, or, with "then", for the other one.
  * - "background <ms>": it leaves a command running for that long, and ends its reply at once.
- * - "slow <ms>": it answers after that long; "slow manual" answers when the test calls `release`.
+ * - "slow <ms>": it answers after that long; "slow manual" answers when the test calls `release`. A message steered
+ *   into the reply meanwhile is read at the end of the wait, and answered with "steered: <message>" before it.
  * - "oom": a program inside runs out of memory during the reply.
  * - anything else is echoed.
  */
@@ -347,6 +373,8 @@ export class StandInRunner {
   private asks = 0;
   private readonly waiting = new Map<string, (optionId: string | null) => void>();
   private readonly busy = new Set<string>();
+  /** Messages steered into each conversation's reply, not read yet. */
+  private readonly steered = new Map<string, string[]>();
   private readonly journal: StoredEvent[] = [];
   /** Each conversation's mode. Like Claude Code, the stand-in decides by itself unless it is told to ask. */
   private readonly modes = new Map<string, string>();
@@ -453,7 +481,7 @@ export class StandInRunner {
   private async handle(frame: Extract<DaemonFrame, { t: "req" }>): Promise<unknown> {
     switch (frame.method) {
       case "status":
-        return { ready: true, harnessPid: 3, lastSeq: this.seq, busySessions: [...this.busy], pendingPermissions: [...this.waiting.keys()], signInMethods: [], canResume: true };
+        return { ready: true, harnessPid: 3, lastSeq: this.seq, busySessions: [...this.busy], pendingPermissions: [...this.waiting.keys()], signInMethods: [], canResume: true, canSteer: this.box.canSteer };
       case "session.new": {
         // As Claude Code does: a conversation in which nothing was said is not kept, so it cannot be loaded later.
         const sessionId = `h-${Date.now()}-${++this.sessions}`;
@@ -488,9 +516,29 @@ export class StandInRunner {
         void this.reply(sessionId, text).finally(() => this.busy.delete(sessionId));
         return {};
       }
+      case "session.steer": {
+        // As claude-agent-acp does: a message for the turn that is going, shown at once as the person's, marked as a steer.
+        const { sessionId, text } = frame.params;
+        if (!this.box.canSteer) return { outcome: "unsupported" };
+        if (!this.busy.has(sessionId)) return { outcome: "idle" };
+        this.steered.set(sessionId, [...(this.steered.get(sessionId) ?? []), text]);
+        this.emit(sessionId, { type: "message.delta", role: "user", text, steer: true });
+        return { outcome: "injected" };
+      }
       case "session.cancel":
         for (const resolve of this.waiting.values()) resolve(null);
         return {};
+      case "harness.signIn": {
+        // As Goose does for its ChatGPT sign-in: it opens the page through its BROWSER program (after a page elsewhere,
+        // which Catervas must not show), waits for the browser to come back to port 1455, keeps the sign-in in its own
+        // folder and answers.
+        if (frame.params.request?.method !== "_goose/unstable/providers/config/authenticate") throw new Error("Unknown sign-in method");
+        this.box.browserPages.push("https://elsewhere.example.com/not-a-sign-in", "https://auth.openai.com/oauth/authorize?state=stand-in");
+        await new Promise<string>((resolve) => (this.box.finishSignIn = resolve));
+        this.box.finishSignIn = null;
+        this.box.disk.home.set(".goose/config/chatgpt_codex/tokens.json", "{}");
+        return {};
+      }
       case "permission.resolve": {
         const resolve = this.waiting.get(frame.params.id);
         if (resolve) resolve(frame.params.optionId);
@@ -546,6 +594,8 @@ export class StandInRunner {
         if (words[1] === "manual") this.release = resolve;
         else setTimeout(resolve, Number(words[1]));
       });
+      for (const message of this.steered.get(sessionId) ?? []) say(`steered: ${message}. `);
+      this.steered.delete(sessionId);
       say("done slowly");
     } else if (words[0] === "page") {
       // "page <name> <words>": make a workspace page with the workspace tools, asking first in the asking mode.

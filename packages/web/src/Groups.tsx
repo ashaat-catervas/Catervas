@@ -1,4 +1,4 @@
-import { Archive, ArrowLeft, BookOpen, Bot, Check, ChevronRight, FileText, Folder, FolderPlus, GalleryVerticalEnd, GitBranch, Image as ImageIcon, Layers, MessageSquare, Plug, Plus, Share2, Sheet, Trash2, Workflow as WorkflowIcon } from "lucide-react";
+import { Archive, ArrowLeft, ShieldCheck, BookOpen, Bot, Check, ChevronRight, FileText, Folder, FolderPlus, GalleryVerticalEnd, GitBranch, Image as ImageIcon, Layers, MessageSquare, Plug, Plus, Share2, Sheet, Trash2 } from "lucide-react";
 import { PagesDashboard } from "./PagesDashboard";
 import { FilesDashboard } from "./FilesDashboard";
 import { WhiteboardsDashboard } from "./WhiteboardsDashboard";
@@ -19,10 +19,13 @@ import type {
   SkillInfo,
 } from "@catervas/daemon";
 import { GoalPanel } from "./GoalPanel";
+import { ConnectorAccess } from "./ConnectorAccess";
 import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
 import { Panel, PanelEmpty, RecentList, SharedAccess, StateBar, usePeek } from "./Dashboard";
 import { AgentListRow } from "./Home";
 import { HomeHero } from "./HomePrompt";
+import { PageMark } from "./PageTree";
+import { PagesSymbol, ScheduleSymbol } from "./placeSymbols";
 import { groupJobCount, recentConversations, runningCount } from "./overview";
 import { FolderMenu, ItemMenu } from "./Folders";
 import { FOLDER_TONE, iconFor, MAKE_TONE, toneFor } from "./itemIcon";
@@ -45,14 +48,19 @@ import { WorkspaceGitHubButton } from "./WorkspaceGitHub";
 import { store, useCatervas, type State, type WorkspaceTab } from "./store";
 import { KanbanView } from "./Kanban";
 import { JobsComingUp, JobsView, useListedJobs } from "./JobsView";
+import { MonthSpending } from "./MonthSpending";
+import { EmailView } from "./Email";
+import { ActivityView } from "./Activity";
 import { WorkspaceDeleteQuestion } from "./WorkspaceDelete";
 import { Checklist } from "./FirstUse";
 import { CustomiseCards, homeCardsFor, PinnedCard, useHiddenCards, WaitingCard } from "./HomeCards";
 import { MembersView } from "./Members";
 import { WorkspaceKeysView } from "./WorkspaceKeys";
 import { WorkspaceExport } from "./WorkspaceExport";
+import { VisibilityApp, VisibilityInvite } from "./Visibility";
 import { WorkspaceNameSection, WorkspaceSettings } from "./WorkspaceSettings";
-import { showsMembers } from "./people";
+import { WorkspaceHandover } from "./WorkspaceHandover";
+import { mayInvite, mayMakeWorkspaces, showsMembers } from "./people";
 import { Button, FIELD, PageHeader, ROW, rowTone, Seal, StatusDot, statusOf } from "./ui";
 
 /** A form's button becomes the main button once there is something to send. */
@@ -262,10 +270,10 @@ function MoreTabs({
               ))}
             </>
           )}
-          {/* The owner's decision of 29 November 2026: Calendar and Email come after the launch, greyed out until then. */}
+          {/* The owner's decision of 29 November 2026: the Calendar comes after the launch, greyed out until then. Email came back on 5 December 2026. */}
           <MenuSeparator />
           <p className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-ink-3">Coming soon</p>
-          {["Calendar", "Email"].map((label) => (
+          {["Calendar"].map((label) => (
             <button key={label} role="menuitem" tabIndex={-1} disabled aria-disabled title="Coming soon" className={MENU_ITEM}>
               <Plus size={15} aria-hidden className="text-ink-3 opacity-50" />
               <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -298,7 +306,7 @@ function MoreTabs({
 }
 
 /**
- * One workspace's page, as ClickUp shows a space. The overview comes first:
+ * One workspace's page. The overview comes first:
  * its agents and how they are doing, its jobs, what it shares and its newest
  * conversations. Its goal has a tab of its own: what the person wants its agent
  * to achieve, and what the agent last reported. Its pages and files have a tab of their own. The full controls for the accounts it shares are on a tab of
@@ -360,11 +368,14 @@ function Workspace({
     { id: "overview", label: "Overview" },
     { id: "list", label: "List" },
     { id: "board", label: "Board" },
+    ...(offers.email ? [{ id: "email" as const, label: "Email" }] : []),
     ...(offers.jobs ? [{ id: "jobs" as const, label: "Schedule", count: jobCount }] : []),
     ...(offers.agents ? [{ id: "goal" as const, label: "Goal" }] : []),
+    ...(offers.activity && offers.agents ? [{ id: "activity" as const, label: "Activity" }] : []),
     ...(items !== null ? [{ id: "pages" as const, label: "Pages", count: items.filter((item) => item.kind === "page").length }] : []),
     ...(items !== null ? [{ id: "files" as const, label: "Sheets and slides", count: items.filter((item) => item.kind !== "page").length }] : []),
     { id: "whiteboards" as const, label: "Whiteboards", count: group.boards.length },
+    ...(offers.visibility ? [{ id: "visibility" as const, label: "Visibility" }] : []),
     ...(items !== null ? [{ id: "items" as const, label: "All files", count: items.length }] : []),
     ...(offers.shelf ? [{ id: "access" as const, label: "Shared access" }] : []),
     // Only where the host keeps the workspace's own model key and spending limit, as in the cloud.
@@ -405,7 +416,15 @@ function Workspace({
           <WorkspaceMark name={group.name} logo={group.logo} colour={group.colour} size={32} />
           <div className="min-w-[11rem] flex-1">
             <h1 className="truncate text-[20px] leading-7 font-semibold tracking-tight">{group.name}</h1>
-            <p className="text-[12px] text-ink-3">{facts}</p>
+            <p className="text-[12px] text-ink-3">
+              {facts}
+              {offers.monthSpending && offers.agents && members.length > 0 && (
+                <>
+                  {facts ? " · " : ""}
+                  <MonthSpending groupId={group.id} />
+                </>
+              )}
+            </p>
           </div>
           {/* On a phone the actions move under the name, so the facts are not squeezed. */}
           <span className="ml-auto flex items-center gap-1">
@@ -481,7 +500,9 @@ function Workspace({
         )}
         {tab === "board" && <KanbanView group={group} agents={agents} />}
         {tab === "list" && <KanbanView group={group} agents={agents} layout="list" />}
+        {tab === "email" && offers.email && <EmailView group={group} agents={agents} />}
         {tab === "jobs" && <JobsView group={group} agents={agents} />}
+        {tab === "activity" && offers.activity && <ActivityView group={group} />}
         {tab === "overview" && (
           <div className="@container">
             {/* The greeting and the message box come first, in the middle (the owner's design of 25 November 2026). */}
@@ -493,6 +514,12 @@ function Workspace({
             <div className="mb-4 empty:hidden">
               <Checklist />
             </div>
+            {/* The card that leads to Visibility, until a site is chosen or the person closes it. */}
+            {offers.visibility && (
+              <div className="mb-4 empty:hidden">
+                <VisibilityInvite group={group} />
+              </div>
+            )}
             <div className="mb-3 flex items-center justify-end gap-1">
               <CustomiseCards offered={offeredCards} hidden={hiddenCards} onChange={setHiddenCards} />
             </div>
@@ -554,7 +581,7 @@ function Workspace({
                     {card === "pages" && items !== null && (
                   <Panel
                     title="Pages, sheets and slides"
-                    icon={<FileText size={14} aria-hidden />}
+                    icon={<PagesSymbol size={16} />}
                     action={
                       <Button variant="quiet" dense onClick={() => setTab("items")}>
                         {items.length > 0 ? "Open all" : "Open the list"}
@@ -574,7 +601,7 @@ function Workspace({
                     {card === "jobs" && (
                 <Panel
                     title="Coming up on the schedule"
-                    icon={<WorkflowIcon size={14} aria-hidden />}
+                    icon={<ScheduleSymbol size={16} />}
                     count={jobs?.length}
                     action={
                       jobs && jobs.length > 0 ? (
@@ -629,8 +656,9 @@ function Workspace({
         {tab === "pages" && items !== null && <PagesDashboard group={group} items={items} />}
         {tab === "files" && items !== null && <FilesDashboard group={group} items={items} />}
         {tab === "whiteboards" && <WhiteboardsDashboard group={group} />}
+        {tab === "visibility" && offers.visibility && <VisibilityApp group={group} people={groupPeople} />}
         {tab === "items" && items !== null && <ItemList group={group} items={items} />}
-        {tab === "members" && <MembersView group={group} people={groupPeople} />}
+        {tab === "members" && <MembersView group={group} people={groupPeople} invites={mayInvite(me)} />}
         {tab === "keys" && <WorkspaceKeysView group={group} people={groupPeople} />}
         {tab === "settings" && <WorkspaceSettings group={group} />}
         {tab === "access" && (
@@ -649,6 +677,20 @@ function Workspace({
             >
               <Connectors agent={group} library={connectors} catalog={catalog} />
             </Section>
+            {offers.connectorAccess && (
+              <Section
+                title="Levels of access"
+                icon={<ShieldCheck size={15} aria-hidden />}
+                hint="What every agent here may do with each kind of tool of these connectors."
+              >
+                <ConnectorAccess
+                  holderId={group.id}
+                  holderName={group.name}
+                  forWorkspace
+                  connectorNames={group.connectors.map((connector) => connector.name).join(",")}
+                />
+              </Section>
+            )}
             <Section
               title="Skills"
               icon={<BookOpen size={15} aria-hidden />}
@@ -659,6 +701,16 @@ function Workspace({
             {offers.exports && (
               <Section title="Export" icon={<Archive size={15} aria-hidden />} hint="A full copy of the workspace, on a schedule, into storage your company owns.">
                 <WorkspaceExport group={group} people={groupPeople} />
+              </Section>
+            )}
+            {offers.exports && (
+              <Section
+                title="Hand over to the client"
+                icon={<Archive size={15} aria-hidden />}
+                tone="danger"
+                hint="When the work ends: give the client the whole workspace as files, then close it with its agents and sign-ins."
+              >
+                <WorkspaceHandover group={group} />
               </Section>
             )}
           </div>
@@ -686,7 +738,8 @@ function RecentFiles({ group, items }: { group: GroupView; items: WorkspaceItemS
               className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover"
             >
               <span className={`inline-flex size-6 shrink-0 items-center justify-center ${toneFor(item)}`}>
-                <Icon size={14} aria-hidden />
+                {/* A page shows its own emoji, as in the sidebar; the kind's symbol stands in when it has none. */}
+                {item.kind === "page" ? <PageMark page={item} size={14} /> : <Icon size={14} aria-hidden />}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px]">{item.name}</span>
@@ -943,7 +996,8 @@ function JobsLoading() {
 function NewGroup({ first }: { first: boolean }) {
   const [name, setName] = useState("");
   const [program, setProgram] = useWorkspaceProgram();
-  const { offers } = useCatervas();
+  const { offers, me } = useCatervas();
+  if (!mayMakeWorkspaces(me)) return null;
   return (
     <Section
       title={first ? "Make your first workspace" : "Make another workspace"}
@@ -1011,6 +1065,7 @@ function Group({
 }) {
   const [confirming, setConfirming] = useState(false);
   const members = agents.filter((agent) => group.members.includes(agent.id));
+  const { offers } = useCatervas();
 
   return (
     <div className="space-y-4">
@@ -1067,6 +1122,21 @@ function Group({
       >
         <Connectors agent={group} library={connectors} catalog={catalog} />
       </Section>
+
+      {offers.connectorAccess && (
+        <Section
+          title="Levels of access"
+          icon={<ShieldCheck size={15} aria-hidden />}
+          hint="What every agent here may do with each kind of tool of these connectors."
+        >
+          <ConnectorAccess
+            holderId={group.id}
+            holderName={group.name}
+            forWorkspace
+            connectorNames={group.connectors.map((connector) => connector.name).join(",")}
+          />
+        </Section>
+      )}
 
       <Section
         title="Skills"

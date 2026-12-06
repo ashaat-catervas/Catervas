@@ -53,12 +53,17 @@ export interface SignInTarget {
   google?: { scopes: string[] };
   microsoft?: { scopes: string[] };
   slack?: { scopes: string[] };
+  /** A person's own Cloudflare account, signed in to only through Catervas's sign-in relay. */
+  cloudflare?: { scopes: string[] };
 }
 
-/** A service that signs in with an app of Catervas's own, registered by its owner, instead of introducing itself. */
-type Provider = "google" | "microsoft" | "slack";
+/**
+ * A service that signs in with an app of Catervas's own, registered by its owner, instead of introducing itself.
+ * Cloudflare has no app a person registers: it is signed in to only through the relay.
+ */
+type Provider = "google" | "microsoft" | "slack" | "cloudflare";
 
-const PROVIDER_NAME: Record<Provider, string> = { google: "Google", microsoft: "Microsoft", slack: "Slack" };
+const PROVIDER_NAME: Record<Provider, string> = { google: "Google", microsoft: "Microsoft", slack: "Slack", cloudflare: "Cloudflare" };
 
 interface Discovery {
   issuer: string;
@@ -277,6 +282,8 @@ export class ConnectorSignIn {
         return this.microsoft;
       case "slack":
         return this.slack;
+      case "cloudflare":
+        return undefined;
     }
   }
 
@@ -399,6 +406,11 @@ export class ConnectorSignIn {
     if (target.google) return this.beginWithApp("google", agentId, connector, target.url, target.google.scopes, now);
     if (target.microsoft) return this.beginWithApp("microsoft", agentId, connector, target.url, target.microsoft.scopes, now);
     if (target.slack) return this.beginWithApp("slack", agentId, connector, target.url, target.slack.scopes, now);
+    if (target.cloudflare) {
+      checkScopes("cloudflare", target.cloudflare.scopes);
+      if ((await this.route("cloudflare")) !== "relay") throw new CatervasError(503, "Cloudflare sign-in is not ready on catervas.com yet.");
+      return this.beginThroughRelay("cloudflare", agentId, connector, target.url, target.cloudflare.scopes, now);
+    }
     const serverUrl = target.url;
     const discovery = await discover(serverUrl, this.fetch);
     const redirectUri = this.redirectUri();
@@ -429,7 +441,7 @@ export class ConnectorSignIn {
   }
 
   private async beginWithApp(
-    provider: Provider,
+    provider: Exclude<Provider, "cloudflare">,
     agentId: string,
     connector: string,
     serverUrl: string,

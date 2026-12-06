@@ -1,6 +1,6 @@
-import { LOOSE_SPACE } from "./space";
+import { LOOSE_SPACE, workspaceOnScreen } from "./space";
 import { useSyncExternalStore } from "react";
-import { EVERYTHING_OFFERED, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type ConnectorConfig, type DesignChange, type HostOffers, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
+import { EVERYTHING_OFFERED, type ActivityPage, type AccessChange, type AccessView, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type ConnectorConfig, type DesignChange, type HostOffers, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
 import { itemsOf, type FolderSummary, type Makeable, type WorkspaceItemSummary } from "./workspaceItems";
 import { movedWords, placeOf } from "./pageTree";
 import { deletedWords, restoredWords } from "./pageVersions";
@@ -21,6 +21,7 @@ import type {
   JobRunView,
   JobStatus,
   KanbanBoard,
+  KanbanCardView,
   KanbanCardDetail,
   PageChange,
   PageConnections,
@@ -29,6 +30,15 @@ import type {
   VersionInfo,
   WorkspaceFileSummary,
   WorkspaceItem,
+  WorkspaceSpending,
+  MailboxSettings,
+  MailboxView,
+  MailListView,
+  MailMessageView,
+  CloudflareZone,
+  DomainEmailList,
+  DomainEmailView,
+  DomainMailView,
 } from "@catervas/daemon";
 import { moveCardLocally, placeToSend, type ShownPlace } from "./kanbanBoard";
 import { membersFromStream, type ItemViewers, type Me, type Members } from "./people";
@@ -57,7 +67,7 @@ import type { GlobalSection } from "./globalSettings";
 import { historyKey, mergeEvents, type HistoryPart, type HistoryState } from "./history";
 import type { Attached, UploadAnswer } from "./attach";
 import { followConversation, freeFor, lastSeq, type WaitingMessage } from "./waiting";
-import { pollDelay, readAfter } from "./polling";
+import { nextPoll, readAfter } from "./polling";
 import { placeToOpen, readPlace, shownPlace, writePlace, type Place } from "./place";
 import { addsStep, placeAt, showAddress } from "./address";
 import type { ModelKeyStatus, Spending, SpendingNotice } from "./workspaceKeys";
@@ -67,9 +77,10 @@ import { afterSuccess, nameOf, raised } from "./problems";
 import { Once } from "./once";
 import { firstPage, startReads } from "./hostOffers";
 import { appProviderOf, needsOwnApp, type AppProvider, type OwnAppView } from "./ownApps";
-import { anyLost, mergeGroups, NO_LONGER_A_MEMBER, PING_MS, streamsToChange, TRIES_BEFORE_CHECK } from "./workspaceStreams";
+import { anyLost, liveEventStep, mergeGroups, NO_LONGER_A_MEMBER, PING_MS, streamsToChange, TRIES_BEFORE_CHECK } from "./workspaceStreams";
 import { wantAgentTab, type AgentTab } from "./agentTabs";
 import { sleepsWhenIdle, withWakes, type Wake } from "./wake";
+import { MAIL_CHECK_EVERY, MailKeeper, failedRead, isFolder, joinFirstPage, listKey, type MailRefresh } from "./emailView";
 import { previewAddress } from "./previewAddress";
 import { checkedSignInPage } from "./signInPage";
 
@@ -150,8 +161,23 @@ export interface State {
   openAgentJob: { agentId: string; jobId: string } | null;
   /** Each workspace's board of cards ("Board"), by the workspace's id, once it has been opened. */
   kanban: Record<string, KanbanBoard>;
+  /** How many times each workspace's spending changed, so that the amount beside its name reads it again. */
+  spendingChanges: Record<string, number>;
+  /** How many times each workspace's record of its agents' actions changed, so that an open Activity tab reads it again. */
+  activityChanges: Record<string, number>;
+  /** How many times the work of each card changed, by the card's id, so that an open card reads it again. */
+  cardWorkChanges: Record<string, number>;
+  /** How many times each workspace's mailbox changed, so that the Email place reads it again. */
+  emailChanges: Record<string, number>;
+  /**
+   * How many times the store read each workspace's kept mail in the background, so that an open Email place shows
+   * what was read. Unlike emailChanges, a move of this count asks the place to read nothing.
+   */
+  mailChecks: Record<string, number>;
   /** A card to open on its board as soon as the board is shown, as Waiting on you asks; null when none. */
   cardToOpen: { groupId: string; cardId: string } | null;
+  /** The card open in its window on a board now, for the command bar's "Give this card to …"; null when none is. */
+  openCard: { groupId: string; cardId: string } | null;
   /** "board" is one of a workspace's whiteboards: `selectedBoardId`, in the selected group. */
   page: "home" | "waiting" | "agents" | "groups" | "board" | "library" | "discord" | "voice" | "settings" | "item" | "deleted";
   /** The tab of the open agent's page. Each agent opens on its chat, unless it was opened for another tab. */
@@ -243,6 +269,9 @@ function base(id: string): string {
   return id.startsWith("grp_") ? `/api/groups/${id}` : `/api/agents/${id}`;
 }
 
+/** How often the store looks whether a kept mailbox is due to be checked for new email, in milliseconds. */
+const MAIL_TICK = 5_000;
+
 
 async function call<T>(method: string, route: string, body?: unknown): Promise<T> {
   let response: Response;
@@ -311,7 +340,13 @@ class Store {
     openJobId: null,
     openAgentJob: null,
     kanban: {},
+    spendingChanges: {},
+    activityChanges: {},
+    cardWorkChanges: {},
+    emailChanges: {},
+    mailChecks: {},
     cardToOpen: null,
+    openCard: null,
     selectedBoardId: null,
     boards: {},
     jobStatuses: [],
@@ -366,6 +401,16 @@ class Store {
   private workspaceStreams = new Map<string, { socket: WebSocket | null; retry: number; failing: boolean; closing: boolean }>();
   private pinger: ReturnType<typeof setInterval> | null = null;
   private catchingUp: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Agents whose chat comes over their workspace's live connection, as the cloud host sends it, by the workspace
+   * whose connection brings it. While the open agent is here, the dashboard does not ask for its events.
+   */
+  private streamFollowed = new Map<string, string>();
+  /**
+   * Agents whose events are being read once to fill a gap, with the events that came over the connection meanwhile.
+   * Those are applied after what was read, so that no event is put before an older one and lost.
+   */
+  private filling = new Map<string, StoredEvent[]>();
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -450,6 +495,16 @@ class Store {
     return true;
   }
 
+  /**
+   * Open the dashboard place an address names, such as a link an agent gave in chat. False when it names none, or a
+   * place that can no longer be shown, so that the browser follows the link instead.
+   */
+  openAddress(href: string): boolean {
+    const [pathname, search = ""] = href.split("?", 2);
+    const place = placeAt(pathname!, search ? `?${search}` : "");
+    return place !== null && this.openPlace(place);
+  }
+
   private followingAddress = false;
 
   /** Back and Forward: show the place the address now names, or the first page where it names none any more. */
@@ -458,8 +513,8 @@ class Store {
     this.byItselfDo(() => {
       const place = placeAt(window.location.pathname, window.location.search) ?? { page: "home" as const };
       if (this.openPlace(place)) return;
-      const first = firstPage(this.state.agents.length, this.state.offers, this.state.groups[0]?.id ?? null);
-      this.set({ askingFirstUse: false, settingsPanel: null, page: first.page, ...(first.groupId !== undefined && { selectedGroupId: first.groupId }) });
+      const first = firstPage(this.state.agents.length, this.state.offers, workspaceOnScreen(this.state));
+      this.set({ askingFirstUse: false, settingsPanel: null, page: first.page, ...(first.groupId !== undefined && { selectedGroupId: first.groupId, workspaceTab: "overview" as const }) });
     });
   }
 
@@ -701,8 +756,8 @@ class Store {
       this.opened = true;
       const shown = this.byItselfDo(() => this.openPlace(saved));
       if (shown) return;
-      const first = firstPage(got.agents.length, offers, got.groups[0]?.id ?? null);
-      this.byItselfDo(() => this.set({ page: first.page, ...(first.groupId !== undefined && { selectedGroupId: first.groupId }) }));
+      const first = firstPage(got.agents.length, offers, workspaceOnScreen({ space: this.state.space, groups: got.groups, agents: got.agents }));
+      this.byItselfDo(() => this.set({ page: first.page, ...(first.groupId !== undefined && { selectedGroupId: first.groupId, workspaceTab: "overview" as const }) }));
     }
     this.opened = true;
     this.byItselfDo(() => this.keepPlace());
@@ -714,26 +769,36 @@ class Store {
   /** Whether a try to connect again is waiting for its turn. */
   private reconnecting = false;
 
-  /** The wait before the next look at the host, where it has no live connection. */
+  /** The wait before the next look at the host, where it has no live connection, or null while none is set. */
   private poller: ReturnType<typeof setTimeout> | null = null;
+  /** Whether this dashboard looks at the host from time to time, for a host with agents but no live connection. */
+  private polling = false;
 
   /** Ask the host again from time to time, for a host with agents but no live connection, such as the cloud's. */
   private startPolling(): void {
-    if (this.poller !== null) return;
+    if (this.polling) return;
+    this.polling = true;
     this.pollAfter();
   }
 
-  /** Wait for the next look at the host: as long as `pollDelay` says, or the given time. */
+  /** Wait for the next look at the host: as long as `nextPoll` says, or the given time. No look is set while it says none. */
   private pollAfter(wait?: number): void {
     const open = this.state.agents.find((agent) => agent.id === this.state.selectedAgentId);
-    this.poller = setTimeout(() => void this.pollOnce().finally(() => this.pollAfter()), wait ?? pollDelay(open, document.hidden));
+    const delay = wait ?? nextPoll(open, document.hidden, this.streamsLive(), open !== undefined && this.streamFollowed.has(open.id));
+    this.poller = delay === null ? null : setTimeout(() => void this.pollOnce().finally(() => this.pollAfter()), delay);
   }
 
   /** Look at the host now, rather than at the next turn: the open agent has changed, so its answer may be coming. */
   private pollNow(): void {
-    if (this.poller === null) return;
-    clearTimeout(this.poller);
+    if (!this.polling) return;
+    if (this.poller !== null) clearTimeout(this.poller);
     this.pollAfter(0);
+  }
+
+  /** Whether every workspace's live connection is open, so that it brings the agents' changes and the notices. */
+  private streamsLive(): boolean {
+    if (!this.state.offers.workspaceLive || this.workspaceStreams.size === 0) return false;
+    return [...this.workspaceStreams.values()].every((stream) => stream.socket?.readyState === WebSocket.OPEN);
   }
 
   /**
@@ -783,12 +848,16 @@ class Store {
       this.showWhetherLost();
       // Whatever changed while this workspace was cut off was never sent, so it is read again.
       if (wasCutOff) this.catchUpSoon();
+      // The open agent's chat comes over this connection again, from where it was left.
+      const open = this.state.selectedAgentId;
+      if (open !== null) this.followOnWorkspace(open);
     };
     socket.onmessage = (message) => {
       if (message.data === "pong") return;
       this.receiveFromWorkspace(groupId, JSON.parse(message.data as string));
     };
     socket.onclose = (closed) => {
+      this.forgetFollowed(groupId);
       if (stream.closing || this.workspaceStreams.get(groupId) !== stream) return;
       stream.socket = null;
       // The person was removed from the workspace, or left it: its connection is not tried again.
@@ -803,6 +872,8 @@ class Store {
       if (!opened) stream.failing = true;
       stream.retry += 1;
       this.showWhetherLost();
+      // While the connection is down it brings nothing, so the dashboard asks the host from time to time again.
+      if (!this.poller) this.pollNow();
       // A workspace that keeps refusing may have been deleted or left in another tab: the list is read again.
       if (stream.retry % TRIES_BEFORE_CHECK === 0) void this.rereadGroups();
       setTimeout(() => this.openWorkspaceStream(groupId), retryDelay(stream.retry));
@@ -832,9 +903,64 @@ class Store {
     }, 300);
   }
 
+  /** The agents whose chat came over a workspace's connection, which has closed: their events are asked for again. */
+  private forgetFollowed(groupId: string): void {
+    for (const [agentId, from] of this.streamFollowed) if (from === groupId) this.streamFollowed.delete(agentId);
+  }
+
+  /**
+   * Follow an agent's chat over its workspace's live connection, where the host sends it so. Only once its first
+   * look has been taken, so that the events before it are read as history, a conversation at a time.
+   */
+  private followOnWorkspace(agentId: string): void {
+    if (!this.state.offers.workspaceLive || !this.live.has(agentId)) return;
+    const groupId = this.state.agents.find((agent) => agent.id === agentId)?.group?.id;
+    const socket = groupId ? this.workspaceStreams.get(groupId)?.socket : undefined;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: "subscribe", agentId }));
+  }
+
+  /**
+   * Read once the agent's events after the last one held, and apply them before those that came over the connection
+   * meanwhile. Done when its chat starts to come over the connection, and when one event seems to be missing.
+   */
+  private async fillEvents(agentId: string): Promise<void> {
+    if (this.filling.has(agentId)) return;
+    this.filling.set(agentId, []);
+    let read = false;
+    try {
+      const held = Math.max(this.liveFrom.get(agentId) ?? 0, lastSeq(this.state.events[agentId] ?? []));
+      const news = await call<StoredEvent[]>("GET", `/api/agents/${agentId}/events?after=${held}`);
+      for (const stored of news) this.receive({ type: "event", agentId, ...stored });
+      read = true;
+    } catch {
+      // Nothing was read. What came meanwhile is let go too, so that the next event, or the next change to the
+      // agent, shows the gap and reads it again; applied now, it would leave the gap behind it for good.
+    } finally {
+      const meanwhile = this.filling.get(agentId) ?? [];
+      this.filling.delete(agentId);
+      if (read) for (const stored of meanwhile) this.receive({ type: "event", agentId, ...stored });
+    }
+  }
+
   /** A message on one workspace's connection, in the cloud host's words, applied as the single connection's are. */
   private receiveFromWorkspace(groupId: string, message: any): void {
-    if (message.type === "groups") {
+    if (message.type === "subscribed") {
+      const agentId = message.agentId as string;
+      this.streamFollowed.set(agentId, groupId);
+      // What came after the first look and before the connection followed is read once.
+      void this.fillEvents(agentId);
+    } else if (message.type === "event") {
+      const { type: _type, agentId, ...stored } = message as { type: string; agentId: string } & StoredEvent;
+      const held = Math.max(this.liveFrom.get(agentId) ?? 0, lastSeq(this.state.events[agentId] ?? []));
+      const step = liveEventStep(held, stored.seq, this.filling.has(agentId));
+      // An event missing between the last held and this one, such as one lost while the agent was put away, is read.
+      if (step === "fill") void this.fillEvents(agentId);
+      if (step === "apply") this.receive(message);
+      else this.filling.get(agentId)?.push(stored);
+    } else if (message.type === "error") {
+      // A follow the workspace refused, such as for an agent just deleted: its events are asked for as before.
+    } else if (message.type === "groups") {
       // Only this workspace is sent, so the others stay as they were.
       this.receive({ type: "groups", groups: mergeGroups(this.state.groups, message.groups as GroupView[]) });
     } else if (message.type === "people") {
@@ -851,9 +977,23 @@ class Store {
   /** One look at the host: the agents as they stand, and the open agent's new events. */
   async pollOnce(): Promise<void> {
     try {
+      // Where the workspaces' live connections are open, they bring the agents and the notices: only the open
+      // agent's new chat events are read, once its history has been read.
+      const selected = this.state.selectedAgentId;
+      if (selected !== null && this.streamsLive() && this.streamFollowed.has(selected)) {
+        // Its chat comes over the connection. A change to the agent, such as the end of a reply, still reads once
+        // what came after the last event held, in case one was lost on the way.
+        await this.fillEvents(selected);
+        return;
+      }
+      if (selected !== null && this.streamsLive() && this.live.has(selected)) {
+        const held = Math.max(this.liveFrom.get(selected) ?? 0, lastSeq(this.state.events[selected] ?? []));
+        const news = await call<StoredEvent[]>("GET", `/api/agents/${selected}/events?after=${held}`);
+        for (const stored of news) this.receive({ type: "event", agentId: selected, ...stored });
+        return;
+      }
       const agents = await call<AgentView[]>("GET", "/api/agents");
       for (const agent of agents) if (agent.state !== "running") this.clearRestart(agent.id);
-      const selected = this.state.selectedAgentId;
       this.set({
         agents,
         ...(selected !== null && !agents.some((agent) => agent.id === selected) && { selectedAgentId: agents[0]?.id ?? null }),
@@ -867,6 +1007,8 @@ class Store {
         this.live.add(open.id);
         const sessionId = this.state.selectedSession[open.id];
         if (sessionId) void this.loadHistory(open.id, sessionId);
+        // From here on its chat can come over its workspace's connection, where the host sends it so.
+        this.followOnWorkspace(open.id);
         return;
       }
       const held = Math.max(this.liveFrom.get(open.id) ?? 0, lastSeq(this.state.events[open.id] ?? []));
@@ -954,9 +1096,7 @@ class Store {
     const item = this.state.selectedItem;
     if (this.state.page === "item" && item) {
       await this.loadItem(item.itemId).then(
-        (newest) => {
-          for (const listener of this.itemListeners) listener(newest);
-        },
+        (newest) => this.tellItem(newest),
         () => undefined,
       );
     }
@@ -964,6 +1104,9 @@ class Store {
     if (this.state.page === "board" && boardId !== null) {
       await quietly<BoardView>(boardPath({ kind: "board", id: boardId } as BoardScope), (board) => this.keepBoard(board));
     }
+    // The Email place keeps what it read between visits, so every workspace's kept mail is marked out of date: an
+    // open place reads again now, and another reads again when it is next opened. Nothing is read for a closed one.
+    for (const group of this.state.groups) this.emailChanged(group.id);
     // Where each workspace has its own connection, the board of cards, the people and the notices come only on it.
     if (this.state.offers.workspaceLive) {
       for (const groupId of Object.keys(this.state.kanban)) void this.loadKanban(groupId);
@@ -1057,9 +1200,29 @@ class Store {
     } else if (message.type === "goal") {
       this.keepGoal(message.goal as GoalView);
     } else if (message.type === "kanban") {
-      // Only that the board changed comes, so a board this page holds reads the pages it shows again.
+      // The change comes with the board's first page of each column. A board this page holds keeps those when it
+      // shows them; one that shows another page or a search reads its pages again.
       const groupId = message.groupId as string;
-      if (this.state.kanban[groupId]) void this.loadKanban(groupId, true);
+      const board = message.board as KanbanBoard | null | undefined;
+      if (this.state.kanban[groupId]) {
+        if (board && this.kanbanAsFirstRead(groupId)) {
+          // A read asked for before the change would answer the board as it was, so it is no longer kept.
+          this.kanbanReads.set(groupId, (this.kanbanReads.get(groupId) ?? 0) + 1);
+          this.keepKanban(board);
+        } else void this.loadKanban(groupId, true);
+      }
+    } else if (message.type === "cardWork") {
+      // What an agent does with a card changed: an open card reads its work again; nothing else is read.
+      const cardId = message.cardId as string;
+      this.set({ cardWorkChanges: { ...this.state.cardWorkChanges, [cardId]: (this.state.cardWorkChanges[cardId] ?? 0) + 1 } });
+    } else if (message.type === "email") {
+      this.emailChanged(message.groupId as string);
+    } else if (message.type === "spending") {
+      const groupId = message.groupId as string;
+      this.set({ spendingChanges: { ...this.state.spendingChanges, [groupId]: (this.state.spendingChanges[groupId] ?? 0) + 1 } });
+    } else if (message.type === "activity") {
+      const groupId = message.groupId as string;
+      this.set({ activityChanges: { ...this.state.activityChanges, [groupId]: (this.state.activityChanges[groupId] ?? 0) + 1 } });
     } else if (message.type === "presence") {
       const viewers = message as ItemViewers & { type: string };
       this.set({ viewers: { ...this.state.viewers, [viewers.itemId]: { itemId: viewers.itemId, people: viewers.people, agents: viewers.agents } } });
@@ -1067,8 +1230,22 @@ class Store {
       const groupId = message.groupId as string;
       const list = membersFromStream(message, this.state.people[groupId], this.state.me);
       if (list) this.set({ people: { ...this.state.people, [groupId]: list } });
-    } else if (message.type === "item") {
-      for (const listener of this.itemListeners) listener(message.item as WorkspaceItem);
+    } else if (message.type === "itemChanged") {
+      // The item's entry in the sidebar comes with the note, so that the list of the workspace is not sent again.
+      const entry = message.entry as WorkspaceItemSummary | null | undefined;
+      if (entry) {
+        const groupId = message.groupId as string;
+        this.set({
+          groups: this.state.groups.map((group) =>
+            group.id === groupId ? { ...group, items: group.items.map((each) => (each.id === entry.id ? entry : each)) } : group,
+          ),
+        });
+      }
+      // Only a dashboard that has the item open reads it again, and only when the revision is newer than it has.
+      const id = message.id as string;
+      if (this.itemWatchers.has(id) && (message.revision as number) > (this.itemRevisions.get(id) ?? 0)) {
+        this.loadItem(id).then((newest) => this.tellItem(newest), () => undefined);
+      }
     } else if (message.type === "removed") {
       const agents = this.state.agents.filter((agent) => agent.id !== message.agentId);
       // A page that showed the deleted agent goes to Home, not to whichever agent comes first.
@@ -1090,6 +1267,7 @@ class Store {
    * everything since the last event held is asked for, so nothing is missed.
    */
   private follow(agentId: string): void {
+    this.followOnWorkspace(agentId);
     if (this.socket?.readyState !== WebSocket.OPEN) return;
     const from = this.liveFrom.get(agentId);
     const after = from === undefined ? undefined : Math.max(from, lastSeq(this.state.events[agentId] ?? []));
@@ -1165,6 +1343,8 @@ class Store {
     const agentTab = tab ?? (this.state.selectedAgentId === agentId ? this.state.agentTab : "chat");
     this.set({ selectedAgentId: agentId, page: "agents", settingsPanel: panel, agentTab });
     this.follow(agentId);
+    // Where the dashboard asks the host from time to time, the newly open agent may be busy: it looks now.
+    this.pollNow();
     await this.loadSessions(agentId);
   }
 
@@ -1340,7 +1520,9 @@ class Store {
       this.wakeFailed(agentId, (error as Error).message);
       return;
     }
-    void this.pollOnce();
+    // The agent wakes: the dashboard looks now, and goes on looking while it is busy.
+    if (this.polling) this.pollNow();
+    else void this.pollOnce();
     await this.loadSessions(agentId);
   }
 
@@ -1572,6 +1754,8 @@ class Store {
       this.set({ wakes: rest });
     }
     void this.loadSessions(agentId);
+    // The agent's answer is coming: where the dashboard asks the host from time to time, it looks now.
+    if (sent !== null) this.pollNow();
     return sent;
   }
 
@@ -1591,6 +1775,33 @@ class Store {
     const message: WaitingMessage = { id: this.nextWaitingId++, text, ...(attachments.length > 0 && { attachments }) };
     this.set({ waiting: { ...this.state.waiting, [key]: [...(this.state.waiting[key] ?? []), message] } });
     this.sendWaiting(agentId, sessionId);
+  }
+
+  /**
+   * Send a message into the agent's work now, where its program can read one in the middle of a turn: the agent
+   * reads it at its next pause and goes on without stopping. A message the daemon refuses, as for a program that
+   * cannot, waits for the end of the turn instead, at the front of the waiting messages. When the turn had already
+   * ended, the daemon sent it as an ordinary message, and the waiting messages wait for the reply to it.
+   */
+  async steer(agentId: string, sessionId: string, text: string): Promise<void> {
+    const key = `${agentId} ${sessionId}`;
+    const answer = await this.attempt(() =>
+      call<{ outcome: "steered" | "sent" }>("POST", `/api/agents/${agentId}/sessions/${sessionId}/steer`, { text }),
+    );
+    if (answer === undefined) {
+      const message: WaitingMessage = { id: this.nextWaitingId++, text };
+      this.setWaiting(key, [message, ...(this.state.waiting[key] ?? [])]);
+      this.sendWaiting(agentId, sessionId);
+      return;
+    }
+    if (answer.outcome === "sent") this.sentAt.set(key, lastSeq(this.state.events[agentId] ?? []));
+    this.pollNow();
+  }
+
+  /** Send a waiting message into the agent's work now, out of its turn in the list. */
+  steerWaiting(agentId: string, sessionId: string, id: number): void {
+    const taken = this.unwait(agentId, sessionId, id);
+    if (taken !== null) void this.steer(agentId, sessionId, taken.text);
   }
 
   /** Take a waiting message back, so that it is never sent. Gives its words, for editing. */
@@ -1925,6 +2136,35 @@ class Store {
     return done !== undefined;
   }
 
+  /**
+   * Start OpenRouter's sign-in for an agent: the page opens in a new tab, and OpenRouter sends the browser back to
+   * Catervas, which saves the key as an account. A tab opened before the address is known keeps the browser from
+   * blocking it as a popup.
+   */
+  async openRouterSignIn(agentId: string): Promise<void> {
+    const tab = window.open("", "_blank");
+    const answer = await this.attempt(() => call<{ url: string }>("POST", `/api/agents/${agentId}/harness/openrouter`));
+    if (answer && tab) tab.location.href = answer.url;
+    else tab?.close();
+  }
+
+  /** In the cloud: start a ChatGPT sign-in inside a Goose agent's container. Gives the sign-in page, once known. */
+  async cloudChatGptSignIn(agentId: string): Promise<string | null> {
+    const answer = await this.attempt(() => call<{ page: string | null }>("POST", `/api/agents/${agentId}/harness/chatgpt`));
+    return answer?.page ?? null;
+  }
+
+  /** In the cloud: pass on the address ChatGPT sent the browser to (localhost:1455) to the agent's container. */
+  async returnChatGptSignIn(agentId: string, address: string): Promise<boolean> {
+    const answer = await this.attempt(() => call("POST", `/api/agents/${agentId}/harness/chatgpt/return`, { address }));
+    return answer !== undefined;
+  }
+
+  /** Leave a sign-in that the agent's harness keeps itself, such as ChatGPT for Goose. */
+  async signOutOfHarness(agentId: string, methodId: string): Promise<void> {
+    await this.attemptChange(agentId, () => call("DELETE", `/api/agents/${agentId}/harness/sign-in/${methodId}`));
+  }
+
   /** Give an agent's harness a key, or take it away with null. */
   async setHarnessKey(agentId: string, key: string | null): Promise<void> {
     await this.attemptChange(agentId, () => call("PUT", `/api/agents/${agentId}/harness/key`, { key }));
@@ -2251,6 +2491,35 @@ class Store {
     this.showGroup(groupId, "board");
   }
 
+  /** Make a card in the first column of a workspace's board and open it, as the command bar's "New card" does. */
+  async addCardAndOpen(groupId: string, title: string): Promise<void> {
+    if (!this.state.kanban[groupId]) await this.loadKanban(groupId);
+    const first = this.state.kanban[groupId]?.columns[0];
+    if (!first) return;
+    const made = await this.addKanbanCard(groupId, { title, columnId: first.id });
+    if (made) this.openBoardCard(groupId, made.id);
+  }
+
+  /** A board opened a card in its window, or closed it with null. */
+  noteOpenCard(card: { groupId: string; cardId: string } | null): void {
+    const now = this.state.openCard;
+    if (now?.groupId === card?.groupId && now?.cardId === card?.cardId) return;
+    this.set({ openCard: card });
+  }
+
+  /**
+   * The top-level cards of a workspace's board whose title or description holds the words, for the command bar. The
+   * board the dashboard shows is left as it is.
+   */
+  async searchCards(groupId: string, words: string): Promise<KanbanCardView[]> {
+    try {
+      const board = await call<KanbanBoard>("GET", `/api/groups/${groupId}/kanban?${new URLSearchParams({ search: words.slice(0, 200) })}`);
+      return board.cards.filter((card) => card.parentId === null);
+    } catch {
+      return [];
+    }
+  }
+
   /** The board has opened the card it was asked to open. */
   cardOpened(): void {
     if (this.state.cardToOpen !== null) this.set({ cardToOpen: null });
@@ -2260,6 +2529,120 @@ class Store {
   setWorkspaceTab(tab: WorkspaceTab): void {
     this.set({ workspaceTab: tab, openJobId: null });
     if ((tab === "board" || tab === "list") && this.state.selectedGroupId !== null) void this.loadKanban(this.state.selectedGroupId);
+  }
+
+  /** A workspace's mailbox changed: the Email place reads what it shows again. */
+  emailChanged(groupId: string): void {
+    this.set({ emailChanges: { ...this.state.emailChanges, [groupId]: (this.state.emailChanges[groupId] ?? 0) + 1 } });
+    // Mail kept for a place that is not open is read again now, so that coming back to the place reads nothing.
+    if (groupId !== this.mailOpen) this.checkKeptMail(groupId);
+  }
+
+  /** What the Email place read, kept while the dashboard is open, so that coming back to it shows the mailbox at once. */
+  readonly mail = new MailKeeper();
+
+  /** The workspace whose Email place is open, which reads what it shows itself, or null. */
+  private mailOpen: string | null = null;
+  private mailTimer: ReturnType<typeof setInterval> | null = null;
+  /** Workspaces whose kept mail is being read in the background. */
+  private readonly mailReading = new Set<string>();
+  /** When a background read of each workspace's mail last failed, so that it is tried again a minute later. */
+  private readonly mailFailed = new Map<string, number>();
+
+  /**
+   * The Email place of a workspace opened, or closed with null. From its first opening, every kept mailbox is
+   * checked for new email once a minute in the background, until the dashboard closes.
+   */
+  showingMail(groupId: string | null): void {
+    this.mailOpen = groupId;
+    if (this.mailTimer === null) this.mailTimer = setInterval(() => this.checkAllKeptMail(), MAIL_TICK);
+  }
+
+  private checkAllKeptMail(): void {
+    for (const groupId of this.mail.groups()) this.checkKeptMail(groupId);
+  }
+
+  /** Read a workspace's kept mail again in the background, when a minute has passed or it changed while away. */
+  private checkKeptMail(groupId: string): void {
+    if (!this.state.offers.email || this.state.phase !== "ready" || this.state.connection === "lost" || this.mailReading.has(groupId)) return;
+    const now = Date.now();
+    const failed = this.mailFailed.get(groupId);
+    if (failed !== undefined && now - failed < MAIL_CHECK_EVERY) return;
+    const changes = this.state.emailChanges[groupId] ?? 0;
+    const due = this.mail.due(groupId, changes, now, this.mailOpen === groupId);
+    if (!due) return;
+    this.mailReading.add(groupId);
+    void this.readKeptMail(groupId, changes, now, due).finally(() => this.mailReading.delete(groupId));
+  }
+
+  /**
+   * Read the folders, the list the place shows or would show on coming back, and when it changed, the email open.
+   * This happens without the person asking, so a failure shows nothing and is tried again a minute later, and
+   * nothing here ever starts a sign-in.
+   */
+  private async readKeptMail(groupId: string, changes: number, now: number, due: MailRefresh): Promise<void> {
+    const quietly = <T>(read: () => Promise<T>): Promise<T | undefined> => read().catch(() => undefined);
+    // What was read for a later change of the mailbox is never replaced by this older read.
+    const newer = (kept: { at: number } | null) => kept !== null && kept.at > changes;
+    const view = await quietly(() => call<MailboxView>("GET", `/api/groups/${groupId}/email${due.fresh ? "?fresh=1" : ""}`));
+    // A mailbox still signed in that Microsoft did not answer for comes with a note and no folders: the kept one
+    // stays, rather than an empty place. A sign-in Microsoft ended is kept, so that the place says so.
+    if (!view || failedRead(view)) {
+      this.mailFailed.set(groupId, now);
+      return;
+    }
+    this.mailFailed.delete(groupId);
+    if (!newer(this.mail.view(groupId))) this.mail.keepView(groupId, changes, view, now);
+    if (view.signedIn) {
+      let done = true;
+      const place = this.mail.place(groupId);
+      if (place.box !== null) {
+        const folder = isFolder(place.box);
+        const filter = folder ? place.filter : "all";
+        const search = folder ? place.search : "";
+        const key = listKey(place.box, filter, search);
+        const read = await quietly(() => this.readMailList(groupId, place.box as string, folder ? { unread: filter === "unread", agents: filter === "agents", search } : {}));
+        const kept = this.mail.list(groupId, key);
+        if (read && !newer(kept)) this.mail.keepList(groupId, key, changes, joinFirstPage(read, kept, changes), now);
+        // A list that could not be read stays older than the check, so the check is not counted as done.
+        if (!read) {
+          this.mailFailed.set(groupId, now);
+          done = false;
+        }
+      }
+      if (due.message && place.openId !== null) {
+        const openId = place.openId;
+        const read = await quietly(() => call<MailMessageView>("POST", `/api/groups/${groupId}/email/message`, { id: openId }));
+        if (read && !newer(this.mail.message(groupId, openId))) this.mail.keepMessage(groupId, openId, changes, read, now);
+        if (!read) this.mailFailed.set(groupId, now);
+      }
+      if (due.fresh && done) this.mail.keepChecked(groupId, now);
+    }
+    this.set({ mailChecks: { ...this.state.mailChecks, [groupId]: (this.state.mailChecks[groupId] ?? 0) + 1 } });
+  }
+
+  /** The workspace's mailbox: whether one is connected, its account, folders and what agents may do. */
+  loadMailbox(groupId: string): Promise<MailboxView | undefined> {
+    if (!this.state.offers.email) return Promise.resolve(undefined);
+    return this.attempt(() => call<MailboxView>("GET", `/api/groups/${groupId}/email`), "loadMailbox");
+  }
+
+  private readMailList(groupId: string, box: string, options: { unread?: boolean; agents?: boolean; search?: string; page?: string | null }): Promise<MailListView> {
+    const query = new URLSearchParams({ box });
+    if (options.unread) query.set("unread", "1");
+    if (options.agents) query.set("agents", "1");
+    if (options.search) query.set("search", options.search);
+    if (options.page) query.set("page", options.page);
+    return call<MailListView>("GET", `/api/groups/${groupId}/email/messages?${query}`);
+  }
+
+  /** One list of the Email place: a folder, the agents' drafts, the emails waiting to send, or the flagged ones. */
+  loadMailList(groupId: string, box: string, options: { unread?: boolean; agents?: boolean; search?: string; page?: string | null } = {}): Promise<MailListView | undefined> {
+    return this.attempt(() => this.readMailList(groupId, box, options), "loadMailList");
+  }
+
+  loadMailMessage(groupId: string, id: string): Promise<MailMessageView | undefined> {
+    return this.attempt(() => call<MailMessageView>("POST", `/api/groups/${groupId}/email/message`, { id }), "loadMailMessage");
   }
 
   /* ---------- The person's own apps with each service ---------- */
@@ -2321,6 +2704,11 @@ class Store {
     if (removed !== undefined) await this.loadOwnApps();
   }
 
+  /** The tab for a Google sign-in that belongs to a workspace rather than a connector, such as Visibility's. */
+  googleSignInTab(): Promise<Window | null | undefined> {
+    return this.signInTab("google");
+  }
+
   /**
    * The tab for a service's sign-in page. The tab is opened at once, while the press still counts as the
    * person's; where the person must register an app first, the steps are shown, and the press that saves the app
@@ -2338,6 +2726,137 @@ class Store {
   }
 
 
+  async signInMailbox(groupId: string): Promise<void> {
+    const tab = await this.signInTab("microsoft");
+    if (tab === undefined) return;
+    const started = await this.attempt(async () => ({ url: checkedSignInPage((await call<{ url: string }>("POST", `/api/groups/${groupId}/email/sign-in`)).url) }), "signInMailbox");
+    if (!started) tab?.close();
+    else if (tab) tab.location.href = started.url;
+    else window.location.href = started.url;
+  }
+
+  /* ---------- Email with the workspace's own domains (EmailDomains.tsx) ---------- */
+
+  loadDomains(groupId: string): Promise<DomainMailView | undefined> {
+    return this.attempt(() => call<DomainMailView>("GET", `/api/groups/${groupId}/email/domains`), "loadDomains");
+  }
+
+  /** Sign the workspace in to its own Cloudflare account, through catervas.com, in a new tab. */
+  async signInCloudflare(groupId: string): Promise<void> {
+    const tab = window.open("about:blank", "_blank");
+    const started = await this.attempt(async () => ({ url: checkedSignInPage((await call<{ url: string }>("POST", `/api/groups/${groupId}/email/domains/sign-in`)).url) }), "signInCloudflare");
+    if (!started) tab?.close();
+    else if (tab) tab.location.href = started.url;
+    else window.location.href = started.url;
+  }
+
+  signOutCloudflare(groupId: string): Promise<DomainMailView | undefined> {
+    return this.attempt(() => call<DomainMailView>("DELETE", `/api/groups/${groupId}/email/domains/sign-in`), "signOutCloudflare");
+  }
+
+  loadZones(groupId: string): Promise<{ zones: CloudflareZone[] } | undefined> {
+    return this.attempt(() => call<{ zones: CloudflareZone[] }>("GET", `/api/groups/${groupId}/email/domains/zones`), "loadZones");
+  }
+
+  /** Add a domain. Its refusal, such as a domain that already receives mail elsewhere, is answered, not raised. */
+  async addDomain(groupId: string, name: string): Promise<{ view?: DomainMailView; refused?: string }> {
+    try {
+      return { view: await call<DomainMailView>("POST", `/api/groups/${groupId}/email/domains`, { name }) };
+    } catch (error) {
+      if (isSignedOut(error)) {
+        this.set({ phase: "signed-out" });
+        return {};
+      }
+      return { refused: (error as Error).message };
+    }
+  }
+
+  checkDomains(groupId: string): Promise<DomainMailView | undefined> {
+    return this.attempt(() => call<DomainMailView>("POST", `/api/groups/${groupId}/email/domains/check`), "checkDomains");
+  }
+
+  removeDomain(groupId: string, domainId: string): Promise<DomainMailView | undefined> {
+    return this.attempt(() => call<DomainMailView>("DELETE", `/api/groups/${groupId}/email/domains/${domainId}`), "removeDomain");
+  }
+
+  async addAlias(groupId: string, domainId: string, name: string, readers: string[] | null): Promise<{ view?: DomainMailView; refused?: string }> {
+    try {
+      return { view: await call<DomainMailView>("POST", `/api/groups/${groupId}/email/domains/${domainId}/aliases`, { name, readers }) };
+    } catch (error) {
+      if (isSignedOut(error)) {
+        this.set({ phase: "signed-out" });
+        return {};
+      }
+      return { refused: (error as Error).message };
+    }
+  }
+
+  setAliasReaders(groupId: string, aliasId: string, readers: string[] | null): Promise<DomainMailView | undefined> {
+    return this.attempt(() => call<DomainMailView>("PUT", `/api/groups/${groupId}/email/aliases/${aliasId}`, { readers }), "setAliasReaders");
+  }
+
+  removeAlias(groupId: string, aliasId: string): Promise<DomainMailView | undefined> {
+    return this.attempt(() => call<DomainMailView>("DELETE", `/api/groups/${groupId}/email/aliases/${aliasId}`), "removeAlias");
+  }
+
+  loadAliasMail(groupId: string, aliasId: string, options: { before?: number; search?: string } = {}): Promise<DomainEmailList | undefined> {
+    const query = new URLSearchParams({
+      ...(options.before !== undefined && { before: String(options.before) }),
+      ...(options.search && { search: options.search }),
+    }).toString();
+    return this.attempt(() => call<DomainEmailList>("GET", `/api/groups/${groupId}/email/aliases/${aliasId}/messages${query ? `?${query}` : ""}`), "loadAliasMail");
+  }
+
+  openDomainEmail(groupId: string, id: string): Promise<DomainEmailView | undefined> {
+    return this.attempt(() => call<DomainEmailView>("GET", `/api/groups/${groupId}/email/domain-messages/${id}`), "openDomainEmail");
+  }
+
+  markDomainEmail(groupId: string, id: string, unread: boolean): Promise<unknown> {
+    return this.attempt(() => call("PATCH", `/api/groups/${groupId}/email/domain-messages/${id}`, { unread }), "markDomainEmail");
+  }
+
+  deleteDomainEmail(groupId: string, id: string): Promise<unknown> {
+    return this.attempt(() => call("DELETE", `/api/groups/${groupId}/email/domain-messages/${id}`), "deleteDomainEmail");
+  }
+
+  async signOutMailbox(groupId: string): Promise<MailboxView | undefined> {
+    const view = await this.attempt(() => call<MailboxView>("DELETE", `/api/groups/${groupId}/email/sign-in`), "signOutMailbox");
+    if (view) this.emailChanged(groupId);
+    return view;
+  }
+
+  async setMailboxSettings(groupId: string, change: Partial<MailboxSettings>): Promise<MailboxView | undefined> {
+    return this.attempt(() => call<MailboxView>("PUT", `/api/groups/${groupId}/email/settings`, change), "setMailboxSettings");
+  }
+
+  /** Write an email: a new one, a reply or a forward, sent at once or kept as a draft. */
+  async composeMail(
+    groupId: string,
+    email: { to: string[]; cc?: string[]; subject?: string; body: string; replyTo?: string | null; replyAll?: boolean; forward?: string | null; send: boolean },
+  ): Promise<boolean> {
+    const made = await this.attempt(() => call("POST", `/api/groups/${groupId}/email/compose`, email), "composeMail");
+    return made !== undefined;
+  }
+
+  async changeMailDraft(groupId: string, change: { id: string; to?: string[]; cc?: string[]; subject?: string; body?: string }): Promise<boolean> {
+    return (await this.attempt(() => call("PATCH", `/api/groups/${groupId}/email/drafts`, change), "changeMailDraft")) !== undefined;
+  }
+
+  async sendMailDraft(groupId: string, id: string): Promise<boolean> {
+    return (await this.attempt(() => call("POST", `/api/groups/${groupId}/email/drafts/send`, { id }), "sendMailDraft")) !== undefined;
+  }
+
+  async deleteMailDraft(groupId: string, id: string): Promise<boolean> {
+    return (await this.attempt(() => call("POST", `/api/groups/${groupId}/email/drafts/delete`, { id }), "deleteMailDraft")) !== undefined;
+  }
+
+  async archiveMail(groupId: string, id: string): Promise<boolean> {
+    return (await this.attempt(() => call("POST", `/api/groups/${groupId}/email/archive`, { id }), "archiveMail")) !== undefined;
+  }
+
+  async markMail(groupId: string, id: string, change: { read?: boolean; flagged?: boolean }): Promise<boolean> {
+    return (await this.attempt(() => call("POST", `/api/groups/${groupId}/email/mark`, { id, ...change }), "markMail")) !== undefined;
+  }
   /* ---------- A workspace's board of cards ("Board"; "kanban" in the code) ---------- */
 
   /** Read who is using this dashboard and the people of these workspaces. A part that cannot be read stays as it was. */
@@ -2691,6 +3210,17 @@ class Store {
     }
   }
 
+  /** What a workspace's agents spent on model use this month and the months before, where this Catervas counts it. */
+  loadMonthSpending(groupId: string): Promise<WorkspaceSpending | undefined> {
+    if (!this.state.offers.monthSpending) return Promise.resolve(undefined);
+    return this.attempt(() => call<WorkspaceSpending>("GET", `/api/groups/${groupId}/spending-by-month`));
+  }
+
+  /** A workspace's record of what its agents did, newest first; "before" reads the entries older than that one. */
+  loadActivity(groupId: string, before: number | null = null): Promise<ActivityPage | undefined> {
+    return this.attempt(() => call<ActivityPage>("GET", `/api/groups/${groupId}/activity${before !== null ? `?before=${before}` : ""}`));
+  }
+
   loadKanbanCard(groupId: string, cardId: string): Promise<KanbanCardDetail | undefined> {
     return this.attempt(() => call<KanbanCardDetail>("GET", `/api/groups/${groupId}/kanban/cards/${cardId}`));
   }
@@ -2780,7 +3310,10 @@ class Store {
    * one was written. The card then leaves Waiting on you, and the agent that asked is told.
    */
   async answerKanbanCard(groupId: string, cardId: string, answer: { choices?: string[]; text?: string }): Promise<KanbanCardDetail | undefined> {
-    const card = await this.attempt(() => call<KanbanCardDetail>("POST", `/api/groups/${groupId}/kanban/cards/${cardId}/answer`, answer));
+    const card = await this.attempt(() => call<KanbanCardDetail & { outcome?: { done: boolean; words: string } }>("POST", `/api/groups/${groupId}/kanban/cards/${cardId}/answer`, answer));
+    // A yes to an email an agent asked to send that could not be sent is said plainly, as the card leaves Waiting on
+    // you at once. A no is no failure.
+    if (card?.outcome && !card.outcome.done && answer.choices?.[0] === "Yes") this.raise(card.outcome.words, "answerKanbanCard");
     await this.loadKanban(groupId);
     return card;
   }
@@ -3033,8 +3566,8 @@ class Store {
   }
 
   /** A page or spreadsheet with its content. */
-  loadItem(itemId: string): Promise<WorkspaceItem> {
-    return call<WorkspaceItem>("GET", `/api/items/${itemId}`);
+  async loadItem(itemId: string): Promise<WorkspaceItem> {
+    return this.noteRevision(await call<WorkspaceItem>("GET", `/api/items/${itemId}`));
   }
 
   /**
@@ -3063,17 +3596,36 @@ class Store {
     }
   }
 
-  saveItem(itemId: string, content: unknown, revision: number): Promise<WorkspaceItem> {
-    return call<WorkspaceItem>("PUT", `/api/items/${itemId}/content`, { content, revision });
+  async saveItem(itemId: string, content: unknown, revision: number): Promise<WorkspaceItem> {
+    return this.noteRevision(await call<WorkspaceItem>("PUT", `/api/items/${itemId}/content`, { content, revision }));
   }
 
-  /** Be told whenever any page's or spreadsheet's content changes. Returns a way to stop. */
-  onItem(listener: (item: WorkspaceItem) => void): () => void {
-    this.itemListeners.add(listener);
-    return () => this.itemListeners.delete(listener);
+  /** The newest revision this dashboard holds of an item, so that the news of its own save is not read again. */
+  private noteRevision(item: WorkspaceItem): WorkspaceItem {
+    if (item.revision > (this.itemRevisions.get(item.id) ?? 0)) this.itemRevisions.set(item.id, item.revision);
+    return item;
   }
 
-  private readonly itemListeners = new Set<(item: WorkspaceItem) => void>();
+  private tellItem(item: WorkspaceItem): void {
+    for (const listener of this.itemWatchers.get(item.id) ?? []) listener(item);
+  }
+
+  /**
+   * Be told whenever the content of one open page, spreadsheet or design changes. While something listens, the
+   * dashboard reads the item again when Catervas says it changed. Returns a way to stop.
+   */
+  onItem(itemId: string, listener: (item: WorkspaceItem) => void): () => void {
+    const listeners = this.itemWatchers.get(itemId) ?? new Set();
+    listeners.add(listener);
+    this.itemWatchers.set(itemId, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) this.itemWatchers.delete(itemId);
+    };
+  }
+
+  private readonly itemWatchers = new Map<string, Set<(item: WorkspaceItem) => void>>();
+  private readonly itemRevisions = new Map<string, number>();
 
   /** Make one small change to a design, on its newest version. */
   changeDesign(itemId: string, change: DesignChange): Promise<WorkspaceItem> {
@@ -3247,6 +3799,11 @@ class Store {
     await this.attempt(() => call("DELETE", `/api/groups/${groupId}`));
   }
 
+  /** Close a workspace that was handed over to its client: its agents, with their sign-ins, and then the workspace go. */
+  async closeGroup(groupId: string): Promise<void> {
+    await this.attempt(() => call("POST", `/api/groups/${groupId}/close`));
+  }
+
   private async reloadLibrary(): Promise<void> {
     const [connectors, skills] = await Promise.all([
       call<LibraryConnector[]>("GET", "/api/connectors"),
@@ -3308,6 +3865,19 @@ class Store {
       return true;
     });
     return done === true;
+  }
+
+  /** What an agent or a workspace may do with each connector's categories of tools, for the Access screen. */
+  async accessOf(holderId: string): Promise<AccessView | undefined> {
+    return this.attempt(() => call<AccessView>("GET", `${base(holderId)}/access`), `access-${holderId}`);
+  }
+
+  /** Change the levels, moved tools or looked-at tools of one connector. A change counts at once, with no restart. */
+  async setAccess(holderId: string, connector: string, change: AccessChange): Promise<AccessView | undefined> {
+    return this.attempt(
+      () => call<AccessView>("PUT", `${base(holderId)}/access/${encodeURIComponent(connector)}`, change),
+      `access-${holderId}`,
+    );
   }
 
   /**
@@ -3549,7 +4119,7 @@ const MOVES: (keyof State)[] = [
 ];
 
 /** The tabs of a workspace's page. */
-export type WorkspaceTab = "overview" | "list" | "goal" | "board" | "jobs" | "pages" | "files" | "whiteboards" | "items" | "access" | "members" | "keys" | "settings";
+export type WorkspaceTab = "overview" | "list" | "goal" | "board" | "email" | "jobs" | "activity" | "pages" | "files" | "whiteboards" | "visibility" | "items" | "access" | "members" | "keys" | "settings";
 
 export const store = new Store();
 
