@@ -105,6 +105,9 @@ const PromptBody = z
     uploads: z.array(z.string().max(64)).max(MAX_ATTACHMENTS).optional(),
   })
   .refine((body) => body.text.trim() !== "" || (body.uploads?.length ?? 0) > 0, { message: "Write a message first." });
+
+/** A message for a turn that is going. It carries no files: a message with files waits for the turn to end. */
+const SteerBody = z.object({ text: z.string().refine((text) => text.trim() !== "", { message: "Write a message first." }) });
 /** The name of a file being uploaded, given in the address because the body is the file itself. */
 const UploadQuery = z.object({ name: z.string().min(1).max(300) });
 const OptionBody = z.object({ value: z.string().min(1) });
@@ -1510,6 +1513,18 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       manager.refuseChatOfJobsOnly(request.params.id, request.params.session!);
       await manager.prompt(request.params.id, request.params.session!, body.text, { personId: personOf(request).id }, body.uploads);
       return reply.code(202).send({ ok: true });
+    },
+  );
+
+  // A message for the agent's turn that is going, which it reads at its next pause and works on without stopping.
+  // The answer says "steered", or "sent" when no turn was going and the message started the next reply.
+  routes.post<{ Params: Params }>(
+    "/api/agents/:id/sessions/:session/steer",
+    async (request, reply) => {
+      const body = SteerBody.parse(request.body);
+      manager.refuseChatOfJobsOnly(request.params.id, request.params.session!);
+      const outcome = await manager.steer(request.params.id, request.params.session!, body.text, { personId: personOf(request).id });
+      return reply.code(202).send({ ok: true, outcome });
     },
   );
 

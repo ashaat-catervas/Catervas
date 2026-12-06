@@ -1756,6 +1756,33 @@ class Store {
     this.sendWaiting(agentId, sessionId);
   }
 
+  /**
+   * Send a message into the agent's work now, where its program can read one in the middle of a turn: the agent
+   * reads it at its next pause and goes on without stopping. A message the daemon refuses, as for a program that
+   * cannot, waits for the end of the turn instead, at the front of the waiting messages. When the turn had already
+   * ended, the daemon sent it as an ordinary message, and the waiting messages wait for the reply to it.
+   */
+  async steer(agentId: string, sessionId: string, text: string): Promise<void> {
+    const key = `${agentId} ${sessionId}`;
+    const answer = await this.attempt(() =>
+      call<{ outcome: "steered" | "sent" }>("POST", `/api/agents/${agentId}/sessions/${sessionId}/steer`, { text }),
+    );
+    if (answer === undefined) {
+      const message: WaitingMessage = { id: this.nextWaitingId++, text };
+      this.setWaiting(key, [message, ...(this.state.waiting[key] ?? [])]);
+      this.sendWaiting(agentId, sessionId);
+      return;
+    }
+    if (answer.outcome === "sent") this.sentAt.set(key, lastSeq(this.state.events[agentId] ?? []));
+    this.pollNow();
+  }
+
+  /** Send a waiting message into the agent's work now, out of its turn in the list. */
+  steerWaiting(agentId: string, sessionId: string, id: number): void {
+    const taken = this.unwait(agentId, sessionId, id);
+    if (taken !== null) void this.steer(agentId, sessionId, taken.text);
+  }
+
   /** Take a waiting message back, so that it is never sent. Gives its words, for editing. */
   unwait(agentId: string, sessionId: string, id: number): WaitingMessage | null {
     const key = `${agentId} ${sessionId}`;

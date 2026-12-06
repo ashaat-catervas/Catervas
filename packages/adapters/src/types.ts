@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentPaths, AgentSpec, HarnessOption, McpServerSpec, SignInMethod } from "@catervas/core";
+import type { AgentEvent, AgentPaths, AgentSpec, HarnessOption, McpServerSpec, SignInMethod, SteerOutcome } from "@catervas/core";
 import type { ContextSummary, ImportedConnector } from "./context.js";
 
 /**
@@ -228,6 +228,13 @@ export interface HarnessConnection {
   setOption(sessionId: string, configId: string, value: string): Promise<HarnessOption[]>;
   /** Resolves when the turn has ended, however it ended. */
   prompt(sessionId: string, text: string): Promise<void>;
+  /** Whether the harness can read a message in the middle of a turn. */
+  canSteer(): boolean;
+  /**
+   * Give the turn that is going in a conversation a message, which the harness reads at its next pause and works
+   * on without stopping. "idle" means no turn was going and nothing was sent.
+   */
+  steer(sessionId: string, text: string): Promise<SteerOutcome>;
   cancel(sessionId: string): void;
   /** Answer a pending permission request. Returns false if it is not pending. */
   resolvePermission(id: string, optionId: string | null): boolean;

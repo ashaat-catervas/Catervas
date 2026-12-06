@@ -123,6 +123,17 @@ if (process.argv.includes("--setup")) {
 }
 const offersSetup = fs.existsSync(needsSetup);
 const takesSystemPrompt = !fs.existsSync(path.join(fakeHome, "no-system-prompt"));
+// Steering, a message that reaches a turn while it is going. By default the stand-in steers as claude-agent-acp
+// 0.102.0 and codex-acp 2.6.0 do: it says so at the handshake (`_meta.steering.supported`) and takes the request
+// `_session/steering`. A file named "goose-steer" makes it steer as goose-acp 1.62.0 does instead: it names itself
+// "goose", says nothing at the handshake, tells the client each turn's run id in a session_info_update, and takes
+// `_goose/unstable/session/steer` with that run id. A file named "no-steer" makes it a harness that cannot steer.
+const steerKind = fs.existsSync(path.join(fakeHome, "no-steer")) ? null : fs.existsSync(path.join(fakeHome, "goose-steer")) ? "goose" : "standard";
+/** The messages steered into each conversation's turn and not yet read, oldest first. */
+const steered = new Map();
+/** The run id of each conversation's turn that is going, as Goose keeps one. */
+const activeRuns = new Map();
+let nextRun = 1;
 /** The system prompt each conversation was opened or picked up with. */
 const systemPrompts = new Map();
 /** The folder each conversation was opened in, as the daemon asked, and the `_meta` it was opened with. */
@@ -1090,6 +1101,31 @@ async function runPrompt(sessionId, text) {
       }
       return "end_turn";
     }
+    case "steerable": {
+      // "steerable N": N slow steps in one reply. Between steps it reads the messages steered into the turn, as a
+      // real harness does at its next pause, and says "steered: <message>" for each. "skip the rest" ends the work
+      // after the step it was read at. The reply ends with how many steps were done.
+      const total = Number(rest[0] ?? 3);
+      let done = 0;
+      for (let at = 0; at < total; at++) {
+        const toolCallId = `steerable-${Date.now()}-${at}`;
+        update(sessionId, { sessionUpdate: "tool_call", toolCallId, title: `Step ${at + 1}`, kind: "other", status: "pending", rawInput: {} });
+        await new Promise((resolve) => setTimeout(resolve, Number(rest[1] ?? 400)));
+        update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawOutput: "" });
+        done += 1;
+        if (cancelled.has(sessionId)) return "cancelled";
+        const heard = steered.get(sessionId) ?? [];
+        steered.delete(sessionId);
+        for (const message of heard) {
+          // Goose shows a steered message once it reads it, marked as a steer.
+          if (steerKind === "goose") update(sessionId, { sessionUpdate: "user_message_chunk", content: { type: "text", text: message }, _meta: { goose: { steer: true } } });
+          say(sessionId, `steered: ${message}. `);
+        }
+        if (heard.some((message) => message.includes("skip the rest"))) break;
+      }
+      say(sessionId, `done after ${done} steps`);
+      return "end_turn";
+    }
     case "steps": {
       // "steps [...]": several tool calls in one reply, then "done", for walks through the chat. Each entry is
       // {"title", "kind", "output", "wait"} for a tool of the harness's own, or {"tool", "args"} for a workspace tool, named
@@ -1246,6 +1282,8 @@ async function handle(message) {
         id,
         result: {
           protocolVersion: 1,
+          ...(steerKind === "goose" && { agentInfo: { name: "goose", version: "1.62.0" } }),
+          ...(steerKind === "standard" && { _meta: { steering: { supported: true } } }),
           agentCapabilities: {
             loadSession: canLoad,
             mcpCapabilities: { http: true },
@@ -1359,7 +1397,15 @@ async function handle(message) {
         send({ id, error: { code: -32000, message: "Authentication required" } });
         return;
       }
-      const stopReason = await runPrompt(sessionId, text);
+      // Goose tells the client the turn's run id as it starts, and that none is going once it ends.
+      const runId = `run-${nextRun++}`;
+      activeRuns.set(sessionId, runId);
+      if (steerKind === "goose") update(sessionId, { sessionUpdate: "session_info_update", _meta: { goose: { activeRunId: runId } } });
+      const stopReason = await runPrompt(sessionId, text).finally(() => {
+        activeRuns.delete(sessionId);
+        steered.delete(sessionId);
+        if (steerKind === "goose") update(sessionId, { sessionUpdate: "session_info_update", _meta: { goose: { activeRunId: null } } });
+      });
       if (typeof stopReason === "object" && stopReason?.refused) {
         send({ id, error: { code: -32603, message: "Internal error", data: { details: stopReason.refused } } });
         return;
@@ -1370,6 +1416,42 @@ async function handle(message) {
     case "session/cancel":
       cancelled.add(params.sessionId);
       return;
+    case "_session/steering": {
+      if (steerKind !== "standard") {
+        send({ id, error: { code: -32601, message: `Unknown method ${method}` } });
+        return;
+      }
+      const text = (params.prompt ?? []).filter((block) => block.type === "text").map((block) => block.text).join(" ");
+      if (!activeRuns.has(params.sessionId)) {
+        // As claude-agent-acp answers a host that asked to keep a message no turn can take.
+        if (params._meta?.steering?.idleBehavior === "promptRequired") send({ id, result: { outcome: "promptRequired", reason: "noRunningTurn" } });
+        else send({ id, error: { code: -32602, message: "The stand-in starts no turn from a steer." } });
+        return;
+      }
+      steered.set(params.sessionId, [...(steered.get(params.sessionId) ?? []), text]);
+      send({ id, result: { outcome: "injected" } });
+      return;
+    }
+    case "_goose/unstable/session/steer": {
+      if (steerKind !== "goose") {
+        send({ id, error: { code: -32601, message: `Unknown method ${method}` } });
+        return;
+      }
+      const text = (params.prompt ?? []).filter((block) => block.type === "text").map((block) => block.text).join(" ");
+      const running = activeRuns.get(params.sessionId);
+      // As goose-acp 1.62.0 answers: invalid params with the reason in data.
+      if (!running) {
+        send({ id, error: { code: -32602, message: "Invalid params", data: "no active run to steer" } });
+        return;
+      }
+      if (running !== params.expectedRunId) {
+        send({ id, error: { code: -32602, message: "Invalid params", data: { message: `expected active run id \`${params.expectedRunId}\` but found \`${running}\``, expectedRunId: params.expectedRunId, actualRunId: running } } });
+        return;
+      }
+      steered.set(params.sessionId, [...(steered.get(params.sessionId) ?? []), text]);
+      send({ id, result: { runId: running, messageId: `steer_${Date.now()}` } });
+      return;
+    }
     default:
       if (id !== undefined) {
         send({ id, error: { code: -32601, message: `Unknown method ${method}` } });

@@ -167,6 +167,7 @@ export class ManagerViews {
           : marked;
       }),
       commands: running ? this.host.liveState(spec.id).commands : [],
+      canSteer: running && this.host.live.get(spec.id)?.canSteer === true,
       state: record.state,
       activity,
       waitingForResult: activity === "busy" && !writing,

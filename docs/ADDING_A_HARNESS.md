@@ -108,6 +108,15 @@ When a helper package speaks ACP on the harness's behalf, use the `bridge` kind 
 "launch": { "kind": "bridge", "package": "@agentclientprotocol/claude-agent-acp", "version": "0.102.0" }
 ```
 
+## Messages during the work
+
+A person can send a message into an agent's work, which the agent reads at its next pause and works on without stopping. Catervas offers this, with a **Send now** button, only for a harness that can take such a message. The manifest needs nothing for it. Catervas learns it from the harness itself:
+
+- A harness that says `"_meta": { "steering": { "supported": true } }` in its answer to `initialize` gets the request `_session/steering`, with `sessionId`, `prompt` and `"_meta": { "steering": { "idleBehavior": "promptRequired" } }`. It answers `{ "outcome": "injected" }` when the message joined the turn, and `{ "outcome": "promptRequired" }` when no turn was going, and the message is then sent as an ordinary one. claude-agent-acp 0.102.0 and codex-acp 2.6.0 work this way.
+- A harness that names itself `goose` in `agentInfo` gets Goose's own request `_goose/unstable/session/steer`, with the run id that it gave in a `session_info_update` (`_meta.goose.activeRunId`) when the turn began.
+
+In both cases the turn stays one turn: the harness answers the `session/prompt` that began it only once the steered work is over too. For any other harness, a message written during the work waits for the end of the reply.
+
 ## Places you can refer to
 
 Text in a manifest never contains a real path. It uses these names, which Catervas replaces for each agent:
