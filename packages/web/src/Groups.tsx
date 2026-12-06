@@ -1003,6 +1003,41 @@ function JobsLoading() {
   );
 }
 
+/** The words of a workspace's GitHub and connectors in the cloud, kept together so that the tests can read them. */
+export const CLOUD_ACCESS_PANEL_WORDS = {
+  github: "The account its agents act as on GitHub, unless one has a sign-in of its own.",
+  connectors:
+    "In Catervas Cloud each agent has its own connectors and its own sign-ins. Add a connector on an agent's Connectors tab, or from the Library.",
+  noAgents: "Make an agent first. Then add connectors to it.",
+};
+
+/** A workspace's GitHub and connectors in the cloud, where each agent keeps its own connectors. */
+export function CloudWorkspaceAccess({ group, members, owner }: { group: GroupView; members: AgentView[]; owner: boolean }) {
+  return (
+    <>
+      <Section title="GitHub" icon={<GitBranch size={15} aria-hidden />} hint={CLOUD_ACCESS_PANEL_WORDS.github}>
+        <CloudWorkspaceGitHubButton group={group} owner={owner} />
+      </Section>
+      <Section title="Connectors" icon={<Plug size={15} aria-hidden />} hint={CLOUD_ACCESS_PANEL_WORDS.connectors}>
+        {members.length === 0 ? (
+          <p className="text-[13px] text-ink-3">{CLOUD_ACCESS_PANEL_WORDS.noAgents}</p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {members.map((agent) => (
+              <Button key={agent.id} onClick={() => void store.selectAgent(agent.id, "connectors")}>
+                Connectors of {agent.name}
+              </Button>
+            ))}
+            <Button variant="quiet" onClick={() => store.showPage("library")}>
+              Open the Library
+            </Button>
+          </div>
+        )}
+      </Section>
+    </>
+  );
+}
+
 function NewGroup({ first }: { first: boolean }) {
   const [name, setName] = useState("");
   const [program, setProgram] = useWorkspaceProgram();
@@ -1075,7 +1110,7 @@ function Group({
 }) {
   const [confirming, setConfirming] = useState(false);
   const members = agents.filter((agent) => group.members.includes(agent.id));
-  const { offers } = useCatervas();
+  const { offers, people } = useCatervas();
 
   return (
     <div className="space-y-4">
@@ -1117,21 +1152,30 @@ function Group({
         />
       </Section>
 
-      <Section
-        title="GitHub"
-        icon={<GitBranch size={15} aria-hidden />}
-        hint="The account its agents act as and commit under, unless one has its own."
-      >
-        <GitHubSection agent={group} github={github} />
-      </Section>
+      {offers.shelf ? (
+        <>
+          <Section
+            title="GitHub"
+            icon={<GitBranch size={15} aria-hidden />}
+            hint="The account its agents act as and commit under, unless one has its own."
+          >
+            <GitHubSection agent={group} github={github} />
+          </Section>
 
-      <Section
-        title="Connectors"
-        icon={<Plug size={15} aria-hidden />}
-        hint="One key or sign-in for every agent here. A new connection restarts the running agents by themselves, and their tasks carry on. A removed one goes on the next start."
-      >
-        <Connectors agent={group} library={connectors} catalog={catalog} />
-      </Section>
+          <Section
+            title="Connectors"
+            icon={<Plug size={15} aria-hidden />}
+            hint="One key or sign-in for every agent here. A new connection restarts the running agents by themselves, and their tasks carry on. A removed one goes on the next start."
+          >
+            <Connectors agent={group} library={connectors} catalog={catalog} />
+          </Section>
+        </>
+      ) : (
+        // In the cloud there is no shelf of a computer to share connectors from: each agent has its own connectors and
+        // sign-ins, and the workspace signs in to GitHub by itself. Until 6 December 2026 this place showed the
+        // computer's forms, and adding a connector answered "This is not offered by Catervas in the cloud yet".
+        <CloudWorkspaceAccess group={group} members={members} owner={mayManagePeople(people[group.id])} />
+      )}
 
       {offers.connectorAccess && (
         <Section
