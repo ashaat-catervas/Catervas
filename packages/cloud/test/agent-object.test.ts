@@ -367,7 +367,10 @@ describe("an agent's object", () => {
     // A death with no warning: the snapshot of the last sleep is older than the timed save, so it is not used.
     await send(id, sessionId, "write b.txt two");
     await until(async () => (await said(id, sessionId)).includes("wrote b.txt"));
-    await until(() => box.saved.some((name) => name.startsWith("project-light-") && Number(name.split("-").pop()) > Date.now() - 2_000));
+    // A timed save named after b.txt was written holds it. Until 2026-12-06 any save of the last 2 seconds was
+    // taken, which could be one made just before the write, and the test failed now and then on GitHub.
+    const written = Date.now();
+    await until(() => box.saved.some((name) => name.startsWith("project-light-") && Number(name.split("-").pop()) > written));
     await env.AGENTS.get(env.AGENTS.idFromName(id)).kill();
     await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.state === "stopped");
     await send(id, sessionId, "after the death");
