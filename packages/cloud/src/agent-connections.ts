@@ -120,6 +120,22 @@ export interface GitHubSignInConfig {
   apiUrl: string;
 }
 
+/** Catervas's own app on GitHub and GitHub's addresses, from the deployment's settings. */
+export async function gitHubConfigOf(env: {
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string | { get(): Promise<string> };
+  GITHUB_WEB_URL?: string;
+  GITHUB_API_URL?: string;
+}): Promise<GitHubSignInConfig> {
+  const secret = env.GITHUB_CLIENT_SECRET;
+  return {
+    clientId: env.GITHUB_CLIENT_ID?.trim() || null,
+    clientSecret: (typeof secret === "string" ? secret : await secret?.get().catch(() => undefined))?.trim() || null,
+    webUrl: env.GITHUB_WEB_URL || "https://github.com",
+    apiUrl: env.GITHUB_API_URL || "https://api.github.com",
+  };
+}
+
 interface DeviceAttempt {
   id: string;
   deviceCode: string;
@@ -133,7 +149,7 @@ interface DeviceAttempt {
   error?: string;
 }
 
-type Send = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+export type Send = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 const LIST = "agent.connectors";
 const ATTEMPTS = "agent.github-attempts";

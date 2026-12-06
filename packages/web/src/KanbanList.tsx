@@ -5,6 +5,8 @@ import { KanbanPager } from "./KanbanPager";
 import { pageOf } from "./kanbanBoard";
 import { PersonMark } from "./PersonMark";
 import { Seal, StatusPill, statusOf } from "./ui";
+import { cardTileMark } from "./cardWork";
+import { useCatervas } from "./store";
 
 /** How the List orders the cards inside each column's group. */
 export type ListOrder = "board" | "title" | "due" | "given";
@@ -55,6 +57,8 @@ export function KanbanList({
   onPage: (columnId: string, offset: number) => void;
 }) {
   const [order, setOrder] = useState<ListOrder>("board");
+  // What each card's agent does with it, the same mark as on the board's tiles (card kcard_669f08a4a7).
+  const marks = useCatervas().cardWorkMarks[board.groupId];
   const heading = (key: ListOrder, label: string, className = "") => (
     <th scope="col" className={`px-3 py-2 text-left text-[12px] font-medium text-ink-3 ${className}`}>
       <button
@@ -146,7 +150,7 @@ export function KanbanList({
                         "You"
                       )}
                     </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap">{agent ? <StatusPill status={statusOf(agent)} /> : <span className="text-ink-3">—</span>}</td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">{agent ? <StatusPill status={cardTileMark(marks?.[card.id]) ?? statusOf(agent)} /> : <span className="text-ink-3">—</span>}</td>
                     <td className="px-3 py-2.5">
                       <span className="flex flex-wrap gap-1">
                         {card.labels.map((label) => (
