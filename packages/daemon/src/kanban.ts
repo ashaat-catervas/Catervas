@@ -367,7 +367,19 @@ export interface KanbanAnswerAction {
   answered(groupId: string, card: KanbanCardDetail, answer: { choices: string[]; text: string; person: string | null; writer: string | null }): boolean;
 }
 
-export class Kanban extends EventEmitter<{ changed: [groupId: string] }> {
+/** A card that landed in a column: made there or moved there, and who did it (an agent's id, or null for a person). */
+export interface CardLanding {
+  groupId: string;
+  cardId: string;
+  title: string;
+  columnId: string;
+  columnName: string;
+  /** For a sub-card, the card it sits inside. Sub-cards land in no column of the board, so they start no job. */
+  parentId: string | null;
+  by: string | null;
+}
+
+export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [landing: CardLanding] }> {
   /** What runs on an answer, such as the calendar's and the mailbox's waiting writes, each asked in turn. */
   private readonly actions: KanbanAnswerAction[] = [];
 
@@ -583,6 +595,8 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string] }> {
     this.changed(groupId);
     const made = this.card(groupId, id);
     this.tellAboutGiving(groupId, made, null, by, true, continues, person);
+    // Jobs that wake each time a card lands in a column hear of it (card kcard_716c18fa97).
+    if (!made.parentId) this.emit("landed", { groupId, cardId: id, title: made.title, columnId, columnName: this.store.getKanbanColumn(columnId)?.name ?? "", parentId: null, by });
     return made;
   }
 
@@ -666,6 +680,7 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string] }> {
     if (column.id !== record.columnId) {
       const from = this.store.getKanbanColumn(record.columnId)?.name ?? "another column";
       this.store.addKanbanHistory(record.id, `moved it from ${from} to ${column.name}`, by, by === null ? person : null);
+      if (!record.parentId) this.emit("landed", { groupId, cardId: record.id, title: record.title, columnId: column.id, columnName: column.name, parentId: null, by });
     }
     // An ordinary card the person marked done, moved back out of the finished column, waits on them again.
     const marked = this.store.getKanbanAsk(record.id);

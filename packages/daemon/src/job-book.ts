@@ -115,7 +115,9 @@ export interface JobSummary {
   /** The agent that runs it, or null when none is chosen. */
   agent: { id: string; name: string } | null;
   schedule: { days: number[]; time: string } | null;
-  /** Such as "on weekdays at 09:00". */
+  /** For a job that wakes each time a card lands in a column, that column and its limit of runs in an hour (card kcard_716c18fa97). */
+  card: { column: string; perHour: number } | null;
+  /** Such as "on weekdays at 09:00", or "when a card lands in To do". */
   scheduleWords: string;
   /** When it next wakes up, while it is switched on and ready; null otherwise. */
   nextWake: number | null;
@@ -172,6 +174,11 @@ export interface JobRunEntry extends JobRunView {
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+/** When a job wakes for cards, in words, as a schedule reads: "when a card lands in To do". */
+export function cardWakeWords(card: { column: string }): string {
+  return `when a card lands in ${card.column}`;
+}
+
 /** A schedule in words, such as "on weekdays at 09:00". */
 export function scheduleWords(schedule: Pick<Schedule, "days" | "time"> | undefined | null): string {
   if (!schedule) return "no schedule";
@@ -219,7 +226,11 @@ function orderedSteps(workflow: Workflow): Workflow["steps"] {
 /** Read a save, refusing it with plain sentences when it cannot be read. */
 export function parseJobSave(body: unknown): z.output<typeof JobSave> {
   try {
-    return JobSave.parse(body);
+    const save = JobSave.parse(body);
+    // A job wakes on a schedule or each time a card lands in a column: one of the two (card kcard_716c18fa97).
+    if (save.schedule && save.card) throw new CatervasError(400, 'A job wakes up on a schedule or when a card lands in a column, not both. Give "schedule" or "card".');
+    if (!save.schedule && !save.card) throw new CatervasError(400, 'Say when the job wakes up: "schedule" with days and a time, or "card" with the column a card lands in.');
+    return save;
   } catch (error) {
     if (error instanceof ZodError) {
       const first = error.issues
@@ -300,7 +311,8 @@ export class JobBook {
       on: job.enabled,
       agent: runnerId !== null && runnerName !== null ? { id: runnerId, name: runnerName } : null,
       schedule: wake?.schedule ? { days: wake.schedule.days, time: wake.schedule.time } : null,
-      scheduleWords: scheduleWords(wake?.schedule),
+      card: wake?.card ? { column: wake.card.column, perHour: wake.card.perHour } : null,
+      scheduleWords: wake?.card ? cardWakeWords(wake.card) : scheduleWords(wake?.schedule),
       nextWake: next ? next.getTime() : null,
       lastRun,
       effort: job.effort,

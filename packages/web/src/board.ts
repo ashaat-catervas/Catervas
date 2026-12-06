@@ -517,7 +517,9 @@ export function linkLabel(data: Pick<LinkData, "exit" | "repeat">): string {
 }
 
 /** How a workflow's schedule reads, such as "Weekdays at 07:00". */
-export function scheduleWords(schedule: { days: number[]; time: string } | undefined): string {
+export function scheduleWords(schedule: { days: number[]; time: string } | undefined, card?: { column: string }): string {
+  // A job that wakes each time a card lands in a column (card kcard_716c18fa97).
+  if (card) return `When a card lands in ${card.column}`;
   if (!schedule) return "No schedule";
   const days = [...new Set(schedule.days)].sort();
   const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
