@@ -316,6 +316,16 @@ Changes wait in a bar at the bottom, **You changed this job**, until you press *
 
 **Earlier runs** lists the job's runs, newest first, with how each one ended, when, and how long it took. Press a run to open its conversation.
 
+### A job that wakes when a card lands in a column
+
+A job of a workspace can wake up each time a card lands in a column of the workspace's board, instead of on a schedule. A card lands in a column when someone makes it there or moves it there. For example, a job can read each new card in **To do** and write on it what the card needs.
+
+1. Open the job.
+2. Under **Wakes up**, choose **When a card lands in a column**.
+3. Choose the column.
+
+The first message of each run names the card, and the agent reads it before the first step. A card that the job's own agent puts in the column starts no run, so that one run cannot start the next one without end. If a run of the job still goes when a card lands, or if the job already started 20 runs in the last hour, the card starts no run, and the job's history says so. An agent can make such a job too, when you ask for one.
+
 ### A job that wakes when an email arrives
 
 Jobs that wake up for each email that arrives will come soon. The **[Email](/guide/email)** place is already here, but a job cannot wake for its email yet. Until then, under **Wakes up**, the choice **When an email arrives** shows in grey. Every job wakes on the days and at the time that you choose.

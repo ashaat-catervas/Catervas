@@ -40,7 +40,9 @@ export function KindLabel({ kind }: { kind: EditKind }) {
 }
 
 /** A schedule in words with a capital, such as "Weekdays at 10:00". */
-export function wakesWords(schedule: { days: number[]; time: string } | null): string {
+export function wakesWords(schedule: { days: number[]; time: string } | null, card?: { column: string } | null): string {
+  // A job that wakes each time a card lands in a column (card kcard_716c18fa97).
+  if (card) return `When a card lands in ${card.column}`;
   if (!schedule) return "No schedule";
   const choice = DAY_CHOICES.find((each) => each.value === dayChoice(schedule.days));
   const days = choice ? choice.label : [...schedule.days].sort().map((day) => SHORT_DAYS[day]).join(", ");

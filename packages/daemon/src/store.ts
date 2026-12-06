@@ -1489,7 +1489,14 @@ export type JobRunState = "waiting" | "running" | "asking" | "done" | "failed" |
  * What started a run: its schedule, a wake-up caught up on after Catervas was off, or a person pressing Run now.
  * "email" is only in the history of runs started before email left Catervas for its launch (29 November 2026).
  */
-export type JobRunTrigger = "schedule" | "catch-up" | "manual" | "email";
+export type JobRunTrigger = "schedule" | "catch-up" | "manual" | "email" | "card";
+
+/** The card that started a run of a job that wakes each time a card lands in a column (card kcard_716c18fa97). */
+export interface JobRunCard {
+  id: string;
+  title: string;
+  column: string;
+}
 
 /** The email that started a run of a job that woke for each email, kept in the history of such runs. */
 export interface JobRunEmail {
@@ -1527,6 +1534,8 @@ export interface JobStepReport {
 export interface JobRunProgress {
   /** For a run started by an email, that email. */
   email?: JobRunEmail | null;
+  /** For a run started by a card that landed in a column, that card. */
+  card?: JobRunCard | null;
   /** Which pass the run is on, from 1. A Repeat arrow starts the next one. */
   pass: number;
   /** The step being worked on or asked, or null before the first and after the last. */
