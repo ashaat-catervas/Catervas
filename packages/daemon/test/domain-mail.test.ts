@@ -244,14 +244,25 @@ describe("email with the workspace's own domains", () => {
     expect((await refusal("POST", `${base(group.id)}/domains/${(await view(group.id)).domains[0]!.id}/aliases`, { name: "sales" })).status).toBe(409);
   });
 
-  it("removes the last domain with its rules and its receiving program", async () => {
+  it("removes the last domain with its rules, and keeps the program idle when Cloudflare refuses to delete it", async () => {
     const { url } = await client.call<{ url: string }>("POST", `${base(group.id)}/domains/sign-in`);
     await fetch((await fetch(url, { redirect: "manual" })).headers.get("location")!);
     const domainId = (await view(group.id)).domains[0]!.id;
     const after = await client.call<DomainMailView>("DELETE", `${base(group.id)}/domains/${domainId}`);
     expect(after.domains).toEqual([]);
     expect(cloudflare.rules.size).toBe(0);
+    // "Workers Editor" may not delete a Worker: the program stays, with no rule handing it mail.
+    expect(cloudflare.scripts.size).toBe(1);
+    const uploads = cloudflare.calls.filter((call) => call.startsWith("PUT /accounts/")).length;
+    // Adding a domain of the same account uses it again, without writing over it or uploading it again.
+    const again = await client.call<DomainMailView>("POST", `${base(group.id)}/domains`, { name: "acme.dev" });
+    expect(again.domains.map((each) => each.name)).toEqual(["acme.dev"]);
+    expect(cloudflare.calls.filter((call) => call.startsWith("PUT /accounts/")).length).toBe(uploads);
+    // With a sign-in that may delete Workers, the last domain takes the program with it.
+    cloudflare.mayDeleteScripts = true;
+    await client.call("DELETE", `${base(group.id)}/domains/${again.domains[0]!.id}`);
     expect(cloudflare.scripts.size).toBe(0);
+    cloudflare.mayDeleteScripts = false;
   });
 
   it("never writes over a Worker of the same name that this workspace did not place", async () => {

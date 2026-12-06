@@ -20,8 +20,9 @@ export const CLOUDFLARE_SCOPES = [
   "zone-settings.write",
   // A rule for each alias, and reading the rules already there.
   "email-routing-rule.write",
-  // The receiving program.
-  "workers-scripts.write",
+  // The receiving program: placing, updating and publishing it ("Workers Editor"). Cloudflare's page for apps does
+  // not offer "Workers Scripts Write" (6 December 2026), so Catervas cannot delete the program; see removeScript.
+  "workers-scripts.edit",
   // A renewal key, so that the sign-in lasts.
   "offline_access",
 ] as const;
@@ -208,12 +209,19 @@ export class CloudflareApi {
     await this.send("POST", `/accounts/${enc(accountId)}/workers/scripts/${enc(script)}/subdomain`, { enabled: true, previews_enabled: false });
   }
 
-  /** Remove the receiving program and its stored mail. */
-  async removeScript(accountId: string, script: string): Promise<void> {
+  /**
+   * Remove the receiving program and its stored mail. Answers false when Cloudflare refuses, as it does for "Workers
+   * Editor", the permission Catervas asks for: then the program stays, idle, because no rule hands it mail any more.
+   */
+  async removeScript(accountId: string, script: string): Promise<boolean> {
     try {
       await this.send("DELETE", `/accounts/${enc(accountId)}/workers/scripts/${enc(script)}?force=true`);
+      return true;
     } catch (error) {
-      if ((error as { cloudflareStatus?: number }).cloudflareStatus !== 404) throw error;
+      const status = (error as { cloudflareStatus?: number }).cloudflareStatus;
+      if (status === 404) return true;
+      if (status === 403) return false;
+      throw error;
     }
   }
 }
