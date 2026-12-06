@@ -21,6 +21,7 @@ import type {
   JobRunView,
   JobStatus,
   KanbanBoard,
+  KanbanCardView,
   KanbanCardDetail,
   PageChange,
   PageConnections,
@@ -164,6 +165,8 @@ export interface State {
   mailChecks: Record<string, number>;
   /** A card to open on its board as soon as the board is shown, as Waiting on you asks; null when none. */
   cardToOpen: { groupId: string; cardId: string } | null;
+  /** The card open in its window on a board now, for the command bar's "Give this card to …"; null when none is. */
+  openCard: { groupId: string; cardId: string } | null;
   /** "board" is one of a workspace's whiteboards: `selectedBoardId`, in the selected group. */
   page: "home" | "waiting" | "agents" | "groups" | "board" | "library" | "discord" | "voice" | "settings" | "item" | "deleted";
   /** The tab of the open agent's page. Each agent opens on its chat, unless it was opened for another tab. */
@@ -329,6 +332,7 @@ class Store {
     emailChanges: {},
     mailChecks: {},
     cardToOpen: null,
+    openCard: null,
     selectedBoardId: null,
     boards: {},
     jobStatuses: [],
@@ -2434,6 +2438,35 @@ class Store {
   openBoardCard(groupId: string, cardId: string): void {
     this.set({ cardToOpen: { groupId, cardId } });
     this.showGroup(groupId, "board");
+  }
+
+  /** Make a card in the first column of a workspace's board and open it, as the command bar's "New card" does. */
+  async addCardAndOpen(groupId: string, title: string): Promise<void> {
+    if (!this.state.kanban[groupId]) await this.loadKanban(groupId);
+    const first = this.state.kanban[groupId]?.columns[0];
+    if (!first) return;
+    const made = await this.addKanbanCard(groupId, { title, columnId: first.id });
+    if (made) this.openBoardCard(groupId, made.id);
+  }
+
+  /** A board opened a card in its window, or closed it with null. */
+  noteOpenCard(card: { groupId: string; cardId: string } | null): void {
+    const now = this.state.openCard;
+    if (now?.groupId === card?.groupId && now?.cardId === card?.cardId) return;
+    this.set({ openCard: card });
+  }
+
+  /**
+   * The top-level cards of a workspace's board whose title or description holds the words, for the command bar. The
+   * board the dashboard shows is left as it is.
+   */
+  async searchCards(groupId: string, words: string): Promise<KanbanCardView[]> {
+    try {
+      const board = await call<KanbanBoard>("GET", `/api/groups/${groupId}/kanban?${new URLSearchParams({ search: words.slice(0, 200) })}`);
+      return board.cards.filter((card) => card.parentId === null);
+    } catch {
+      return [];
+    }
   }
 
   /** The board has opened the card it was asked to open. */
