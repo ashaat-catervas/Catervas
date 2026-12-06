@@ -2,78 +2,61 @@ import type { AgentView, FirstUseChoice, FirstUseView, GroupView, JobStatus } fr
 import { itemsOf } from "./workspaceItems";
 
 /**
- * The first-use question and the checklist each answer leads to. The wording
- * was approved by the owner on 19 November 2026, with the page "First use for a
- * person with no technical training: findings and proposal" in the workspace.
+ * The first-use question and the checklist each answer leads to. Since 6 December 2026 (owner, in chat) the question
+ * asks for the name of the person's first project and then its kind, for solo founders and agencies who keep several
+ * products or clients apart. The question of 19 November 2026 asked for a kind of work, such as "something that
+ * repeats on a schedule", which did not match one workspace for each project.
  */
 
 export interface Choice {
   id: FirstUseChoice;
-  emoji: string;
   title: string;
   line: string;
-  /** The name suggested for the workspace the checklist makes. */
+  /** The name offered for the project where none was given, such as on the welcome screen. */
   workspace: string;
 }
 
 export const CHOICES: Choice[] = [
   {
-    id: "writing",
-    emoji: "✍️",
-    title: "Writing and research",
-    line: "Reports, summaries, plans and notes, written into pages you keep.",
+    id: "software",
+    title: "Software product",
+    line: "An app, website or open source project. Its agent works in your GitHub repositories.",
+    workspace: "My product",
+  },
+  {
+    id: "client",
+    title: "Client work",
+    line: "Work for one client. Their files, accounts and history stay apart from your other clients.",
+    workspace: "My client",
+  },
+  {
+    id: "marketing",
+    title: "Marketing and content",
+    line: "Posts, articles and campaigns for one brand, planned and written on a schedule.",
+    workspace: "Marketing",
+  },
+  {
+    id: "business",
+    title: "Your own business",
+    line: "Planning, admin and the tools your company already uses, such as Notion or Stripe.",
+    workspace: "My business",
+  },
+  {
+    id: "research",
+    title: "Research and writing",
+    line: "Reports, proposals and plans, written into pages you keep.",
     workspace: "Research",
   },
   {
-    id: "tools",
-    emoji: "📬",
-    title: "My everyday work in the tools I already use",
-    line: "Email, calendar, Notion and similar, with each agent signed in to its own account.",
-    workspace: "Everyday work",
-  },
-  {
-    id: "schedule",
-    emoji: "🔁",
-    title: "Something that repeats on a schedule",
-    line: "For example a summary of new emails every weekday at 9.",
-    workspace: "Routines",
-  },
-  {
-    id: "software",
-    emoji: "💻",
-    title: "Building or fixing software",
-    line: "Code in a GitHub repository, with changes sent as pull requests.",
-    workspace: "Software",
-  },
-  {
-    id: "explore",
-    emoji: "👀",
-    title: "I'm just looking around",
-    line: "The shortest way to see an agent at work.",
-    workspace: "My first workspace",
+    id: "other",
+    title: "Something else",
+    line: "Any other project. Start with an empty workspace and shape it as you go.",
+    workspace: "My first project",
   },
 ];
 
 export function choiceOf(id: FirstUseChoice): Choice {
   return CHOICES.find((choice) => choice.id === id)!;
-}
-
-/**
- * The words in an answer typed in the person's own words that point to each
- * choice. Checked in this order, so "every morning, check my email" is a
- * schedule rather than everyday work.
- */
-const WORDS: [FirstUseChoice, RegExp][] = [
-  ["schedule", /\b(every|each|daily|weekly|monthly|morning|evening|night|schedule|routine|remind|recurring|repeat)/i],
-  ["software", /\b(code|coding|program|programming|software|app|website|github|git|bug|bugs|developer|develop)/i],
-  ["tools", /\b(e-?mail|gmail|inbox|calendar|meeting|notion|slack|drive|docs|sheets|crm|customers?|invoices?|tools?)\b/i],
-  ["writing", /\b(writ|research|report|summar|essay|article|blog|notes?|plan|document|study|thesis|read)/i],
-];
-
-/** Which checklist fits words typed instead of picking a choice. Nothing matching means "looking around". */
-export function choiceForWords(words: string): FirstUseChoice {
-  for (const [choice, pattern] of WORDS) if (pattern.test(words)) return choice;
-  return "explore";
 }
 
 /** What pressing a step's button does. */
@@ -142,9 +125,9 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
   const steps: Step[] = [
     {
       id: "workspace",
-      title: "Make a workspace",
+      title: "Name the project and make its workspace",
       explain:
-        "A workspace holds one project's pages, board and accounts, and one agent you talk to. Catervas shows one at a time: the switcher at the top left moves between them.",
+        "A workspace holds one project's pages, board and accounts, and one agent you talk to. Each new project or client gets a workspace of its own, from the switcher at the top left.",
       done: group !== null,
       button: { label: "Make it", action: { kind: "make-workspace", name: choice.workspace } },
     },
@@ -189,62 +172,76 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
   const chat = (suggestion: string | null, label = "Open its chat") =>
     agent ? { label, action: { kind: "chat" as const, agentId: agent.id, suggestion } } : null;
 
+  /** The two steps of a kind whose first finished work is a page the agent writes. */
+  const pageSteps = (title: string, suggestion: string): Step[] => {
+    const page = items.filter((item) => item.kind === "page" && item.updatedBy !== null).at(-1);
+    return [
+      {
+        id: "page",
+        title,
+        explain: "A page is a piece of writing kept in the workspace, which you and its agent can read and change.",
+        done: page !== undefined,
+        button: chat(suggestion),
+      },
+      {
+        id: "open-page",
+        title: "Open the page it wrote",
+        explain: "Read it, and change anything you like. The agent sees your changes.",
+        done: ticks["open-page"] !== undefined,
+        button: page && group ? { label: "Open the page", action: { kind: "open-page", groupId: group.id, itemId: page.id } } : null,
+      },
+    ];
+  };
+
+  // Each kind ends in one finished piece of work, made only with what connects today. Step names are kept from the
+  // question of 19 November 2026, so a checklist already under way keeps its ticks.
   switch (use) {
-    case "writing": {
-      const page = items.filter((item) => item.kind === "page" && item.updatedBy !== null).at(-1);
+    case "client":
       steps.push(
-        {
-          id: "page",
-          title: "Ask it to write something into a page",
-          explain: "A page is a piece of writing kept in the workspace, which you and its agents can read and change.",
-          done: page !== undefined,
-          button: chat("Write a one-page summary of the main points about … as a page in this workspace."),
-        },
-        {
-          id: "open-page",
-          title: "Open the page it wrote",
-          explain: "Read it, and change anything you like; the agent sees your changes.",
-          done: ticks["open-page"] !== undefined,
-          button: page && group ? { label: "Open the page", action: { kind: "open-page", groupId: group.id, itemId: page.id } } : null,
-        },
+        ...pageSteps(
+          "Ask it to write a brief for this client",
+          "Write a one-page brief for this client as a page in this workspace: who they are, what I do for them and what comes next. Ask me what you need to know first.",
+        ),
       );
       break;
-    }
-    case "tools": {
+    case "research":
+      steps.push(...pageSteps("Ask it to write something into a page", "Write a one-page summary of the main points about … as a page in this workspace."));
+      break;
+    case "business": {
       const connected = members.find((each) => each.connectors.length > 0) ?? null;
       steps.push(
         {
           id: "connect",
-          title: "Connect one account the agent should use",
+          title: "Connect one service your business uses",
           explain:
-            "A connector lets an agent use a service such as Notion, Linear or Slack, signed in as you. The services are in Library, on the dark bar on the left.",
+            "A connector lets the agent use a service such as Notion, Linear or Stripe, signed in as you. Connect it to this workspace only, and your other projects never see it.",
           done: connected !== null || (group?.connectors.length ?? 0) > 0,
           button: { label: "Choose a service", action: { kind: "library" } },
         },
         {
           id: "first-task",
-          title: "Give it a first task with that account",
-          explain: "For example, ask it to summarise today's unread emails.",
+          title: "Give it a first task with that service",
+          explain: "For example, ask what needs your attention there this week.",
           done:
             ticks.connect !== undefined && members.some((each) => repliedAfter(seen, each.id, ticks.connect)),
-          button: chat("Summarise my unread emails from today in a few lines."),
+          button: chat("Look at the service I just connected and tell me in a few lines what needs my attention this week."),
         },
       );
       break;
     }
-    case "schedule": {
+    case "marketing": {
       steps.push(
         {
           id: "job",
-          title: "Tell the agent what should happen and when",
+          title: "Ask for a content plan every week",
           explain: "Catervas calls this a job. It wakes the agent up at the time you say, even when you are away.",
           done: jobs.length > 0,
-          button: chat("Every weekday at 9, write me a short summary of what changed in this workspace."),
+          button: chat("Every Monday at 9, write a plan of three posts for this week as a page in this workspace."),
         },
         {
           id: "run",
           title: "Run it once now",
-          explain: "So you see the result today, without waiting for its first time. Every job of the workspace is under Schedule, on the dark bar on the left.",
+          explain: "So you see the first plan today, without waiting for Monday. Every job of the workspace is under Schedule, on the dark bar on the left.",
           done: jobs.some((job) => job.last?.state === "done"),
           button: group ? { label: "Open Schedule", action: { kind: "workspace", groupId: group.id, tab: "jobs" } } : null,
         },
@@ -272,13 +269,13 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
       );
       break;
     }
-    case "explore": {
+    case "other": {
       steps.push({
         id: "hello",
-        title: "Say hello and ask it something",
-        explain: "Anything at all, such as a shopping list for a picnic.",
+        title: "Say hello and tell it about the project",
+        explain: "Say what the project is and what you want done first. The agent remembers it for this workspace only.",
         done: members.some((each) => seen.firstUse.replies[each.id] !== undefined),
-        button: chat("Hello! What can you help me with?"),
+        button: chat("Hello! This project is about … What can you help me with first?"),
       });
       break;
     }
