@@ -26,7 +26,7 @@ export class TestAgentProxy extends AgentProxy {
 }
 
 /** What the tests change for every agent's object: the image's version, as after a release, and the idle time. */
-export const agentSettings = { imageVersion: "v1", idleMs: 1_000 as number | undefined, subscriptions: true, waitRetryMs: 60_000, waitLimitMs: 3_600_000 };
+export const agentSettings = { imageVersion: "v1", idleMs: 1_000 as number | undefined, subscriptions: true, waitRetryMs: 60_000, waitLimitMs: 3_600_000, longestAwakeMs: undefined as number | undefined };
 
 /** The cap on agents awake in each workspace of `WorkspaceObject`, the binding agents use. None unless a test sets one. */
 export const workspaceCaps: { workspace?: number; organisation?: number } = {};
@@ -135,6 +135,9 @@ export class TestAgentObject extends AgentObject {
         },
         get waitLimitMs() {
           return agentSettings.waitLimitMs;
+        },
+        get longestAwakeMs() {
+          return agentSettings.longestAwakeMs;
         },
       },
     };

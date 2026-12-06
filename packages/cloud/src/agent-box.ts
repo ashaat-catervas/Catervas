@@ -44,6 +44,16 @@ export function instanceOf(size: BoxSize): string | { vcpu: number; memoryMib: n
   return size === "small" ? { vcpu: 0.25, memoryMib: 1024, diskMb: 8000 } : size;
 }
 
+/** The largest size an agent reaches by itself where the deployment names none. */
+export const AUTO_SIZE_CAP: BoxSize = "standard-2";
+
+/** The size after this one, or null at the largest or past the deployment's cap (`AGENT_SIZE_CAP`). */
+export function cappedNextSize(size: BoxSize, cap: string | undefined): BoxSize | null {
+  const next = nextSize(size);
+  const most = SIZES.includes(cap as BoxSize) ? (cap as BoxSize) : AUTO_SIZE_CAP;
+  return next && SIZES.indexOf(next) <= SIZES.indexOf(most) ? next : null;
+}
+
 /** The size after this one, or null at the largest. */
 export function nextSize(size: BoxSize): BoxSize | null {
   return SIZES[SIZES.indexOf(size) + 1] ?? null;
