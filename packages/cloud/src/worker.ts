@@ -94,7 +94,8 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
 /**
  * The agent programs an agent in the cloud can run, in the form of the daemon's `HarnessView`. The shared image holds
  * both, so each is always installed and never installed by a person. Which ones new agents may run is the
- * deployment's choice (`CLOUD_PROGRAMS`): Goose only, unless it says otherwise (owner, 5 December 2026).
+ * deployment's choice (`CLOUD_PROGRAMS`): Goose only, unless it says otherwise (owner, 5 December 2026). Staging also
+ * offers Claude Code since the owner's word of 6 December 2026; production offers it only after Anthropic's Commercial Terms.
  */
 const ALL_CLOUD_HARNESSES: HarnessView[] = [
   {
