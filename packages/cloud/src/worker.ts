@@ -640,7 +640,10 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     table.get("/api/agents", async () => {
       const views: CloudAgentView[] = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
-        const kept = new Map((await stubOf(entry.spec.id).agentViews()).map((view) => [view.id, view]));
+        // A workspace emptied by a delete or a close that stopped halfway is left out, and its agents are not asked.
+        const listed = await stubOf(entry.spec.id).agentViews();
+        if (!listed) continue;
+        const kept = new Map(listed.map((view) => [view.id, view]));
         let people: Awaited<ReturnType<typeof peopleOf>> | null = null;
         for (const agent of await accounts.agentsOf(entry.spec.id)) {
           const view = kept.get(agent.id);
@@ -665,6 +668,7 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       const answered = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
         const inbox = await stubOf(entry.spec.id).inbox();
+        if (!inbox) continue;
         const views = new Map(inbox.views.map((view) => [view.id, view]));
         const sentAnswers = new Set(inbox.answeredBy);
         answered.push(...inbox.answered);

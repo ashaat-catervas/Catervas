@@ -159,6 +159,9 @@ describe("handing a workspace over to its client, in the cloud", () => {
       const goals = await call(who, "GET", "/api/goals");
       expect(goals.status).toBe(200);
       expect(goals.body.map((each: { groupId: string }) => each.groupId)).not.toContain(group);
+      for (const list of ["/api/jobs", "/api/agents", "/api/approvals", "/api/notices", "/api/first-use"]) {
+        expect({ list, status: (await call(who, "GET", list)).status }).toEqual({ list, status: 200 });
+      }
     }
     expect((await call("ada", "GET", "/api/groups")).body.map((each: { id: string }) => each.id)).toContain(kept);
     expect((await call("ada", "GET", "/api/goals")).body.map((each: { groupId: string }) => each.groupId)).toContain(kept);

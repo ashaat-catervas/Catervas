@@ -666,13 +666,13 @@ describe("an agent's object", () => {
     const own = (await call("ada", "GET", `/api/agents/${id}`)).body;
     const listed = (await call("ada", "GET", "/api/agents")).body.find((each: { id: string }) => each.id === id);
     expect(listed).toMatchObject({ id, name: own.name, state: own.state, asleep: own.asleep });
-    expect((await workspace.agentViews()).map((view) => view.id)).toContain(id);
+    expect((await workspace.agentViews())!.map((view) => view.id)).toContain(id);
     // An agent whose view the workspace does not hold, as one made before the views were kept, is read itself,
     // and its workspace keeps the view from then on.
     await runInDurableObject(workspace, async (_instance, state) => state.storage.kv.delete(`catervas.agent-view:${id}`));
-    expect((await workspace.agentViews()).map((view) => view.id)).not.toContain(id);
+    expect((await workspace.agentViews())!.map((view) => view.id)).not.toContain(id);
     expect((await call("ada", "GET", "/api/agents")).body.map((each: { id: string }) => each.id)).toContain(id);
-    expect((await workspace.agentViews()).map((view) => view.id)).toContain(id);
+    expect((await workspace.agentViews())!.map((view) => view.id)).toContain(id);
   });
 
   it("saves an Owner's changes to the agent's settings, refuses a name taken in the workspace and what the cloud decides, and refuses a Member", async () => {

@@ -522,7 +522,7 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
 
   /** How each of the workspace's jobs stands, for the Jobs screen. */
   async jobStatuses(): Promise<JobStatus[]> {
-    return this.workspace.specOrNull() ? this.workspace.jobs.statuses() : [];
+    return this.holdsWorkspace() ? this.workspace.jobs.statuses() : [];
   }
 
   /** The workspace's goal and how it stands, for the list of every workspace's goal. */
@@ -697,18 +697,23 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   /**
    * What the Inbox shows for this workspace, from what its agents sent: each agent's last view, with what it waits
    * on, and the requests people answered lately. The Worker then makes one call to each workspace, not one to each
-   * agent, one after another (scaling study, step 3). `answered` lists the agents that sent their answers.
+   * agent, one after another (scaling study, step 3). `answered` lists the agents that sent their answers. Null
+   * when this object holds no workspace, as after a close that stopped halfway, so that its agents are not asked.
    */
-  async inbox(): Promise<{ views: CloudAgentView[]; answered: AnsweredApproval[]; answeredBy: string[] }> {
+  async inbox(): Promise<{ views: CloudAgentView[]; answered: AnsweredApproval[]; answeredBy: string[] } | null> {
+    const views = await this.agentViews();
+    if (!views) return null;
     const kept = [...this.ctx.storage.kv.list<AnsweredApproval[]>({ prefix: ANSWERED_KEY })];
     return {
-      views: await this.agentViews(),
+      views,
       answered: kept.flatMap(([, list]) => list),
       answeredBy: kept.map(([key]) => key.slice(ANSWERED_KEY.length)),
     };
   }
 
-  async agentViews(): Promise<CloudAgentView[]> {
+  /** Every agent's last view, or null when this object holds no workspace (card kcard_5d718d3e25). */
+  async agentViews(): Promise<CloudAgentView[] | null> {
+    if (!this.holdsWorkspace()) return null;
     const people = this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? [];
     return [...this.ctx.storage.kv.list<CloudAgentView>({ prefix: VIEW_KEY })].map(([, view]) => withFirstReaders(view, people));
   }
