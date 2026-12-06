@@ -153,6 +153,9 @@ export interface SpendingView {
   priced: boolean;
 }
 
+/** The key under which the time of each agent's last finished reply is kept, followed by the agent's id. */
+const REPLIED = "onboarding.replied.";
+
 /** The two kinds of model key: an API key from the Claude Console, or a Claude subscription token from `claude setup-token`. */
 export type ModelKeyKind = "api-key" | "subscription-token";
 
@@ -606,6 +609,15 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   /** Called by an agent's object: a reply began or ended, or the agent waits for a person. */
   async agentTurnNews(agentId: string, news: TurnNews): Promise<void> {
     this.workspace.notices.onEvent(agentId, news);
+    // The onboarding's checklist ticks a step when an agent finished a reply, as a person's own computer records it.
+    if (news.kind === "ended" && news.reason === "done") this.ctx.storage.kv.put(`${REPLIED}${agentId}`, Date.now());
+  }
+
+  /** When each agent of this workspace last finished a reply, by the agent's id, for the onboarding's checklist. */
+  async lastReplies(): Promise<Record<string, number>> {
+    const replies: Record<string, number> = {};
+    for (const [key, at] of this.ctx.storage.kv.list<number>({ prefix: REPLIED })) replies[key.slice(REPLIED.length)] = at;
+    return replies;
   }
 
   /**

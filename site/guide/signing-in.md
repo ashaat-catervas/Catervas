@@ -126,7 +126,13 @@ An Owner adds someone on the workspace's **Members** tab by their email address.
 
 A person who signs in with an email address that nobody invited sees a page that says that Catervas Cloud is open to invited people only. The page links to the waitlist and lets the person sign in with another email address.
 
-While Catervas in the cloud is open to invited people only, only its first Owners make workspaces and invite people. An Owner of a workspace who is not a first Owner does not see **New workspace** or **Add someone**. One person can invite at most 20 people in one day.
+While Catervas in the cloud is open to invited people only, each invited person starts alone:
+
+1. A first Owner invites a new person under **Invite a new person to Catervas Cloud** on the **Members** tab. This invitation names no workspace, and it ends after seven days.
+2. The person signs in, answers the first question about what Catervas will help with, and makes a workspace of their own.
+3. After that, any Owner of a workspace can add the person to it on its **Members** tab. The person joins at once.
+
+The **Members** tab adds only people who already signed in. One person can invite at most 20 people in one day.
 
 ## If an agent says it is not signed in
 

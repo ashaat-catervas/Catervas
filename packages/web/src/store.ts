@@ -246,6 +246,14 @@ export interface State {
 /** The sections of an agent's settings panel. */
 export type SettingsSection = "details" | "general" | "instructions" | "access" | "harness" | "safety" | "manage";
 
+/** An invitation to Catervas Cloud itself, as `GET /api/cloud-invitations` gives it. */
+export interface CloudInvitation {
+  email: string;
+  invitedBy: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 export class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -3098,6 +3106,20 @@ class Store {
   /** Ask someone to join a workspace. They join when they first sign in with this email address. */
   invite(groupId: string, email: string, role: "owner" | "member"): Promise<boolean> {
     return this.peopleChange(groupId, () => call<Members>("POST", `/api/groups/${groupId}/invitations`, { email: email.trim(), role }));
+  }
+
+  /** The open and ended invitations to Catervas Cloud itself, which only its first Owners read. */
+  cloudInvitations(): Promise<CloudInvitation[] | undefined> {
+    return this.attempt(() => call<CloudInvitation[]>("GET", "/api/cloud-invitations"), "cloud-invitations");
+  }
+
+  /** Invite a new person to Catervas Cloud, with no workspace: they sign in and start alone. */
+  inviteToCloud(email: string): Promise<CloudInvitation[] | undefined> {
+    return this.attempt(() => call<CloudInvitation[]>("POST", "/api/cloud-invitations", { email: email.trim() }), "cloud-invitations");
+  }
+
+  cancelCloudInvitation(email: string): Promise<CloudInvitation[] | undefined> {
+    return this.attempt(() => call<CloudInvitation[]>("DELETE", `/api/cloud-invitations/${encodeURIComponent(email)}`), "cloud-invitations");
   }
 
   cancelInvitation(groupId: string, invitationId: string): Promise<boolean> {
