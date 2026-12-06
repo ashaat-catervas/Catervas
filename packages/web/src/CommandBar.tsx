@@ -4,7 +4,7 @@ import { chatAgentsIn } from "./goal";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createElement } from "react";
 import { iconFor, toneFor } from "./itemIcon";
-import { itemHits, matchesQuery, queryRank, type ItemSection } from "./itemSearch";
+import { itemHits, matchesQuery, type ItemSection } from "./itemSearch";
 import { PageMark } from "./PageTree";
 import { WorkspaceMark } from "./Rail";
 import { store, useCatervas } from "./store";
@@ -13,7 +13,7 @@ import { Seal, StatusDot, statusOf } from "./ui";
 import { foldersOf, itemsOf } from "./workspaceItems";
 import { openDirectory } from "./Directory";
 import { BoardSymbol, HomeSymbol, LibrarySymbol, WaitingSymbol } from "./placeSymbols";
-import { commandWorkspace, newThingTitle, pagesFoundInside } from "./commandActions";
+import { commandRank, commandWorkspace, newThingTitle, PAGE_TEXT_MIN_LETTERS, pagesFoundInside } from "./commandActions";
 
 interface Entry {
   id: string;
@@ -26,6 +26,8 @@ interface Entry {
   section: "Go to" | "Agents" | "Workspaces" | ItemSection | "Cards" | "Actions";
   /** Shown only once something has been typed, so the empty list stays short. */
   onlyWhenSearching?: boolean;
+  /** True for an action that makes something new from the words typed, which comes after everything found. */
+  makesNew?: boolean;
   run: () => void;
 }
 
@@ -58,9 +60,13 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
       void store.searchCards(here, words).then((cards) => {
         if (current) setCardHits({ words, cards: cards.slice(0, 8) });
       });
-      void store.searchPageText(here, words).then((pages) => {
-        if (current) setPageHits({ words, pages });
-      });
+      // The text of every page is read for this search, so it waits for a third letter, which most pages do not
+      // all hold.
+      if (words.length >= PAGE_TEXT_MIN_LETTERS) {
+        void store.searchPageText(here, words).then((pages) => {
+          if (current) setPageHits({ words, pages });
+        });
+      } else setPageHits({ words: "", pages: [] });
     }, 150);
     return () => {
       current = false;
@@ -257,6 +263,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
           icon: <Plus size={14} />,
           section: "Actions",
           onlyWhenSearching: true,
+          makesNew: true,
           run: () => void store.addCardAndOpen(hereGroup.id, title),
         },
         {
@@ -267,6 +274,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
           icon: <FileText size={14} />,
           section: "Actions",
           onlyWhenSearching: true,
+          makesNew: true,
           run: () => void store.createItem(hereGroup.id, "page", title),
         },
       );
@@ -304,9 +312,9 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
   // comes first. So typing a page's whole name opens that page, not a screen that only mentions the words.
   const groupsOf = SECTIONS.map((section) => {
     const inSection = shown.filter((entry) => entry.section === section);
-    return searching ? [...inSection].sort((a, b) => queryRank(a, query) - queryRank(b, query)) : inSection;
+    return searching ? [...inSection].sort((a, b) => commandRank(a, query) - commandRank(b, query)) : inSection;
   });
-  const best = (entries: Entry[]) => (entries.length === 0 ? 99 : queryRank(entries[0]!, query));
+  const best = (entries: Entry[]) => (entries.length === 0 ? 99 : commandRank(entries[0]!, query));
   const ordered = (searching ? [...groupsOf].sort((a, b) => best(a) - best(b)) : groupsOf).flat();
   const pick = Math.min(active, Math.max(0, ordered.length - 1));
   // The highlighted entry is kept in view, so Enter never runs one the person cannot see.

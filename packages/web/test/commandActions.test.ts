@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandWorkspace, newThingTitle, pagesFoundInside } from "../src/commandActions";
+import { commandRank, commandWorkspace, newThingTitle, pagesFoundInside } from "../src/commandActions";
 
 describe("the command bar's actions", () => {
   const groups = [{ id: "grp_a" }, { id: "grp_b" }];
@@ -24,5 +24,12 @@ describe("the command bar's actions", () => {
       { id: "page_c", name: "Refunds", line: null },
     ];
     expect(pagesFoundInside(hits, (id) => id === "page_b")).toEqual([{ id: "page_a", name: "Billing", line: "A refund is paid within 14 days." }]);
+  });
+
+  it("puts a page found by a line of its text before the actions that make something new", () => {
+    const foundInside = commandRank({ label: "Billing" }, "reminder");
+    const newCard = commandRank({ label: "New card: reminder", makesNew: true }, "reminder");
+    expect(foundInside).toBeLessThan(newCard);
+    expect(commandRank({ label: "Reminder rules" }, "reminder")).toBeLessThan(foundInside);
   });
 });
