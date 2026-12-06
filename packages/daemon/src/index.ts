@@ -77,6 +77,7 @@ export type { SlackStatus } from "./slack-bridge.js";
 export type { ConnectedPage, DeletedPage, PageConnections, PageContent, PageVersion, FolderSummary, ItemKind, WorkspaceItem, WorkspaceItemSummary } from "./items.js";
 export type { PageChange, VersionInfo } from "./page-store.js";
 export type { KanbanAssignee, KanbanBoard, KanbanCardDetail, KanbanCardView, KanbanColumnView, KanbanComment, KanbanPlace } from "./kanban.js";
+export type { PageTextHit } from "./page-search.js";
 export { KANBAN_PAGE_SIZE } from "./kanban.js";
 export type { AgentDraftView, MailboxSettings, MailboxView, MailLevel, MailListItem, MailListView, MailMessageView, MailTag } from "./email-sources.js";
 export type { DomainAliasView, DomainEmailList, DomainEmailSummary, DomainEmailView, DomainMailView, MailDomainView } from "./domain-mail.js";

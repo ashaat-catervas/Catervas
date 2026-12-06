@@ -30,6 +30,7 @@ import type { Toolchain } from "@catervas/runtimes";
 import { createBackup, listBackups } from "./backup.js";
 import { catalogOffered, skillCatalogEntries } from "./catalog.js";
 import { kanbanPageQuery, type KanbanBoard } from "./kanban.js";
+import { pageTextAnswer } from "./page-search.js";
 import { isAppProvider, type AppProvider, type OwnApps } from "./own-apps.js";
 import type { SignInRelay } from "./sign-in-relay.js";
 import { ECOSYSTEMS } from "./ecosystems.js";
@@ -1189,6 +1190,11 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.group(request.params.id);
     const before = Number(request.query?.before);
     return manager.activity(request.params.id, Number.isInteger(before) && before > 0 ? before : null);
+  });
+  // The pages whose name or text holds the words, for the command bar's search (card kcard_c288074ce2).
+  routes.get<{ Params: Params; Querystring: { words?: string } }>("/api/groups/:id/pages/search", async (request) => {
+    manager.group(request.params.id);
+    return pageTextAnswer(manager.items.searchPages(request.params.id, String(request.query?.words ?? "").slice(0, 200)));
   });
   routes.get<{ Params: Params }>("/api/groups/:id/kanban", async (request) => {
     manager.group(request.params.id);
