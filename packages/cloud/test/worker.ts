@@ -156,7 +156,7 @@ export const TEST_PRICES: PriceTable = {
 /** A workspace's object as a deployment plugs its prices in. */
 export class WorkspaceObject extends CloudWorkspaceObject {
   protected override pieces(): WorkspacePieces {
-    return { ...super.pieces(), prices: TEST_PRICES, containerCaps: workspaceCaps };
+    return { ...super.pieces(), prices: TEST_PRICES, containerCaps: workspaceCaps, send: standInServices };
   }
 }
 

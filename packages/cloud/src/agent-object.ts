@@ -1194,12 +1194,20 @@ export class AgentObject extends DurableObject<CloudEnv> {
 
   /** The agent's GitHub sign-in for the proxy, renewed first when GitHub is about to end it. */
   async gitHubToken(): Promise<string | undefined> {
-    return this.connections.gitHubToken(await this.gitHubConfig());
+    const own = await this.connections.gitHubToken(await this.gitHubConfig());
+    if (own) return own;
+    // An agent with no GitHub sign-in of its own uses its workspace's, as on a person's own computer.
+    return (await this.workspace()?.gitHubTokenFor(this.agentId()).catch(() => undefined)) ?? undefined;
   }
 
-  /** The repositories the agent's GitHub sign-in may reach, as "owner/name"; none listed means all it can. */
+  /**
+   * The repositories the agent's GitHub sign-in may reach, as "owner/name"; none listed means all it can. An agent
+   * on its workspace's sign-in follows the workspace's list, unless an Owner gave the agent a list of its own.
+   */
   async gitHubRepositories(): Promise<string[]> {
-    return this.get<string[]>(K.githubRepos) ?? [];
+    const own = this.get<string[]>(K.githubRepos) ?? [];
+    if (own.length > 0 || this.vault.entry("github-token")) return own;
+    return (await this.workspace()?.gitHubRepositoriesFor(this.agentId()).catch(() => [])) ?? [];
   }
 
   async setGitHubRepositories(repositories: string[]): Promise<string[]> {

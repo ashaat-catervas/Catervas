@@ -32,6 +32,7 @@ import { LoggedUsageLine, type CloudLimits } from "./sockets.js";
 import { costOf, dollars, freshSpending, mayCall, monthOf, WARN_SHARE, type ModelUse, type PriceTable, type SpendingState } from "./spending.js";
 import { objectSql } from "./sql-object.js";
 import { ObjectVault, type VaultEntry } from "./vault.js";
+import { AgentConnections, gitHubConfigOf, type Send } from "./agent-connections.js";
 import { Workspace, type WorkspaceNews } from "./workspace.js";
 import { workspaceRoutes } from "./workspace-routes.js";
 import { WELCOME_PAGE_EMOJI, WELCOME_PAGE_NAME, welcomePageMarkdown } from "../../daemon/src/welcome-page.js";
@@ -113,6 +114,8 @@ export interface WorkspacePieces {
    * yet (their plan waits), so the built-in piece answers null and the organisation's cap does not apply.
    */
   organisationOf(groupId: string): Promise<string | null>;
+  /** How a call leaves for a service on the internet, such as GitHub's sign-in. The tests give a stand-in. */
+  send?: Send;
 }
 
 /** A positive whole number from a deployment's setting, or nothing. */
@@ -152,6 +155,18 @@ export interface SpendingView {
   /** Whether the deployment has prices to count in money. */
   priced: boolean;
 }
+
+/** A piece of work whose refusal travels back to the Worker with its status, as the agents' objects answer. */
+async function guarded<T>(work: () => Promise<T>): Promise<Answer<T>> {
+  try {
+    return { value: await work() };
+  } catch (error) {
+    return { refused: { status: error instanceof CatervasError ? error.status : 502, message: (error as Error).message } };
+  }
+}
+
+/** The repositories every agent of the workspace may work on, set on the workspace's GitHub panel. */
+const GITHUB_REPOSITORIES = "github.repositories";
 
 /** The key under which the time of each agent's last finished reply is kept, followed by the agent's id. */
 const REPLIED = "onboarding.replied.";
@@ -356,6 +371,58 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       containerCaps: { workspace: settingNumber(this.env.WORKSPACE_CONTAINER_CEILING), organisation: settingNumber(this.env.ORGANISATION_CONTAINER_CEILING) },
       organisationOf: async () => null,
     };
+  }
+
+  // The workspace's own GitHub sign-in, which every agent of the workspace uses when it has none of its own, as the
+  // GitHub button at the top of a workspace does on a person's own computer (owner, 6 December 2026). It is signed in
+  // the same way as one agent: a short code that an Owner confirms on github.com.
+
+  private gitHubSignIn(): AgentConnections {
+    const send = this.pieces().send ?? ((input, init) => fetch(input, init));
+    return new AgentConnections(this.ctx.storage.kv, this.vault, async () => null, () => this.workspace.spec().id, send);
+  }
+
+  async beginGitHub(): Promise<Answer<unknown>> {
+    return guarded(async () => this.gitHubSignIn().beginGitHub(await gitHubConfigOf(this.env)));
+  }
+
+  async gitHubAttempt(attemptId: string): Promise<Answer<unknown>> {
+    return guarded(async () => this.gitHubSignIn().gitHubAttempt(attemptId, await gitHubConfigOf(this.env)));
+  }
+
+  /** The account the workspace is signed in as, and the repositories its agents may work on. */
+  async gitHubStatus(): Promise<{ signedIn: boolean; login: string | null; at: number | null; repositories: string[] }> {
+    const account = this.gitHubSignIn().gitHubAccount();
+    return {
+      signedIn: this.vault.entry("github-token") !== null,
+      login: account?.login ?? null,
+      at: account?.at ?? null,
+      repositories: this.ctx.storage.kv.get<string[]>(GITHUB_REPOSITORIES) ?? [],
+    };
+  }
+
+  async forgetGitHub(): Promise<void> {
+    this.vault.remove("github-token");
+    this.gitHubSignIn().forgetGitHubAccount();
+  }
+
+  /** The repositories every agent of the workspace may work on, as "owner/name"; none means every one. */
+  async setGitHubRepositories(repositories: string[]): Promise<string[]> {
+    const clean = [...new Set(repositories.map((each) => each.trim().toLowerCase()))].filter((each) => /^[\w.-]+\/[\w.-]+$/.test(each));
+    if (clean.length > 0) this.ctx.storage.kv.put(GITHUB_REPOSITORIES, clean);
+    else this.ctx.storage.kv.delete(GITHUB_REPOSITORIES);
+    return clean;
+  }
+
+  /** For an agent of this workspace only: the workspace's GitHub sign-in, renewed when GitHub is about to end it. */
+  async gitHubTokenFor(agentId: string): Promise<string | undefined> {
+    if (!this.isAgent(agentId)) return undefined;
+    return this.gitHubSignIn().gitHubToken(await gitHubConfigOf(this.env));
+  }
+
+  /** For an agent of this workspace only: the repositories the workspace allows. */
+  async gitHubRepositoriesFor(agentId: string): Promise<string[]> {
+    return this.isAgent(agentId) ? (this.ctx.storage.kv.get<string[]>(GITHUB_REPOSITORIES) ?? []) : [];
   }
 
   // Called by the Worker.

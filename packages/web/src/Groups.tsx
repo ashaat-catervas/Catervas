@@ -60,7 +60,8 @@ import { WorkspaceExport } from "./WorkspaceExport";
 import { VisibilityApp, VisibilityInvite } from "./Visibility";
 import { WorkspaceNameSection, WorkspaceSettings } from "./WorkspaceSettings";
 import { WorkspaceHandover } from "./WorkspaceHandover";
-import { mayInvite, mayMakeWorkspaces, showsMembers } from "./people";
+import { mayInvite, mayMakeWorkspaces, mayManagePeople, showsMembers } from "./people";
+import { CloudWorkspaceGitHubButton } from "./CloudWorkspaceGitHub";
 import { Button, FIELD, PageHeader, ROW, rowTone, Seal, StatusDot, statusOf } from "./ui";
 
 /** A form's button becomes the main button once there is something to send. */
@@ -474,10 +475,17 @@ function Workspace({
             />
           )}
           {/* The workspace's GitHub account sits at the right end of the tab row (the owner's wish of 27 November 2026). */}
-          {offers.github && (
+          {offers.github ? (
             <span className="ml-auto flex min-w-0 shrink-0 items-center pl-2">
               <WorkspaceGitHubButton group={group} github={github} />
             </span>
+          ) : (
+            // In the cloud the workspace signs in to GitHub by itself, with a code (owner, 6 December 2026).
+            offers.hostedAgents && (
+              <span className="ml-auto flex min-w-0 shrink-0 items-center pl-2">
+                <CloudWorkspaceGitHubButton group={group} owner={mayManagePeople(groupPeople)} />
+              </span>
+            )
           )}
         </div>
       </header>
