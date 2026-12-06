@@ -1147,6 +1147,12 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.group(request.params.id);
     return manager.spending(request.params.id);
   });
+  // What the workspace's agents did, and as which account, newest first; "before" pages back through older entries.
+  routes.get<{ Params: Params; Querystring: { before?: string } }>("/api/groups/:id/activity", async (request) => {
+    manager.group(request.params.id);
+    const before = Number(request.query?.before);
+    return manager.activity(request.params.id, Number.isInteger(before) && before > 0 ? before : null);
+  });
   routes.get<{ Params: Params }>("/api/groups/:id/kanban", async (request) => {
     manager.group(request.params.id);
     return manager.kanban.boardPage(request.params.id, kanbanPageQuery(request.query));
@@ -1701,6 +1707,11 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       if (inGroup(groupId)) send({ type: "spending", groupId });
     };
     manager.on("spending", onSpending);
+    // An agent did something the workspace's record notes: the dashboard reads the record again if it shows it.
+    const onActivity = (groupId: string) => {
+      if (inGroup(groupId)) send({ type: "activity", groupId });
+    };
+    manager.on("activity", onActivity);
     // What an agent does with a card changed: only the card's id is sent, and an open card reads its work again.
     const onCardWork = (groupId: string, cardId: string, agentId: string) => {
       if (inGroup(groupId) && seesAgentId(agentId)) send({ type: "cardWork", groupId, cardId });
@@ -1770,6 +1781,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       options.firstUse.off("changed", onFirstUse);
       manager.off("groups", onGroups);
       manager.off("spending", onSpending);
+      manager.off("activity", onActivity);
       manager.off("cardWork", onCardWork);
       manager.off("event", onEvent);
       manager.off("agent", onAgent);

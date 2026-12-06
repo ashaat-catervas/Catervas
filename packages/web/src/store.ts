@@ -1,6 +1,6 @@
 import { LOOSE_SPACE, workspaceOnScreen } from "./space";
 import { useSyncExternalStore } from "react";
-import { EVERYTHING_OFFERED, type AccessChange, type AccessView, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type ConnectorConfig, type DesignChange, type HostOffers, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
+import { EVERYTHING_OFFERED, type ActivityPage, type AccessChange, type AccessView, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type ConnectorConfig, type DesignChange, type HostOffers, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
 import { itemsOf, type FolderSummary, type Makeable, type WorkspaceItemSummary } from "./workspaceItems";
 import { movedWords, placeOf } from "./pageTree";
 import { deletedWords, restoredWords } from "./pageVersions";
@@ -159,6 +159,8 @@ export interface State {
   kanban: Record<string, KanbanBoard>;
   /** How many times each workspace's spending changed, so that the amount beside its name reads it again. */
   spendingChanges: Record<string, number>;
+  /** How many times each workspace's record of its agents' actions changed, so that an open Activity tab reads it again. */
+  activityChanges: Record<string, number>;
   /** How many times the work of each card changed, by the card's id, so that an open card reads it again. */
   cardWorkChanges: Record<string, number>;
   /** How many times each workspace's mailbox changed, so that the Email place reads it again. */
@@ -335,6 +337,7 @@ class Store {
     openAgentJob: null,
     kanban: {},
     spendingChanges: {},
+    activityChanges: {},
     cardWorkChanges: {},
     emailChanges: {},
     mailChecks: {},
@@ -1213,6 +1216,9 @@ class Store {
     } else if (message.type === "spending") {
       const groupId = message.groupId as string;
       this.set({ spendingChanges: { ...this.state.spendingChanges, [groupId]: (this.state.spendingChanges[groupId] ?? 0) + 1 } });
+    } else if (message.type === "activity") {
+      const groupId = message.groupId as string;
+      this.set({ activityChanges: { ...this.state.activityChanges, [groupId]: (this.state.activityChanges[groupId] ?? 0) + 1 } });
     } else if (message.type === "presence") {
       const viewers = message as ItemViewers & { type: string };
       this.set({ viewers: { ...this.state.viewers, [viewers.itemId]: { itemId: viewers.itemId, people: viewers.people, agents: viewers.agents } } });
@@ -3122,6 +3128,11 @@ class Store {
     return this.attempt(() => call<WorkspaceSpending>("GET", `/api/groups/${groupId}/spending-by-month`));
   }
 
+  /** A workspace's record of what its agents did, newest first; "before" reads the entries older than that one. */
+  loadActivity(groupId: string, before: number | null = null): Promise<ActivityPage | undefined> {
+    return this.attempt(() => call<ActivityPage>("GET", `/api/groups/${groupId}/activity${before !== null ? `?before=${before}` : ""}`));
+  }
+
   loadKanbanCard(groupId: string, cardId: string): Promise<KanbanCardDetail | undefined> {
     return this.attempt(() => call<KanbanCardDetail>("GET", `/api/groups/${groupId}/kanban/cards/${cardId}`));
   }
@@ -4020,7 +4031,7 @@ const MOVES: (keyof State)[] = [
 ];
 
 /** The tabs of a workspace's page. */
-export type WorkspaceTab = "overview" | "list" | "goal" | "board" | "email" | "jobs" | "pages" | "files" | "whiteboards" | "visibility" | "items" | "access" | "members" | "keys" | "settings";
+export type WorkspaceTab = "overview" | "list" | "goal" | "board" | "email" | "jobs" | "activity" | "pages" | "files" | "whiteboards" | "visibility" | "items" | "access" | "members" | "keys" | "settings";
 
 export const store = new Store();
 

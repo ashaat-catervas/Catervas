@@ -29,6 +29,11 @@ export interface HostOffers {
    */
   monthSpending: boolean;
   /**
+   * The record of what a workspace's agents did, and as which account, on the workspace's Activity tab. The cloud keeps
+   * each agent's events in the agent's own object, so it does not offer the record yet.
+   */
+  activity: boolean;
+  /**
    * Each workspace's own mailbox, an Outlook account an Owner signs in to on the Email place: the person reads and
    * writes email there, and the workspace's agents read it, write drafts and ask to send. The workspace owns the
    * mailbox; a person cannot connect a private mailbox of their own (owner, 5 December 2026).
@@ -85,6 +90,7 @@ export const EVERYTHING_OFFERED: HostOffers = {
   jobs: true,
   loops: true,
   monthSpending: true,
+  activity: true,
   email: true,
   exports: true,
   connectorAccess: true,
