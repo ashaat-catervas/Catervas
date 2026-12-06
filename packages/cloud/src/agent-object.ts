@@ -374,6 +374,8 @@ export interface CloudAgentView {
   /** True while its container sleeps; it wakes with its next message. */
   asleep: boolean;
   activity: "idle" | "busy" | "awaiting-approval";
+  /** Whether the agent's program, awake now, can read a message in the middle of its work (Send now in the chat). */
+  canSteer: boolean;
   error: string | null;
   size: BoxSize;
   /** What waits for a person. `askedOf` is turned into the daemon's `askFirst` by whoever knows the workspace's people. */
@@ -399,6 +401,8 @@ const K = {
   size: "agent.size",
   token: "agent.token",
   canResume: "agent.can-resume",
+  /** Whether the harness said at its start that it can read a message in the middle of a turn. */
+  canSteer: "agent.can-steer",
   stats: "agent.stats",
   oomSeen: "agent.oom-seen",
   raise: "agent.raise",
@@ -693,6 +697,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       state: record.state,
       asleep: !awake && record.state === "stopped",
       activity: requests.length > 0 ? "awaiting-approval" : busy.length > 0 ? "busy" : "idle",
+      canSteer: awake && this.get<boolean>(K.canSteer) === true,
       error: record.error,
       size: this.size(),
       pendingPermissions: requests.map(({ id, sessionId, tool, toolKind, options, askedOf, at }) => ({ id, sessionId, tool, toolKind, options, askedOf: askedOf ?? null, askedAt: at })),
@@ -1390,6 +1395,17 @@ export class AgentObject extends DurableObject<CloudEnv> {
       await this.prompt(call.params.session!, text, { personId: person.id, name: person.name ?? person.email ?? "Someone" }, turn, uploads);
       return reply.code(202).send({ ok: true });
     });
+    // A message for the agent's turn that is going, which it reads at its next pause and works on without stopping, as
+    // on a person's own computer. The answer says "steered", or "sent" when no turn was going and the message was saved
+    // to start the next reply.
+    table.post<P>("/api/agents/:id/sessions/:session/steer", async (call, reply) => {
+      const given = (call.body ?? {}) as { text?: unknown };
+      if (typeof given.text !== "string" || given.text.trim() === "") throw new CatervasError(400, "Write a message to send.");
+      await this.refuseChatOfJobsOnly(call.params.session!);
+      const person = personOf(call);
+      const outcome = await this.steer(call.params.session!, given.text, { personId: person.id, name: person.name ?? person.email ?? "Someone" });
+      return reply.code(202).send({ ok: true, outcome });
+    });
     // A file for a message the person is writing, sent on its own as raw bytes, as on a person's own computer.
     table.post<P>("/api/agents/:id/uploads", { bodyLimit: MAX_ATTACHMENT_BYTES + 1024 }, async (call, reply) => {
       const name = (call.query as Record<string, string> | undefined)?.name ?? "";
@@ -1751,6 +1767,44 @@ export class AgentObject extends DurableObject<CloudEnv> {
       { id: newId("msg"), sessionId, text, author, at: Date.now(), turn: turn ?? newTurnId(), ...(uploads.length > 0 && { uploads }) } satisfies Waiting,
     ]);
     this.ctx.waitUntil(this.serial(() => this.deliver()).catch(() => undefined));
+  }
+
+  /**
+   * Give a message to the agent's turn that is going in a conversation, as `manager.steer` does on a person's own
+   * computer (owner, 5 December 2026). The turn stays one turn, so the conversation stays busy until the steered work
+   * is over, and saved messages still wait for its end. When no turn is going, or it ended on the way, the message is
+   * saved as an ordinary one and the answer says "sent". A harness that cannot steer is refused, and the dashboard
+   * keeps the message waiting instead.
+   */
+  private async steer(sessionId: string, text: string, author: NonNullable<Waiting["author"]>): Promise<"steered" | "sent"> {
+    const record = this.record();
+    const stored = this.store.getSession(record.spec.id, sessionId);
+    if (!stored) throw new CatervasError(404, "There is no conversation with that id.");
+    if (!this.link || this.box?.running !== true || stored.epoch !== record.epoch || !this.busy().includes(sessionId)) {
+      await this.prompt(sessionId, text, author);
+      return "sent";
+    }
+    if (this.get<boolean>(K.canSteer) !== true) {
+      throw new CatervasError(409, `${record.spec.name}'s agent program cannot read a message in the middle of its work. The message waits until it has finished.`);
+    }
+    this.append(sessionId, { type: "message.author", personId: author.personId, name: author.name });
+    let answer: { outcome?: string } | undefined;
+    try {
+      answer = (await this.link.request("session.steer", { sessionId: stored.harnessSessionId, text })) as { outcome?: string } | undefined;
+    } catch (error) {
+      // The program refused the message, such as Goose in the moment before it tells which turn is going.
+      if (error instanceof RunnerRefused) throw new CatervasError(409, `The message did not reach ${record.spec.name}: ${(error as Error).message}`);
+      throw error;
+    }
+    if (answer?.outcome === "injected") return "steered";
+    if (answer?.outcome === "idle") {
+      // The turn ended while the message was on its way, so nothing was sent: it starts the next reply instead.
+      await this.prompt(sessionId, text, author);
+      return "sent";
+    }
+    // "unsupported", or a runner from before steering, which answers nothing for a request it does not know.
+    this.kv(K.canSteer, false);
+    throw new CatervasError(409, `${record.spec.name}'s agent program cannot read a message in the middle of its work. The message waits until it has finished.`);
   }
 
   private async cancel(sessionId: string): Promise<void> {
@@ -2296,8 +2350,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
       },
     });
     this.link = link;
-    const status = (await link.request("status", {})) as { ready: boolean; canResume?: boolean };
+    const status = (await link.request("status", {})) as { ready: boolean; canResume?: boolean; canSteer?: boolean };
     this.kv(K.canResume, status.canResume === true);
+    this.kv(K.canSteer, status.canSteer === true);
     if (!status.ready) throw new Error("The agent's harness did not start.");
   }
 

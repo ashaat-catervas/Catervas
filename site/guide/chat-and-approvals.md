@@ -41,6 +41,8 @@ To send a message into the agent's work:
 
 A message that already waits above the box has a **Send now** arrow beside it, too. The chat shows the message at the place where the agent received it, with the words "Sent during the work" under it. A message with attached files always waits for the end of the reply. If the agent finishes before your message reaches it, Catervas sends the message as an ordinary message.
 
+An agent in Catervas Cloud reads a message during its work in the same way.
+
 ### Giving an agent a file
 
 You can attach a file to a message in two ways:
