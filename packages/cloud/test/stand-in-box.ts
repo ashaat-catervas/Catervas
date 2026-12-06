@@ -79,6 +79,8 @@ export class StandInBox implements AgentBox {
   /** The key the object gave at start, which the box program asks for on every call, and the key the object uses. */
   private startKey = "";
   private usedKey: string | null = null;
+  /** How the stand-in's ChatGPT sign-in with a device code stands; a test sets "done" when the person typed the code. */
+  chatgptDevice: "waiting" | "done" | "failed" | null = null;
   /** Calls refused for want of the key, as the box program refuses them. */
   refusedForKey = 0;
 
@@ -191,6 +193,16 @@ export class StandInBox implements AgentBox {
       case "/browser-pages-clear":
         this.browserPages = [];
         return Response.json({ ok: true });
+      case "/chatgpt-device": {
+        // As the box program does with OpenAI's device code: a short code first, then "done" once the person typed it,
+        // with Goose's sign-in file written. The test says when the person typed it.
+        if ((init?.method ?? "GET") === "POST") {
+          this.chatgptDevice = "waiting";
+          return Response.json({ userCode: "WXYZ-1234", verificationUrl: "https://auth.openai.com/codex/device", expiresAt: Date.now() + 900_000 });
+        }
+        if (this.chatgptDevice === "done") this.disk.home.set(".goose/config/chatgpt_codex/tokens.json", "{}");
+        return Response.json({ status: this.chatgptDevice ?? "none" });
+      }
       case "/sign-in-return": {
         const given = String(body.path ?? "");
         if (!/^\/auth\/callback\?/.test(given)) return Response.json({ error: "That is not a sign-in's return address." });
