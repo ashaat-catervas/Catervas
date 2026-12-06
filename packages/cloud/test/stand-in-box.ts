@@ -65,6 +65,8 @@ export class StandInBox implements AgentBox {
   saved: string[] = [];
   /** Whether Claude Code inside is signed in to a Claude subscription. A new container starts signed out. */
   claudeSignedIn = false;
+  /** Whether the harness inside can read a message in the middle of its work, as Claude Code and Goose can. */
+  canSteer = true;
   /** The code the stand-in for Anthropic's sign-in page gives, which signs Claude Code in when typed. */
   static readonly SIGN_IN_CODE = "stand-in-code-from-anthropic";
   /** The object waiting for the container to end, as `ended()` was asked while it ran. */
@@ -348,7 +350,8 @@ export class StandInBox implements AgentBox {
  *   in its asking mode ("mode": "ask"); otherwise it writes without asking, as a real harness does. Woken and told
  *   to carry on, it asks again for the same file, or, with "then", for the other one.
  * - "background <ms>": it leaves a command running for that long, and ends its reply at once.
- * - "slow <ms>": it answers after that long; "slow manual" answers when the test calls `release`.
+ * - "slow <ms>": it answers after that long; "slow manual" answers when the test calls `release`. A message steered
+ *   into the reply meanwhile is read at the end of the wait, and answered with "steered: <message>" before it.
  * - "oom": a program inside runs out of memory during the reply.
  * - anything else is echoed.
  */
@@ -370,6 +373,8 @@ export class StandInRunner {
   private asks = 0;
   private readonly waiting = new Map<string, (optionId: string | null) => void>();
   private readonly busy = new Set<string>();
+  /** Messages steered into each conversation's reply, not read yet. */
+  private readonly steered = new Map<string, string[]>();
   private readonly journal: StoredEvent[] = [];
   /** Each conversation's mode. Like Claude Code, the stand-in decides by itself unless it is told to ask. */
   private readonly modes = new Map<string, string>();
@@ -476,7 +481,7 @@ export class StandInRunner {
   private async handle(frame: Extract<DaemonFrame, { t: "req" }>): Promise<unknown> {
     switch (frame.method) {
       case "status":
-        return { ready: true, harnessPid: 3, lastSeq: this.seq, busySessions: [...this.busy], pendingPermissions: [...this.waiting.keys()], signInMethods: [], canResume: true };
+        return { ready: true, harnessPid: 3, lastSeq: this.seq, busySessions: [...this.busy], pendingPermissions: [...this.waiting.keys()], signInMethods: [], canResume: true, canSteer: this.box.canSteer };
       case "session.new": {
         // As Claude Code does: a conversation in which nothing was said is not kept, so it cannot be loaded later.
         const sessionId = `h-${Date.now()}-${++this.sessions}`;
@@ -510,6 +515,15 @@ export class StandInRunner {
         this.busy.add(sessionId);
         void this.reply(sessionId, text).finally(() => this.busy.delete(sessionId));
         return {};
+      }
+      case "session.steer": {
+        // As claude-agent-acp does: a message for the turn that is going, shown at once as the person's, marked as a steer.
+        const { sessionId, text } = frame.params;
+        if (!this.box.canSteer) return { outcome: "unsupported" };
+        if (!this.busy.has(sessionId)) return { outcome: "idle" };
+        this.steered.set(sessionId, [...(this.steered.get(sessionId) ?? []), text]);
+        this.emit(sessionId, { type: "message.delta", role: "user", text, steer: true });
+        return { outcome: "injected" };
       }
       case "session.cancel":
         for (const resolve of this.waiting.values()) resolve(null);
@@ -580,6 +594,8 @@ export class StandInRunner {
         if (words[1] === "manual") this.release = resolve;
         else setTimeout(resolve, Number(words[1]));
       });
+      for (const message of this.steered.get(sessionId) ?? []) say(`steered: ${message}. `);
+      this.steered.delete(sessionId);
       say("done slowly");
     } else if (words[0] === "page") {
       // "page <name> <words>": make a workspace page with the workspace tools, asking first in the asking mode.

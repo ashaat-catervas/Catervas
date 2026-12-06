@@ -2303,6 +2303,137 @@ export class WorkspaceData {
     this.db.prepare(`DELETE FROM email_activity WHERE group_id = ?`).run(groupId);
   }
 
+  /* ---------- Email with a workspace's own domains (domain-mail.ts) ---------- */
+
+  mailReceivers(groupId: string): MailReceiverRow[] {
+    return (this.db.prepare(`SELECT * FROM mail_receivers WHERE group_id = ? ORDER BY created_at`).all(groupId) as MailReceiverSql[]).map(toReceiver);
+  }
+
+  /** Every receiver of every workspace, which Catervas connects to when it starts. */
+  allMailReceivers(): MailReceiverRow[] {
+    return (this.db.prepare(`SELECT * FROM mail_receivers ORDER BY created_at`).all() as MailReceiverSql[]).map(toReceiver);
+  }
+
+  saveMailReceiver(row: MailReceiverRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO mail_receivers (group_id, account_id, account_name, script, url, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (group_id, account_id) DO UPDATE SET account_name = excluded.account_name, script = excluded.script, url = excluded.url, version = excluded.version`,
+      )
+      .run(row.groupId, row.accountId, row.accountName, row.script, row.url, row.version, row.createdAt);
+  }
+
+  deleteMailReceiver(groupId: string, accountId: string): void {
+    this.db.prepare(`DELETE FROM mail_receivers WHERE group_id = ? AND account_id = ?`).run(groupId, accountId);
+  }
+
+  mailDomains(groupId: string): MailDomainRow[] {
+    return (this.db.prepare(`SELECT * FROM mail_domains WHERE group_id = ? ORDER BY name`).all(groupId) as MailDomainSql[]).map(toMailDomain);
+  }
+
+  addMailDomain(row: MailDomainRow): void {
+    this.db
+      .prepare(`INSERT INTO mail_domains (id, group_id, account_id, zone_id, name, status, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(row.id, row.groupId, row.accountId, row.zoneId, row.name, row.status, row.note, row.createdAt);
+  }
+
+  setMailDomainStatus(id: string, status: MailDomainRow["status"], note: string | null): void {
+    this.db.prepare(`UPDATE mail_domains SET status = ?, note = ? WHERE id = ?`).run(status, note, id);
+  }
+
+  deleteMailDomain(id: string): void {
+    this.db.prepare(`DELETE FROM mail_domains WHERE id = ?`).run(id);
+  }
+
+  mailAliases(groupId: string): MailAliasRow[] {
+    return (this.db.prepare(`SELECT * FROM mail_aliases WHERE group_id = ? ORDER BY address`).all(groupId) as MailAliasSql[]).map(toMailAlias);
+  }
+
+  addMailAlias(row: MailAliasRow): void {
+    this.db
+      .prepare(`INSERT INTO mail_aliases (id, group_id, domain_id, address, rule_id, readers, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(row.id, row.groupId, row.domainId, row.address, row.ruleId, row.readers === null ? null : JSON.stringify(row.readers), row.createdAt);
+  }
+
+  setMailAliasReaders(id: string, readers: string[] | null): void {
+    this.db.prepare(`UPDATE mail_aliases SET readers = ? WHERE id = ?`).run(readers === null ? null : JSON.stringify(readers), id);
+  }
+
+  deleteMailAlias(id: string): void {
+    this.db.prepare(`DELETE FROM mail_aliases WHERE id = ?`).run(id);
+  }
+
+  /** Keep an email that arrived. False when it was kept before, as when it is fetched twice. */
+  addDomainEmail(row: DomainEmailRow & { raw: Uint8Array }): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO domain_emails (id, group_id, remote_id, address, message_id, from_name, from_email, recipients, subject, sent_at, received_at, text, attachments, unread, raw)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.groupId,
+        row.remoteId,
+        row.address,
+        row.messageId,
+        row.fromName,
+        row.fromEmail,
+        JSON.stringify(row.recipients),
+        row.subject,
+        row.sentAt,
+        row.receivedAt,
+        row.text,
+        JSON.stringify(row.attachments),
+        row.unread ? 1 : 0,
+        Buffer.from(row.raw),
+      );
+    return Number(result.changes) > 0;
+  }
+
+  /** The emails of some addresses, newest first, a page at a time. */
+  domainEmails(groupId: string, addresses: string[], options: { limit: number; before?: number; search?: string }): DomainEmailRow[] {
+    if (addresses.length === 0) return [];
+    const marks = addresses.map(() => "?").join(", ");
+    const search = options.search?.trim() ? `%${options.search.trim().replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
+    const rows = this.db
+      .prepare(
+        `SELECT ${DOMAIN_EMAIL_COLUMNS} FROM domain_emails WHERE group_id = ? AND address IN (${marks})
+         ${options.before !== undefined ? "AND received_at < ?" : ""}
+         ${search ? "AND (subject LIKE ? ESCAPE '\\' OR from_email LIKE ? ESCAPE '\\' OR from_name LIKE ? ESCAPE '\\' OR text LIKE ? ESCAPE '\\')" : ""}
+         ORDER BY received_at DESC LIMIT ?`,
+      )
+      .all(groupId, ...addresses, ...(options.before !== undefined ? [options.before] : []), ...(search ? [search, search, search, search] : []), options.limit) as DomainEmailSql[];
+    return rows.map(toDomainEmail);
+  }
+
+  domainEmail(groupId: string, id: string): DomainEmailRow | null {
+    const row = this.db.prepare(`SELECT ${DOMAIN_EMAIL_COLUMNS} FROM domain_emails WHERE group_id = ? AND id = ?`).get(groupId, id) as DomainEmailSql | undefined;
+    return row ? toDomainEmail(row) : null;
+  }
+
+  /** How many emails, and how many unread, each address of a workspace holds. */
+  domainEmailCounts(groupId: string): Array<{ address: string; total: number; unread: number }> {
+    return this.db
+      .prepare(`SELECT address, COUNT(*) AS total, SUM(unread) AS unread FROM domain_emails WHERE group_id = ? GROUP BY address`)
+      .all(groupId)
+      .map((row) => {
+        const each = row as { address: string; total: number; unread: number | null };
+        return { address: each.address, total: Number(each.total), unread: Number(each.unread ?? 0) };
+      });
+  }
+
+  markDomainEmail(groupId: string, id: string, unread: boolean): void {
+    this.db.prepare(`UPDATE domain_emails SET unread = ? WHERE group_id = ? AND id = ?`).run(unread ? 1 : 0, groupId, id);
+  }
+
+  deleteDomainEmail(groupId: string, id: string): void {
+    this.db.prepare(`DELETE FROM domain_emails WHERE group_id = ? AND id = ?`).run(groupId, id);
+  }
+
+  deleteDomainEmailsOf(groupId: string, address: string): void {
+    this.db.prepare(`DELETE FROM domain_emails WHERE group_id = ? AND address = ?`).run(groupId, address);
+  }
+
   /** Keep an email an agent asked to send, which waits for the person's answer on a card. */
   savePendingEmailSend(send: Omit<PendingEmailSendRecord, "createdAt">): void {
     this.db
@@ -2835,3 +2966,154 @@ export class WorkspaceData {
       .run(groupId, channelId);
   }
 }
+
+/* ---------- Rows of email with a workspace's own domains ---------- */
+
+export interface MailReceiverRow {
+  groupId: string;
+  accountId: string;
+  accountName: string;
+  script: string;
+  url: string;
+  version: number;
+  createdAt: number;
+}
+interface MailReceiverSql {
+  group_id: string;
+  account_id: string;
+  account_name: string;
+  script: string;
+  url: string;
+  version: number;
+  created_at: number;
+}
+const toReceiver = (row: MailReceiverSql): MailReceiverRow => ({
+  groupId: row.group_id,
+  accountId: row.account_id,
+  accountName: row.account_name,
+  script: row.script,
+  url: row.url,
+  version: Number(row.version),
+  createdAt: row.created_at,
+});
+
+export interface MailDomainRow {
+  id: string;
+  groupId: string;
+  accountId: string;
+  zoneId: string;
+  name: string;
+  status: "setting-up" | "ready" | "problem";
+  note: string | null;
+  createdAt: number;
+}
+interface MailDomainSql {
+  id: string;
+  group_id: string;
+  account_id: string;
+  zone_id: string;
+  name: string;
+  status: string;
+  note: string | null;
+  created_at: number;
+}
+const toMailDomain = (row: MailDomainSql): MailDomainRow => ({
+  id: row.id,
+  groupId: row.group_id,
+  accountId: row.account_id,
+  zoneId: row.zone_id,
+  name: row.name,
+  status: row.status === "ready" || row.status === "problem" ? row.status : "setting-up",
+  note: row.note,
+  createdAt: row.created_at,
+});
+
+export interface MailAliasRow {
+  id: string;
+  groupId: string;
+  domainId: string;
+  address: string;
+  ruleId: string;
+  /** The agents that may read this alias's mail; null for every agent of the workspace. */
+  readers: string[] | null;
+  createdAt: number;
+}
+interface MailAliasSql {
+  id: string;
+  group_id: string;
+  domain_id: string;
+  address: string;
+  rule_id: string;
+  readers: string | null;
+  created_at: number;
+}
+const toMailAlias = (row: MailAliasSql): MailAliasRow => {
+  let readers: string[] | null = null;
+  if (row.readers !== null) {
+    try {
+      const parsed = JSON.parse(row.readers) as unknown;
+      readers = Array.isArray(parsed) ? parsed.filter((each): each is string => typeof each === "string") : [];
+    } catch {
+      readers = [];
+    }
+  }
+  return { id: row.id, groupId: row.group_id, domainId: row.domain_id, address: row.address, ruleId: row.rule_id, readers, createdAt: row.created_at };
+};
+
+export interface DomainEmailRow {
+  id: string;
+  groupId: string;
+  remoteId: string;
+  address: string;
+  messageId: string | null;
+  fromName: string | null;
+  fromEmail: string | null;
+  recipients: { to: Array<{ name: string | null; email: string }>; cc: Array<{ name: string | null; email: string }> };
+  subject: string;
+  sentAt: number | null;
+  receivedAt: number;
+  text: string;
+  attachments: Array<{ name: string; type: string; size: number }>;
+  unread: boolean;
+}
+const DOMAIN_EMAIL_COLUMNS =
+  "id, group_id, remote_id, address, message_id, from_name, from_email, recipients, subject, sent_at, received_at, text, attachments, unread";
+interface DomainEmailSql {
+  id: string;
+  group_id: string;
+  remote_id: string;
+  address: string;
+  message_id: string | null;
+  from_name: string | null;
+  from_email: string | null;
+  recipients: string;
+  subject: string;
+  sent_at: number | null;
+  received_at: number;
+  text: string;
+  attachments: string;
+  unread: number;
+}
+const parseJson = <T>(text: string, fallback: T): T => {
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return fallback;
+  }
+};
+const toDomainEmail = (row: DomainEmailSql): DomainEmailRow => ({
+  id: row.id,
+  groupId: row.group_id,
+  remoteId: row.remote_id,
+  address: row.address,
+  messageId: row.message_id,
+  fromName: row.from_name,
+  fromEmail: row.from_email,
+  recipients: parseJson(row.recipients, { to: [], cc: [] }),
+  subject: row.subject,
+  sentAt: row.sent_at,
+  receivedAt: row.received_at,
+  text: row.text,
+  attachments: parseJson(row.attachments, []),
+  unread: Number(row.unread) === 1,
+});

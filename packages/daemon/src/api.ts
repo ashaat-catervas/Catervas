@@ -238,6 +238,11 @@ const MailComposeBody = z.object({
 });
 const MailDraftChangeBody = z.object({ id: MailId, to: MailAddresses.optional(), cc: MailAddresses.optional(), subject: z.string().max(400).optional(), body: z.string().max(100_000).optional() });
 const MailMarkBody = z.object({ id: MailId, read: z.boolean().optional(), flagged: z.boolean().optional() });
+const MailDomainBody = z.object({ name: z.string().min(1).max(253) });
+const AgentIds = z.array(z.string().min(1).max(100)).max(500);
+const MailAliasBody = z.object({ name: z.string().min(1).max(64), readers: AgentIds.nullable().optional() });
+const MailReadersBody = z.object({ readers: AgentIds.nullable() });
+const MailUnreadBody = z.object({ unread: z.boolean() });
 const MailSettingsBody = z.object({
   off: z.array(z.string().min(1).max(200)).max(500).optional(),
   level: z.enum(["read", "draft", "send"]).optional(),
@@ -1413,6 +1418,75 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     return { marked: true };
   });
 
+  // Email with the workspace's own domains, in the person's own Cloudflare account (domain-mail.ts). Everything but
+  // the short view needs an Owner (access.ts).
+  routes.get<{ Params: Params }>("/api/groups/:id/email/domains", async (request) => {
+    manager.group(request.params.id);
+    return manager.domainMail.view(request.params.id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/domains/sign-in", async (request) => {
+    manager.group(request.params.id);
+    return { url: await manager.domainMail.begin(request.params.id) };
+  });
+  routes.delete<{ Params: Params }>("/api/groups/:id/email/domains/sign-in", async (request) => {
+    manager.group(request.params.id);
+    return manager.domainMail.signOut(request.params.id);
+  });
+  routes.get<{ Params: Params }>("/api/groups/:id/email/domains/zones", async (request) => {
+    manager.group(request.params.id);
+    return { zones: await manager.domainMail.zones(request.params.id) };
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/domains", async (request, reply) => {
+    manager.group(request.params.id);
+    return reply.code(201).send(await manager.domainMail.addDomain(request.params.id, MailDomainBody.parse(request.body).name));
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/email/domains/check", async (request) => {
+    manager.group(request.params.id);
+    return manager.domainMail.check(request.params.id);
+  });
+  routes.delete<{ Params: Params & { domain: string } }>("/api/groups/:id/email/domains/:domain", async (request) => {
+    manager.group(request.params.id);
+    return manager.domainMail.removeDomain(request.params.id, request.params.domain);
+  });
+  routes.post<{ Params: Params & { domain: string } }>("/api/groups/:id/email/domains/:domain/aliases", async (request, reply) => {
+    manager.group(request.params.id);
+    const body = MailAliasBody.parse(request.body);
+    return reply.code(201).send(await manager.domainMail.addAlias(request.params.id, request.params.domain, { name: body.name, readers: body.readers ?? null }));
+  });
+  routes.put<{ Params: Params & { alias: string } }>("/api/groups/:id/email/aliases/:alias", async (request) => {
+    manager.group(request.params.id);
+    return manager.domainMail.setReaders(request.params.id, request.params.alias, MailReadersBody.parse(request.body).readers);
+  });
+  routes.delete<{ Params: Params & { alias: string } }>("/api/groups/:id/email/aliases/:alias", async (request) => {
+    manager.group(request.params.id);
+    return manager.domainMail.removeAlias(request.params.id, request.params.alias);
+  });
+  routes.get<{ Params: Params & { alias: string }; Querystring: { before?: string; search?: string } }>(
+    "/api/groups/:id/email/aliases/:alias/messages",
+    async (request) => {
+      manager.group(request.params.id);
+      const before = Number(request.query?.before);
+      return manager.domainMail.list(request.params.id, request.params.alias, {
+        ...(Number.isFinite(before) && before > 0 && { before }),
+        ...(request.query?.search && { search: request.query.search.slice(0, 200) }),
+      });
+    },
+  );
+  routes.get<{ Params: Params & { message: string } }>("/api/groups/:id/email/domain-messages/:message", async (request) => {
+    manager.group(request.params.id);
+    return manager.domainMail.message(request.params.id, request.params.message);
+  });
+  routes.patch<{ Params: Params & { message: string } }>("/api/groups/:id/email/domain-messages/:message", async (request) => {
+    manager.group(request.params.id);
+    manager.domainMail.mark(request.params.id, request.params.message, MailUnreadBody.parse(request.body).unread);
+    return { marked: true };
+  });
+  routes.delete<{ Params: Params & { message: string } }>("/api/groups/:id/email/domain-messages/:message", async (request) => {
+    manager.group(request.params.id);
+    manager.domainMail.delete(request.params.id, request.params.message);
+    return { deleted: true };
+  });
+
   // A workspace's folders, for sorting its spreadsheets, slides and creatives. Pages do not go in folders.
   routes.post<{ Params: Params }>("/api/groups/:id/folders", async (request, reply) => {
     const body = NewFolderBody.parse(request.body);
@@ -1743,6 +1817,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       if (inGroup(groupId)) send({ type: "email", groupId });
     };
     manager.mail.on("changed", onMail);
+    manager.domainMail.on("changed", onMail);
     const onJobs = (jobs: JobStatus[]) =>
       send({ type: "jobs", jobs: jobs.filter((job) => (job.groupId ? inGroup(job.groupId) : job.agentId !== null && seesAgentId(job.agentId))) });
     manager.jobs.on("jobs", onJobs);
@@ -1776,6 +1851,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       manager.items.off("item", onItem);
       manager.kanban.off("changed", onKanban);
       manager.mail.off("changed", onMail);
+      manager.domainMail.off("changed", onMail);
       manager.jobs.off("jobs", onJobs);
       manager.notices.off("goal", onGoal);
       options.firstUse.off("changed", onFirstUse);
@@ -1837,6 +1913,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.notices,
     manager.visibility,
     manager.mail,
+    manager.domainMail,
   );
   await registerWhiteboardMcp(routes, manager.whiteboards, (agentId, secret) => manager.whiteboardCaller(agentId, secret));
   await registerJobsMcp(routes, manager.jobs, (agentId, secret) => manager.jobsCaller(agentId, secret), manager.loops);
