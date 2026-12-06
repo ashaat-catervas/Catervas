@@ -627,19 +627,12 @@ export class AgentData {
     return row?.session_id ?? null;
   }
 
-  /**
-   * The cards of a board that are given to an agent and have that agent's conversation, outside the finished column:
-   * the cards whose tile can show what the agent does with them (card kcard_669f08a4a7). A card given to an agent
-   * that has no conversation for it, such as one worked on from a loop, is left out.
-   */
-  boardCardConversations(groupId: string, finishedColumnId: string | null): { cardId: string; agentId: string; sessionId: string }[] {
-    return this.db
-      .prepare(
-        `SELECT k.id AS cardId, t.agent_id AS agentId, t.session_id AS sessionId
-         FROM kanban_cards k JOIN team_conversations t ON t.agent_id = k.assignee AND t.peer_id = 'card:' || k.id
-         WHERE k.group_id = ? AND k.column_id <> ?`,
-      )
-      .all(groupId, finishedColumnId ?? "") as { cardId: string; agentId: string; sessionId: string }[];
+  /** The conversations an agent keeps for cards, by the card's id (card kcard_669f08a4a7). */
+  cardConversations(agentId: string): Map<string, string> {
+    const rows = this.db
+      .prepare(`SELECT peer_id, session_id FROM team_conversations WHERE agent_id = ? AND peer_id LIKE 'card:%'`)
+      .all(agentId) as { peer_id: string; session_id: string }[];
+    return new Map(rows.map((row) => [row.peer_id.slice("card:".length), row.session_id]));
   }
 
   /** How the newest reply in a conversation ended, or null when none ended yet. */

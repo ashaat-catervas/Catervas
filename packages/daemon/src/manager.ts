@@ -4493,15 +4493,17 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   cardWorkMarks(groupId: string, sees: (agentId: string) => boolean): Record<string, CardWorkState> {
     const marks: Record<string, CardWorkState> = {};
     const finished = this.kanban.finishedColumnId(groupId);
-    const agents = new Map<string, AgentRecord | null>();
-    for (const { cardId, agentId, sessionId } of this.store.boardCardConversations(groupId, finished)) {
+    // The board's cards and the agents' conversations are kept apart in the store, so they are read one after the other.
+    const agents = new Map<string, { record: AgentRecord; conversations: Map<string, string> } | null>();
+    for (const { cardId, agentId } of this.store.listKanbanAgentCards(groupId, finished)) {
       if (!agents.has(agentId)) {
         const record = this.store.getAgent(agentId);
-        agents.set(agentId, record && record.spec.group?.groupId === groupId && sees(agentId) ? record : null);
+        agents.set(agentId, record && record.spec.group?.groupId === groupId && sees(agentId) ? { record, conversations: this.store.cardConversations(agentId) } : null);
       }
-      const record = agents.get(agentId);
-      if (!record || !this.store.getSession(agentId, sessionId)) continue;
-      marks[cardId] = this.cardWorkStateOf(record, sessionId, this.store.lastTurnEnd(agentId, sessionId), false);
+      const agent = agents.get(agentId);
+      const sessionId = agent?.conversations.get(cardId);
+      if (!agent || sessionId === undefined || !this.store.getSession(agentId, sessionId)) continue;
+      marks[cardId] = this.cardWorkStateOf(agent.record, sessionId, this.store.lastTurnEnd(agentId, sessionId), false);
     }
     return marks;
   }
