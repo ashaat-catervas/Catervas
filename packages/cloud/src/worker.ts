@@ -482,10 +482,15 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     ...(pieces.firstOwner && { mayInviteToCloud: firstOwner }),
     workspaces: await accounts.workspacesOf(person.id),
   }));
-  table.get("/api/groups", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).view())));
+  // A workspace whose object a delete or a close emptied before it stopped is left out, rather than failing the list.
+  table.get("/api/groups", async () =>
+    (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).listedView()))).filter((view) => view !== null),
+  );
   // How every job of the caller's workspaces stands, for the Jobs screen.
   table.get("/api/jobs", async () => (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).jobStatuses()))).flat());
-  table.get("/api/goals", async () => Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).goalView())));
+  table.get("/api/goals", async () =>
+    (await Promise.all((await accounts.workspacesFor(person.id)).map((entry) => stubOf(entry.spec.id).listedGoal()))).filter((goal) => goal !== null),
+  );
   /** Make an agent in a workspace, for a caller already checked: Claude Code, in a container of its own. */
   const makeAgent = env.AGENTS
     ? async (groupId: string, input: Pick<CreateAgentInput, "name" | "harness" | "settings" | "approvals" | "jobsOnly">): Promise<CloudAgentView> => {
@@ -635,7 +640,10 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     table.get("/api/agents", async () => {
       const views: CloudAgentView[] = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
-        const kept = new Map((await stubOf(entry.spec.id).agentViews()).map((view) => [view.id, view]));
+        // A workspace emptied by a delete or a close that stopped halfway is left out, and its agents are not asked.
+        const listed = await stubOf(entry.spec.id).agentViews();
+        if (!listed) continue;
+        const kept = new Map(listed.map((view) => [view.id, view]));
         let people: Awaited<ReturnType<typeof peopleOf>> | null = null;
         for (const agent of await accounts.agentsOf(entry.spec.id)) {
           const view = kept.get(agent.id);
@@ -660,6 +668,7 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       const answered = [];
       for (const entry of await accounts.workspacesFor(person.id)) {
         const inbox = await stubOf(entry.spec.id).inbox();
+        if (!inbox) continue;
         const views = new Map(inbox.views.map((view) => [view.id, view]));
         const sentAnswers = new Set(inbox.answeredBy);
         answered.push(...inbox.answered);
