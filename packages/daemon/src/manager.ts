@@ -1,5 +1,6 @@
 import type { CardMoves } from "./kanban-moves.js";
 import { WorkspaceMail } from "./email-sources.js";
+import { DomainMail, type DomainMailOptions } from "./domain-mail.js";
 import type { WorkspaceExports } from "./workspace-exports.js";
 import { VISIBILITY_SIGN_IN, type Visibility } from "./visibility.js";
 import { EventEmitter } from "node:events";
@@ -274,6 +275,10 @@ export interface EcosystemAdded {
 
 export interface ManagerOptions {
   catervasHome: string;
+  /** Whether catervas.com offers Catervas's Cloudflare app now, for email with a workspace's own domains. */
+  cloudflareOffered?: () => Promise<boolean>;
+  /** Stand-ins for Cloudflare and the receiving programs, in the tests. */
+  domainMail?: Pick<DomainMailOptions, "cloudflare" | "fetch" | "socket">;
   /** Catervas's own app with Microsoft, which a workspace's Email place signs in to Outlook with. */
   microsoft?: MicrosoftApp;
   /** Google's Search Console service, which Visibility reads; a stand-in in the tests. */
@@ -547,7 +552,21 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       callLimits: this.callLimits,
       tell: (groupId, agentId, words, shown, about) => this.notices.tellAboutCard(groupId, agentId, words, shown, about),
     });
+    this.domainMail = new DomainMail({
+      signIn: this.signIn,
+      vault: this.vault,
+      store: this.store,
+      offered: options.cloudflareOffered ?? (async () => false),
+      ...options.domainMail,
+    });
+    this.domainMail.start();
   }
+
+  /**
+   * Email with the workspace's own domains, received in the person's own Cloudflare account and pushed to Catervas
+   * the moment it arrives (owner, 5 December 2026).
+   */
+  readonly domainMail: DomainMail;
 
   /**
    * The Outlook mailbox an Owner connected on a workspace's Email place, which its agents use as an Owner allows. The
@@ -1266,6 +1285,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   deleteGroup(id: string): void {
     this.workspaces.deleteGroup(id);
     this.mail.forget(id);
+    this.domainMail.forget(id);
   }
 
   groupSpec(id: string): GroupSpec {
@@ -2335,6 +2355,11 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     // The same for a workspace's mailbox, signed in to on its Email place: it is no connector of any agent.
     if (isGroupId(holderId) && WorkspaceMail.isMailConnector(connector)) {
       this.mail.completed(holderId);
+      return this.workspaces.groupChanged(holderId);
+    }
+    // The same for a workspace's Cloudflare sign-in, for its own email domains.
+    if (isGroupId(holderId) && DomainMail.isConnector(connector)) {
+      this.domainMail.completed(holderId);
       return this.workspaces.groupChanged(holderId);
     }
     // The page that says "Connected" is shown once the agent can use the connection.
@@ -3477,6 +3502,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       this.store.deleteLoopsOf(id);
       // Cards given to the agent go back to nobody.
       this.kanban.forgetAgent(id);
+      if (record.spec.group) this.domainMail.forgetAgent(record.spec.group.groupId, id);
       // Saved calendar events for the agent are for nobody now. The calendar is coming back, so its events are kept.
       this.store.clearCalendarFor(id);
       const group = this.workspaces.groupOf(record.spec);
@@ -3556,6 +3582,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.exports.close();
     this.visibility.close();
     this.notices.close();
+    this.domainMail.stop();
     this.detaching = true;
     for (const live of this.live.values()) live.client?.close();
     this.live.clear();

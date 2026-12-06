@@ -1126,6 +1126,62 @@ const MIGRATIONS: string[] = [
      what TEXT NOT NULL
    );
    CREATE INDEX IF NOT EXISTS visibility_spend_group ON visibility_spend(group_id, at);`,
+  // Email with a workspace's own domains, in the person's own Cloudflare account (owner, 5 December 2026). A
+  // receiver is the receiving program Catervas placed in one Cloudflare account for one workspace; a domain is one
+  // name that receives mail through it; an alias is one address on a domain, with the Cloudflare rule Catervas made
+  // for it, and the agents that may read its mail (NULL: every agent of the workspace). Each email that arrived is
+  // kept here whole, as Catervas read it, with its raw bytes, under the id the receiving program gave it, so that an
+  // email fetched twice is kept once.
+  `CREATE TABLE IF NOT EXISTS mail_receivers (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     account_id TEXT NOT NULL,
+     account_name TEXT NOT NULL,
+     script TEXT NOT NULL,
+     url TEXT NOT NULL,
+     version INTEGER NOT NULL,
+     created_at INTEGER NOT NULL,
+     PRIMARY KEY (group_id, account_id)
+   );
+   CREATE TABLE IF NOT EXISTS mail_domains (
+     id TEXT PRIMARY KEY,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     account_id TEXT NOT NULL,
+     zone_id TEXT NOT NULL,
+     name TEXT NOT NULL,
+     status TEXT NOT NULL,
+     note TEXT,
+     created_at INTEGER NOT NULL
+   );
+   CREATE UNIQUE INDEX IF NOT EXISTS mail_domains_name ON mail_domains(group_id, name);
+   CREATE TABLE IF NOT EXISTS mail_aliases (
+     id TEXT PRIMARY KEY,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     domain_id TEXT NOT NULL REFERENCES mail_domains(id) ON DELETE CASCADE,
+     address TEXT NOT NULL,
+     rule_id TEXT NOT NULL,
+     readers TEXT,
+     created_at INTEGER NOT NULL
+   );
+   CREATE UNIQUE INDEX IF NOT EXISTS mail_aliases_address ON mail_aliases(group_id, address);
+   CREATE TABLE IF NOT EXISTS domain_emails (
+     id TEXT PRIMARY KEY,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     remote_id TEXT NOT NULL,
+     address TEXT NOT NULL,
+     message_id TEXT,
+     from_name TEXT,
+     from_email TEXT,
+     recipients TEXT NOT NULL,
+     subject TEXT NOT NULL,
+     sent_at INTEGER,
+     received_at INTEGER NOT NULL,
+     text TEXT NOT NULL,
+     attachments TEXT NOT NULL,
+     unread INTEGER NOT NULL,
+     raw BLOB NOT NULL
+   );
+   CREATE UNIQUE INDEX IF NOT EXISTS domain_emails_remote ON domain_emails(group_id, remote_id);
+   CREATE INDEX IF NOT EXISTS domain_emails_address ON domain_emails(group_id, address, received_at);`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -1937,6 +1993,10 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   email_job_mail: "workspace",
   email_job_marks: "workspace",
   email_pending_sends: "workspace",
+  mail_receivers: "workspace",
+  mail_domains: "workspace",
+  mail_aliases: "workspace",
+  domain_emails: "workspace",
   deleted_seen: "workspace",
   job_drawings: "workspace",
   job_ids: "workspace",

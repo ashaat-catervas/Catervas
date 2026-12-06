@@ -127,6 +127,8 @@ const INSTALLATION_KEY = "install/relay-installation";
 
 export interface DaemonOptions {
   home?: string;
+  /** Stand-ins for Cloudflare and the receiving programs of email with a workspace's own domains, for tests. */
+  domainMail?: import("./manager.js").ManagerOptions["domainMail"];
   /** 0 picks any free port. */
   port?: number;
   /**
@@ -330,6 +332,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       : new CallLimits(options.callLimits ?? {});
   const manager = new AgentManager({
     callLimits,
+    cloudflareOffered: async () => (signInRelay ? (await signInRelay.apps()).cloudflare : false),
+    ...(options.domainMail && { domainMail: options.domainMail }),
     catervasHome: home,
     store,
     runtimes: { local, ...(docker && { docker }) },
