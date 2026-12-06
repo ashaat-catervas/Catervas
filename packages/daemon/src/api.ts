@@ -1209,6 +1209,38 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     const person = manager.people.person(personOf(request).id);
     return manager.visibility.chooseFix(request.params.id, request.params.fix, request.body ?? {}, person ? personName(person) : "Owner");
   });
+  const drafts = () => {
+    if (!manager.visibility.drafts) throw new CatervasError(404, "This Catervas keeps no drafts for Visibility.");
+    return manager.visibility.drafts;
+  };
+  const whoAsks = (request: RouteRequest) => {
+    const person = manager.people.person(personOf(request).id);
+    return { id: personOf(request).id, name: person ? personName(person) : "Owner" };
+  };
+  routes.post<{ Params: Params & { fix: string } }>("/api/groups/:id/visibility/fixes/:fix/draft", async (request) => {
+    manager.group(request.params.id);
+    return drafts().ask(request.params.id, request.params.fix, request.body ?? {}, whoAsks(request));
+  });
+  routes.get<{ Params: Params }>("/api/groups/:id/visibility/drafts", async (request) => {
+    manager.group(request.params.id);
+    return drafts().view(request.params.id);
+  });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/drafts/limits", async (request) => {
+    manager.group(request.params.id);
+    return drafts().saveLimits(request.params.id, request.body ?? {});
+  });
+  routes.put<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft/state", async (request) => {
+    manager.group(request.params.id);
+    return drafts().choose(request.params.id, request.params.draft, request.body ?? {}, whoAsks(request).name);
+  });
+  routes.put<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft", async (request) => {
+    manager.group(request.params.id);
+    return drafts().details(request.params.id, request.params.draft, request.body ?? {}, whoAsks(request).name);
+  });
+  routes.delete<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft", async (request) => {
+    manager.group(request.params.id);
+    return drafts().remove(request.params.id, request.params.draft);
+  });
   routes.put<{ Params: Params }>("/api/groups/:id/visibility/brand", async (request) => {
     manager.group(request.params.id);
     return manager.visibility.saveBrand(request.params.id, request.body ?? {});

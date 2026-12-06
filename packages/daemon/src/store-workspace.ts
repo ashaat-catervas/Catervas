@@ -10,6 +10,7 @@ import {
 import type { SqlDatabase, SqlValue } from "./sql.js";
 import type { ExportRecord, ExportSettings } from "./workspace-exports.js";
 import type { KeptFix } from "./visibility-fixes.js";
+import type { VisibilityDraftRecord } from "./visibility-drafts.js";
 import type { SearchDimension, SearchRow, VisibilityBrand, VisibilityInspection, VisibilityRecord, VisibilitySite } from "./visibility.js";
 import type { AiAnswer, AiQuestion, AiRecord } from "./visibility-ai.js";
 import type {
@@ -2162,6 +2163,62 @@ export class WorkspaceData {
     this.db.prepare(`DELETE FROM visibility_fixes WHERE group_id = ? AND id = ?`).run(groupId, id);
   }
 
+  /** Visibility's drafts of a workspace, newest asked first. */
+  visibilityDrafts(groupId: string): VisibilityDraftRecord[] {
+    return (this.db.prepare(`SELECT * FROM visibility_drafts WHERE group_id = ? ORDER BY asked_at DESC, id`).all(groupId) as Record<string, unknown>[]).map(toDraftRecord);
+  }
+
+  visibilityDraft(groupId: string, id: string): VisibilityDraftRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM visibility_drafts WHERE group_id = ? AND id = ?`).get(groupId, id) as Record<string, unknown> | undefined;
+    return row ? toDraftRecord(row) : undefined;
+  }
+
+  putVisibilityDraft(draft: VisibilityDraftRecord): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO visibility_drafts (id, group_id, fix_id, kind, state, fix, card_id, page_id, title, description, slug, asked_by, asked_at, written_by, written_at, changed_by, changed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        draft.id,
+        draft.groupId,
+        draft.fixId,
+        draft.kind,
+        draft.state,
+        JSON.stringify(draft.fix),
+        draft.cardId,
+        draft.pageId,
+        draft.title,
+        draft.description,
+        draft.slug,
+        draft.askedBy,
+        draft.askedAt,
+        draft.writtenBy,
+        draft.writtenAt,
+        draft.changedBy,
+        draft.changedAt,
+      );
+  }
+
+  deleteVisibilityDraft(groupId: string, id: string): void {
+    this.db.prepare(`DELETE FROM visibility_drafts WHERE group_id = ? AND id = ?`).run(groupId, id);
+  }
+
+  /** How many drafts Visibility's agent may be asked for each day, and how many may wait for a person's choice. */
+  visibilityDraftLimits(groupId: string): { perDay: number; waiting: number } | undefined {
+    const row = this.db.prepare(`SELECT drafts_per_day, drafts_waiting FROM visibility_publishing WHERE group_id = ?`).get(groupId) as { drafts_per_day: number; drafts_waiting: number } | undefined;
+    return row ? { perDay: row.drafts_per_day, waiting: row.drafts_waiting } : undefined;
+  }
+
+  setVisibilityDraftLimits(groupId: string, limits: { perDay: number; waiting: number }): void {
+    this.db
+      .prepare(
+        `INSERT INTO visibility_publishing (group_id, drafts_per_day, drafts_waiting) VALUES (?, ?, ?)
+         ON CONFLICT(group_id) DO UPDATE SET drafts_per_day = excluded.drafts_per_day, drafts_waiting = excluded.drafts_waiting`,
+      )
+      .run(groupId, limits.perDay, limits.waiting);
+  }
+
   /** Keep the person who made a change to a card, or forget the last one when an agent made it. */
   noteKanbanPerson(cardId: string, personId: string | null, created = false): void {
     this.db
@@ -2866,4 +2923,26 @@ export class WorkspaceData {
       )
       .run(groupId, channelId);
   }
+}
+
+function toDraftRecord(row: Record<string, unknown>): VisibilityDraftRecord {
+  return {
+    id: row.id as string,
+    groupId: row.group_id as string,
+    fixId: row.fix_id as string,
+    kind: row.kind as VisibilityDraftRecord["kind"],
+    state: row.state as VisibilityDraftRecord["state"],
+    fix: JSON.parse(row.fix as string) as VisibilityDraftRecord["fix"],
+    cardId: (row.card_id as string | null) ?? null,
+    pageId: (row.page_id as string | null) ?? null,
+    title: row.title as string,
+    description: row.description as string,
+    slug: row.slug as string,
+    askedBy: (row.asked_by as string | null) ?? null,
+    askedAt: row.asked_at as number,
+    writtenBy: (row.written_by as string | null) ?? null,
+    writtenAt: (row.written_at as number | null) ?? null,
+    changedBy: (row.changed_by as string | null) ?? null,
+    changedAt: (row.changed_at as number | null) ?? null,
+  };
 }

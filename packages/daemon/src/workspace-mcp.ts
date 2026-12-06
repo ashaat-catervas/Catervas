@@ -57,7 +57,12 @@ export function workspaceInstructions(offers: WorkspaceOffers): string {
     "- Anything that should happen on a schedule: a job, with create_job. Change one with read_job and update_job.",
     ...(offers.mail ? [EMAIL_INSTRUCTIONS] : []),
     ...(offers.goal ? ["- The goal the person set for the workspace: read_goal, and report_goal to say how it stands."] : []),
-    ...(offers.visibility ? ["- How the workspace's site shows in Google or AI assistants, from Visibility under Apps: read_visibility, then give the person its link. It only reads."] : []),
+    ...(offers.visibility
+      ? [
+          "- How the workspace's site shows in Google or AI assistants, from Visibility under Apps: read_visibility, then give the person its link. It only reads.",
+          "- A card from Visibility that asks for a draft: write it, then hand it back with save_visibility_draft. It never publishes.",
+        ]
+      : []),
     "- What is going on in the workspace now, before you take up a card or plan: read_workspace_overview.",
     "",
     "For all of these tools:",
@@ -617,6 +622,22 @@ const VISIBILITY_TOOLS = [
     inputSchema: {
       type: "object",
       properties: { site: { type: "string", description: "The site to read, such as example.com, when the workspace has several. Left out, the first." } },
+    },
+  },
+  {
+    name: "save_visibility_draft",
+    description:
+      "Hand back a draft that Visibility asked you for on a card: a blog post, or a change to the site for one of its fixes. Visibility keeps it as a page inside \"Visibility drafts\", and the person reads it in Visibility and chooses what happens to it. Call it again with the same draft id to write a better version. It never publishes, pushes or sends anything. Use only the draft id from a card that Visibility made; for a blog post, also give a description for search results and an address.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        draft: { type: "string", description: "The draft's id, such as vdraft_1a2b3c4d5e, from the card that asked for it." },
+        title: { type: "string", description: "The title. For a blog post, at most 60 characters, as Google shows about 60." },
+        description: { type: "string", description: "For a blog post: the short description for search results, 50 to 160 characters." },
+        slug: { type: "string", description: "For a blog post: its address, in small letters, numbers and dashes, such as fresh-sourdough-portland." },
+        markdown: { type: "string", description: "The draft in Markdown. For a blog post, the post without its title as a heading; its first two sentences answer the question directly." },
+      },
+      required: ["draft", "title", "markdown"],
     },
   },
 ] as const;
@@ -1339,7 +1360,7 @@ export async function registerWorkspaceMcp(
   /** The goal's tools, and what arrived for the agent while it worked. Without them, the goal's tools are left out. */
   notices?: WorkspaceNotices,
   /** Visibility's numbers, for read_visibility. Without them, the tool is left out. */
-  visibility?: { forAgent(groupId: string, site: unknown): unknown },
+  visibility?: { forAgent(groupId: string, site: unknown): unknown; saveDraft(caller: { groupId: string; agentName: string }, args: unknown): unknown },
   /** Each workspace's Outlook mailbox, where the host offers it. Without it, the email tools are left out. */
   mail?: WorkspaceMail,
 ): Promise<void> {
@@ -1360,6 +1381,8 @@ export async function registerWorkspaceMcp(
             ? notices.reportGoal(caller, { state: args.state, summary: args.summary })
             : visibility && name === "read_visibility"
               ? visibility.forAgent(caller.groupId, args.site)
+              : visibility && name === "save_visibility_draft"
+                ? visibility.saveDraft(caller, args)
             : name === "read_workspace_overview"
               ? workspaceOverview(overviewSources(items, caller.groupId, kanban, caller.book, notices && (() => notices.readGoal(caller))), caller)
               : await callTool(items, files, kanban, mail, caller, name, args);

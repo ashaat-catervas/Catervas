@@ -1,6 +1,7 @@
 import { WorkspaceExports } from "./workspace-exports.js";
 import { Visibility } from "./visibility.js";
 import { VisibilityAi, type ClaudeAgentRoute } from "./visibility-ai.js";
+import { VisibilityDrafts } from "./visibility-drafts.js";
 import type { ExportSource } from "./workspace-export.js";
 import { CardMoves } from "./kanban-moves.js";
 import fs from "node:fs";
@@ -44,7 +45,7 @@ import type { ManagerViews } from "./manager-views.js";
 import { newId } from "./names.js";
 import type { ConnectorSignIn, SignInTarget } from "./oauth.js";
 import type { AgentRecord, BoardEntry, Store } from "./store.js";
-import { Notices } from "./notices.js";
+import { Notices, chatAgentOf } from "./notices.js";
 import type { Secrets } from "./vault.js";
 
 /**
@@ -200,6 +201,19 @@ export class WorkspaceManager {
     }, (groupId) => this.store.account.members(groupId).map((member) => ({ id: member.personId, name: member.name, role: member.role })));
     this.exports = new WorkspaceExports(this.store, this.vault, this.kanban, (groupId) => this.exportSource(groupId));
     this.visibility = new Visibility(this.store, this.signIn, this.kanban, this.items, options.searchConsoleUrl);
+    {
+      const visibility = this.visibility;
+      visibility.drafts = new VisibilityDrafts(
+        this.store,
+        this.items,
+        this.kanban,
+        (groupId) => visibility.fixes(groupId),
+        (groupId) => {
+          const agent = chatAgentOf(this.members(groupId));
+          return agent ? { id: agent.id, name: agent.name } : null;
+        },
+      );
+    }
     if (options.baseUrl) {
       const visibility = this.visibility;
       visibility.ai = new VisibilityAi(
