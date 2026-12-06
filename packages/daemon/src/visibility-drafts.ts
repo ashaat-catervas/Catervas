@@ -136,10 +136,10 @@ export function checkDraft(draft: Pick<VisibilityDraftRecord, "kind" | "title" |
   const problems: string[] = [];
   const lines = plainLines(markdown);
   const words = wordCount(lines.join(" "));
-  if (draft.title.length > 60) problems.push(`The title has ${draft.title.length} characters. Google shows about 60 in its results.`);
-  if (draft.description === "") problems.push("The description for search results is empty.");
-  else if (draft.description.length < 50 || draft.description.length > 160) problems.push(`The description has ${draft.description.length} characters. Google shows 50 to 160 best.`);
   if (draft.kind === "blog") {
+    if (draft.title.length > 60) problems.push(`The title has ${draft.title.length} characters. Google shows about 60 in its results.`);
+    if (draft.description === "") problems.push("The description for search results is empty.");
+    else if (draft.description.length < 50 || draft.description.length > 160) problems.push(`The description has ${draft.description.length} characters. Google shows 50 to 160 best.`);
     if (draft.slug === "") problems.push("The post has no address.");
     if (words < 300) problems.push(`The post has ${words} words. A post that answers its question well usually needs at least 300.`);
     const first = markdown.split(/\n\s*\n/).map((part) => part.trim()).find((part) => part !== "" && !part.startsWith("#"));
