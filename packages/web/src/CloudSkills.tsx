@@ -46,7 +46,9 @@ export function CloudSkills({ agent }: { agent: AgentView }) {
   }
 
   return (
-    <div className="max-w-3xl space-y-4 px-4 py-4 md:px-6">
+    // The agent's tab area has a fixed height, so this tab scrolls on its own, as the other tabs do.
+    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="max-w-3xl space-y-4 px-4 pt-4 pb-12 md:px-6">
       {said && (
         <p role="status" className="rounded-[6px] border border-line-mid px-3 py-2 text-[13px] text-ink-2">
           {said}
@@ -114,6 +116,7 @@ export function CloudSkills({ agent }: { agent: AgentView }) {
       ) : (
         <p className="text-[12px] text-ink-3">Only an Owner of this workspace can change the agent's skills.</p>
       )}
+    </div>
     </div>
   );
 }
