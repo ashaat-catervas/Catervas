@@ -10,7 +10,7 @@ import { itemWord, type Makeable, type WorkspaceItemSummary } from "./workspaceI
  *   a spreadsheet             Sheet in MAKE_TONE.spreadsheet (green)
  *   slides                    GalleryVerticalEnd in MAKE_TONE.slides (orange)
  *   a creative                Image in MAKE_TONE.creative (orange)
- *   a whiteboard              Presentation in WHITEBOARD_TONE (purple)
+ *   a whiteboard              Presentation in WHITEBOARD_TONE (orange, as the Whiteboards place on the rail; owner 2026-12-07)
  *   a folder                  Folder in FOLDER_TONE (amber)
  *   a card on the board       BoardSymbol
  *   a job, or the schedule    ScheduleSymbol
@@ -34,7 +34,7 @@ export function iconFor(item: Pick<WorkspaceItemSummary, "kind" | "madeAs">): Lu
 
 /**
  * The colour of each kind's symbol, as on the website: pages blue,
- * spreadsheets green, slides and creatives orange. Whiteboards are purple and
+ * spreadsheets green, slides and creatives orange. Whiteboards are orange too, as their place on the rail, and
  * folders amber. The colours are in styles.css (--color-kind-…).
  */
 export const MAKE_TONE: Record<Makeable, string> = {
