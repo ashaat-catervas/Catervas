@@ -113,7 +113,7 @@ function ModelKeyForm({ groupId, replacing, tokens }: { groupId: string; replaci
           spellCheck={false}
           className={`${FIELD} min-w-0 flex-1`}
           value={text}
-          placeholder={tokens ? "Paste an API key or a subscription token" : "Paste the key"}
+          placeholder={tokens ? "API key or subscription token" : "Paste the key"}
           onChange={(event) => {
             setText(event.target.value);
             setDone(null);

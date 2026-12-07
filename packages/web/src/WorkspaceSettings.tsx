@@ -75,7 +75,7 @@ const COLOUR_NAMES: Record<WorkspaceColour, string> = {
 function WorkspaceColourSection({ group }: { group: GroupView }) {
   return (
     <Section title="Colour" icon={<Palette size={15} aria-hidden />}>
-      <div role="radiogroup" aria-label="Workspace colour" className="flex flex-wrap gap-2">
+      <div role="radiogroup" aria-label="Workspace colour" className="flex flex-wrap gap-2 pointer-coarse:gap-1">
         {WORKSPACE_COLOURS.map((colour) => {
           const chosen = group.colour === colour;
           return (
