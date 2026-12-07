@@ -5,7 +5,7 @@ import { afterCheck, attemptWords, GITHUB_CHECK_MS, type GitHubAttempt } from ".
 import { Modal } from "./Directory";
 import { store, type CloudWorkspaceGitHub } from "./store";
 import { Button, ConfirmButton, FIELD } from "./ui";
-import { GitHubHeading, GitHubMark } from "./WorkspaceGitHub";
+import { GitHubHeading, GitHubMark, withGitHubMarks } from "./WorkspaceGitHub";
 
 /** The words of the workspace's GitHub panel in the cloud, kept together so that the tests can read them. */
 export const CLOUD_GITHUB_WORDS = {
@@ -75,11 +75,11 @@ export function CloudWorkspaceGitHubPanel({
   return (
     <div className="space-y-4 pr-8">
       <GitHubHeading login={signedIn ? (status?.login ?? "a GitHub account") : null} />
-      <p className="text-ink-2">{CLOUD_GITHUB_WORDS.explain}</p>
+      <p className="text-ink-2">{withGitHubMarks(CLOUD_GITHUB_WORDS.explain)}</p>
       {owner ? (
         <SignIn groupId={group.id} signedIn={signedIn} onStatus={onStatus} />
       ) : (
-        <p className="text-ink-3">{CLOUD_GITHUB_WORDS.ownerOnly}</p>
+        <p className="text-ink-3">{withGitHubMarks(CLOUD_GITHUB_WORDS.ownerOnly)}</p>
       )}
       {signedIn && status && <Repositories groupId={group.id} owner={owner} status={status} onStatus={onStatus} />}
     </div>
@@ -160,7 +160,7 @@ function SignIn({ groupId, signedIn, onStatus }: { groupId: string; signedIn: bo
               </a>
             </p>
           )}
-          <p className={attempt.status === "failed" ? "text-fail-ink" : "text-ink-2"}>{attemptWords(attempt)}</p>
+          <p className={attempt.status === "failed" ? "text-fail-ink" : "text-ink-2"}>{withGitHubMarks(attemptWords(attempt))}</p>
         </div>
       )}
     </div>
@@ -227,11 +227,11 @@ export function RepositoryPicker({
   onChoose: (name: string) => void;
   onAdd: (name: string) => void;
 }) {
-  if (choices === null) return <p className="text-ink-3">{CLOUD_GITHUB_WORDS.reading}</p>;
+  if (choices === null) return <p className="text-ink-3">{withGitHubMarks(CLOUD_GITHUB_WORDS.reading)}</p>;
   return (
     <div className="space-y-2">
       {offered.length === 0 ? (
-        <p className="text-ink-3">{choices.repositories.length === 0 ? CLOUD_GITHUB_WORDS.noneListed : CLOUD_GITHUB_WORDS.allChosen}</p>
+        <p className="text-ink-3">{withGitHubMarks(choices.repositories.length === 0 ? CLOUD_GITHUB_WORDS.noneListed : CLOUD_GITHUB_WORDS.allChosen)}</p>
       ) : (
         <form
           className="flex flex-wrap items-center gap-2"

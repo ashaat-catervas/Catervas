@@ -1,5 +1,5 @@
 import { AlertCircle, Check, ExternalLink, Lock, Plus, RefreshCw, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { GroupView, RepositoryConnection, WorkspaceRepositories } from "@catervas/daemon";
 import { Modal } from "./Directory";
 import { LOGOS } from "./logos";
@@ -25,6 +25,21 @@ export function GitHubMark({ size = 16, className = "", label }: { size?: number
       <path d={LOGOS.github} />
     </svg>
   );
+}
+
+/**
+ * Words with GitHub's mark in place of each word "GitHub" (owner, 7 December 2026: the logo wherever the name is). The
+ * mark keeps the word for screen readers and as its tooltip, so the sentence reads the same aloud.
+ */
+export function withGitHubMarks(words: string, size = 13): ReactNode {
+  const parts = words.split(/\bGitHub\b/);
+  if (parts.length === 1) return words;
+  return parts.map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && <GitHubMark size={size} label="GitHub" className="mx-px inline-block align-[-0.15em]" />}
+      {part}
+    </Fragment>
+  ));
 }
 
 /**
@@ -115,7 +130,7 @@ export function WorkspaceGitHubPanel({ group, github }: { group: GroupView; gith
         </>
       ) : (
         <div className="space-y-2">
-          <p className="text-ink-2">The agents act as this account on GitHub.</p>
+          <p className="text-ink-2">{withGitHubMarks("The agents act as this account on GitHub.")}</p>
           <GitHubSection agent={group} github={github} />
           {changing && (
             <Button variant="quiet" onClick={() => setChanging(false)}>
@@ -389,9 +404,9 @@ function AddRepositories({
         onChange={(event) => setSearch(event.target.value)}
         className={`${FIELD} w-full`}
       />
-      {listProblem && <p className="text-[12px] text-fail-ink">{listProblem}</p>}
+      {listProblem && <p className="text-[12px] text-fail-ink">{withGitHubMarks(listProblem, 12)}</p>}
       <div role="group" aria-label="Repositories to connect" className="max-h-64 overflow-y-auto">
-        {repos === null && !listProblem && <p className="px-1 py-2 text-ink-3">Asking GitHub for the repositories…</p>}
+        {repos === null && !listProblem && <p className="px-1 py-2 text-ink-3">{withGitHubMarks("Asking GitHub for the repositories…")}</p>}
         {typedIsNew && (
           <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-1.5 hover:bg-hover">
             <input type="checkbox" checked={picked.includes(typed)} onChange={() => toggle(typed)} />
@@ -409,7 +424,7 @@ function AddRepositories({
         {repos !== null && offered.length === 0 && !typedIsNew && (
           <p className="px-1 py-2 text-ink-3">
             {repos.length === 0
-              ? "GitHub lists no repositories for this account. Type one as owner/name to try it."
+              ? withGitHubMarks("GitHub lists no repositories for this account. Type one as owner/name to try it.")
               : search.trim() === ""
                 ? "Every repository this account reaches is connected already."
                 : "No repository matches. Type the whole name as owner/name to try one that is not listed."}

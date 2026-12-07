@@ -2,7 +2,7 @@ import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspacePr
 import { Check, ChevronRight, ListChecks, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { GitHubConnectButton, GitHubConnectPanel, gitHubWay } from "./GitHubConnect";
-import { GitHubMark } from "./WorkspaceGitHub";
+import { GitHubMark, withGitHubMarks } from "./WorkspaceGitHub";
 import type { FirstUseChoice, HarnessView } from "@catervas/daemon";
 import { PROJECT_SYMBOLS } from "./projectSymbols";
 import {
@@ -463,9 +463,9 @@ function StepRow({ step, number, current }: { step: Step; number: number; curren
       <div className="min-w-0 flex-1">
         <p className={`text-[13px] font-medium ${step.done ? "text-ink-3 line-through decoration-ink-3/50" : ""}`}>
           <span className="sr-only">{step.done ? "Done: " : "To do: "}</span>
-          {step.title}
+          {withGitHubMarks(step.title)}
         </p>
-        {!step.done && step.explain && <p className="mt-0.5 max-w-prose text-[12px] text-pretty text-ink-2">{step.explain}</p>}
+        {!step.done && step.explain && <p className="mt-0.5 max-w-prose text-[12px] text-pretty text-ink-2">{withGitHubMarks(step.explain, 12)}</p>}
         {current && step.button && <StepButton action={step.button.action} label={step.button.label} />}
       </div>
     </li>

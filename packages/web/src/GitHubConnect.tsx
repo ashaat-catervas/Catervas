@@ -22,9 +22,9 @@ export function gitHubWay(offers: { github: boolean; hostedAgents: boolean }): "
  * Whether the workspace is signed in to GitHub, and the means to learn it again. On a computer the workspace says it
  * itself; in the cloud the workspace's own sign-in is asked for, once for each workspace.
  */
-export function useWorkspaceGitHub(group: GroupView): { connected: boolean; byCode: CloudWorkspaceGitHub | null; onByCode: (status: CloudWorkspaceGitHub) => void } {
+export function useWorkspaceGitHub(group: GroupView, wayFixed?: "computer" | "cloud"): { connected: boolean; byCode: CloudWorkspaceGitHub | null; onByCode: (status: CloudWorkspaceGitHub) => void } {
   const { offers } = useCatervas();
-  const way = gitHubWay(offers);
+  const way = wayFixed ?? gitHubWay(offers);
   const [byCode, setByCode] = useState<CloudWorkspaceGitHub | null>(null);
   useEffect(() => {
     if (way !== "cloud") return;
@@ -42,10 +42,10 @@ export function useWorkspaceGitHub(group: GroupView): { connected: boolean; byCo
  * The GitHub sign-in of a workspace, shown in place: on the start page right after the workspace is made, so that the
  * person signs in before they leave it (owner, 6 December 2026). `onConnected` is called once the workspace is signed in.
  */
-export function GitHubConnectPanel({ group, owner, onConnected }: { group: GroupView; owner: boolean; onConnected?: () => void }) {
+export function GitHubConnectPanel({ group, owner, onConnected, way: wayFixed }: { group: GroupView; owner: boolean; onConnected?: () => void; way?: "computer" | "cloud" }) {
   const { offers, github } = useCatervas();
-  const way = gitHubWay(offers);
-  const { connected, byCode, onByCode } = useWorkspaceGitHub(group);
+  const way = wayFixed ?? gitHubWay(offers);
+  const { connected, byCode, onByCode } = useWorkspaceGitHub(group, wayFixed);
   useEffect(() => {
     if (connected) onConnected?.();
   }, [connected, onConnected]);

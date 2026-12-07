@@ -1,4 +1,4 @@
-import { Plug } from "lucide-react";
+import { ConnectorsSymbol } from "./placeSymbols";
 import { useEffect, useRef, useState } from "react";
 import type { GroupView } from "@catervas/daemon";
 import { inviterWords, joinedKey, namesInWords, roleWord, workspaceToWelcome, type Me, type Members } from "./people";
@@ -84,7 +84,7 @@ export function JoiningNotice({ groups, people, me }: { groups: GroupView[]; peo
           </li>
           <li className="flex items-center gap-3 px-3.5 py-3">
             <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-active text-ink-2" role="img" aria-label="Connections" title="Connections">
-              <Plug size={15} aria-hidden />
+              <ConnectorsSymbol size={17} />
             </span>
             <div className="min-w-0 text-[14px]">{connectors.length > 0 ? namesInWords(connectors) : "No connections yet"}</div>
           </li>
