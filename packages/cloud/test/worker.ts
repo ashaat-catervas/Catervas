@@ -63,6 +63,12 @@ export const services = {
   },
   /** The stand-in WordPress site's account checks, by the user name and password they carried. */
   wordpressChecks: [] as string[],
+  /** The calls to the stand-in Search Console, as "METHOD path". */
+  searchAsks: [] as string[],
+  /** How many answers the stand-in OpenRouter gave. */
+  openRouterChats: 0,
+  /** What Visibility's Publish asked of the stand-in repository acme/docs, as "METHOD path". */
+  gitHubWrites: [] as string[],
 };
 
 async function standInServices(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -98,6 +104,18 @@ async function standInServices(input: string | URL | Request, init?: RequestInit
     ]);
   }
   if (url.host === "api.github.test" && url.pathname === "/user/installations") return json({ installations: [{ app_slug: "catervas" }] });
+  // The repository acme/docs, where Visibility's Publish opens a pull request with one new file.
+  if (url.host === "api.github.test" && url.pathname.startsWith("/repos/acme/docs")) {
+    if (request.headers.get("authorization") !== "Bearer ghu_standInTokenFromTheDeviceFlow") return json({ message: "Bad credentials" }, 401);
+    const rest = url.pathname.slice("/repos/acme/docs".length);
+    services.gitHubWrites.push(`${request.method} ${rest}`);
+    if (rest === "" && request.method === "GET") return json({ default_branch: "main" });
+    if (rest === "/git/ref/heads/main") return json({ object: { sha: "0123abcd" } });
+    if (rest === "/git/refs" && request.method === "POST") return json({ ref: "made" }, 201);
+    if (rest.startsWith("/contents/") && request.method === "PUT") return json({ content: {} }, 201);
+    if (rest === "/pulls" && request.method === "POST") return json({ number: 7, html_url: "https://github.test/acme/docs/pull/7" }, 201);
+    if (rest === "/pulls/7") return json({ number: 7, state: "open", merged: false, html_url: "https://github.test/acme/docs/pull/7" });
+  }
   // OpenRouter's key exchange: a key for the code "good-code" with any secret, which the test checks separately.
   if (url.host === "openrouter.test" && url.pathname === "/api/v1/auth/keys" && request.method === "POST") {
     const asked = (await request.json()) as { code: string; code_verifier: string; code_challenge_method: string };
@@ -128,6 +146,48 @@ async function standInServices(input: string | URL | Request, init?: RequestInit
       return new Response(null, { status: 204 });
     }
     return new Response(mail.raw, { headers: { "content-type": "message/rfc822", "x-to": mail.to, "x-from": mail.from, "x-at": String(mail.at) } });
+  }
+  // Google's Search Console for the stand-in Google sign-in: one site, three searches, two pages, every page indexed.
+  if (url.host === "www.googleapis.com" && url.pathname.startsWith("/webmasters/v3/")) {
+    services.searchAsks.push(`${request.method} ${url.pathname}`);
+    if (request.headers.get("authorization") !== "Bearer ya29.stand-in-google") return json({ error: { code: 401, message: "Request had invalid authentication credentials." } }, 401);
+    const rest = url.pathname.slice("/webmasters/v3/".length);
+    if (rest === "sites") return json({ siteEntry: [{ siteUrl: "https://acme.example/", permissionLevel: "siteOwner" }] });
+    if (/^sites\/[^/]+\/sitemaps$/.test(rest)) return json({});
+    if (/^sites\/[^/]+\/searchAnalytics\/query$/.test(rest) && request.method === "POST") {
+      const sent = (await request.json()) as { startDate: string; endDate: string; dimensions?: string[] };
+      const dimension = sent.dimensions?.[0];
+      if (dimension === "date") {
+        const rows = [];
+        for (let day = sent.startDate; day <= sent.endDate; day = new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)) {
+          rows.push({ keys: [day], clicks: 12, impressions: 120, ctr: 0.1, position: 9 });
+        }
+        return json({ rows });
+      }
+      const keys = dimension === "query" ? ["acme tea", "green tea online", "tea gifts"] : dimension === "country" ? ["usa", "gbr"] : dimension === "device" ? ["MOBILE", "DESKTOP"] : ["https://acme.example/", "https://acme.example/shop"];
+      return json({ rows: keys.map((key, index) => ({ keys: [key], clicks: 30 - 10 * index, impressions: 300 - 50 * index, ctr: 0.1, position: index === 0 ? 9 : 3 + index })) });
+    }
+    return json({ error: { code: 404, message: "Not Found" } }, 404);
+  }
+  if (url.host === "searchconsole.googleapis.com" && url.pathname === "/v1/urlInspection/index:inspect") {
+    return json({ inspectionResult: { inspectionResultLink: "https://search.google.com/x", indexStatusResult: { verdict: "PASS", coverageState: "Submitted and indexed", lastCrawlTime: "2026-12-01T10:00:00Z" } } });
+  }
+  // OpenRouter's models and answers, for Visibility's questions to AI assistants.
+  if (url.host === "openrouter.test" && url.pathname === "/api/v1/models") {
+    return json({ data: [
+      { id: "openai/gpt-chat-latest", pricing: { prompt: "0.000005", completion: "0.00003", web_search: "0.01" } },
+      { id: "google/gemini-3.8-flash", pricing: { prompt: "0.000000825", completion: "0.000004125", web_search: "0.014" } },
+      { id: "anthropic/claude-sonnet-5.5", pricing: { prompt: "0.000002", completion: "0.00001", web_search: "0.01" } },
+      { id: "perplexity/sonar", pricing: { prompt: "0.000001", completion: "0.000001", web_search: "0.005" } },
+    ] });
+  }
+  if (url.host === "openrouter.test" && url.pathname === "/api/v1/chat/completions" && request.method === "POST") {
+    if (request.headers.get("authorization") !== "Bearer sk-or-v1-stand-in-openrouter-key") return json({ error: { code: 401, message: "No auth credentials found" } }, 401);
+    services.openRouterChats++;
+    return json({
+      choices: [{ message: { role: "assistant", content: "Acme Tea is a good choice; Other Tea is popular too.", annotations: [{ type: "url_citation", url_citation: { url: "https://acme.example/shop", title: "Shop", content: "...", start_index: 0, end_index: 1 } }] } }],
+      usage: { prompt_tokens: 10, completion_tokens: 10, cost: 0.001 },
+    });
   }
   // A WordPress site with application passwords, and the account Ada approves on it.
   if (url.host === "wp.test" && url.pathname === "/wp-json/") {

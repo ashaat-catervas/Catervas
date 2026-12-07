@@ -40,6 +40,8 @@ export interface WordPressView {
   people: WordPressPerson[];
   /** The person who asks: their own account on the site, or null. */
   me: WordPressPerson | null;
+  /** Whether Connect WordPress is offered here; where it is not, a person pastes an application password. */
+  browserSignIn: boolean;
 }
 
 export const WordPressPasteInput = z.object({
@@ -173,7 +175,7 @@ export class VisibilityWordPress {
   view(groupId: string, personId: string | null): WordPressView {
     const site = this.store.visibilityWordPressSite(groupId);
     const people = this.store.visibilityWordPressPeople(groupId);
-    return { siteUrl: site?.siteUrl ?? null, people, me: people.find((person) => person.personId === personId) ?? null };
+    return { siteUrl: site?.siteUrl ?? null, people, me: people.find((person) => person.personId === personId) ?? null, browserSignIn: this.host.browserSignIn !== false };
   }
 
   /**
@@ -207,6 +209,9 @@ export class VisibilityWordPress {
   connect(groupId: string, personId: string): string {
     const site = this.store.visibilityWordPressSite(groupId);
     if (!site) throw new CatervasError(400, "Choose your WordPress site first, under Settings in Visibility.");
+    if (this.host.browserSignIn === false) {
+      throw new CatervasError(400, "Here you connect WordPress by pasting an application password: in WordPress, open your profile, make an application password named Catervas Visibility, and paste it under Settings in Visibility.");
+    }
     for (const [state, begun] of [...this.pending.entries()]) if (begun.at + SIGN_IN_MS < this.now()) this.pending.delete(state);
     const state = randomBytes(24).toString("base64url");
     this.pending.set(state, { groupId, personId, siteUrl: site.siteUrl, at: this.now() });

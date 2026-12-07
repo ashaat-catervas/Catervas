@@ -31,4 +31,9 @@ export interface VisibilitySignInHost<T> {
   pending?: PendingStates<T>;
   /** The address the other site sends the browser back to. Left out, Catervas's own address with no workspace in it. */
   backUrl?: (groupId: string, state: string) => string;
+  /**
+   * False where the other site must not send the browser back with a secret in the address: WordPress puts the new
+   * application password there, and Catervas Cloud's request log keeps whole addresses. The person pastes one instead.
+   */
+  browserSignIn?: boolean;
 }

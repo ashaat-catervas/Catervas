@@ -7,7 +7,7 @@ import { Visibility } from "../../daemon/src/visibility.js";
 import { OPENROUTER_URL, VisibilityAi, type OpenRouterSignIn } from "../../daemon/src/visibility-ai.js";
 import { VisibilityDrafts } from "../../daemon/src/visibility-drafts.js";
 import type { PendingStates } from "../../daemon/src/visibility-host.js";
-import { VisibilityWordPress, type WordPressSignIn } from "../../daemon/src/visibility-wordpress.js";
+import { VisibilityWordPress } from "../../daemon/src/visibility-wordpress.js";
 import type { Workspace } from "./workspace.js";
 
 /*
@@ -15,9 +15,9 @@ import type { Workspace } from "./workspace.js";
  * fixes, drafts, AI answers and publishing, over the workspace object's store, vault and sign-ins.
  *
  * What differs from a person's own computer:
- * - Sign-ins under way with OpenRouter and WordPress are kept sealed in the workspace's vault, because the object
- *   may be put away while the person approves on the other site; and the browser comes back to an address inside the
- *   workspace, so that the Worker knows which object to wake.
+ * - An OpenRouter sign-in under way is kept sealed in the workspace's vault, because the object may be put away while
+ *   the person approves on OpenRouter; and the browser comes back to an address inside the workspace, so that the
+ *   Worker knows which object to wake. WordPress is connected by pasting an application password only.
  * - Google's Search Console is signed in through Catervas's sign-in relay only: the cloud offers no apps of a
  *   person's own.
  * - Publish as a pull request goes through the workspace's own GitHub sign-in (the GitHub button at the top).
@@ -109,10 +109,9 @@ export function cloudVisibility(host: CloudVisibilityHost): Visibility {
   };
   const back = (kind: string) => (id: string, state: string) =>
     `${host.origin()}/api/groups/${encodeURIComponent(id)}/visibility/${kind}/back/${encodeURIComponent(state)}`;
-  const wordpress = new VisibilityWordPress(store, secrets, host.origin, Date.now, send, {
-    pending: vaultStates<WordPressSignIn>(secrets, "visibility-pending/wordpress/"),
-    backUrl: back("wordpress"),
-  });
+  // WordPress would send the browser back with the new application password in the address, which the cloud's
+  // request log keeps, so in the cloud a person pastes an application password instead.
+  const wordpress = new VisibilityWordPress(store, secrets, host.origin, Date.now, send, { browserSignIn: false });
   visibility.drafts = new VisibilityDrafts(
     store,
     workspace.items,

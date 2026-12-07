@@ -214,9 +214,9 @@ describe("cards for the workspace's agent", () => {
     const card = await client.call<{ id: string }>("POST", `/api/groups/${group.id}/kanban/cards`, { title: "Someone's card" });
     const session = await client.newSession(agent.id);
     const reply = await client.ask(agent.id, session.id, `catervas give ${card.id} | ${jobs.name}`);
-    expect(reply).toContain("Only the person gives cards to agents");
+    expect(reply).toContain("Only the person gives cards to other agents");
     // It may still take the card itself.
     const taken = await client.ask(agent.id, session.id, `catervas give ${card.id} | me`);
-    expect(taken).not.toContain("Only the person gives cards to agents");
+    expect(taken).not.toContain("Only the person gives cards to other agents");
   });
 });

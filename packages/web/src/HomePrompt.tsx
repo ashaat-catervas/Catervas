@@ -1,5 +1,5 @@
-import { ArrowUp, Timer, ChevronDown, FileText, SquareKanban, MessageSquare, Plus, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { ArrowUp, ChevronDown, FileText, MessageSquare, Plus, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { AgentView } from "@catervas/daemon";
 import { acceptedExtensions, acceptedKinds, attachmentSize } from "@catervas/core";
 import { allUploaded, chooseFiles, dragHoldsFiles, droppedFiles, forAnotherAgent, uploadChosen, type Attached } from "./attach";
@@ -18,8 +18,16 @@ import {
 import { store, useCatervas } from "./store";
 import { Button, LogoMark, Seal } from "./ui";
 import { sleepsWhenIdle } from "./wake";
+import { MAKE_TONE } from "./itemIcon";
+import { BoardSymbol, ScheduleSymbol } from "./placeSymbols";
 
-const MODE_ICON: Record<HomeMode, typeof MessageSquare> = { ask: MessageSquare, page: FileText, job: Timer, card: SquareKanban };
+/** The symbol of what each way to start makes: a page in its blue, and a job and a card as on the rail. */
+const MODE_ICON: Record<HomeMode, ReactNode> = {
+  ask: <MessageSquare size={15} aria-hidden />,
+  page: <FileText size={15} aria-hidden className={MAKE_TONE.page} />,
+  job: <ScheduleSymbol size={15} />,
+  card: <BoardSymbol size={15} />,
+};
 
 /**
  * The top of a workspace's Home, as in the owner's design of 25 November 2026 ("Catervas Home redesign: message box
@@ -178,7 +186,6 @@ export function HomePrompt({ agents }: { agents: AgentView[] }) {
       )}
       <div role="radiogroup" aria-label="What to do" className="mb-2 flex flex-wrap justify-center gap-1">
         {HOME_MODES.map((each) => {
-          const Icon = MODE_ICON[each.id];
           const chosen = mode === each.id;
           return (
             <button
@@ -192,7 +199,7 @@ export function HomePrompt({ agents }: { agents: AgentView[] }) {
                 chosen ? "border-line-mid bg-surface text-ink shadow-xs" : "border-transparent text-ink-3 hover:bg-hover hover:text-ink"
               }`}
             >
-              <Icon size={15} aria-hidden />
+              {MODE_ICON[each.id]}
               {each.label}
             </button>
           );

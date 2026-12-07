@@ -212,7 +212,7 @@ export function Rail({
         {!shownGroup && space !== LOOSE_SPACE && <li className="px-2 py-1 text-[12px] text-ink-3">Nothing here yet.</li>}
       </ul>
       <div className="space-y-0.5 border-t border-line p-2 empty:hidden">
-        <FirstStepsRow className={`${ROW} ${rowTone(false)}`} onOpen={() => openPlace("home", space)} />
+        <FirstStepsRow className={`${ROW} ${rowTone(false)}`} />
         {offers.signOut && (
           // A plain link: the sign-in in front of the host ends the session at this address and shows its own page.
           <a href={SIGN_OUT_ADDRESS} className={`${ROW} ${rowTone(false)}`}>
@@ -243,7 +243,7 @@ function ColumnListRow({ icon, label, count, open, onOpen }: { icon: React.React
 }
 
 const PAGES_LISTS: { id: PagesList; label: string; icon: React.ReactNode }[] = [
-  { id: "all", label: "All pages", icon: <FileText size={15} aria-hidden /> },
+  { id: "all", label: "All pages", icon: <FileText size={15} aria-hidden className={MAKE_TONE.page} /> },
   { id: "mine", label: "Mine", icon: <UserRound size={15} aria-hidden /> },
   { id: "pinned", label: "Pinned", icon: <Pin size={15} aria-hidden /> },
   { id: "recent", label: "Recent", icon: <Clock size={15} aria-hidden /> },
@@ -294,7 +294,7 @@ function PagesColumn({ group, selectedItemId }: { group: GroupView; selectedItem
 }
 
 const FILES_LISTS: { id: PagesList; label: string; icon: React.ReactNode }[] = [
-  { id: "all", label: "All sheets and slides", icon: <Sheet size={15} aria-hidden /> },
+  { id: "all", label: "All sheets and slides", icon: <Sheet size={15} aria-hidden className={MAKE_TONE.spreadsheet} /> },
   { id: "mine", label: "Mine", icon: <UserRound size={15} aria-hidden /> },
   { id: "pinned", label: "Pinned", icon: <Pin size={15} aria-hidden /> },
   { id: "recent", label: "Recent", icon: <Clock size={15} aria-hidden /> },
@@ -347,7 +347,7 @@ function FilesColumn({ group, selectedItemId }: { group: GroupView; selectedItem
 }
 
 const BOARDS_LISTS: { id: BoardsList; label: string; icon: React.ReactNode }[] = [
-  { id: "all", label: "All whiteboards", icon: <Presentation size={15} aria-hidden /> },
+  { id: "all", label: "All whiteboards", icon: <Presentation size={15} aria-hidden className={WHITEBOARD_TONE} /> },
   { id: "pinned", label: "Pinned", icon: <Pin size={15} aria-hidden /> },
 ];
 
