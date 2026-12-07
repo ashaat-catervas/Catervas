@@ -4294,7 +4294,8 @@ export type WorkspaceTab = "overview" | "list" | "goal" | "board" | "email" | "j
 export const store = new Store();
 
 export function useCatervas(): State {
-  return useSyncExternalStore(store.subscribe, store.snapshot);
+  // The third argument lets a part be drawn outside a browser too, as the tests do.
+  return useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
 }
 
 function jobPath(scope: BoardScope, workflowId: string): string {

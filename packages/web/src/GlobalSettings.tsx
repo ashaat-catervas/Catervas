@@ -1,8 +1,8 @@
+import { GitHubMark } from "./WorkspaceGitHub";
 import {
   Archive,
   Check,
   Copy,
-  GitBranch,
   Info,
   KeyRound,
   ListChecks,
@@ -454,7 +454,7 @@ function Accounts({
 
       <Section
         title="GitHub accounts"
-        icon={<GitBranch size={15} aria-hidden />}
+        icon={<GitHubMark size={15} />}
         hint="The accounts agents and workspaces can act as on GitHub."
         info="Connecting an account here only makes it known to Catervas. To have an agent or a workspace act as it, choose it in that agent's Settings, under Access, or on the workspace's Shared access tab. Forgetting an account here stops everything that acts as it."
       >

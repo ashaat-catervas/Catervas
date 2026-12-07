@@ -16,8 +16,12 @@ import { itemWord, type Makeable, type WorkspaceItemSummary } from "./workspaceI
  *   a job, or the schedule    ScheduleSymbol
  *   Home, Waiting on you, Pages, Sheets and slides, Whiteboards, Library, Visibility, Apps: the place's own symbol
  *
- * Actions (Plus, Trash, Search, Pencil), agents (Cato), workspaces (Layers), connectors (Plug) and skills (BookOpen)
- * have no colour of their own and stay neutral.
+ *   a connector               ConnectorsSymbol (a magenta plug; owner 2026-12-07)
+ *   a skill                   SkillsSymbol (a teal open book; owner 2026-12-07)
+ *   GitHub                    GitHubMark, the GitHub logo, wherever a control or heading names GitHub
+ *
+ * Actions (Plus, Trash, Search, Pencil), agents (Cato) and workspaces (Layers) have no colour of their own and stay
+ * neutral.
  */
 
 /** The icon for each thing a workspace keeps. Slides are a stack of pages; a creative is a picture. */

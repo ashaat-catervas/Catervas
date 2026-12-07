@@ -1,4 +1,6 @@
-import { Archive, ArrowLeft, ShieldCheck, BookOpen, Bot, Check, ChevronRight, FileText, Folder, FolderPlus, GalleryVerticalEnd, Image as ImageIcon, Layers, MessageSquare, Plug, Plus, Share2, Sheet, Trash2 } from "lucide-react";
+import { GitHubConnectPanel } from "./GitHubConnect";
+import { GitHubMark } from "./WorkspaceGitHub";
+import { Archive, ArrowLeft, ShieldCheck, Bot, Check, ChevronRight, FileText, Folder, FolderPlus, GalleryVerticalEnd, Image as ImageIcon, Layers, MessageSquare, Plus, Share2, Sheet, Trash2 } from "lucide-react";
 import { PagesDashboard } from "./PagesDashboard";
 import { FilesDashboard } from "./FilesDashboard";
 import { WhiteboardsDashboard } from "./WhiteboardsDashboard";
@@ -25,7 +27,7 @@ import { Panel, PanelEmpty, RecentList, SharedAccess, StateBar, usePeek } from "
 import { AgentListRow } from "./Home";
 import { HomeHero } from "./HomePrompt";
 import { PageMark } from "./PageTree";
-import { PagesSymbol, ScheduleSymbol } from "./placeSymbols";
+import { ConnectorsSymbol, PagesSymbol, ScheduleSymbol, SkillsSymbol } from "./placeSymbols";
 import { groupJobCount, recentConversations, runningCount } from "./overview";
 import { FolderMenu, ItemMenu } from "./Folders";
 import { FOLDER_TONE, iconFor, MAKE_TONE, toneFor } from "./itemIcon";
@@ -44,7 +46,7 @@ import {
   type WorkspaceItemSummary,
 } from "./workspaceItems";
 import { Connectors, GitHubSection, Section, Skills } from "./Settings";
-import { GitHubMark, WorkspaceGitHubButton } from "./WorkspaceGitHub";
+import { WorkspaceGitHubButton } from "./WorkspaceGitHub";
 import { store, useCatervas, type State, type WorkspaceTab } from "./store";
 import { KanbanView } from "./Kanban";
 import { JobsComingUp, JobsView, useListedJobs } from "./JobsView";
@@ -697,12 +699,21 @@ function Workspace({
         {tab === "settings" && offers.handover && ownerHere && !offers.shelf && <div className="mt-4 max-w-3xl">{handover}</div>}
         {tab === "access" && (
           <div className="max-w-3xl space-y-4">
-            <Section title="GitHub" icon={<GitHubMark size={15} />} hint="Agents act as this account, unless one has its own.">
-              <GitHubSection agent={group} github={github} />
-            </Section>
-            <Section title="Connectors" icon={<Plug size={15} aria-hidden />} hint="Changes apply on the next start.">
-              <Connectors agent={group} library={connectors} catalog={catalog} />
-            </Section>
+            {offers.shelf ? (
+              <>
+                <Section title="GitHub" icon={<GitHubMark size={15} />} hint="Agents act as this account, unless one has its own.">
+                  <GitHubSection agent={group} github={github} />
+                </Section>
+                <Section title="Connectors" icon={<ConnectorsSymbol size={17} />} hint="Changes apply on the next start.">
+                  <Connectors agent={group} library={connectors} catalog={catalog} />
+                </Section>
+              </>
+            ) : (
+              // In the cloud the workspace signs in to GitHub by itself and each agent keeps its own connectors. Until
+              // 7 December 2026 this tab showed the computer's forms there, and the GitHub part said "GitHub sign-in is
+              // not set up for this installation yet" (owner, from the checklist's Connect GitHub).
+              <CloudWorkspaceAccess group={group} members={members} owner={ownerHere} />
+            )}
             {offers.connectorAccess && (
               <Section
                 title="Levels of access"
@@ -717,9 +728,11 @@ function Workspace({
                 />
               </Section>
             )}
-            <Section title="Skills" icon={<BookOpen size={15} aria-hidden />} hint="Changes apply on the next start.">
-              <Skills agent={group} library={skills} catalog={skillCatalog} />
-            </Section>
+            {offers.shelf && (
+              <Section title="Skills" icon={<SkillsSymbol size={17} />} hint="Changes apply on the next start.">
+                <Skills agent={group} library={skills} catalog={skillCatalog} />
+              </Section>
+            )}
             {offers.exports && (
               <Section title="Export" icon={<Archive size={15} aria-hidden />} hint="A full copy, on a schedule, into your company's own storage.">
                 <WorkspaceExport group={group} people={groupPeople} />
@@ -1006,7 +1019,7 @@ function JobsLoading() {
 export const CLOUD_ACCESS_PANEL_WORDS = {
   github: "The account its agents act as on GitHub, unless one has a sign-in of its own.",
   connectors:
-    "In Catervas Cloud each agent has its own connectors and its own sign-ins. Add a connector on an agent's Connectors tab, or from the Library.",
+    "Here each agent has its own connectors and its own sign-ins.",
   noAgents: "Make an agent first. Then add connectors to it.",
 };
 
@@ -1014,17 +1027,24 @@ export const CLOUD_ACCESS_PANEL_WORDS = {
 export function CloudWorkspaceAccess({ group, members, owner }: { group: GroupView; members: AgentView[]; owner: boolean }) {
   return (
     <>
-      <Section title="GitHub" icon={<GitHubMark size={15} />} hint={CLOUD_ACCESS_PANEL_WORDS.github}>
-        <CloudWorkspaceGitHubButton group={group} owner={owner} />
-      </Section>
-      <Section title="Connectors" icon={<Plug size={15} aria-hidden />} hint={CLOUD_ACCESS_PANEL_WORDS.connectors}>
+      {/* The workspace's GitHub sign-in in place, with its logo, as on the start page (owner, 7 December 2026). */}
+      <div className="panel px-4 py-4 text-[13px]">
+        <GitHubConnectPanel group={group} owner={owner} way="cloud" />
+      </div>
+      <Section title="Connectors" icon={<ConnectorsSymbol size={17} />} hint={CLOUD_ACCESS_PANEL_WORDS.connectors}>
         {members.length === 0 ? (
           <p className="text-[13px] text-ink-3">{CLOUD_ACCESS_PANEL_WORDS.noAgents}</p>
         ) : (
           <div className="flex flex-wrap gap-2">
             {members.map((agent) => (
-              <Button key={agent.id} onClick={() => void store.selectAgent(agent.id, "connectors")}>
-                Connectors of {agent.name}
+              <Button
+                key={agent.id}
+                icon={<ConnectorsSymbol size={15} />}
+                aria-label={`Connectors of ${agent.name}`}
+                title={`Connectors of ${agent.name}`}
+                onClick={() => void store.selectAgent(agent.id, "connectors")}
+              >
+                {agent.name}
               </Button>
             ))}
             <Button variant="quiet" onClick={() => store.showPage("library")}>
@@ -1153,13 +1173,17 @@ function Group({
 
       {offers.shelf ? (
         <>
-          <Section title="GitHub" icon={<GitHubMark size={15} />} hint="Agents act as this account, unless one has its own.">
+          <Section
+            title="GitHub"
+            icon={<GitHubMark size={15} />}
+            hint="Agents act as this account, unless one has its own."
+          >
             <GitHubSection agent={group} github={github} />
           </Section>
 
           <Section
             title="Connectors"
-            icon={<Plug size={15} aria-hidden />}
+            icon={<ConnectorsSymbol size={17} />}
             hint="A new connection restarts the running agents, and their tasks carry on. A removed one goes on the next start."
           >
             <Connectors agent={group} library={connectors} catalog={catalog} />
@@ -1189,7 +1213,7 @@ function Group({
 
       <Section
         title="Skills"
-        icon={<BookOpen size={15} aria-hidden />}
+        icon={<SkillsSymbol size={17} />}
         hint="Changes apply on the next start."
       >
         <Skills agent={group} library={skills} catalog={skillCatalog} />
