@@ -1321,7 +1321,6 @@ export function NewAgent({
                 <div role="note" className="mx-1 mt-1 mb-1.5 space-y-1 rounded-md border border-line px-2.5 py-2 text-[12px] text-pretty text-ink-2">
                   <p>{oneAgent}</p>
                   <p>
-                    {usable.length > 0 ? "So the agent made here only runs jobs. " : ""}
                     {!group && groups.length > 1
                       ? "For another agent to talk to, choose another workspace below."
                       : "For another agent to talk to, make it in a new workspace."}
@@ -1403,7 +1402,7 @@ export function NewAgent({
               )}
               {group && !refusedHere && (
                 <p className="px-3 pt-2 pb-1 text-[12px] text-ink-3">
-                  The agent is made in the workspace “{group.name}” and stays in it.
+                  It stays in “{group.name}”.
                 </p>
               )}
               {!refusedHere && usable.some((harness) => accounts.some((account) => account.harnessId === harness.id)) && (
