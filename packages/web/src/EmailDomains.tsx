@@ -77,7 +77,7 @@ export function DomainsSidebar({
     </button>
   );
   return (
-    <nav aria-label="Domains" className="flex h-[calc(100vh-10rem)] min-h-[520px] w-[240px] shrink-0 flex-col overflow-y-auto rounded-xl border border-line bg-sidebar p-2.5">
+    <nav aria-label="Domains" className="flex h-[calc(100vh-10rem)] min-h-[520px] w-[240px] shrink-0 flex-col overflow-y-auto rounded-xl border border-line bg-sidebar p-2.5 max-sm:h-auto max-sm:max-h-[40vh] max-sm:min-h-0 max-sm:w-full">
       <p className="mx-2 mt-1 mb-2 text-[11px] tracking-wide text-ink-3 uppercase">Domains</p>
       {view === null ? (
         <p className="mx-2 text-[12.5px] text-ink-3">Reading…</p>

@@ -140,7 +140,8 @@ export function EmailView({ group, agents }: { group: GroupView; agents: AgentVi
     right = <AliasInbox group={group} view={domains} aliasId={shown.id} members={members} changes={changes} onChoose={setChoice} />;
   }
   return (
-    <div className="flex gap-4">
+    // On a phone the list of domains sits above the chosen domain or alias, not beside it.
+    <div className="flex gap-4 max-sm:flex-col">
       <DomainsSidebar view={domains} choice={shown} onChoose={setChoice} outlook={outlook} />
       <div className="min-w-0 flex-1">{right}</div>
     </div>
