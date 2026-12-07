@@ -14,7 +14,7 @@ import { KANBAN_LIMITS, priorityName, type Kanban, type KanbanAssignee, type Kan
  * the board is in the descriptions of its tools, which an agent reads when it looks a tool up.
  */
 export const KANBAN_INSTRUCTIONS = [
-  '- Work to track, a task or something to do: a card on the board, with create_board_card. Move a card given to you with move_board_card, to "Doing" when you start and to "Done" when you finish, and say what you did on it with comment_on_board_card. read_task_board shows the board.',
+  '- Work to track, a task or something to do: a card on the board, with create_board_card. Give a card to yourself with given_to "me" when you take up its work. Move a card given to you with move_board_card, to "Doing" when you start and to "Done" when you finish, and say what you did on it with comment_on_board_card. A new column: create_board_column. read_task_board shows the board.',
   "- Questions for the person go on Waiting on you, never inside a page. A decision, a question, or something only they can do: ask_the_person, one question per call, then end your reply. A quick question while they are talking with you in this chat: ask_in_chat.",
 ].join("\n");
 
@@ -23,7 +23,7 @@ const column = { type: "string", description: 'The column\'s name, such as "Doin
 const givenTo = {
   type: "string",
   description:
-    'Who the card is given to: "the person" for the person you work for (in a workspace of several people, its Owners), the name of one of the workspace\'s people, "me" for yourself, or "nobody". Only the person gives cards to agents.',
+    'Who the card is given to: "the person" for the person you work for (in a workspace of several people, its Owners), the name of one of the workspace\'s people, "me" for yourself, or "nobody". You may give a card to yourself, to take up its work, but only the person gives cards to other agents.',
 };
 const due = { type: "string", description: 'The day it is due, as year-month-day, such as "2026-12-31". Empty for no due day.' };
 const start = { type: "string", description: 'The day work on it starts, as year-month-day, such as "2026-12-01". Empty for no start day.' };
@@ -73,7 +73,7 @@ export const KANBAN_TOOLS = [
   {
     name: "read_task_board",
     description:
-      "Read the workspace's board of cards: its columns from left to right, and in each column its cards from top to bottom, with each card's id, title, who it is given to, due day, priority, labels and number of comments. A card that holds sub-cards lists them under it, with how many are done. A new board has the columns To do, Doing and Done. The board is not a whiteboard; whiteboards are in the catervas-whiteboard connection. When the person gives you a card, Catervas tells you in a message that opens a new conversation named after the card, and what others write on the card later comes to that conversation. Only the person can delete a card or a column.",
+      "Read the workspace's board of cards: its columns from left to right, and in each column its cards from top to bottom, with each card's id, title, who it is given to, due day, priority, labels and number of comments. A card that holds sub-cards lists them under it, with how many are done. A new board has the columns To do, Doing and Done. The board is not a whiteboard; whiteboards are in the catervas-whiteboard connection. When the person gives you a card, Catervas tells you in a message that opens a new conversation named after the card, and what others write on the card later comes to that conversation. Make a new column with create_board_column. Only the person can delete a card or a column.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -148,6 +148,19 @@ export const KANBAN_TOOLS = [
       type: "object",
       properties: { card, text: { type: "string", description: `The comment, at most ${KANBAN_LIMITS.agentComment} characters.` } },
       required: ["card", "text"],
+    },
+  },
+  {
+    name: "create_board_column",
+    description:
+      'Make a new column on the workspace\'s board of cards, such as "Review" or "Waiting on the client". It goes at the right end of the board, or at the place you give, counted from 1 at the left. A column\'s name is unique on its board, and a board holds at most 20 columns. Answers with the board\'s columns from left to right. Only the person can rename, delete or reorder columns. Example: {"name": "Review", "position": 3}.',
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The new column's name, in a few words." },
+        position: { type: "number", description: "Where the column goes, counted from 1 at the left. Left out, at the right end." },
+      },
+      required: ["name"],
     },
   },
 ] as const;
@@ -425,6 +438,18 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
     case "comment_on_board_card": {
       const found = kanban.findCard(groupId, text(args, "card")!);
       return cardInFull(kanban, caller, kanban.comment(groupId, found.id, text(args, "text")!, self));
+    }
+    case "create_board_column": {
+      const position = args.position;
+      if (position !== undefined && (typeof position !== "number" || !Number.isFinite(position) || position < 1)) {
+        throw new CatervasError(400, '"position" is a number counted from 1 at the left of the board.');
+      }
+      let board = kanban.addColumn(groupId, text(args, "name")!, agentName);
+      if (position !== undefined) {
+        const made = board.columns[board.columns.length - 1]!;
+        board = kanban.moveColumn(groupId, made.id, Math.floor(position) - 1, agentName);
+      }
+      return { columns: board.columns.map((each, index) => ({ id: each.id, name: each.name, position: index + 1 })) };
     }
     default:
       throw new CatervasError(400, `There is no board tool called "${name}".`);

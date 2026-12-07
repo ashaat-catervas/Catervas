@@ -943,7 +943,7 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
 
   /** Who may give cards to agents on this board, in the words an agent reads. */
   handOutWords(_groupId: string): string {
-    return "Only the person gives cards to agents. An agent may take a card itself, or give it to the person or to nobody.";
+    return "An agent may give a card to itself, to take up its work, or give a card to the person or to nobody. Only the person gives cards to other agents.";
   }
 
   /**
@@ -960,7 +960,7 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     if (!giver || assignee === giver.id) return;
     throw new CatervasError(
       403,
-      "Only the person gives cards to agents. Take the card yourself, or give it to the person or to nobody, and say in your reply who you think should have it.",
+      "Only the person gives cards to other agents. Take the card yourself, or give it to the person or to nobody, and say in your reply who you think should have it.",
     );
   }
 
