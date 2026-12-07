@@ -57,6 +57,11 @@ export interface HostOffers {
   connectorAccess: boolean;
   /** Visibility under Apps: how Google finds a workspace's site, read from the workspace's Google Search Console. */
   visibility: boolean;
+  /**
+   * The Design System under Apps: the look and the voice of a workspace's project, with live previews of what its
+   * agent makes. Only a person's own computer has it for now; the cloud follows on card kcard_aa0d84a057.
+   */
+  designSystem: boolean;
   /** The first-use question and its checklist. */
   firstUse: boolean;
   /** This Catervas's own settings: backups and the health check. */
@@ -109,6 +114,7 @@ export const EVERYTHING_OFFERED: HostOffers = {
   handover: true,
   connectorAccess: true,
   visibility: true,
+  designSystem: true,
   firstUse: true,
   settings: true,
   live: true,

@@ -29,6 +29,8 @@ export interface WorkspaceOffers {
   mail?: boolean;
   /** Email sent to the workspace's own domains, read with the domain email tools. */
   domainMail?: boolean;
+  /** The Design System under Apps, read and changed with the design system tools. */
+  designSystem?: boolean;
 }
 
 /**
@@ -67,6 +69,9 @@ export function workspaceInstructions(offers: WorkspaceOffers): string {
           "- How the workspace's site shows in Google or AI assistants, from Visibility under Apps: read_visibility, then give the person its link. It only reads.",
           "- A card from Visibility that asks for a draft: write it, then hand it back with save_visibility_draft. It never publishes.",
         ]
+      : []),
+    ...(offers.designSystem
+      ? ["- The project's look and voice (Design System under Apps): read_design_system, write_design_system."]
       : []),
     "- What is going on in the workspace now, before you take up a card or plan: read_workspace_overview.",
     "",
@@ -646,6 +651,85 @@ const VISIBILITY_TOOLS = [
     },
   },
 ] as const;
+
+/**
+ * The Design System's tools (design-system.ts), which only a host with the Design System answers. They are not the
+ * tools for slides and creatives, which this connector calls "designs".
+ */
+const DESIGN_SYSTEM_TOOLS = [
+  {
+    name: "read_design_system",
+    description:
+      "Read the workspace's Design System, from Apps: the look and the voice of its project in twelve sections (overview, colours, typography, spacing, radius, shadows, strokes, components, animations, mockups, voice, assets). It is not slides or a creative, which are called designs. Without section it gives every section in short, every value as a CSS variable in \"css\", the sections still empty, and the open comments of people. With section it gives that section in full, the code of components, animations and mockups included; with item, one item. Read it before you make anything people see, and follow it. Give the person the Markdown link in \"open\" when you talk about it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        section: { type: "string", enum: ["overview", "colours", "typography", "spacing", "radius", "shadows", "strokes", "components", "animations", "mockups", "voice", "assets"], description: "One section to read in full. Left out, all of them in short." },
+        item: { type: "string", description: "One item to read in full, by its name or id." },
+      },
+    },
+  },
+  {
+    name: "write_design_system",
+    description: [
+      "Fill or change one section of the workspace's Design System, its project's look and voice. People see each change at once in the Design System under Apps. Call it once for each section. An item is added, or changed when its section already has one of that name; give only the fields that change. The fields of each section are in the description of items and fields.",
+      "Components, animations and mockups are HTML, CSS and a script that run in a closed frame. It loads nothing from the internet, so use no outside files, fonts or pictures. Use the design's values as CSS variables: var(--ds-color-NAME), var(--ds-space-NAME), var(--ds-radius-NAME), var(--ds-shadow-NAME), var(--ds-stroke-NAME), var(--ds-asset-NAME), and the class ds-text-NAME, where NAME is the item's name in small letters with dashes. The frame's <html> has data-theme light or dark. Show a component's states side by side in one html. An animation plays when the person presses Play, so start it when the page loads, and loop it when that helps to see it.",
+      "When you finish, give the person the Markdown link in the answer's \"open\".",
+    ].join("\n"),
+    inputSchema: {
+      type: "object",
+      properties: {
+        section: { type: "string", enum: ["overview", "colours", "typography", "spacing", "radius", "shadows", "strokes", "components", "animations", "mockups", "voice", "assets"] },
+        notes: { type: "string", description: "The section's notes in Markdown, such as rules to follow and mistakes to avoid. Replaces its notes." },
+        fields: {
+          type: "object",
+          description:
+            "For overview and voice only. overview: name, summary, audience, personality (a list of words), principles (a list). voice, how the product talks to its users: density (1 for few words and more symbols, up to 5 for explaining everything fully), tone, reading_level, symbols (when to use symbols or emoji), use (a list of words to use), avoid (a list), examples (a list of {poor, good, why}).",
+        },
+        items: {
+          type: "array",
+          description: [
+            "For every other section: the items to add or change, each with name and the fields of its section.",
+            "colours: light (a CSS colour such as #1F6FEB), dark (its value in the dark look), usage, on (the name of the colour it sits on, to check contrast), group (such as Brand, Neutral or State).",
+            "typography: family (a CSS font list), size, weight, line_height, letter_spacing, transform, usage, sample (a line of example text).",
+            "spacing and radius: value (such as 8px), usage. shadows: value (a CSS box-shadow), dark, usage. strokes: width, style (solid, dashed, dotted), colour, usage.",
+            "components: description, usage, html, css, js, height. animations: the same, and duration, easing, trigger.",
+            "mockups, a whole screen: description, html, css, js, width, height; or canvas {width, height, placed: [{component, x, y, w, h}]} to lay out components by name.",
+            "assets: kind (logo, icon, picture, font, other), svg (the SVG text) or data_url (a base64 data address), family (for a font), usage, background.",
+          ].join(" "),
+          items: { type: "object", properties: { name: { type: "string" }, rename: { type: "string", description: "A new name for an item that has one already." } }, required: ["name"] },
+        },
+        remove: { type: "array", items: { type: "string" }, description: "Names of items of this section to delete." },
+      },
+      required: ["section"],
+    },
+  },
+  {
+    name: "comment_on_design_system",
+    description:
+      "Write a comment in the workspace's Design System, on an item or a section, or reply to a person's comment or suggestion. After you made the change a suggestion asks for, reply with reply_to and close true, which marks it done. read_design_system lists the open comments with their ids.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "What to say, in plain words." },
+        reply_to: { type: "string", description: "The id of the comment to answer, such as dsc_1a2b3c4d5e." },
+        close: { type: "boolean", description: "True to mark the comment in reply_to as done." },
+        item: { type: "string", description: "For a new comment: the item it is about, by name or id." },
+        section: { type: "string", description: "For a new comment: the section it is about, or the item's section when names repeat." },
+      },
+    },
+  },
+] as const;
+
+/** The names of the Design System's tools, which Catervas allows without asking (manager.ts). */
+export const DESIGN_SYSTEM_TOOL_NAMES: ReadonlySet<string> = new Set(DESIGN_SYSTEM_TOOLS.map((tool) => tool.name));
+
+/** What the workspace connector needs of the Design System. */
+export interface WorkspaceDesignSystem {
+  forAgent(groupId: string, args: { section?: unknown; item?: unknown }): unknown;
+  writeForAgent(groupId: string, agentName: string, args: Record<string, unknown>): unknown;
+  commentForAgent(groupId: string, agentName: string, args: Record<string, unknown>): unknown;
+}
 
 /** What the workspace connector needs of the notices: the goal's tools, and what arrived for an agent while it worked. */
 export interface WorkspaceNotices {
@@ -1356,8 +1440,8 @@ async function callTool(
  * person's own computer does: its instructions and its tools. Kept for the tests that check their words.
  */
 export const WORKSPACE_TEXT = {
-  instructions: () => workspaceInstructions({ goal: true, visibility: true, mail: true, domainMail: true }),
-  tools: () => workspaceTools({ goal: true, visibility: true, mail: true, domainMail: true }),
+  instructions: () => workspaceInstructions({ goal: true, visibility: true, mail: true, domainMail: true, designSystem: true }),
+  tools: () => workspaceTools({ goal: true, visibility: true, mail: true, domainMail: true, designSystem: true }),
 };
 
 /** What the workspace's overview is made from, as this connector has it. */
@@ -1378,7 +1462,7 @@ export function overviewSources(
 
 /** The tools a host offers its agents, from what it offers. */
 export function workspaceTools(offers: WorkspaceOffers): readonly McpTool[] {
-  return [...BASE_TOOLS, ...(offers.mail ? EMAIL_TOOLS : []), ...(offers.domainMail ? DOMAIN_MAIL_TOOLS : []), ...(offers.goal ? GOAL_TOOLS : []), ...(offers.visibility ? VISIBILITY_TOOLS : [])];
+  return [...BASE_TOOLS, ...(offers.mail ? EMAIL_TOOLS : []), ...(offers.domainMail ? DOMAIN_MAIL_TOOLS : []), ...(offers.goal ? GOAL_TOOLS : []), ...(offers.visibility ? VISIBILITY_TOOLS : []), ...(offers.designSystem ? DESIGN_SYSTEM_TOOLS : [])];
 }
 
 export async function registerWorkspaceMcp(
@@ -1395,8 +1479,16 @@ export async function registerWorkspaceMcp(
   mail?: WorkspaceMail,
   /** The mail of each workspace's own domains, where the host offers it. Without it, its tools are left out. */
   domainMail?: DomainMail,
+  /** Each workspace's Design System, where the host offers it. Without it, its tools are left out. */
+  designSystem?: WorkspaceDesignSystem,
 ): Promise<void> {
-  const offers: WorkspaceOffers = { goal: notices !== undefined, visibility: visibility !== undefined, mail: mail !== undefined, domainMail: domainMail !== undefined };
+  const offers: WorkspaceOffers = {
+    goal: notices !== undefined,
+    visibility: visibility !== undefined,
+    mail: mail !== undefined,
+    domainMail: domainMail !== undefined,
+    designSystem: designSystem !== undefined,
+  };
   await registerMcpServer(app, {
     path: "/agent/:agentId/workspace",
     name: WORKSPACE_CONNECTOR,
@@ -1416,6 +1508,12 @@ export async function registerWorkspaceMcp(
               ? visibility.forAgent(caller.groupId, args.site)
               : visibility && name === "save_visibility_draft"
                 ? visibility.saveDraft(caller, args)
+            : designSystem && name === "read_design_system"
+              ? designSystem.forAgent(caller.groupId, { section: args.section, item: args.item })
+              : designSystem && name === "write_design_system"
+                ? designSystem.writeForAgent(caller.groupId, caller.agentName, args)
+                : designSystem && name === "comment_on_design_system"
+                  ? designSystem.commentForAgent(caller.groupId, caller.agentName, args)
             : DOMAIN_MAIL_TOOL_NAMES.has(name)
               ? callDomainMailTool(domainMail, caller, name, args)
             : name === "read_workspace_overview"

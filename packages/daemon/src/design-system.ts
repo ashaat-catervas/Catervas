@@ -1,0 +1,1040 @@
+import { z } from "zod";
+import { CatervasError } from "./errors.js";
+import { newId } from "./names.js";
+import type { Kanban } from "./kanban.js";
+import type { Store } from "./store.js";
+
+/*
+ * The Design System app under Apps (owner, 7 December 2026; card kcard_25bc602712; design on the page
+ * "Design System app (design)"). Each workspace has one design system: the look and the voice of its project, in
+ * twelve sections. People change it on its screen, and agents with the tools read_design_system,
+ * write_design_system and comment_on_design_system. An agent can write a component, an animation or a whole screen as
+ * HTML, CSS and a script; the screen shows it running inside a closed frame (`frameHtml`, served with a policy of its
+ * own by the route in design-system-routes.ts), which reaches nothing outside itself.
+ */
+
+/** The sections, in the order the app lists them. */
+export const DESIGN_SECTIONS = [
+  "overview",
+  "colours",
+  "typography",
+  "spacing",
+  "radius",
+  "shadows",
+  "strokes",
+  "components",
+  "animations",
+  "mockups",
+  "voice",
+  "assets",
+] as const;
+export type DesignSection = (typeof DESIGN_SECTIONS)[number];
+
+/** The sections that hold fields of their own rather than a list of entries. */
+export const FORM_SECTIONS: readonly DesignSection[] = ["overview", "voice"];
+/** The sections whose entries are code that runs in the closed frame. */
+export const CODE_SECTIONS: readonly DesignSection[] = ["components", "animations", "mockups"];
+
+/** What each section is called, for the tools' answers. */
+export const SECTION_TITLES: Record<DesignSection, string> = {
+  overview: "Overview",
+  colours: "Colours",
+  typography: "Typography",
+  spacing: "Spacing",
+  radius: "Corner radius",
+  shadows: "Shadows",
+  strokes: "Strokes",
+  components: "Components",
+  animations: "Animations",
+  mockups: "Mockups",
+  voice: "Communication style",
+  assets: "Assets",
+};
+
+// Rows as the store keeps them.
+export interface DesignSectionRow {
+  section: string;
+  notes: string;
+  data: string;
+  changed_at: number;
+  changed_by: string | null;
+}
+export interface DesignEntryRow {
+  id: string;
+  section: string;
+  name: string;
+  position: number;
+  data: string;
+  changed_at: number;
+  changed_by: string | null;
+}
+export interface DesignCommentRow {
+  id: string;
+  target: string;
+  parent_id: string | null;
+  kind: string;
+  text: string;
+  x: number | null;
+  y: number | null;
+  author: string;
+  by_agent: number;
+  state: string;
+  created_at: number;
+  closed_at: number | null;
+  closed_by: string | null;
+  card_id: string | null;
+}
+
+// Limits, so that one design system stays small enough to send to the screen at once.
+const NAME_MAX = 80;
+const TEXT_MAX = 2_000;
+const NOTES_MAX = 20_000;
+const CODE_MAX = 120_000;
+const SVG_MAX = 300_000;
+const DATA_URL_MAX = 3_000_000;
+const ENTRIES_MAX = 300;
+const COMMENTS_MAX = 2_000;
+const COMMENT_MAX = 4_000;
+
+/**
+ * A value that goes into the frame's style sheet, such as a colour or a shadow. It may not hold the marks that end a
+ * rule or the style sheet itself, so that a value can never change more than its own variable.
+ */
+const cssValue = (max = 200) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((value) => !/[<>{};\\]|\/\*/.test(value), "A value may not hold < > { } ; \\ or /*.");
+const optionalCss = (max = 200) => cssValue(max).optional().nullable();
+const text = (max = TEXT_MAX) => z.string().trim().max(max).optional().nullable();
+const number = (min: number, max: number) => z.coerce.number().min(min).max(max).optional().nullable();
+
+const CANVAS = z.object({
+  width: z.coerce.number().min(200).max(4000).default(1200),
+  height: z.coerce.number().min(200).max(6000).default(800),
+  placed: z
+    .array(
+      z.object({
+        entry: z.string().min(1).max(60),
+        x: z.coerce.number().min(-4000).max(8000),
+        y: z.coerce.number().min(-4000).max(12000),
+        w: z.coerce.number().min(40).max(4000),
+        h: z.coerce.number().min(30).max(6000),
+      }),
+    )
+    .max(80),
+});
+
+/** What an entry of each section holds besides its name. */
+const ENTRY_DATA: Record<Exclude<DesignSection, "overview" | "voice">, z.ZodType<Record<string, unknown>>> = {
+  colours: z.object({
+    light: cssValue(),
+    dark: optionalCss(),
+    usage: text(),
+    on: text(NAME_MAX),
+    group: text(NAME_MAX),
+  }),
+  typography: z.object({
+    family: cssValue(300),
+    size: cssValue(40),
+    weight: optionalCss(20),
+    lineHeight: optionalCss(40),
+    letterSpacing: optionalCss(40),
+    transform: z.enum(["none", "uppercase", "lowercase", "capitalize"]).optional().nullable(),
+    usage: text(),
+    sample: text(300),
+  }),
+  spacing: z.object({ value: cssValue(60), usage: text() }),
+  radius: z.object({ value: cssValue(60), usage: text() }),
+  shadows: z.object({ value: cssValue(400), dark: optionalCss(400), usage: text() }),
+  strokes: z.object({
+    width: cssValue(40),
+    style: z.enum(["solid", "dashed", "dotted", "double"]).optional().nullable(),
+    colour: optionalCss(),
+    usage: text(),
+  }),
+  components: z.object({
+    description: text(),
+    usage: text(),
+    html: z.string().max(CODE_MAX).default(""),
+    css: z.string().max(CODE_MAX).optional().nullable(),
+    js: z.string().max(CODE_MAX).optional().nullable(),
+    height: number(40, 4000),
+  }),
+  animations: z.object({
+    description: text(),
+    usage: text(),
+    html: z.string().max(CODE_MAX).default(""),
+    css: z.string().max(CODE_MAX).optional().nullable(),
+    js: z.string().max(CODE_MAX).optional().nullable(),
+    duration: text(40),
+    easing: text(120),
+    trigger: text(300),
+    height: number(40, 4000),
+  }),
+  mockups: z.object({
+    description: text(),
+    usage: text(),
+    html: z.string().max(CODE_MAX).optional().nullable(),
+    css: z.string().max(CODE_MAX).optional().nullable(),
+    js: z.string().max(CODE_MAX).optional().nullable(),
+    width: number(240, 4000),
+    height: number(200, 6000),
+    canvas: CANVAS.optional().nullable(),
+  }),
+  assets: z.object({
+    kind: z.enum(["logo", "icon", "picture", "font", "other"]).default("other"),
+    svg: z.string().max(SVG_MAX).optional().nullable(),
+    dataUrl: z
+      .string()
+      .max(DATA_URL_MAX)
+      .regex(/^data:(image\/(png|jpeg|gif|webp|svg\+xml)|font\/(woff2?|ttf|otf)|application\/(font-woff2?|x-font-ttf|octet-stream));base64,[A-Za-z0-9+/=]+$/, "A file must be a picture or a font, given as a data address in base64.")
+      .optional()
+      .nullable(),
+    family: optionalCss(120),
+    usage: text(),
+    background: optionalCss(),
+  }),
+};
+
+const OVERVIEW = z.object({
+  name: text(NAME_MAX),
+  summary: text(),
+  audience: text(),
+  personality: z.array(z.string().trim().min(1).max(60)).max(12).optional().nullable(),
+  principles: z.array(z.string().trim().min(1).max(300)).max(20).optional().nullable(),
+});
+
+const VOICE = z.object({
+  /** 1 is "few words, more symbols", 5 is "explain everything fully". */
+  density: z.coerce.number().int().min(1).max(5).optional().nullable(),
+  tone: text(),
+  readingLevel: text(200),
+  symbols: text(),
+  use: z.array(z.string().trim().min(1).max(120)).max(60).optional().nullable(),
+  avoid: z.array(z.string().trim().min(1).max(120)).max(60).optional().nullable(),
+  examples: z
+    .array(z.object({ poor: z.string().trim().max(600).default(""), good: z.string().trim().min(1).max(600), why: text(400) }))
+    .max(20)
+    .optional()
+    .nullable(),
+});
+
+export interface DesignEntry {
+  id: string;
+  section: DesignSection;
+  name: string;
+  /** The name as it is written in a CSS variable, such as "brand-blue". */
+  slug: string;
+  position: number;
+  data: Record<string, unknown>;
+  changedAt: number;
+  changedBy: string | null;
+}
+
+export interface DesignComment {
+  id: string;
+  /** The entry it is about, or "section:<name>" for a whole section. */
+  target: string;
+  parentId: string | null;
+  kind: "comment" | "suggestion";
+  text: string;
+  /** Where on a preview it was put, from 0 to 1 across and down; null when it is not on a spot. */
+  x: number | null;
+  y: number | null;
+  author: string;
+  byAgent: boolean;
+  state: "open" | "done";
+  createdAt: number;
+  closedAt: number | null;
+  closedBy: string | null;
+  /** The card that sent it to the workspace's agent, when someone sent it. */
+  cardId: string | null;
+}
+
+export interface DesignSectionView {
+  notes: string;
+  data: Record<string, unknown>;
+  changedAt: number | null;
+  changedBy: string | null;
+}
+
+export interface DesignSystemView {
+  sections: Record<DesignSection, DesignSectionView>;
+  entries: DesignEntry[];
+  comments: DesignComment[];
+  /** The design's values as CSS variables, as the frame and an agent's own code use them. */
+  css: string;
+  /** Changes each time anything in this workspace's design system changes, for the screen to ask cheaply. */
+  stamp: number;
+  /** The workspace's agent that a suggestion goes to, or null when there is none. */
+  agent: string | null;
+}
+
+/** Who changes something: a person by name, or an agent. */
+export interface DesignAuthor {
+  name: string;
+  agent: boolean;
+  /** The person's id, for a card made on their behalf. */
+  personId?: string | null;
+}
+
+/** The name as a CSS variable writes it: small letters, digits and dashes. */
+export function slugOf(name: string): string {
+  return (
+    name
+      .normalize("NFKD")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60) || "item"
+  );
+}
+
+function isSection(value: unknown): value is DesignSection {
+  return typeof value === "string" && (DESIGN_SECTIONS as readonly string[]).includes(value);
+}
+
+/** The section a person or an agent names, in the app's words or the code's. */
+export function sectionOf(value: unknown): DesignSection {
+  const words = typeof value === "string" ? value.trim().toLowerCase() : "";
+  const aliases: Record<string, DesignSection> = {
+    colors: "colours",
+    color: "colours",
+    colour: "colours",
+    type: "typography",
+    fonts: "typography",
+    "corner radius": "radius",
+    corners: "radius",
+    "corner-radius": "radius",
+    radii: "radius",
+    shadow: "shadows",
+    stroke: "strokes",
+    borders: "strokes",
+    component: "components",
+    animation: "animations",
+    motion: "animations",
+    mockup: "mockups",
+    screens: "mockups",
+    "communication style": "voice",
+    "communication-style": "voice",
+    communication: "voice",
+    tone: "voice",
+    asset: "assets",
+    brand: "overview",
+  };
+  const found = isSection(words) ? words : aliases[words];
+  if (!found) throw new CatervasError(400, `There is no section "${String(value)}". The sections are: ${DESIGN_SECTIONS.join(", ")}.`);
+  return found;
+}
+
+function zodWords(error: z.ZodError): string {
+  return error.issues.map((issue) => `${issue.path.join(".") || "value"}: ${issue.message}`).join("; ");
+}
+
+/** Leave out what is empty, so that what is kept and sent stays short. */
+function compact(value: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([, each]) => each !== undefined && each !== null && each !== "" && !(Array.isArray(each) && each.length === 0)));
+}
+
+/** A data address for an SVG, so that a style sheet can use it as a picture. */
+function svgAddress(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+/** The design's values as CSS variables, with the dark look under [data-theme="dark"]. */
+export function designCss(entries: DesignEntry[]): string {
+  const light: string[] = [];
+  const dark: string[] = [];
+  const rules: string[] = [];
+  const faces: string[] = [];
+  for (const entry of entries) {
+    const data = entry.data;
+    const s = entry.slug;
+    switch (entry.section) {
+      case "colours":
+        light.push(`--ds-color-${s}: ${data.light};`);
+        if (data.dark) dark.push(`--ds-color-${s}: ${data.dark};`);
+        break;
+      case "typography":
+        light.push(`--ds-font-${s}-family: ${data.family};`, `--ds-font-${s}-size: ${data.size};`);
+        if (data.weight) light.push(`--ds-font-${s}-weight: ${data.weight};`);
+        if (data.lineHeight) light.push(`--ds-font-${s}-line-height: ${data.lineHeight};`);
+        if (data.letterSpacing) light.push(`--ds-font-${s}-letter-spacing: ${data.letterSpacing};`);
+        rules.push(
+          `.ds-text-${s} { font-family: ${data.family}; font-size: ${data.size};${data.weight ? ` font-weight: ${data.weight};` : ""}${data.lineHeight ? ` line-height: ${data.lineHeight};` : ""}${data.letterSpacing ? ` letter-spacing: ${data.letterSpacing};` : ""}${data.transform ? ` text-transform: ${data.transform};` : ""} }`,
+        );
+        break;
+      case "spacing":
+        light.push(`--ds-space-${s}: ${data.value};`);
+        break;
+      case "radius":
+        light.push(`--ds-radius-${s}: ${data.value};`);
+        break;
+      case "shadows":
+        light.push(`--ds-shadow-${s}: ${data.value};`);
+        if (data.dark) dark.push(`--ds-shadow-${s}: ${data.dark};`);
+        break;
+      case "strokes":
+        light.push(`--ds-stroke-${s}: ${data.width} ${data.style ?? "solid"} ${data.colour ?? "currentColor"};`);
+        break;
+      case "assets":
+        if (data.kind === "font" && typeof data.dataUrl === "string" && data.family) {
+          faces.push(`@font-face { font-family: ${data.family}; src: url("${data.dataUrl}"); font-display: swap; }`);
+        } else if (typeof data.svg === "string" && data.svg.trim() !== "") {
+          light.push(`--ds-asset-${s}: url("${svgAddress(data.svg)}");`);
+        } else if (typeof data.dataUrl === "string") {
+          light.push(`--ds-asset-${s}: url("${data.dataUrl}");`);
+        }
+        break;
+    }
+  }
+  return [
+    ...faces,
+    `:root {\n  ${light.join("\n  ")}\n}`,
+    ...(dark.length > 0 ? [`[data-theme="dark"] {\n  ${dark.join("\n  ")}\n}`] : []),
+    ...rules,
+  ].join("\n");
+}
+
+/** The same CSS without the files of assets, which are long, for an agent to read. */
+function cssForAgent(entries: DesignEntry[]): string {
+  return designCss(entries.filter((entry) => entry.section !== "assets")).trim();
+}
+
+/** A script never ends its own tag early. */
+const scriptText = (code: string) => code.replace(/<\/script/gi, "<\\/script");
+const styleText = (code: string) => code.replace(/<\/style/gi, "<\\/style");
+
+/**
+ * The frame's protective policy. The frame runs an agent's code, so it gets a sandbox without the dashboard's own
+ * address: it cannot read the person's sign-in, call Catervas or load anything from the internet. Only what is in
+ * the page itself runs, and pictures and fonts come only from inside it.
+ */
+export const FRAME_POLICY = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  "img-src data: blob:",
+  "font-src data:",
+  "media-src data: blob:",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'",
+  "sandbox allow-scripts",
+].join("; ");
+
+export class DesignSystem {
+  /** A number that changes with each change, per workspace, so the screen knows when to read again. */
+  private readonly stamps = new Map<string, number>();
+
+  constructor(
+    private readonly store: Store,
+    private readonly kanban: Pick<Kanban, "addCard"> | null,
+    /** The workspace's agent that people talk to, which a suggestion goes to. */
+    private readonly chatAgent: (groupId: string) => { id: string; name: string } | null,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  stamp(groupId: string): number {
+    let stamp = this.stamps.get(groupId);
+    if (stamp === undefined) {
+      stamp = this.now();
+      this.stamps.set(groupId, stamp);
+    }
+    return stamp;
+  }
+
+  private changed(groupId: string): void {
+    this.stamps.set(groupId, Math.max(this.stamp(groupId) + 1, this.now()));
+  }
+
+  entries(groupId: string): DesignEntry[] {
+    return this.store.designSystemEntries(groupId).flatMap((row) => {
+      if (!isSection(row.section)) return [];
+      let data: Record<string, unknown> = {};
+      try {
+        data = JSON.parse(row.data) as Record<string, unknown>;
+      } catch {
+        // A broken row shows as empty rather than hiding the rest.
+      }
+      return [{ id: row.id, section: row.section, name: row.name, slug: slugOf(row.name), position: row.position, data, changedAt: row.changed_at, changedBy: row.changed_by }];
+    });
+  }
+
+  comments(groupId: string): DesignComment[] {
+    return this.store.designSystemComments(groupId).map((row) => ({
+      id: row.id,
+      target: row.target,
+      parentId: row.parent_id,
+      kind: row.kind === "suggestion" ? "suggestion" : "comment",
+      text: row.text,
+      x: row.x,
+      y: row.y,
+      author: row.author,
+      byAgent: row.by_agent === 1,
+      state: row.state === "done" ? "done" : "open",
+      createdAt: row.created_at,
+      closedAt: row.closed_at,
+      closedBy: row.closed_by,
+      cardId: row.card_id,
+    }));
+  }
+
+  private sections(groupId: string): Record<DesignSection, DesignSectionView> {
+    const rows = new Map(this.store.designSystemSections(groupId).map((row) => [row.section, row]));
+    return Object.fromEntries(
+      DESIGN_SECTIONS.map((section) => {
+        const row = rows.get(section);
+        let data: Record<string, unknown> = {};
+        try {
+          data = row ? (JSON.parse(row.data) as Record<string, unknown>) : {};
+        } catch {
+          // As above.
+        }
+        return [section, { notes: row?.notes ?? "", data, changedAt: row?.changed_at ?? null, changedBy: row?.changed_by ?? null }];
+      }),
+    ) as Record<DesignSection, DesignSectionView>;
+  }
+
+  view(groupId: string): DesignSystemView {
+    const entries = this.entries(groupId);
+    return {
+      sections: this.sections(groupId),
+      entries,
+      comments: this.comments(groupId),
+      css: designCss(entries),
+      stamp: this.stamp(groupId),
+      agent: this.chatAgent(groupId)?.name ?? null,
+    };
+  }
+
+  /** Change a section's notes or, for the Overview and the communication style, its fields. Fields not given stay. */
+  saveSection(groupId: string, sectionName: unknown, change: { notes?: unknown; data?: unknown }, by: DesignAuthor): DesignSectionView {
+    const section = sectionOf(sectionName);
+    const was = this.sections(groupId)[section];
+    let notes = was.notes;
+    if (change.notes !== undefined && change.notes !== null) {
+      if (typeof change.notes !== "string") throw new CatervasError(400, "The notes must be text.");
+      if (change.notes.length > NOTES_MAX) throw new CatervasError(400, `The notes may hold at most ${NOTES_MAX.toLocaleString("en-US")} characters.`);
+      notes = change.notes;
+    }
+    let data = was.data;
+    if (change.data !== undefined && change.data !== null) {
+      if (!FORM_SECTIONS.includes(section)) throw new CatervasError(400, `${SECTION_TITLES[section]} keeps a list of items, not fields. Give items instead.`);
+      if (typeof change.data !== "object" || Array.isArray(change.data)) throw new CatervasError(400, "The fields must be an object.");
+      const parsed = (section === "overview" ? OVERVIEW : VOICE).safeParse({ ...was.data, ...(change.data as Record<string, unknown>) });
+      if (!parsed.success) throw new CatervasError(400, `${SECTION_TITLES[section]}: ${zodWords(parsed.error)}`);
+      data = compact(parsed.data);
+    }
+    const at = this.now();
+    this.store.putDesignSystemSection(groupId, { section, notes, data: JSON.stringify(data), changed_at: at, changed_by: by.name });
+    this.changed(groupId);
+    return { notes, data, changedAt: at, changedBy: by.name };
+  }
+
+  /**
+   * Add an entry, or change one: the one with `id`, else the one of the same name in the section. Fields not given
+   * keep what the entry held, so a change can name only what changes. `rename` gives a changed entry a new name.
+   */
+  saveEntry(groupId: string, sectionName: unknown, input: { id?: unknown; name?: unknown; rename?: unknown; data?: unknown }, by: DesignAuthor): DesignEntry {
+    const section = sectionOf(sectionName);
+    if (FORM_SECTIONS.includes(section)) throw new CatervasError(400, `${SECTION_TITLES[section]} keeps fields, not a list of items.`);
+    const all = this.entries(groupId);
+    const inSection = all.filter((entry) => entry.section === section);
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    const was =
+      typeof input.id === "string" && input.id !== ""
+        ? all.find((entry) => entry.id === input.id)
+        : inSection.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
+    if (typeof input.id === "string" && input.id !== "" && !was) throw new CatervasError(404, "That item is no longer in the design system. It may have been deleted.");
+    if (was && was.section !== section) throw new CatervasError(400, `"${was.name}" is in ${SECTION_TITLES[was.section]}, not in ${SECTION_TITLES[section]}.`);
+    const newName = typeof input.rename === "string" && input.rename.trim() !== "" ? input.rename.trim() : was ? was.name : name;
+    if (newName === "") throw new CatervasError(400, "Give the item a name.");
+    if (newName.length > NAME_MAX) throw new CatervasError(400, `A name may hold at most ${NAME_MAX} characters.`);
+    const clash = inSection.find((entry) => entry.id !== was?.id && entry.name.toLowerCase() === newName.toLowerCase());
+    if (clash) throw new CatervasError(409, `${SECTION_TITLES[section]} already has an item called "${clash.name}".`);
+    if (!was && inSection.length >= ENTRIES_MAX) throw new CatervasError(400, `${SECTION_TITLES[section]} holds at most ${ENTRIES_MAX} items.`);
+    const given = input.data && typeof input.data === "object" && !Array.isArray(input.data) ? (input.data as Record<string, unknown>) : {};
+    const parsed = ENTRY_DATA[section as keyof typeof ENTRY_DATA].safeParse({ ...(was?.data ?? {}), ...given });
+    if (!parsed.success) throw new CatervasError(400, `"${newName}": ${zodWords(parsed.error)}`);
+    const data = compact(parsed.data);
+    if (section === "mockups" && !data.html && !data.canvas) throw new CatervasError(400, `"${newName}": a mockup needs its HTML, or components placed on a canvas.`);
+    if (section === "assets" && !data.svg && !data.dataUrl) throw new CatervasError(400, `"${newName}": an asset needs its SVG or its file.`);
+    if (section === "assets" && data.kind === "font" && !data.family) throw new CatervasError(400, `"${newName}": a font needs the family name that styles use, such as "Inter".`);
+    if (data.canvas) {
+      const known = new Set(all.filter((entry) => entry.section === "components").map((entry) => entry.id));
+      const canvas = data.canvas as z.infer<typeof CANVAS>;
+      const unknown = canvas.placed.find((placed) => !known.has(placed.entry));
+      if (unknown) throw new CatervasError(400, `"${newName}": the canvas holds a component that is not in Components (${unknown.entry}).`);
+    }
+    const at = this.now();
+    const entry: DesignEntry = {
+      id: was?.id ?? newId("dse"),
+      section,
+      name: newName,
+      slug: slugOf(newName),
+      position: was?.position ?? (inSection.length === 0 ? 1 : Math.max(...inSection.map((each) => each.position)) + 1),
+      data,
+      changedAt: at,
+      changedBy: by.name,
+    };
+    this.store.putDesignSystemEntry(groupId, { id: entry.id, section, name: entry.name, position: entry.position, data: JSON.stringify(data), changed_at: at, changed_by: by.name });
+    this.changed(groupId);
+    return entry;
+  }
+
+  /** Move an entry just above another of the same section, or to the end of its section when `before` is null. */
+  moveEntry(groupId: string, id: string, before: string | null, by: DesignAuthor): DesignEntry[] {
+    const all = this.entries(groupId);
+    const entry = all.find((each) => each.id === id);
+    if (!entry) throw new CatervasError(404, "That item is no longer in the design system.");
+    const order = all.filter((each) => each.section === entry.section && each.id !== id);
+    const at = before === null ? -1 : order.findIndex((each) => each.id === before);
+    if (at === -1) order.push(entry);
+    else order.splice(at, 0, entry);
+    const now = this.now();
+    order.forEach((each, index) => {
+      if (each.position === index + 1 && each.id !== id) return;
+      this.store.putDesignSystemEntry(groupId, {
+        id: each.id,
+        section: each.section,
+        name: each.name,
+        position: index + 1,
+        data: JSON.stringify(each.data),
+        changed_at: each.id === id ? now : each.changedAt,
+        changed_by: each.id === id ? by.name : each.changedBy,
+      });
+    });
+    this.changed(groupId);
+    return this.entries(groupId).filter((each) => each.section === entry.section);
+  }
+
+  deleteEntry(groupId: string, id: string): void {
+    const entry = this.entries(groupId).find((each) => each.id === id);
+    if (!entry) throw new CatervasError(404, "That item is no longer in the design system.");
+    // A mockup's canvas that holds the component loses it.
+    for (const mockup of this.entries(groupId).filter((each) => each.section === "mockups" && each.data.canvas)) {
+      const canvas = mockup.data.canvas as z.infer<typeof CANVAS>;
+      if (!canvas.placed.some((placed) => placed.entry === id)) continue;
+      const data = { ...mockup.data, canvas: { ...canvas, placed: canvas.placed.filter((placed) => placed.entry !== id) } };
+      this.store.putDesignSystemEntry(groupId, { id: mockup.id, section: mockup.section, name: mockup.name, position: mockup.position, data: JSON.stringify(data), changed_at: mockup.changedAt, changed_by: mockup.changedBy });
+    }
+    this.store.deleteDesignSystemEntry(groupId, id);
+    this.changed(groupId);
+  }
+
+  /** Find an entry by its id or its name, in one section or in all of them. */
+  findEntry(groupId: string, idOrName: string, section?: DesignSection): DesignEntry {
+    const wanted = idOrName.trim();
+    const all = this.entries(groupId).filter((entry) => section === undefined || entry.section === section);
+    const found = all.find((entry) => entry.id === wanted) ?? all.filter((entry) => entry.name.toLowerCase() === wanted.toLowerCase());
+    if (!Array.isArray(found)) return found;
+    if (found.length === 1) return found[0]!;
+    if (found.length > 1) throw new CatervasError(409, `Several items are called "${wanted}": ${found.map((entry) => `${entry.id} in ${SECTION_TITLES[entry.section]}`).join(", ")}. Name the section too, or use the id.`);
+    throw new CatervasError(404, `The design system has no item "${wanted}"${section ? ` in ${SECTION_TITLES[section]}` : ""}.`);
+  }
+
+  /** Write a comment or a suggestion on an entry or a section, or a reply to one. */
+  comment(
+    groupId: string,
+    input: { target?: unknown; parentId?: unknown; kind?: unknown; text?: unknown; x?: unknown; y?: unknown },
+    by: DesignAuthor,
+  ): DesignComment {
+    const words = typeof input.text === "string" ? input.text.trim() : "";
+    if (words === "") throw new CatervasError(400, "Write something in the comment.");
+    if (words.length > COMMENT_MAX) throw new CatervasError(400, `A comment may hold at most ${COMMENT_MAX.toLocaleString("en-US")} characters.`);
+    const comments = this.comments(groupId);
+    if (comments.length >= COMMENTS_MAX) throw new CatervasError(400, `The design system holds at most ${COMMENTS_MAX.toLocaleString("en-US")} comments. Delete closed ones first.`);
+    let target: string;
+    let parentId: string | null = null;
+    if (typeof input.parentId === "string" && input.parentId !== "") {
+      const parent = comments.find((each) => each.id === input.parentId);
+      if (!parent) throw new CatervasError(404, "The comment you reply to is no longer there.");
+      parentId = parent.parentId ?? parent.id;
+      target = parent.target;
+    } else {
+      target = this.targetOf(groupId, input.target);
+    }
+    const spot = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : null);
+    const comment: DesignComment = {
+      id: newId("dsc"),
+      target,
+      parentId,
+      kind: parentId === null && input.kind === "suggestion" ? "suggestion" : "comment",
+      text: words,
+      x: parentId === null ? spot(input.x) : null,
+      y: parentId === null ? spot(input.y) : null,
+      author: by.name,
+      byAgent: by.agent,
+      state: "open",
+      createdAt: this.now(),
+      closedAt: null,
+      closedBy: null,
+      cardId: null,
+    };
+    this.putComment(groupId, comment);
+    return comment;
+  }
+
+  private targetOf(groupId: string, value: unknown): string {
+    if (typeof value !== "string" || value.trim() === "") throw new CatervasError(400, "Say what the comment is about: an item or a section.");
+    if (value.startsWith("section:")) return `section:${sectionOf(value.slice("section:".length))}`;
+    return this.findEntry(groupId, value).id;
+  }
+
+  private putComment(groupId: string, comment: DesignComment): void {
+    this.store.putDesignSystemComment(groupId, {
+      id: comment.id,
+      target: comment.target,
+      parent_id: comment.parentId,
+      kind: comment.kind,
+      text: comment.text,
+      x: comment.x,
+      y: comment.y,
+      author: comment.author,
+      by_agent: comment.byAgent ? 1 : 0,
+      state: comment.state,
+      created_at: comment.createdAt,
+      closed_at: comment.closedAt,
+      closed_by: comment.closedBy,
+      card_id: comment.cardId,
+    });
+    this.changed(groupId);
+  }
+
+  /** Close a comment as done, or open it again. */
+  setCommentState(groupId: string, id: string, state: unknown, by: DesignAuthor): DesignComment {
+    const comment = this.comments(groupId).find((each) => each.id === id);
+    if (!comment) throw new CatervasError(404, "That comment is no longer there.");
+    if (state !== "open" && state !== "done") throw new CatervasError(400, 'A comment is "open" or "done".');
+    const next: DesignComment = { ...comment, state, closedAt: state === "done" ? this.now() : null, closedBy: state === "done" ? by.name : null };
+    this.putComment(groupId, next);
+    return next;
+  }
+
+  deleteComment(groupId: string, id: string): void {
+    if (!this.comments(groupId).some((each) => each.id === id)) throw new CatervasError(404, "That comment is no longer there.");
+    this.store.deleteDesignSystemComment(groupId, id);
+    this.changed(groupId);
+  }
+
+  /** Where a thing of the design system is in the words of its section, for a card or an answer. */
+  private whereIs(groupId: string, target: string): string {
+    if (target.startsWith("section:")) return `the section ${SECTION_TITLES[sectionOf(target.slice(8))]}`;
+    const entry = this.entries(groupId).find((each) => each.id === target);
+    return entry ? `"${entry.name}" (id ${entry.id}) in ${SECTION_TITLES[entry.section]}` : "an item that was deleted";
+  }
+
+  /**
+   * Send a suggestion, or any request about the design system, to the workspace's agent: a card on the board given to
+   * it, which the agent takes up in a conversation of its own, as every card. With a comment, the card names it, so
+   * that the agent closes it with a reply when the change is made.
+   */
+  askAgent(groupId: string, input: { commentId?: unknown; text?: unknown }, by: DesignAuthor): { cardId: string; agent: string } {
+    if (!this.kanban) throw new CatervasError(404, "This Catervas has no board to send the request on.");
+    const agent = this.chatAgent(groupId);
+    if (!agent) throw new CatervasError(400, "This workspace has no agent yet. Add one, then send the request again.");
+    const open = `/workspaces/${encodeURIComponent(groupId)}/design-system`;
+    let title: string;
+    let description: string;
+    let comment: DesignComment | undefined;
+    if (typeof input.commentId === "string" && input.commentId !== "") {
+      comment = this.comments(groupId).find((each) => each.id === input.commentId);
+      if (!comment) throw new CatervasError(404, "That comment is no longer there.");
+      if (comment.cardId) throw new CatervasError(409, `${agent.name} already has this ${comment.kind}.`);
+      const where = this.whereIs(groupId, comment.target);
+      title = `Design System: ${comment.text.replace(/\s+/g, " ").slice(0, 70)}${comment.text.length > 70 ? "…" : ""}`;
+      description = [
+        `${comment.author} left a ${comment.kind} on ${where} in the workspace's Design System:`,
+        "",
+        `> ${comment.text.replace(/\n/g, "\n> ")}`,
+        "",
+        `Read it with read_design_system, make the change with write_design_system, then reply and close the comment with comment_on_design_system (reply_to "${comment.id}", close true). Change only what it asks for. Then give the person the link [Open the Design System](${open}).`,
+      ].join("\n");
+    } else {
+      const words = typeof input.text === "string" ? input.text.trim() : "";
+      if (words === "") throw new CatervasError(400, "Write what the agent is to do.");
+      if (words.length > COMMENT_MAX) throw new CatervasError(400, `A request may hold at most ${COMMENT_MAX.toLocaleString("en-US")} characters.`);
+      title = `Design System: ${words.replace(/\s+/g, " ").slice(0, 70)}${words.length > 70 ? "…" : ""}`;
+      description = [
+        `${by.name} asks this about the workspace's Design System:`,
+        "",
+        `> ${words.replace(/\n/g, "\n> ")}`,
+        "",
+        `Read it with read_design_system and make the change with write_design_system. Then give the person the link [Open the Design System](${open}).`,
+      ].join("\n");
+    }
+    const card = this.kanban.addCard(groupId, { title, description, assignee: agent.id, labels: ["Design System"] }, null, null, by.personId ?? null);
+    if (comment) this.putComment(groupId, { ...comment, cardId: card.id });
+    return { cardId: card.id, agent: agent.name };
+  }
+
+  /** The page the closed frame shows: one component, animation or mockup, with the design's values. */
+  frameHtml(groupId: string, entryId: string, theme: string | undefined): string {
+    const entries = this.entries(groupId);
+    const entry = entries.find((each) => each.id === entryId);
+    if (!entry || !CODE_SECTIONS.includes(entry.section)) throw new CatervasError(404, "That preview is no longer in the design system.");
+    const dark = theme === "dark";
+    const html = typeof entry.data.html === "string" ? entry.data.html : "";
+    const css = typeof entry.data.css === "string" ? entry.data.css : "";
+    const js = typeof entry.data.js === "string" ? entry.data.js : "";
+    const screen = entry.section === "mockups";
+    // The frame tells the screen how tall its content is, so a preview is as tall as what it shows, and passes on a
+    // failure of the script so that the screen can say so. Only a number or a short text leaves the frame.
+    const report = `(function(){var s=document.getElementById("ds-stage");function h(){try{parent.postMessage({dsFrame:"height",value:Math.ceil(s.getBoundingClientRect().height)},"*")}catch(e){}}if(window.ResizeObserver)new ResizeObserver(h).observe(s);addEventListener("load",h);h();addEventListener("error",function(e){try{parent.postMessage({dsFrame:"error",value:String(e.message||"The script failed.").slice(0,300)},"*")}catch(x){}})})();`;
+    return [
+      "<!doctype html>",
+      `<html lang="en" data-theme="${dark ? "dark" : "light"}">`,
+      "<head>",
+      '<meta charset="utf-8">',
+      '<meta name="viewport" content="width=device-width, initial-scale=1">',
+      `<style>${styleText(designCss(entries))}
+html { color-scheme: ${dark ? "dark" : "light"}; }
+html, body { margin: 0; }
+body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparent; }
+#ds-stage { ${screen ? "min-height: 100vh;" : "display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 16px; padding: 24px; box-sizing: border-box;"} }
+</style>`,
+      css ? `<style>${styleText(css)}</style>` : "",
+      "</head>",
+      "<body>",
+      `<div id="ds-stage">${html}</div>`,
+      `<script>${report}</script>`,
+      js ? `<script>${scriptText(js)}</script>` : "",
+      "</body>",
+      "</html>",
+    ].join("\n");
+  }
+
+  // What agents get (workspace-mcp.ts).
+
+  /** The design system as an agent reads it: everything in short, or one section in full. */
+  forAgent(groupId: string, args: { section?: unknown; item?: unknown }): Record<string, unknown> {
+    const view = this.view(groupId);
+    const open = `/workspaces/${encodeURIComponent(groupId)}/design-system`;
+    const link = { address: open, link: `[Open the Design System](${open})` };
+    const commentsOn = (target: string) =>
+      view.comments
+        .filter((comment) => comment.target === target && comment.parentId === null && comment.state === "open")
+        .map((comment) => ({
+          id: comment.id,
+          kind: comment.kind,
+          by: comment.author,
+          text: comment.text,
+          ...(comment.x !== null && { spot: `${Math.round(comment.x * 100)}% across, ${Math.round((comment.y ?? 0) * 100)}% down` }),
+          replies: view.comments.filter((reply) => reply.parentId === comment.id).map((reply) => ({ by: reply.author, text: reply.text })),
+        }));
+    const full = (entry: DesignEntry) => {
+      const data = { ...entry.data };
+      if (entry.section === "assets") {
+        if (typeof data.dataUrl === "string") data.dataUrl = `(a file of ${Math.round(data.dataUrl.length / 1365)} KB)`;
+        if (typeof data.svg === "string" && data.svg.length > 4000) data.svg = `${data.svg.slice(0, 4000)}… (cut)`;
+      }
+      return { id: entry.id, name: entry.name, variable: variableOf(entry), ...data, comments: commentsOn(entry.id) };
+    };
+    if (typeof args.item === "string" && args.item.trim() !== "") {
+      const section = args.section === undefined || args.section === null || args.section === "" ? undefined : sectionOf(args.section);
+      const entry = this.findEntry(groupId, args.item, section);
+      return { open: link, section: SECTION_TITLES[entry.section], item: full(entry) };
+    }
+    if (args.section !== undefined && args.section !== null && args.section !== "") {
+      const section = sectionOf(args.section);
+      const kept = view.sections[section];
+      return {
+        open: link,
+        section: SECTION_TITLES[section],
+        notes: kept.notes,
+        ...(FORM_SECTIONS.includes(section) ? { fields: kept.data } : { items: view.entries.filter((entry) => entry.section === section).map(full) }),
+        comments: commentsOn(`section:${section}`),
+      };
+    }
+    // Everything in short: the values of every token, the components by name, and what is still empty.
+    const short = (entry: DesignEntry) => {
+      if (CODE_SECTIONS.includes(entry.section)) {
+        return compact({ id: entry.id, name: entry.name, description: entry.data.description, canvas: entry.data.canvas ? "made of components on a canvas" : undefined });
+      }
+      if (entry.section === "assets") return compact({ id: entry.id, name: entry.name, kind: entry.data.kind, usage: entry.data.usage, variable: variableOf(entry) });
+      return { id: entry.id, name: entry.name, variable: variableOf(entry), ...entry.data };
+    };
+    const sections = Object.fromEntries(
+      DESIGN_SECTIONS.map((section) => {
+        const kept = view.sections[section];
+        const items = view.entries.filter((entry) => entry.section === section);
+        return [
+          section,
+          compact({
+            title: SECTION_TITLES[section],
+            notes: kept.notes,
+            ...(FORM_SECTIONS.includes(section) ? { fields: Object.keys(kept.data).length > 0 ? kept.data : undefined } : { items: items.map(short) }),
+          }),
+        ];
+      }),
+    );
+    const empty = DESIGN_SECTIONS.filter((section) =>
+      FORM_SECTIONS.includes(section) ? Object.keys(view.sections[section].data).length === 0 && view.sections[section].notes === "" : !view.entries.some((entry) => entry.section === section),
+    ).map((section) => SECTION_TITLES[section]);
+    const openComments = view.comments.filter((comment) => comment.parentId === null && comment.state === "open");
+    return {
+      open: link,
+      sections,
+      css: cssForAgent(view.entries),
+      ...(empty.length > 0 && { emptySections: empty }),
+      openComments: openComments.map((comment) => ({ id: comment.id, kind: comment.kind, on: this.whereIs(groupId, comment.target), by: comment.author, text: comment.text })),
+    };
+  }
+
+  /** write_design_system: a section's notes or fields, items added or changed by name, and items removed. */
+  writeForAgent(groupId: string, agentName: string, args: Record<string, unknown>): Record<string, unknown> {
+    const section = sectionOf(args.section);
+    const by: DesignAuthor = { name: agentName, agent: true };
+    const saved: string[] = [];
+    const removed: string[] = [];
+    const problems: string[] = [];
+    if (args.notes !== undefined || args.fields !== undefined) {
+      try {
+        this.saveSection(groupId, section, { notes: args.notes, data: args.fields === undefined ? undefined : fieldsFromAgent(args.fields) }, by);
+        saved.push(args.fields !== undefined ? `${SECTION_TITLES[section]} fields` : `${SECTION_TITLES[section]} notes`);
+      } catch (error) {
+        problems.push((error as Error).message);
+      }
+    }
+    if (args.items !== undefined) {
+      if (!Array.isArray(args.items)) problems.push("items must be a list.");
+      else
+        for (const item of args.items as unknown[]) {
+          if (!item || typeof item !== "object") {
+            problems.push("Each item must be an object with a name.");
+            continue;
+          }
+          const { name, rename, id, ...rest } = item as Record<string, unknown>;
+          try {
+            const entry = this.saveEntry(groupId, section, { id, name, rename, data: dataFromAgent(section, rest, groupId, this) }, by);
+            saved.push(entry.name);
+          } catch (error) {
+            problems.push((error as Error).message);
+          }
+        }
+    }
+    if (args.remove !== undefined) {
+      for (const name of Array.isArray(args.remove) ? (args.remove as unknown[]) : [args.remove]) {
+        try {
+          const entry = this.findEntry(groupId, String(name), section);
+          this.deleteEntry(groupId, entry.id);
+          removed.push(entry.name);
+        } catch (error) {
+          problems.push((error as Error).message);
+        }
+      }
+    }
+    if (saved.length === 0 && removed.length === 0 && problems.length === 0) {
+      problems.push("Nothing to write: give notes, fields, items or remove.");
+    }
+    const view = this.view(groupId);
+    const empty = DESIGN_SECTIONS.filter((each) =>
+      FORM_SECTIONS.includes(each) ? Object.keys(view.sections[each].data).length === 0 && view.sections[each].notes === "" : !view.entries.some((entry) => entry.section === each),
+    ).map((each) => SECTION_TITLES[each]);
+    const open = `/workspaces/${encodeURIComponent(groupId)}/design-system`;
+    return compact({
+      section: SECTION_TITLES[section],
+      saved,
+      removed,
+      problems,
+      emptySections: empty,
+      open: { address: open, link: `[Open the Design System](${open})` },
+      nextStep: "When you finish, give the person the Markdown link in open, so that they can see the design system in their dashboard.",
+    });
+  }
+
+  /** comment_on_design_system: a comment, a reply, or a reply that closes what it answers. */
+  commentForAgent(groupId: string, agentName: string, args: Record<string, unknown>): Record<string, unknown> {
+    const by: DesignAuthor = { name: agentName, agent: true };
+    const replyTo = typeof args.reply_to === "string" && args.reply_to !== "" ? args.reply_to : undefined;
+    let made: DesignComment | null = null;
+    if (typeof args.text === "string" && args.text.trim() !== "") {
+      const target =
+        replyTo !== undefined
+          ? undefined
+          : typeof args.item === "string" && args.item.trim() !== ""
+            ? this.findEntry(groupId, args.item, args.section ? sectionOf(args.section) : undefined).id
+            : args.section
+              ? `section:${sectionOf(args.section)}`
+              : undefined;
+      made = this.comment(groupId, { target, parentId: replyTo, kind: "comment", text: args.text }, by);
+    }
+    let closed = false;
+    if (args.close === true) {
+      if (replyTo === undefined) throw new CatervasError(400, "Give reply_to, the comment to close.");
+      const comment = this.comments(groupId).find((each) => each.id === replyTo);
+      this.setCommentState(groupId, comment?.parentId ?? replyTo, "done", by);
+      closed = true;
+    }
+    if (!made && !closed) throw new CatervasError(400, "Give text for a comment, or reply_to with close true.");
+    return compact({ comment: made?.id, closed: closed ? replyTo : undefined, open: `[Open the Design System](/workspaces/${encodeURIComponent(groupId)}/design-system)` });
+  }
+}
+
+/** The CSS variable an agent uses for an entry, or nothing for code. */
+function variableOf(entry: DesignEntry): string | undefined {
+  switch (entry.section) {
+    case "colours":
+      return `var(--ds-color-${entry.slug})`;
+    case "typography":
+      return `class ds-text-${entry.slug}, or var(--ds-font-${entry.slug}-size) and the like`;
+    case "spacing":
+      return `var(--ds-space-${entry.slug})`;
+    case "radius":
+      return `var(--ds-radius-${entry.slug})`;
+    case "shadows":
+      return `var(--ds-shadow-${entry.slug})`;
+    case "strokes":
+      return `var(--ds-stroke-${entry.slug})`;
+    case "assets":
+      return entry.data.kind === "font" ? `font-family: ${String(entry.data.family)}` : `var(--ds-asset-${entry.slug})`;
+    default:
+      return undefined;
+  }
+}
+
+/** The tools' fields are written with underscores; the app keeps them in its own names. */
+const AGENT_NAMES: Record<string, string> = {
+  line_height: "lineHeight",
+  letter_spacing: "letterSpacing",
+  reading_level: "readingLevel",
+  data_url: "dataUrl",
+  color: "colour",
+  dark_value: "dark",
+  value_dark: "dark",
+  light_value: "light",
+};
+
+function renamed(value: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).map(([key, each]) => [AGENT_NAMES[key] ?? key, each]));
+}
+
+function fieldsFromAgent(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  return renamed(value as Record<string, unknown>);
+}
+
+/** An agent's item: its fields renamed, a colour's "value" taken as its light value, and a canvas's components by name. */
+function dataFromAgent(section: DesignSection, value: Record<string, unknown>, groupId: string, system: DesignSystem): Record<string, unknown> {
+  const data = renamed(value);
+  if (section === "colours" && data.light === undefined && data.value !== undefined) {
+    data.light = data.value;
+    delete data.value;
+  }
+  if (section === "mockups" && data.canvas && typeof data.canvas === "object") {
+    const canvas = data.canvas as { placed?: unknown };
+    if (Array.isArray(canvas.placed)) {
+      canvas.placed = canvas.placed.map((placed) => {
+        if (!placed || typeof placed !== "object") return placed;
+        const each = placed as Record<string, unknown>;
+        const named = each.entry ?? each.component;
+        return { ...each, entry: typeof named === "string" ? system.findEntry(groupId, named, "components").id : named };
+      });
+    }
+  }
+  return data;
+}
