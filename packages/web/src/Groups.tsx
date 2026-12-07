@@ -58,6 +58,7 @@ import { MembersView } from "./Members";
 import { WorkspaceKeysView } from "./WorkspaceKeys";
 import { WorkspaceExport } from "./WorkspaceExport";
 import { VisibilityApp, VisibilityInvite } from "./Visibility";
+import { DesignSystemApp } from "./DesignSystem";
 import { WorkspaceNameSection, WorkspaceSettings } from "./WorkspaceSettings";
 import { WorkspaceHandover } from "./WorkspaceHandover";
 import { mayInvite, mayMakeWorkspaces, mayManagePeople, showsMembers } from "./people";
@@ -377,6 +378,7 @@ function Workspace({
     ...(items !== null ? [{ id: "files" as const, label: "Sheets and slides", count: items.filter((item) => item.kind !== "page").length }] : []),
     { id: "whiteboards" as const, label: "Whiteboards", count: group.boards.length },
     ...(offers.visibility ? [{ id: "visibility" as const, label: "Visibility" }] : []),
+    ...(offers.designSystem ? [{ id: "design-system" as const, label: "Design System" }] : []),
     ...(items !== null ? [{ id: "items" as const, label: "All files", count: items.length }] : []),
     ...(offers.shelf ? [{ id: "access" as const, label: "Shared access" }] : []),
     // Only where the host keeps the workspace's own model key and spending limit, as in the cloud.
@@ -687,6 +689,7 @@ function Workspace({
         {tab === "files" && items !== null && <FilesDashboard group={group} items={items} />}
         {tab === "whiteboards" && <WhiteboardsDashboard group={group} />}
         {tab === "visibility" && offers.visibility && <VisibilityApp group={group} people={groupPeople} />}
+        {tab === "design-system" && offers.designSystem && <DesignSystemApp group={group} />}
         {tab === "items" && items !== null && <ItemList group={group} items={items} />}
         {tab === "members" && (
           <MembersView group={group} people={groupPeople} invites={mayInvite(me)} cloudInvites={me?.mayInviteToCloud === true} startsAlone={me?.mayInviteToCloud !== undefined} />
