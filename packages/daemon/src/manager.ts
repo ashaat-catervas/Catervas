@@ -7,6 +7,7 @@ import { EmailJobs } from "./email-jobs.js";
 import type { EmailWake } from "@catervas/core";
 import type { WorkspaceExports } from "./workspace-exports.js";
 import { VISIBILITY_SIGN_IN, type Visibility } from "./visibility.js";
+import type { DesignSystem } from "./design-system.js";
 import { EventEmitter } from "node:events";
 import { tomlProblem, yamlProblem } from "./settings-text.js";
 import { randomBytes } from "node:crypto";
@@ -105,7 +106,7 @@ import { WorkspaceItems, type DeletedPage, type FolderSummary, type WorkspaceIte
 import { Kanban, type KanbanCardView, type KanbanComment } from "./kanban.js";
 import type { GoogleApp } from "./google.js";
 import type { MicrosoftApp } from "./microsoft.js";
-import { overviewSources, WORKSPACE_CONNECTOR, type WorkspaceCaller } from "./workspace-mcp.js";
+import { DESIGN_SYSTEM_TOOL_NAMES, overviewSources, WORKSPACE_CONNECTOR, type WorkspaceCaller } from "./workspace-mcp.js";
 import { DiskProjectFolder } from "./project-folder.js";
 import { WHITEBOARD_CONNECTOR, type WhiteboardCaller, type WhiteboardHost } from "./whiteboard-mcp.js";
 import type { LoopBook } from "./loop-book.js";
@@ -240,6 +241,17 @@ export function isGiveFileToolName(name: string | undefined): boolean {
   if (typeof name !== "string") return false;
   const match = /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name);
   return match !== null && match[1] === WORKSPACE_CONNECTOR && match[2] === "give_file";
+}
+
+/**
+ * Whether a tool's own name is one of the Design System's tools of the workspace connection, which ask nobody: they
+ * only read and change the workspace's design system, which the person sees and changes in the app, and the person
+ * asked for it to be filled. Asking for each call would stop the agent dozens of times for one design.
+ */
+export function isDesignSystemToolName(name: string | undefined): boolean {
+  if (typeof name !== "string") return false;
+  const match = /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name);
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && DESIGN_SYSTEM_TOOL_NAMES.has(match[2]!);
 }
 
 /**
@@ -582,6 +594,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.cardMoves = this.workspaces.cardMoves;
     this.exports = this.workspaces.exports;
     this.visibility = this.workspaces.visibility;
+    this.designSystem = this.workspaces.designSystem;
     this.historyTrim = new HistoryTrim(this.store);
     this.designAsks = this.workspaces.designAsks;
     this.mail = new WorkspaceMail({
@@ -701,6 +714,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   readonly exports: WorkspaceExports;
   /** Each workspace's Visibility: how Google finds its site. */
   readonly visibility: Visibility;
+  /** Each workspace's Design System: the look and the voice of its project, under Apps. */
+  readonly designSystem: DesignSystem;
   /** Shortens the tool output of conversations unused for 30 days, once a day. */
   readonly historyTrim: HistoryTrim;
 
@@ -4908,7 +4923,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     // Only the tool's own name counts, which the harness gives apart from the words it shows.
     // The words shown are no proof: for a shell command they are the command itself, so a
     // command that merely contained the tool's name would otherwise be allowed without the person.
-    if (!isGoalToolName(event.toolName) && !isGiveFileToolName(event.toolName) && !isAskInChatToolName(event.toolName) && !isSaveDraftToolName(event.toolName)) return;
+    if (!isGoalToolName(event.toolName) && !isGiveFileToolName(event.toolName) && !isAskInChatToolName(event.toolName) && !isSaveDraftToolName(event.toolName) && !isDesignSystemToolName(event.toolName)) return;
     // Such a tool changes no file and runs no command, so a request of such a kind is not one.
     if (event.toolKind !== undefined && ["execute", "edit", "delete", "move"].includes(event.toolKind)) return;
     // Once only: an answer that holds for good is the person's to give.

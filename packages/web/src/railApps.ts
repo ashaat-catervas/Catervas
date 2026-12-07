@@ -7,13 +7,13 @@ import { useEffect, useState } from "react";
  * rearrange by dragging. The Calendar was among them until 29 November 2026, when it left for the launch; a saved
  * layout that still names it is read without it. Email came back on 5 December 2026.
  */
-export type RailApp = "pages" | "files" | "board" | "email" | "jobs" | "whiteboards" | "visibility" | "library";
+export type RailApp = "pages" | "files" | "board" | "email" | "jobs" | "whiteboards" | "visibility" | "design-system" | "library";
 
 /** Every place that can move, in the order a new browser shows them. */
-export const RAIL_APPS: RailApp[] = ["pages", "files", "board", "email", "jobs", "whiteboards", "visibility", "library"];
+export const RAIL_APPS: RailApp[] = ["pages", "files", "board", "email", "jobs", "whiteboards", "visibility", "design-system", "library"];
 
 /** What a new browser keeps behind Apps. */
-export const IN_APPS_AT_FIRST: RailApp[] = ["board", "email", "jobs", "whiteboards", "visibility"];
+export const IN_APPS_AT_FIRST: RailApp[] = ["board", "email", "jobs", "whiteboards", "visibility", "design-system"];
 
 export interface RailLayout {
   /** The places on the rail, from top to bottom. */
@@ -74,7 +74,7 @@ export function movePlace(layout: RailLayout, place: RailApp, to: keyof RailLayo
 }
 
 /** Places that came to Catervas lately, which show a "New" tag in the Apps menu for two weeks (slide 4 of Visibility's design). */
-export const NEW_PLACES: RailApp[] = ["visibility"];
+export const NEW_PLACES: RailApp[] = ["visibility", "design-system"];
 export const NEW_FOR_MS = 14 * 24 * 60 * 60_000;
 export const NEW_SEEN_KEY = "catervas.rail.new";
 

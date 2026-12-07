@@ -9,6 +9,7 @@ import {
 } from "@catervas/core";
 import type { SqlDatabase, SqlValue } from "./sql.js";
 import type { ExportRecord, ExportSettings } from "./workspace-exports.js";
+import type { DesignCommentRow, DesignEntryRow, DesignSectionRow } from "./design-system.js";
 import type { KeptFix } from "./visibility-fixes.js";
 import type { VisibilityDraftRecord } from "./visibility-drafts.js";
 import type { WordPressPerson } from "./visibility-wordpress.js";
@@ -534,6 +535,79 @@ export class WorkspaceData {
   acting: { id: string; name: string } | null = null;
 
   constructor(private readonly db: SqlDatabase) {}
+
+  // The Design System app (design-system.ts). The service checks every value; these only keep the rows.
+
+  designSystemSections(groupId: string): DesignSectionRow[] {
+    return this.db.prepare(`SELECT section, notes, data, changed_at, changed_by FROM design_system_sections WHERE group_id = ?`).all(groupId) as DesignSectionRow[];
+  }
+
+  putDesignSystemSection(groupId: string, row: DesignSectionRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO design_system_sections (group_id, section, notes, data, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(group_id, section) DO UPDATE SET notes = excluded.notes, data = excluded.data, changed_at = excluded.changed_at, changed_by = excluded.changed_by`,
+      )
+      .run(groupId, row.section, row.notes, row.data, row.changed_at, row.changed_by);
+  }
+
+  designSystemEntries(groupId: string): DesignEntryRow[] {
+    return this.db
+      .prepare(`SELECT id, section, name, position, data, changed_at, changed_by FROM design_system_entries WHERE group_id = ? ORDER BY section, position, changed_at`)
+      .all(groupId) as DesignEntryRow[];
+  }
+
+  putDesignSystemEntry(groupId: string, row: DesignEntryRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO design_system_entries (id, group_id, section, name, position, data, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position, data = excluded.data, changed_at = excluded.changed_at, changed_by = excluded.changed_by`,
+      )
+      .run(row.id, groupId, row.section, row.name, row.position, row.data, row.changed_at, row.changed_by);
+  }
+
+  deleteDesignSystemEntry(groupId: string, id: string): void {
+    this.db.prepare(`DELETE FROM design_system_comments WHERE group_id = ? AND target = ?`).run(groupId, id);
+    this.db.prepare(`DELETE FROM design_system_entries WHERE group_id = ? AND id = ?`).run(groupId, id);
+  }
+
+  designSystemComments(groupId: string): DesignCommentRow[] {
+    return this.db
+      .prepare(
+        `SELECT id, target, parent_id, kind, text, x, y, author, by_agent, state, created_at, closed_at, closed_by, card_id FROM design_system_comments WHERE group_id = ? ORDER BY created_at`,
+      )
+      .all(groupId) as DesignCommentRow[];
+  }
+
+  putDesignSystemComment(groupId: string, row: DesignCommentRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO design_system_comments (id, group_id, target, parent_id, kind, text, x, y, author, by_agent, state, created_at, closed_at, closed_by, card_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET text = excluded.text, state = excluded.state, closed_at = excluded.closed_at, closed_by = excluded.closed_by, card_id = excluded.card_id`,
+      )
+      .run(
+        row.id,
+        groupId,
+        row.target,
+        row.parent_id,
+        row.kind,
+        row.text,
+        row.x,
+        row.y,
+        row.author,
+        row.by_agent,
+        row.state,
+        row.created_at,
+        row.closed_at,
+        row.closed_by,
+        row.card_id,
+      );
+  }
+
+  deleteDesignSystemComment(groupId: string, id: string): void {
+    this.db.prepare(`DELETE FROM design_system_comments WHERE group_id = ? AND (id = ? OR parent_id = ?)`).run(groupId, id, id);
+  }
 
   /** The person who last saved an item, when a person did. */
   itemPerson(itemId: string): { id: string; name: string } | null {
