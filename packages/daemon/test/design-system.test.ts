@@ -4,6 +4,7 @@ import { designCss, FRAME_POLICY, slugOf, type DesignComment, type DesignEntry, 
 import { isDesignSystemToolName } from "../src/manager.js";
 import { startDaemon, WORKSPACE_CONNECTOR, type AgentView, type GroupView } from "../src/index.js";
 import { WORKSPACE_TEXT } from "../src/workspace-mcp.js";
+import { workspaceToolGuide } from "../src/briefing.js";
 import { Client, tempHome } from "./helpers.js";
 
 let home: string;
@@ -61,6 +62,13 @@ describe("the Design System's tools", () => {
     expect(isDesignSystemToolName("mcp__catervas-workspace__write_design_system")).toBe(true);
     expect(isDesignSystemToolName("mcp__catervas-workspace__create_design")).toBe(false);
     expect(isDesignSystemToolName("mcp__other__write_design_system")).toBe(false);
+  });
+
+  it("are what every agent is told to use before it designs a website or a screen, where the host offers them", () => {
+    const guide = workspaceToolGuide({ designSystem: true }).join("\n");
+    expect(guide).toMatch(/A website, an app, a screen or anything else people will see: before you design or build it, read\n {2}the workspace's Design System under Apps with read_design_system/);
+    expect(workspaceToolGuide({}).join("\n")).not.toMatch(/design_system/);
+    expect(WORKSPACE_TEXT.instructions()).toContain("Before you design a site, app or screen: read_design_system");
   });
 
   it("say which sections are empty and give the link, before anything is written", async () => {

@@ -71,7 +71,7 @@ export function workspaceInstructions(offers: WorkspaceOffers): string {
         ]
       : []),
     ...(offers.designSystem
-      ? ["- The project's look and voice (Design System under Apps): read_design_system, write_design_system."]
+      ? ["- Before you design a site, app or screen: read_design_system; fill gaps with write_design_system."]
       : []),
     "- What is going on in the workspace now, before you take up a card or plan: read_workspace_overview.",
     "",
@@ -660,7 +660,7 @@ const DESIGN_SYSTEM_TOOLS = [
   {
     name: "read_design_system",
     description:
-      "Read the workspace's Design System, from Apps: the look and the voice of its project in twelve sections (overview, colours, typography, spacing, radius, shadows, strokes, components, animations, mockups, voice, assets). It is not slides or a creative, which are called designs. Without section it gives every section in short, every value as a CSS variable in \"css\", the sections still empty, and the open comments of people. With section it gives that section in full, the code of components, animations and mockups included; with item, one item. Read it before you make anything people see, and follow it. Give the person the Markdown link in \"open\" when you talk about it.",
+      "Read the workspace's Design System, from Apps: the look and the voice of its project in twelve sections (overview, colours, typography, spacing, radius, shadows, strokes, components, animations, mockups, voice, assets). It is not slides or a creative, which are called designs. Without section it gives every section in short, every value as a CSS variable in \"css\", the sections still empty, and the open comments of people. With section it gives that section in full, the code of components, animations and mockups included; with item, one item. Read it before you design or build a website, an app, a screen or anything else people see, and follow it; when it is empty, fill it first with write_design_system. Give the person the Markdown link in \"open\" when you talk about it.",
     inputSchema: {
       type: "object",
       properties: {
