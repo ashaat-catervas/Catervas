@@ -157,7 +157,7 @@ export function CanvasView({ groupId, view, canvas, theme, interactive = false }
 /** An animation shows still until the person presses Play, so that nothing moves by itself. */
 export function AnimationPoster({ entry, onPlay }: { entry: DesignEntry; onPlay: () => void }) {
   return (
-    <div className="flex h-full min-h-[140px] flex-col items-center justify-center gap-2 bg-sunken text-ink-3">
+    <div className="flex h-full min-h-[140px] w-full flex-col items-center justify-center gap-2 bg-sunken text-ink-3">
       <Button variant="plain" icon={<Play size={14} aria-hidden />} onClick={onPlay} aria-label={`Play ${entry.name}`}>
         Play
       </Button>
