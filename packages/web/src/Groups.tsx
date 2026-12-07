@@ -531,9 +531,9 @@ function Workspace({
               <HomeHero agents={members} workspaceName={group.name} />
             </div>
             <div className="mx-auto max-w-6xl">
-            {/* The first-use checklist sits under the message box, where the rail's Home leads. */}
+            {/* The first-use checklist sits under the message box, on the Home of the workspace it is about. */}
             <div className="mb-4 empty:hidden">
-              <Checklist />
+              <Checklist groupId={group.id} />
             </div>
             {/* The first-day note of levels of access, until it is closed or shown on an Access screen. */}
             <div className="mb-4 empty:hidden">

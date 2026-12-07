@@ -219,7 +219,7 @@ export function FilesDashboard({ group, items }: { group: GroupView; items: Work
       )}
 
       {view.total === 0 ? (
-        <Panel title="Sheets and slides" icon={<Sheet size={14} aria-hidden />} count={0}>
+        <Panel title="Sheets and slides" icon={<Sheet size={14} aria-hidden className={MAKE_TONE.spreadsheet} />} count={0}>
           <PanelEmpty action={newButton}>
             {group.name} has no spreadsheets, slides or creatives yet. A spreadsheet keeps tables of records, slides make a presentation, and
             a creative is a single picture, such as an advert or a social post. Agents in the workspace can make them too.
@@ -276,7 +276,7 @@ export function FilesDashboard({ group, items }: { group: GroupView; items: Work
           {!asCards && (
             <Panel
               title={query.trim() !== "" || kind !== "all" ? "Found" : "All sheets and slides"}
-              icon={<Sheet size={14} aria-hidden />}
+              icon={<Sheet size={14} aria-hidden className={MAKE_TONE.spreadsheet} />}
               count={view.all.length}
             >
               {view.all.length === 0 ? (

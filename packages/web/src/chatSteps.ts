@@ -51,6 +51,7 @@ const OWN_TOOL_WORDS: Record<string, string> = {
   create_board_card: "Added a card to the board",
   move_board_card: "Moved a card on the board",
   comment_on_board_card: "Commented on a card",
+  create_board_column: "Added a column to the board",
   read_board_card: "Read a card",
   change_board_card: "Changed a card",
   draw_diagram: "Drew on a whiteboard",

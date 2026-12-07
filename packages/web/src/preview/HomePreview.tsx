@@ -1,5 +1,6 @@
 import {
   ArrowUp,
+  BookOpen,
   CalendarClock,
   ChevronDown,
   CircleCheck,
@@ -12,14 +13,9 @@ import {
   Paperclip,
   Plug,
   Plus,
-  Presentation,
   Search,
   Settings as SettingsIcon,
-  Sheet,
   SlidersHorizontal,
-  Sparkles,
-  SquareKanban,
-  Timer,
   UserRound,
 } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
@@ -28,6 +24,7 @@ import { WorkspaceMark } from "../Rail";
 import { GitHubMark } from "../WorkspaceGitHub";
 import { AppsSymbol, BoardSymbol, HomeSymbol, LibrarySymbol, PagesSymbol, ScheduleSymbol, WaitingSymbol } from "../placeSymbols";
 import { Button, Cato, LogoMark, StatusDot, StatusPill } from "../ui";
+import { MAKE_ICON, MAKE_TONE } from "../itemIcon";
 import type { SampleAgent, SampleCard, SampleEvent, SampleItem, SampleQuestion, SampleWorkspace } from "./sample";
 
 /*
@@ -191,11 +188,11 @@ function Sidebar({ workspace }: { workspace: SampleWorkspace }) {
       </div>
       <div className="pl-4">
         <div className={row}>
-          <SquareKanban size={15} aria-hidden className="text-ink-3" />
+          <BoardSymbol size={15} className="shrink-0" />
           Board
         </div>
         <div className={row}>
-          <Timer size={15} aria-hidden className="text-ink-3" />
+          <ScheduleSymbol size={15} className="shrink-0" />
           Schedule
         </div>
         <p className="px-2 pt-3 pb-1 text-[12px] font-medium text-ink-3">Agent</p>
@@ -213,7 +210,7 @@ function Sidebar({ workspace }: { workspace: SampleWorkspace }) {
               .filter((item) => item.kind === "page")
               .map((item) => (
                 <div key={item.name} className={row}>
-                  <FileText size={15} aria-hidden className="text-kind-page" />
+                  <FileText size={15} aria-hidden className={MAKE_TONE.page} />
                   <span className="truncate">{item.name}</span>
                 </div>
               ))}
@@ -277,11 +274,12 @@ function Header({ workspace }: { workspace: SampleWorkspace }) {
   );
 }
 
+/** Each way to start, with the symbol of what it makes: a page in its blue, a job and a card as on the rail. */
 const MODES = [
-  { id: "ask", label: "Ask", icon: MessageSquare },
-  { id: "page", label: "Write a page", icon: FileText },
-  { id: "job", label: "Schedule a job", icon: Timer },
-  { id: "card", label: "Add a card", icon: SquareKanban },
+  { id: "ask", label: "Ask", icon: <MessageSquare size={13} aria-hidden /> },
+  { id: "page", label: "Write a page", icon: <FileText size={13} aria-hidden className={MAKE_TONE.page} /> },
+  { id: "job", label: "Schedule a job", icon: <ScheduleSymbol size={13} /> },
+  { id: "card", label: "Add a card", icon: <BoardSymbol size={13} /> },
 ] as const;
 
 const PLACEHOLDER: Record<(typeof MODES)[number]["id"], (agent: string) => string> = {
@@ -322,7 +320,7 @@ function AgentDesk({ workspace }: { workspace: SampleWorkspace }) {
       </div>
       <div className="px-5 pt-3 pb-4">
         <div role="tablist" aria-label="What to start" className="mb-2 flex flex-wrap gap-1">
-          {MODES.map(({ id, label, icon: Icon }) => (
+          {MODES.map(({ id, label, icon }) => (
             <button
               key={id}
               type="button"
@@ -333,7 +331,7 @@ function AgentDesk({ workspace }: { workspace: SampleWorkspace }) {
                 mode === id ? "bg-active text-ink" : "text-ink-2 hover:bg-hover hover:text-ink"
               }`}
             >
-              <Icon size={13} aria-hidden />
+              {icon}
               {label}
             </button>
           ))}
@@ -415,7 +413,7 @@ function BoardPanel({ workspace }: { workspace: SampleWorkspace }) {
   return (
     <Panel
       title="On the board"
-      icon={<SquareKanban size={14} aria-hidden />}
+      icon={<BoardSymbol size={16} />}
       action={
         <Button variant="quiet" dense>
           Open board
@@ -509,7 +507,7 @@ function TodayRow({ event, workspace, last }: { event: SampleEvent; workspace: S
         {event.who === "you" && (
           <span className="inline-flex size-[18px] items-center justify-center rounded-[5px] bg-active text-[9px] font-semibold text-ink-2">Y</span>
         )}
-        {event.who === "job" && <Timer size={16} aria-hidden className="text-ink-3" />}
+        {event.who === "job" && <ScheduleSymbol size={16} />}
       </span>
       <span className="min-w-0 flex-1 text-[13px] text-pretty text-ink-2">{event.text}</span>
     </li>
@@ -543,9 +541,9 @@ function SchedulePanel({ workspace }: { workspace: SampleWorkspace }) {
 }
 
 const ITEM_ICON: Record<SampleItem["kind"], { icon: typeof FileText; tone: string; word: string }> = {
-  page: { icon: FileText, tone: "text-kind-page", word: "Page" },
-  sheet: { icon: Sheet, tone: "text-kind-spreadsheet", word: "Spreadsheet" },
-  slides: { icon: Presentation, tone: "text-kind-design", word: "Slides" },
+  page: { icon: MAKE_ICON.page, tone: MAKE_TONE.page, word: "Page" },
+  sheet: { icon: MAKE_ICON.spreadsheet, tone: MAKE_TONE.spreadsheet, word: "Spreadsheet" },
+  slides: { icon: MAKE_ICON.slides, tone: MAKE_TONE.slides, word: "Slides" },
 };
 
 function ItemsPanel({ items }: { items: SampleItem[] }) {
@@ -595,7 +593,7 @@ function KeepsPanel({ workspace }: { workspace: SampleWorkspace }) {
   const rows: { icon: ReactNode; label: string; value: string; empty: string }[] = [
     { icon: <GitBranch size={14} aria-hidden />, label: "GitHub account", value: keeps.github ?? "", empty: "Not connected" },
     { icon: <Plug size={14} aria-hidden />, label: "Connectors", value: keeps.connectors.join(", "), empty: "None yet" },
-    { icon: <Sparkles size={14} aria-hidden />, label: "Skills", value: keeps.skills.join(", "), empty: "None yet" },
+    { icon: <BookOpen size={14} aria-hidden />, label: "Skills", value: keeps.skills.join(", "), empty: "None yet" },
     { icon: <KeyRound size={14} aria-hidden />, label: "Model", value: keeps.model, empty: "" },
   ];
   return (

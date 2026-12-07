@@ -50,6 +50,8 @@ export function catervasToolSentence(tool: string, input: Record<string, unknown
       return { kind: "card", what: `Moved the card ${say("card") ?? ""}${say("column") ? ` to ${String(input.column).trim()}` : ""}`.replace("card  ", "card ") };
     case "change_board_card":
       return { kind: "card", what: `Changed the card ${say("card") ?? ""}`.trim() };
+    case "create_board_column":
+      return { kind: "card", what: `Made the column ${say("name") ?? "on the board"}` };
     case "comment_on_board_card":
       return { kind: "card", what: `Wrote a comment on the card ${say("card") ?? ""}`.trim() };
     case "create_job":

@@ -68,6 +68,7 @@ export type StepAction =
   | { kind: "open-page"; groupId: string; itemId: string }
   | { kind: "library" }
   | { kind: "workspace"; groupId: string; tab: "jobs" | "access" }
+  | { kind: "github"; groupId: string }
   | { kind: "agent-access"; agentId: string }
   | { kind: "waiting" };
 
@@ -136,9 +137,12 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
     steps.push({
       id: "github",
       title: "Connect GitHub to the workspace",
-      explain: "GitHub is where the code is kept. Its agents then work as your GitHub account. It is on the workspace's Home, under Shared access.",
+      explain:
+        "GitHub is where the code is kept. The workspace's agents then work as your GitHub account. The GitHub button at the right of the workspace's tabs changes it later.",
+      // In the cloud a workspace's GitHub sign-in is not part of the workspace as the dashboard reads it, so the button
+      // ticks this step when it sees the sign-in.
       done: group?.github != null,
-      button: group ? { label: "Connect GitHub", action: { kind: "workspace", groupId: group.id, tab: "access" } } : null,
+      button: group ? { label: "Connect GitHub", action: { kind: "github", groupId: group.id } } : null,
     });
   }
   steps.push(
@@ -288,6 +292,19 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
 /** Steps that are done now but have not been recorded yet. */
 export function newlyDone(steps: Step[], firstUse: FirstUseView): string[] {
   return steps.filter((step) => step.done && firstUse.ticks[step.id] === undefined).map((step) => step.id);
+}
+
+/**
+ * The workspace the checklist is about, which is the only workspace whose Home shows it (owner, 6 December 2026: the
+ * checklist lives on the workspace's Home, not on a page of its own).
+ */
+export function checklistWorkspace(seen: Pick<Seen, "groups">): GroupView | null {
+  return workspaceOf(seen as Seen);
+}
+
+/** Whether the person has a checklist at all, shown or hidden: they answered with a kind of project. */
+export function checklistChosen(firstUse: FirstUseView | null): firstUse is FirstUseView & { use: FirstUseChoice } {
+  return firstUse !== null && firstUse.use !== null;
 }
 
 /** Whether the checklist should be shown: answered with a use, not hidden, and not finished. */

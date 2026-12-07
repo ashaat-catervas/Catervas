@@ -171,7 +171,7 @@ function MoveChoices({
         {targets.map((target) => (
           <MenuItem
             key={target.id ?? "top"}
-            icon={target.id === current ? <Check size={14} /> : target.id === null ? <ArrowUpRight size={14} /> : <Folder size={14} />}
+            icon={target.id === current ? <Check size={14} /> : target.id === null ? <ArrowUpRight size={14} /> : <Folder size={14} className={FOLDER_TONE} />}
             disabled={target.id === current}
             onSelect={() => onPick(target.id)}
           >

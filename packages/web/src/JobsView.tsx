@@ -16,6 +16,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { VisibilityTimers } from "./Visibility";
+import { WHITEBOARD_TONE } from "./itemIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentView, GroupView, JobAccessNeed, JobDetail, JobRunEntry, JobSummary } from "@catervas/daemon";
 import { accessNeedWords } from "./connectorAccess";
@@ -569,7 +570,7 @@ function JobHeader({
       {menu && detail && jobId !== null && (
         <FloatingMenu at={anchorBelow(opener.current, 224)} label="More for this job" opener={opener} onClose={() => setMenu(false)}>
           <MenuItem
-            icon={<Presentation size={14} />}
+            icon={<Presentation size={14} className={WHITEBOARD_TONE} />}
             onSelect={() => {
               setMenu(false);
               setDrawing(true);
@@ -619,7 +620,7 @@ function DrawingLine({ detail, onDetail }: { detail: JobDetail; onDetail: (detai
   const drawing = detail.drawing!;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
-      <Presentation size={14} aria-hidden className="text-kind-whiteboard" />
+      <Presentation size={14} aria-hidden className={WHITEBOARD_TONE} />
       <span className="min-w-0 basis-[calc(100%-2rem)] sm:flex-1 sm:basis-auto">
         Also drawn on the whiteboard {drawing.boardName}. Changes there and here are made to the same job.
       </span>

@@ -1,4 +1,4 @@
-import { Sparkles } from "lucide-react";
+import { BookOpen } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { AgentView } from "@catervas/daemon";
 import { Panel } from "./Dashboard";
@@ -46,13 +46,15 @@ export function CloudSkills({ agent }: { agent: AgentView }) {
   }
 
   return (
-    <div className="max-w-3xl space-y-4 px-4 py-4 md:px-6">
+    // The agent's tab area has a fixed height, so this tab scrolls on its own, as the other tabs do.
+    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="max-w-3xl space-y-4 px-4 pt-4 pb-12 md:px-6">
       {said && (
         <p role="status" className="rounded-[6px] border border-line-mid px-3 py-2 text-[13px] text-ink-2">
           {said}
         </p>
       )}
-      <Panel title="Skills" icon={<Sparkles size={14} aria-hidden />} count={agent.skills.length}>
+      <Panel title="Skills" icon={<BookOpen size={14} aria-hidden />} count={agent.skills.length}>
         {agent.skills.length === 0 ? (
           <p className="px-4 py-4 text-[13px] text-ink-2">
             {agent.name} has no skills yet. A skill is a set of instructions the agent follows for one kind of work, such as reviewing code or writing a
@@ -77,7 +79,7 @@ export function CloudSkills({ agent }: { agent: AgentView }) {
         )}
       </Panel>
       {owner ? (
-        <Panel title="Add a skill" icon={<Sparkles size={14} aria-hidden />} count={offered.length}>
+        <Panel title="Add a skill" icon={<BookOpen size={14} aria-hidden />} count={offered.length}>
           <div className="px-4 pt-4">
             <label className="block text-[12px] text-ink-2" htmlFor="cloud-skill-search">
               Search the {library.length} ready-made skills
@@ -114,6 +116,7 @@ export function CloudSkills({ agent }: { agent: AgentView }) {
       ) : (
         <p className="text-[12px] text-ink-3">Only an Owner of this workspace can change the agent's skills.</p>
       )}
+    </div>
     </div>
   );
 }

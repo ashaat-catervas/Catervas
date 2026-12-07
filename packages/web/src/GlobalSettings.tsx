@@ -206,7 +206,7 @@ function FirstSteps() {
         {chosen ? (
           <>
             You chose <b className="font-medium">{chosen.title}</b>
-            {firstUse.hidden ? ", and the checklist is hidden." : ". The checklist is at the top of Home."}
+            {firstUse.hidden ? ", and the checklist is hidden." : ". The checklist is on the workspace's Home."}
           </>
         ) : (
           "You have not chosen the kind of your first project, so there is no checklist."

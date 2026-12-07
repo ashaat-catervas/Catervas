@@ -135,12 +135,12 @@ describe("who may give cards to agents", () => {
   it("is only the person: an agent may take a card, or give it to the person or nobody, but never to another agent", async () => {
     const space = await makeWorkspace();
     const ada = await toolsOf(space.ada);
-    expect((await ada("read_task_board", {})).whoGivesOutCards).toContain("Only the person gives cards to agents");
-    expect((await ada("create_board_card", { title: "Ada to Jo", given_to: space.jo.name })).error).toContain("Only the person gives cards to agents");
+    expect((await ada("read_task_board", {})).whoGivesOutCards).toContain("An agent may give a card to itself");
+    expect((await ada("create_board_card", { title: "Ada to Jo", given_to: space.jo.name })).error).toContain("Only the person gives cards to other agents");
     expect((await ada("read_task_board", {})).columns.flatMap((column: { cards: { title: string }[] }) => column.cards.map((card) => card.title))).not.toContain("Ada to Jo");
     expect((await ada("create_board_card", { title: "Ada's own", given_to: "me" })).givenTo).toBe("you");
     expect((await ada("create_board_card", { title: "For the person", given_to: "the person" })).givenTo).toBe("the person");
-    expect((await ada("change_board_card", { card: "For the person", given_to: space.jo.name })).error).toContain("Only the person gives cards to agents");
+    expect((await ada("change_board_card", { card: "For the person", given_to: space.jo.name })).error).toContain("Only the person gives cards to other agents");
     await client.call("POST", `/api/groups/${space.group.id}/kanban/cards`, { title: "The person to Ada", assignee: space.ada.id });
     await waitForNotice(space.ada.id, "The person to Ada");
   });

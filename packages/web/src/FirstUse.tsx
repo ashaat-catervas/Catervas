@@ -1,11 +1,14 @@
 import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
 import { Check, ChevronRight, ListChecks, X } from "lucide-react";
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { GitHubConnectButton, GitHubConnectPanel, gitHubWay } from "./GitHubConnect";
 import type { FirstUseChoice, HarnessView } from "@catervas/daemon";
 import { PROJECT_SYMBOLS } from "./projectSymbols";
 import {
   CHOICES,
+  checklistChosen,
   checklistShown,
+  checklistWorkspace,
   choiceOf,
   type Choice,
   newlyDone,
@@ -20,17 +23,23 @@ import { openDirectory } from "./Directory";
 import { suggestedWhere } from "./where";
 
 /**
- * The question asked the first time someone opens Catervas (owner, 6 December 2026): the name of their first project,
- * then its kind. Answering makes the project's workspace, with its agent where the host makes one, and the kind picks
- * the checklist on the workspace's Home. Both parts sit on one screen, so the browser's Back button never leaves a
- * half-answered question. Asked again from Settings or the checklist, once a workspace exists, only the kind is asked.
- * For "Something else" the person may describe the project in their own words; Catervas keeps them, and Settings
- * shows them and lets the person change or remove them.
+ * The start page, shown while a person has no workspace (owner, 6 December 2026): the name of their first project, its
+ * kind and its agent, then, on the same page once the workspace is made, its GitHub sign-in. The person leaves the
+ * page only after that, with "Open the workspace". The kind picks the checklist on the workspace's Home. Asked again
+ * from the checklist, once a workspace exists, only the kind is asked.
+ *
+ * Until 6 December 2026 a person who had answered the question once, or skipped it, came to the welcome page instead,
+ * which offered agents in two places and a GitHub step with no button. A person with no workspace now always comes
+ * here, so "Skip for now" is offered only where a workspace already exists. For "Something else" the person may
+ * describe the project in their own words; Catervas keeps them.
  */
 export function FirstUseQuestion({ again = false }: { again?: boolean }) {
-  const { groups, firstUse } = useCatervas();
-  // A workspace is made here only while there is none: a second project is made from the switcher, as every later one is.
-  const needsName = groups.length === 0;
+  const { groups, firstUse, offers } = useCatervas();
+  // Decided once, when the page opens: making the workspace adds one, and the page must not change its questions then.
+  const [first] = useState(() => !again && groups.length === 0);
+  const [askedAgain] = useState(again);
+  const [made, setMade] = useState<string | null>(null);
+  const [connected, setConnected] = useState(false);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<FirstUseChoice | null>(again ? (firstUse?.use ?? null) : null);
   const [words, setWords] = useState("");
@@ -38,27 +47,46 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
   const [workspaceProgram, setWorkspaceProgram] = useWorkspaceProgram();
   const nameId = useId();
   const wordsId = useId();
-  const ready = kind !== null && (!needsName || name.trim() !== "");
+  const github = first ? gitHubWay(offers) : null;
+  const madeGroup = made ? (groups.find((group) => group.id === made) ?? null) : null;
+  const ready = kind !== null && (!first || name.trim() !== "");
+  const onConnected = useCallback(() => setConnected(true), []);
+  // Once the workspace is made, the GitHub part below is brought into sight, so that the person sees what comes next.
+  const githubPart = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (madeGroup) githubPart.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [madeGroup !== null]);
 
   async function answer() {
-    if (!ready || busy) return;
+    if (!ready || busy || made) return;
     setBusy(true);
     try {
       // The kind is saved before the workspace is made, so the workspace's Home opens with its checklist. The
-      // question counts as answered only once the workspace exists, so a refused name keeps the person here.
+      // question counts as answered only once the person leaves the page, so a refused name keeps them here.
       const own = kind === "other" ? words.trim() : "";
       await store.changeFirstUse({ use: kind, ...(own && { words: own }), hidden: false });
-      if (needsName) {
-        const { withAgent, program } = programFor(workspaceProgram);
-        if (!(await store.createGroup(name.trim(), withAgent, program))) return;
+      if (!first) {
+        await store.changeFirstUse({ asked: true });
+        store.showPage("home");
+        return;
       }
-      await store.changeFirstUse({ asked: true });
+      // The page stays open while the workspace is made, for the GitHub part that follows on it.
+      store.askFirstUse(true);
+      const { withAgent, program } = programFor(workspaceProgram);
+      if (!(await store.createGroup(name.trim(), withAgent, program))) return;
       const groupId = store.snapshot().selectedGroupId;
-      if (needsName && groupId) store.showGroup(groupId, "overview");
-      else store.showPage("home");
+      if (!groupId) return;
+      if (github === null) await finish(groupId);
+      else setMade(groupId);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function finish(groupId: string | null = made) {
+    await store.changeFirstUse({ asked: true });
+    if (groupId) store.showGroup(groupId, "overview");
+    else store.showPage("home");
   }
 
   return (
@@ -70,17 +98,17 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
           void answer();
         }}
       >
-        {!again && <LogoLockup size={48} className="mb-10" arrive />}
+        {first && <LogoLockup size={48} className="mb-10" arrive />}
         <h1 className="text-[28px] leading-tight font-bold text-balance md:text-[34px]">
-          {needsName ? "Set up your first project" : "What kind of project is it?"}
+          {first ? "Set up your first project" : "What kind of project is it?"}
         </h1>
         <p className="mt-3 max-w-[36rem] text-[15px] leading-relaxed text-ink-2">
-          {needsName
+          {first
             ? "Every project gets its own workspace and its own agent. Nothing from one project reaches another, so give each product or client a project of its own."
             : "Catervas gives you a short checklist for this kind of project, which takes you to your first finished piece of work."}
         </p>
 
-        {needsName && (
+        {first && (
           <section className="mt-8" aria-labelledby={`${nameId}-label`}>
             <PartHeading number={1} done={name.trim() !== ""} id={`${nameId}-label`}>
               What is the project called?
@@ -96,6 +124,7 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
                 maxLength={60}
                 autoFocus
                 autoComplete="off"
+                disabled={made !== null}
                 placeholder="For example: Acme Studio, or Habit Tracker"
                 onChange={(event) => setName(event.target.value)}
               />
@@ -104,8 +133,8 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
           </section>
         )}
 
-        <fieldset className={needsName ? "mt-8" : "mt-7"}>
-          {needsName ? (
+        <fieldset className={first ? "mt-8" : "mt-7"} disabled={made !== null}>
+          {first ? (
             <legend className="contents">
               <PartHeading number={2} done={kind !== null}>
                 What kind of project is it?
@@ -114,16 +143,16 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
           ) : (
             <legend className="sr-only">The kind of project</legend>
           )}
-          {needsName && (
+          {first && (
             <p className="mt-1 pl-8 text-[13px] text-ink-2">Catervas uses this to give you a short checklist to your first finished piece of work.</p>
           )}
-          <div className={`mt-3 grid gap-2 sm:grid-cols-2 ${needsName ? "sm:pl-8" : ""}`}>
+          <div className={`mt-3 grid gap-2 sm:grid-cols-2 ${first ? "sm:pl-8" : ""}`}>
             {CHOICES.map((choice) => (
-              <KindCard key={choice.id} choice={choice} chosen={kind === choice.id} onChoose={() => setKind(choice.id)} />
+              <KindCard key={choice.id} choice={choice} chosen={kind === choice.id} locked={made !== null} onChoose={() => setKind(choice.id)} />
             ))}
           </div>
           {kind === "other" && (
-            <div className={`pop-in mt-3 ${needsName ? "sm:pl-8" : ""}`}>
+            <div className={`pop-in mt-3 ${first ? "sm:pl-8" : ""}`}>
               <label htmlFor={wordsId} className="block text-[13px] font-medium">
                 Describe the project in a few words <span className="font-normal text-ink-3">(you can leave this empty)</span>
               </label>
@@ -135,33 +164,65 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
                 placeholder="For example: a podcast about local history"
                 onChange={(event) => setWords(event.target.value)}
               />
-              <p className="mt-1 text-[12px] text-ink-3">Catervas keeps these words to remember what the project is for. You can change or remove them in Settings.</p>
+              <p className="mt-1 text-[12px] text-ink-3">Catervas keeps these words to remember what the project is for. You can change or remove them later.</p>
             </div>
           )}
         </fieldset>
 
-        <div className={`mt-8 flex flex-wrap items-center gap-x-3 gap-y-2 ${needsName ? "sm:pl-8" : ""}`}>
-          {needsName && <WorkspaceProgram value={workspaceProgram} onChange={setWorkspaceProgram} />}
-          <Button type="submit" variant="primary" disabled={!ready || busy} aria-busy={busy}>
-            {needsName ? (busy ? "Making the workspace…" : "Make the workspace") : "Use this checklist"}
-          </Button>
-          {again ? (
-            <Button variant="quiet" onClick={() => store.askFirstUse(false)}>
-              Cancel
+        {made === null && (
+          <div className={`mt-8 flex flex-wrap items-center gap-x-3 gap-y-2 ${first ? "sm:pl-8" : ""}`}>
+            {first && <WorkspaceProgram value={workspaceProgram} onChange={setWorkspaceProgram} />}
+            <Button type="submit" variant="primary" disabled={!ready || busy} aria-busy={busy}>
+              {first ? (busy ? "Making the workspace…" : "Make the workspace") : "Use this checklist"}
             </Button>
-          ) : (
-            <Button
-              variant="quiet"
-              onClick={() => {
-                void store.changeFirstUse({ use: null, asked: true });
-                store.showPage("home");
-              }}
-            >
-              Skip for now
+            {askedAgain && (
+              <Button variant="quiet" onClick={() => store.askFirstUse(false)}>
+                Cancel
+              </Button>
+            )}
+            {!first && !askedAgain && (
+              <Button
+                variant="quiet"
+                onClick={() => {
+                  void store.changeFirstUse({ use: null, asked: true });
+                  store.showPage("home");
+                }}
+              >
+                Skip for now
+              </Button>
+            )}
+          </div>
+        )}
+
+        {github !== null && (
+          <section ref={githubPart} className="mt-10 scroll-mt-6" aria-labelledby={`${nameId}-github`}>
+            <PartHeading number={3} done={connected} id={`${nameId}-github`} muted={made === null}>
+              Connect GitHub
+            </PartHeading>
+            <div className="mt-2.5 pl-8">
+              {madeGroup === null ? (
+                <p className="text-[13px] text-ink-3">
+                  Once the workspace is made, you sign it in to GitHub here. GitHub is where code is kept, and the
+                  workspace's agents then work as your GitHub account.
+                </p>
+              ) : (
+                <div className="pop-in panel px-4 py-4 text-[13px]">
+                  <GitHubConnectPanel group={madeGroup} owner onConnected={onConnected} />
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {made !== null && (
+          <div className="pop-in mt-8 flex flex-wrap items-center gap-x-3 gap-y-2 sm:pl-8">
+            <Button variant={connected ? "primary" : "plain"} icon={<ChevronRight size={14} aria-hidden />} onClick={() => void finish()}>
+              Open the workspace
             </Button>
-          )}
-        </div>
-        {needsName && (
+            {!connected && <span className="text-[12px] text-ink-3">You can also connect GitHub later, from the workspace's GitHub button.</span>}
+          </div>
+        )}
+        {first && made === null && (
           <p className="mt-3 text-[12px] text-ink-3 sm:pl-8">
             Each later product or client gets a new workspace, from the switcher at the top left.
           </p>
@@ -172,13 +233,13 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
 }
 
 /** The number of a part of the question, ticked once that part is answered, and its question. */
-function PartHeading({ number, done, id, children }: { number: number; done: boolean; id?: string; children: ReactNode }) {
+function PartHeading({ number, done, id, muted = false, children }: { number: number; done: boolean; id?: string; muted?: boolean; children: ReactNode }) {
   return (
-    <h2 id={id} className="flex items-center gap-3 text-[16px] font-semibold">
+    <h2 id={id} className={`flex items-center gap-3 text-[16px] font-semibold ${muted ? "text-ink-3" : ""}`}>
       <span
         aria-hidden
         className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold transition-colors ${
-          done ? "bg-run text-canvas" : "border border-ink text-ink"
+          done ? "bg-run text-canvas" : muted ? "border border-line-strong text-ink-3" : "border border-ink text-ink"
         }`}
       >
         {done ? <Check size={12} strokeWidth={3} /> : number}
@@ -189,12 +250,18 @@ function PartHeading({ number, done, id, children }: { number: number; done: boo
 }
 
 /** One kind of project, as a choice that looks like a card: its symbol, its name and one line on what it suits. */
-function KindCard({ choice, chosen, onChoose }: { choice: Choice; chosen: boolean; onChoose: () => void }) {
+function KindCard({ choice, chosen, locked = false, onChoose }: { choice: Choice; chosen: boolean; locked?: boolean; onChoose: () => void }) {
   const Symbol = PROJECT_SYMBOLS[choice.id];
   return (
     <label
-      className={`relative flex h-full cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition-[border-color,background-color,box-shadow] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus ${
-        chosen ? "border-ink bg-raised shadow-[0_0_0_1px_var(--color-ink)]" : "border-line-mid bg-raised hover:border-line-strong hover:bg-hover"
+      className={`relative flex h-full items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition-[border-color,background-color,box-shadow] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus ${
+        locked ? "cursor-default" : "cursor-pointer"
+      } ${
+        chosen
+          ? "border-ink bg-raised shadow-[0_0_0_1px_var(--color-ink)]"
+          : locked
+            ? "border-line-mid bg-raised opacity-60"
+            : "border-line-mid bg-raised hover:border-line-strong hover:bg-hover"
       }`}
     >
       <input type="radio" name="first-use-kind" value={choice.id} checked={chosen} onChange={onChoose} className="sr-only" />
@@ -275,10 +342,12 @@ function usable(harnesses: HarnessView[]): HarnessView[] {
  * welcome screen. Each step ticks itself when it has really happened; the
  * person never ticks a box by hand. It can be hidden at any time.
  */
-export function Checklist() {
+export function Checklist({ groupId }: { groupId: string }) {
   const state = useCatervas();
   const { firstUse } = state;
   if (!checklistShown(firstUse)) return null;
+  // Only the Home of the workspace the checklist is about shows it, so that it never seems to be about another one.
+  if (checklistWorkspace(state)?.id !== groupId) return null;
   const steps = stepsFor(firstUse.use, {
     agents: state.agents,
     groups: state.groups,
@@ -306,12 +375,7 @@ export function Checklist() {
             </button>
           </p>
         </div>
-        <Button
-          variant="quiet"
-          dense
-          icon={<X size={14} aria-hidden />}
-          onClick={() => void store.changeFirstUse({ hidden: true })}
-        >
+        <Button variant="quiet" dense icon={<X size={14} aria-hidden />} onClick={() => void hideChecklist()}>
           Hide the checklist
         </Button>
       </header>
@@ -349,6 +413,21 @@ export function Checklist() {
   );
 }
 
+/**
+ * Hide the checklist, and say where it comes back from. The cloud has no Settings page, so until 6 December 2026 a
+ * person there who hid it had no way to bring it back.
+ */
+async function hideChecklist(): Promise<void> {
+  await store.changeFirstUse({ hidden: true });
+  store.tell(CHECKLIST_WORDS.hidden, () => void store.changeFirstUse({ hidden: false }));
+}
+
+/** Words of the checklist, kept together so that the tests can read them. */
+export const CHECKLIST_WORDS = {
+  hidden: "The checklist is hidden. First steps, at the foot of the sidebar, shows it again.",
+  rowHidden: "Show",
+};
+
 function StepRow({ step, number, current }: { step: Step; number: number; current: boolean }) {
   return (
     <li className={`flex items-start gap-3 px-4 py-3 ${current ? "bg-raised" : ""}`}>
@@ -374,7 +453,7 @@ function StepRow({ step, number, current }: { step: Step; number: number; curren
 
 /** The button that takes the person to where the step is done, or does it right here when it is small. */
 function StepButton({ action, label }: { action: StepAction; label: string }) {
-  const { harnesses, containers } = useCatervas();
+  const { harnesses, containers, groups, offers } = useCatervas();
   const [name, setName] = useState(action.kind === "make-workspace" ? action.name : "");
   const [workspaceProgram, setWorkspaceProgram] = useWorkspaceProgram();
   const programs = usable(harnesses);
@@ -420,6 +499,11 @@ function StepButton({ action, label }: { action: StepAction; label: string }) {
           </Button>
         </form>
       );
+    case "github": {
+      const group = groups.find((each) => each.id === action.groupId);
+      if (!group || gitHubWay(offers) === null) return null;
+      return <GitHubConnectButton group={group} label={label} onConnected={tickGitHub} />;
+    }
     case "add-agent": {
       const where = suggestedWhere(containers && (programs.find((each) => each.id === program)?.container ?? false), store.lastWhere);
       if (programs.length === 0) {
@@ -483,6 +567,11 @@ function StepButton({ action, label }: { action: StepAction; label: string }) {
   }
 }
 
+/** Tick the GitHub step once the workspace is seen signed in, which in the cloud the workspace itself does not say. */
+function tickGitHub(): void {
+  if (store.snapshot().firstUse?.ticks.github === undefined) void store.changeFirstUse({ ticked: ["github"] });
+}
+
 /** Take the person to where a step is done. */
 function go(action: StepAction): void {
   switch (action.kind) {
@@ -510,15 +599,19 @@ function go(action: StepAction): void {
       return;
     case "make-workspace":
     case "add-agent":
+    case "github":
       return;
   }
 }
 
-/** A row at the foot of the sidebar that keeps the checklist in sight from every page. */
-export function FirstStepsRow({ className, onOpen }: { className: string; onOpen: () => void }) {
+/**
+ * A row at the foot of the sidebar that keeps the checklist in sight from every page. It stays while the checklist is
+ * hidden, as the way to show it again, until every step is done.
+ */
+export function FirstStepsRow({ className }: { className: string }) {
   const state = useCatervas();
   const { firstUse } = state;
-  if (!checklistShown(firstUse)) return null;
+  if (!checklistChosen(firstUse)) return null;
   const steps = stepsFor(firstUse.use, {
     agents: state.agents,
     groups: state.groups,
@@ -526,13 +619,20 @@ export function FirstStepsRow({ className, onOpen }: { className: string; onOpen
     firstUse,
   });
   const done = steps.filter((step) => step.done).length;
+  const group = checklistWorkspace(state);
+  if (group === null || (firstUse.hidden && done === steps.length)) return null;
   return (
-    <button type="button" className={className} onClick={onOpen}>
+    <button
+      type="button"
+      className={className}
+      onClick={() => {
+        if (firstUse.hidden) void store.changeFirstUse({ hidden: false });
+        store.showGroup(group.id, "overview");
+      }}
+    >
       <ListChecks size={16} aria-hidden />
       <span className="flex-1">First steps</span>
-      <span className="text-[12px] text-ink-3">
-        {done} of {steps.length}
-      </span>
+      <span className="text-[12px] text-ink-3">{firstUse.hidden ? CHECKLIST_WORDS.rowHidden : `${done} of ${steps.length}`}</span>
     </button>
   );
 }

@@ -381,16 +381,16 @@ describe("a workspace's board, through an agent's tools", () => {
   it("reads the board as columns with their cards, and gives cards to the person or the agent itself, never to another agent", async () => {
     const mcp = await Mcp.of(bob);
     await mcp.call("create_board_card", { title: "Ask about the refund policy", given_to: "the person", column: "To do" });
-    // Only the person gives cards to agents (owner, 26 November 2026), so nothing is made.
+    // Only the person gives cards to other agents (owner, 26 November 2026), so nothing is made.
     const refused = await mcp.call("create_board_card", { title: "Review alice's draft", given_to: "alice" });
-    expect(refused.error).toContain("Only the person gives cards to agents");
+    expect(refused.error).toContain("Only the person gives cards to other agents");
     await mcp.call("create_board_card", { title: "Review alice's draft", given_to: "me" });
     const read = await mcp.call("read_task_board");
     expect(read.columns.map((column: { name: string }) => column.name)).toEqual(["To do", "Doing", "Done"]);
     const todo = read.columns[0].cards;
     expect(todo.find((card: { title: string }) => card.title === "Ask about the refund policy").givenTo).toBe("the person");
     expect(todo.filter((card: { title: string }) => card.title === "Review alice's draft").map((card: { givenTo: string }) => card.givenTo)).toEqual(["you"]);
-    expect((await mcp.call("change_board_card", { card: "Review alice's draft", given_to: "alice" })).error).toContain("Only the person gives cards to agents");
+    expect((await mcp.call("change_board_card", { card: "Review alice's draft", given_to: "alice" })).error).toContain("Only the person gives cards to other agents");
     const changed = await mcp.call("change_board_card", { card: "Review alice's draft", given_to: "nobody", labels: ["Review"] });
     expect(changed).toMatchObject({ givenTo: null, labels: ["Review"] });
   });
@@ -410,5 +410,19 @@ describe("a workspace's board, through an agent's tools", () => {
     expect((await mcp.call("read_board_card", { card: theirs.id })).error).toBeDefined();
     const read = await mcp.call("read_task_board");
     expect(JSON.stringify(read)).not.toContain("Billing secret");
+  });
+
+  it("lets an agent make a new column, at the right end or at the place it names", async () => {
+    const mcp = await Mcp.of(alice);
+    const made = await mcp.call("create_board_column", { name: "Review" });
+    expect(made.columns.map((column: { name: string }) => column.name)).toEqual(["To do", "Doing", "Done", "Review"]);
+    const placed = await mcp.call("create_board_column", { name: "Waiting on the client", position: 2 });
+    expect(placed.columns.map((column: { name: string }) => column.name)).toEqual(["To do", "Waiting on the client", "Doing", "Done", "Review"]);
+    expect(placed.columns[1]).toMatchObject({ name: "Waiting on the client", position: 2 });
+    // A card can go into the new column at once.
+    expect((await mcp.call("create_board_card", { title: "Check the draft", column: "Review" })).column).toBe("Review");
+    expect((await mcp.call("create_board_column", { name: "review" })).error).toContain('already has a column called "review"');
+    expect((await mcp.call("create_board_column", { name: "Later", position: 0 })).error).toContain('"position"');
+    expect((await mcp.call("read_task_board")).columns.map((column: { name: string }) => column.name)).toEqual(["To do", "Waiting on the client", "Doing", "Done", "Review"]);
   });
 });

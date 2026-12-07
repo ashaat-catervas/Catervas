@@ -13,7 +13,6 @@ import {
   Square,
   SquareTerminal,
   Trash2,
-  CalendarClock,
   SlidersHorizontal,
   Repeat,
 } from "lucide-react";
@@ -24,6 +23,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import type { AgentView } from "@catervas/daemon";
 import { store, useCatervas } from "./store";
 import { oneAgentRefusal } from "./goal";
+import { ScheduleSymbol } from "./placeSymbols";
 
 /** Where a menu opened from a button sits: just below it, kept inside the window. */
 export function anchorBelow(element: HTMLElement | null, width: number): { top: number; left: number } {
@@ -222,7 +222,7 @@ const TAB_ICONS: Record<AgentTab, ReactNode> = {
   loops: <Repeat size={14} />,
   terminal: <SquareTerminal size={14} />,
   customize: <SlidersHorizontal size={14} />,
-  jobs: <CalendarClock size={14} />,
+  jobs: <ScheduleSymbol size={14} />,
 };
 
 function AgentMenuItems({ agent, close, withOpen }: { agent: AgentView; close: () => void; withOpen: boolean }) {
