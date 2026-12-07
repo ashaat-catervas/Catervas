@@ -6,26 +6,26 @@ While you have no workspace, the dashboard opens on **Set up your first project*
 
 1. **What is the project called?** Type the name of one product or one client, such as "Acme Studio". The workspace takes this name, and you can rename it later.
 2. **What kind of project is it?** Choose one of six kinds: **Software product**, **Client work**, **Marketing and content**, **Your own business**, **Research and writing** or **Something else**.
-3. **Connect GitHub.** After you press **Make the workspace**, this part signs the new workspace in to GitHub on the same page. GitHub is where code is kept. The workspace's agents then work as your GitHub account.
+3. **Connect**, with GitHub's logo. After you press **Make the workspace**, this part signs the new workspace in to GitHub on the same page. GitHub is where code is kept. The workspace's agents then work as your GitHub account.
 
 For **Something else**, you can describe the project in a few words. Catervas keeps those words to remember what the project is for.
 
-**Its agent**, beside **Make the workspace**, chooses the agent program of the workspace's agent. **Make the workspace** makes the workspace and its agent. Then sign the workspace in to GitHub in the third part:
+The small agent figure beside **Make the workspace** is a list that chooses the agent program of the workspace's agent. **Make the workspace** makes the workspace and its agent. Then sign the workspace in to GitHub in the third part:
 
 - On your own computer, choose one of the GitHub accounts that this computer is signed in to.
-- In Catervas Cloud, press **Sign in to GitHub**. GitHub shows a short code. Open GitHub, type the code there and confirm. The page notices by itself when you did.
+- In Catervas Cloud, press **Sign in**, with GitHub's logo. GitHub shows a short code. Press the copy symbol to copy the code, then press **Open**. Type the code on GitHub and confirm. The page sees by itself when you are done.
 
 **Open the workspace** takes you to the workspace's Home. You can also connect GitHub later, from the GitHub button at the right of the workspace's tabs. Each later product or client gets a new workspace, from the switcher at the top left.
 
 The kind you chose gives you a short checklist on your workspace's Home, under the message box, called **First steps**. The checklist takes you to a first finished piece of work and shows you the main places. Every checklist starts with three steps: make the workspace, add an agent to it and sign the agent in. Then the checklist shows you **Waiting on you**, a place on the dark bar on the left. In this place, agents ask for your yes before they act.
 
-The last steps depend on the kind of project. For **Client work**, the agent writes a brief for the client into a page. For **Software product**, you connect GitHub and ask for one small change. For **Marketing and content**, you ask for a content plan every week. Each of these steps says where on the dark bar that work is. Each step has a button that takes you to the place where you do it, or does the step where it is, such as **Connect GitHub**. The step ticks itself when the work is really done. A **First steps** row at the foot of the list beside the dark bar shows your progress from any page.
+The last steps depend on the kind of project. For **Client work**, the agent writes a brief for the client into a page. For **Software product**, you connect GitHub and ask for one small change. For **Marketing and content**, you ask for a content plan every week. Each of these steps says where on the dark bar that work is. Each step has a button that takes you to the place where you do it, or does the step where it is, such as **Connect** with GitHub's logo. The step ticks itself when the work is really done. A **First steps** row at the foot of the list beside the dark bar shows your progress from any page.
 
-**Hide the checklist** removes the checklist from Home. The **First steps** row stays at the foot of the list beside the dark bar and says **Show**. Press it to show the checklist again. **Choose another**, on the checklist, changes the kind of project.
+The **×** at the top right of the checklist hides it from Home. The **First steps** row stays at the foot of the list beside the dark bar and says **Show**. Press it to show the checklist again. **Choose another**, on the checklist, changes the kind of project.
 
 ## Making an agent by hand
 
-The first time you open the dashboard, it lists the agent programs that Catervas found on your computer, each with its logo. The small **i** beside a name shows its version. Catervas lists the programs that it did not find under **Not installed on this machine**. To install one of these programs, do these steps:
+The first time you open the dashboard, it lists the agent programs that Catervas found on your computer, each with its logo. The small **i** beside a name shows its version, and the round arrow looks for the programs again. Catervas lists the programs that it did not find under **Not installed on this machine**. To install one of these programs, do these steps:
 
 1. Press **Install**.
 2. Check the command that Catervas shows you.

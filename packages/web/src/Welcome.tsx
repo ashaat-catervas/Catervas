@@ -1,5 +1,5 @@
 import { newAgentChoices, startWords } from "./cloudWords";
-import { ExternalLink, Info, LoaderCircle, RefreshCw } from "lucide-react";
+import { ExternalLink, Info, LoaderCircle, RefreshCw, Settings as SettingsIcon } from "lucide-react";
 import { useId, useState } from "react";
 import type { HarnessAccount, HarnessView } from "@catervas/daemon";
 import { workspaceAgentName } from "@catervas/core";
@@ -81,6 +81,7 @@ function HarnessDetails({ harness }: { harness: HarnessView }) {
       <button
         type="button"
         aria-label={`Details about ${harness.name}`}
+        title={`Details about ${harness.name}`}
         aria-describedby={id}
         className="inline-flex size-6 items-center justify-center rounded-md text-ink-3 transition-colors hover:bg-hover hover:text-ink max-sm:size-11"
       >
@@ -163,7 +164,7 @@ function MissingHarness({ harness }: { harness: HarnessView }) {
       )}
       {step === "installing" && (
         <p className="border-t border-line bg-sunken px-4 py-2.5 text-[12px] text-ink-2">
-          Installing {harness.name}. This can take a few minutes; you can keep using Catervas meanwhile.
+          This can take a few minutes. You can keep using Catervas.
         </p>
       )}
       {problem && (
@@ -232,18 +233,16 @@ export function WhereQuestion({
             <span className="rounded-full border border-line-mid px-1.5 text-[11px] font-normal text-ink-2">Recommended</span>
           </span>
           <span className="block text-ink-2">
-            A closed-off space of its own, with its own files and network. It is a much stronger wall than
-            running on this computer, but not a perfect one. It needs Docker, and its first start takes a few
-            minutes.
+            It gets its own files and network, which is safer than this computer but not perfect. It needs Docker, and
+            its first start takes a few minutes.
           </span>
         </button>
         {reason && <p className="text-[13px] text-ink-2">{reason}</p>}
         <button type="button" className={choice} onClick={() => onAnswer("local")}>
           <span className="block font-medium">On this computer</span>
           <span className="block text-ink-2">
-            It starts at once and can use the programs already installed here. It runs as you, so it is
-            not separated from your own files or from the other agents on this computer: it could read
-            them. Choose this only for an agent you trust.
+            It runs as you, so it can read your files and the other agents on this computer. Choose this only for an
+            agent you trust.
           </span>
         </button>
       </div>
@@ -360,18 +359,15 @@ export function Welcome({
             <dl className="max-w-[30rem] space-y-1.5 text-[13px] text-ink-2">
               <div>
                 <dt className="inline font-semibold text-ink">An agent</dt>{" "}
-                <dd className="inline">is an AI assistant that works for you, with its own name and accounts.</dd>
+                <dd className="inline">is an AI assistant with its own name and accounts.</dd>
               </div>
               <div>
                 <dt className="inline font-semibold text-ink">A workspace</dt>{" "}
-                <dd className="inline">
-                  holds one project's pages, board and accounts, with the workspace's agent and any agents that only
-                  run its jobs.
-                </dd>
+                <dd className="inline">holds one project's pages, board, accounts and agent.</dd>
               </div>
               <div>
                 <dt className="inline font-semibold text-ink">An agent program</dt>{" "}
-                <dd className="inline">is the program that gives an AI model its tools, such as Claude Code.</dd>
+                <dd className="inline">gives an AI model its tools, such as Claude Code.</dd>
               </div>
             </dl>
           </div>
@@ -495,11 +491,12 @@ export function Welcome({
                 </label>
                 <Button
                   variant="quiet"
+                  iconOnly
+                  aria-label="Look for agent programs again"
+                  title="Look for agent programs again"
                   icon={<RefreshCw size={14} aria-hidden />}
                   onClick={() => void store.refreshHarnesses()}
-                >
-                  Check again
-                </Button>
+                />
               </span>
             </div>
           )}
@@ -518,9 +515,7 @@ export function Welcome({
             </Button>
           )}
           {offers.settings && (
-            <Button variant="quiet" onClick={() => onPage("settings")}>
-              Settings
-            </Button>
+            <Button variant="quiet" iconOnly aria-label="Settings" title="Settings" icon={<SettingsIcon size={15} aria-hidden />} onClick={() => onPage("settings")} />
           )}
         </div>
         <ThemeChoiceControl className="mt-6 border-t border-line pt-3" />

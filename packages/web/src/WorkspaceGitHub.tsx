@@ -7,12 +7,48 @@ import { GitHubSection } from "./Settings";
 import { store, type State } from "./store";
 import { Button, ConfirmButton, FIELD } from "./ui";
 
-/** GitHub's mark, in the interface's own ink. */
-export function GitHubMark({ size = 16, className = "" }: { size?: number; className?: string }) {
+/**
+ * GitHub's mark, in the interface's own ink. With `label`, the mark stands for the word "GitHub" (owner, 7 December
+ * 2026: logos in place of service names), so it keeps the word for screen readers and as a tooltip.
+ */
+export function GitHubMark({ size = 16, className = "", label }: { size?: number; className?: string; label?: string }) {
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden className={className}>
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="currentColor"
+      className={className}
+      {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
+    >
+      {label && <title>{label}</title>}
       <path d={LOGOS.github} />
     </svg>
+  );
+}
+
+/**
+ * The heading of a workspace's GitHub window: the mark on its tile, with the word "GitHub" kept for screen readers, and
+ * the account the workspace acts as. Until 7 December 2026 it also said "GitHub" and the workspace's name in words.
+ */
+export function GitHubHeading({ login }: { login: string | null }) {
+  return (
+    <div className="flex items-center gap-3">
+      <span aria-hidden className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border border-line-mid bg-raised text-ink">
+        <GitHubMark size={20} />
+      </span>
+      <h2 className="min-w-0 text-[15px] font-semibold break-words">
+        <span className="sr-only">GitHub: </span>
+        {login ? (
+          <>
+            <span className="font-normal text-ink-2">Signed in as </span>
+            {login}
+          </>
+        ) : (
+          <span className="text-ink-2">Not signed in</span>
+        )}
+      </h2>
+    </div>
   );
 }
 
@@ -30,7 +66,8 @@ export function typedRepository(words: string): string | null {
 
 /**
  * The GitHub button at the right end of a workspace's row of tabs: GitHub's mark with the account the workspace acts
- * as, or "Connect GitHub" while it has none. It opens the workspace's GitHub panel.
+ * as, or the mark with "Connect" while it has none (the full words stay as its label and tooltip). It opens the
+ * workspace's GitHub panel.
  */
 export function WorkspaceGitHubButton({ group, github }: { group: GroupView; github: State["github"] }) {
   const [open, setOpen] = useState(false);
@@ -49,7 +86,7 @@ export function WorkspaceGitHubButton({ group, github }: { group: GroupView; git
         className="flex h-8 min-w-0 shrink items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink pointer-coarse:h-11"
       >
         <GitHubMark size={16} className="shrink-0 text-ink" />
-        <span className="max-w-[12rem] truncate">{group.github ? group.github.login : "Connect GitHub"}</span>
+        <span className="max-w-[12rem] truncate">{group.github ? group.github.login : "Connect"}</span>
         {count && <span className="tabular hidden text-[12px] font-normal text-ink-3 sm:inline">{count}</span>}
       </button>
       {open && (
@@ -66,23 +103,7 @@ export function WorkspaceGitHubPanel({ group, github }: { group: GroupView; gith
   const [changing, setChanging] = useState(false);
   return (
     <div className="space-y-4 pr-8">
-      <div className="flex items-center gap-3">
-        <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border border-line-mid bg-raised text-ink">
-          <GitHubMark size={20} />
-        </span>
-        <div className="min-w-0">
-          <h2 className="text-[16px] font-semibold">GitHub</h2>
-          <p className="truncate text-[12px] text-ink-2">
-            {group.github ? (
-              <>
-                {group.name} is signed in as <span className="font-medium text-ink">{group.github.login}</span>
-              </>
-            ) : (
-              `${group.name} has no GitHub account yet.`
-            )}
-          </p>
-        </div>
-      </div>
+      <GitHubHeading login={group.github?.login ?? null} />
       {group.github && !changing ? (
         <>
           <Repositories group={group} accountId={group.github.id} login={group.github.login} />
@@ -94,10 +115,7 @@ export function WorkspaceGitHubPanel({ group, github }: { group: GroupView; gith
         </>
       ) : (
         <div className="space-y-2">
-          <p className="text-ink-2">
-            Its agents act as this account on GitHub and make their commits under it. Then choose the repositories they
-            work on.
-          </p>
+          <p className="text-ink-2">The agents act as this account on GitHub.</p>
           <GitHubSection agent={group} github={github} />
           {changing && (
             <Button variant="quiet" onClick={() => setChanging(false)}>
@@ -174,15 +192,9 @@ function Repositories({ group, accountId, login }: { group: GroupView; accountId
         </Button>
       </div>
       {!chosen ? (
-        <p className="rounded-md bg-sunken px-3 py-2.5 text-ink-2">
-          You have not chosen yet, so the agents may work on every repository {login} can reach. Connect the ones they
-          should work on, and Catervas gives them the sign-in for those only.
-        </p>
+        <p className="rounded-md bg-sunken px-3 py-2.5 text-ink-2">Until you choose, the agents may work on every repository {login} can reach.</p>
       ) : (
-        <p className="text-[12px] text-ink-3">
-          Catervas gives the agents' git and gh the sign-in only for these. An agent that needs another one asks you to
-          connect it here.
-        </p>
+        <p className="text-[12px] text-ink-3">The agents can reach only these repositories.</p>
       )}
 
       {problem && (
@@ -224,6 +236,7 @@ function Repositories({ group, accountId, login }: { group: GroupView; accountId
               <button
                 type="button"
                 aria-label={`Close the message about ${each.fullName}`}
+                title="Close"
                 className="shrink-0 rounded p-0.5 hover:bg-hover"
                 onClick={() => setRefused((before) => before.filter((other) => other.fullName !== each.fullName))}
               >
@@ -261,13 +274,18 @@ function Repositories({ group, accountId, login }: { group: GroupView; accountId
 
       {state?.appSettingsUrl && (
         <p className="text-[12px] text-ink-3">
-          Missing a repository? {login} signed in through Catervas's app on GitHub, which reaches only the repositories
-          it was given there.{" "}
-          <a href={state.appSettingsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-ink underline">
-            Give the app more repositories on GitHub
+          Missing a repository?{" "}
+          <a
+            href={state.appSettingsUrl}
+            target="_blank"
+            rel="noreferrer"
+            title="Give Catervas's GitHub app more repositories on GitHub"
+            className="inline-flex items-center gap-1 text-ink underline"
+          >
+            <GitHubMark size={12} />
+            Give the app more repositories
             <ExternalLink size={12} aria-hidden />
           </a>
-          , then come back and connect them.
         </p>
       )}
     </section>
@@ -404,7 +422,7 @@ function AddRepositories({
           {picked.map((name) => (
             <li key={name} className="inline-flex items-center gap-1 rounded-full bg-sunken py-0.5 pr-1 pl-2 font-mono text-[12px]">
               {name}
-              <button type="button" aria-label={`Untick ${name}`} className="rounded-full p-0.5 hover:bg-hover" onClick={() => toggle(name)}>
+              <button type="button" aria-label={`Untick ${name}`} title={`Untick ${name}`} className="rounded-full p-0.5 hover:bg-hover" onClick={() => toggle(name)}>
                 <X size={12} aria-hidden />
               </button>
             </li>
