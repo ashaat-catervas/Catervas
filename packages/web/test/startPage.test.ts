@@ -27,6 +27,12 @@ describe("the start page", () => {
     expect(gitHubWay({ github: false, hostedAgents: false })).toBeNull();
   });
 
+  it("keeps the kind and the checklist when the page reloads during the GitHub part", () => {
+    const page = source("FirstUse.tsx");
+    expect(page).toMatch(/useState<FirstUseChoice \| null>\(firstUse\?\.use \?\? null\)/);
+    expect(page).toMatch(/await store\.changeFirstUse\(\{ asked: true \}, \{ keepAsking: github !== null \}\)/);
+  });
+
   it("is shown to every person with no workspace, even one who answered before", () => {
     // The question no longer waits for "not asked yet": a person who answered or skipped before still has no workspace.
     expect(source("App.tsx")).toMatch(/\(noRail && mayMakeWorkspaces\(state\.me\)\) \|\| state\.askingFirstUse/);
@@ -40,10 +46,27 @@ describe("the checklist", () => {
     expect(source("Groups.tsx")).toMatch(/<Checklist groupId=\{group\.id\} \/>/);
   });
 
-  it("is about one workspace: the first one with an agent, or else the first one", () => {
+  it("is about one workspace, the person's oldest, whether or not it has an agent", () => {
     expect(checklistWorkspace({ groups: [] })).toBeNull();
-    expect(checklistWorkspace({ groups: [group("a", []), group("b", ["x"])] })?.id).toBe("b");
-    expect(checklistWorkspace({ groups: [group("a", []), group("b", [])] })?.id).toBe("a");
+    const a = { ...group("a", []), createdAt: 1 } as GroupView;
+    const b = { ...group("b", ["x"]), createdAt: 2 } as GroupView;
+    // A newer workspace with an agent no longer takes the checklist away from the first one (QA, 7 December 2026).
+    expect(checklistWorkspace({ groups: [b, a] })?.id).toBe("a");
+  });
+
+  it("can be finished in the cloud: the repository step opens the workspace's GitHub window and ticks with it", () => {
+    const g = group("g", []);
+    const before = stepsFor("software", seen({ groups: [g], workspaceGitHub: true }));
+    const repo = before.find((step) => step.id === "repository")!;
+    expect(repo.button?.action).toEqual({ kind: "github", groupId: "g" });
+    expect(repo.done).toBe(false);
+    const after = stepsFor("software", seen({ groups: [g], workspaceGitHub: true, firstUse: firstUse({ ticks: { github: 1 } }) }));
+    expect(after.find((step) => step.id === "repository")!.done).toBe(true);
+  });
+
+  it("tells a person in the cloud how an agent signs in there, not through a terminal", () => {
+    const cloud = stepsFor("software", seen({ groups: [group("g", [])], workspaceGitHub: true }));
+    expect(cloud.find((step) => step.id === "sign-in")!.explain).not.toMatch(/Terminal/);
   });
 
   it("gives the GitHub step a button that signs the workspace in where it is, in every host", () => {

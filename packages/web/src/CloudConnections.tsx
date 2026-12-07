@@ -1,4 +1,5 @@
-import { Copy, ExternalLink, GitBranch, Plug } from "lucide-react";
+import { Copy, ExternalLink, Plug } from "lucide-react";
+import { GitHubMark } from "./WorkspaceGitHub";
 import { useEffect, useState } from "react";
 import type { AgentView } from "@catervas/daemon";
 import { AddCloudConnector } from "./CloudAddConnector";
@@ -37,7 +38,7 @@ export function CloudConnections({ agent }: { agent: AgentView }) {
     // The agent's tab area has a fixed height, so this tab scrolls on its own, as the other tabs do.
     <div className="min-h-0 flex-1 overflow-y-auto">
     <div className="max-w-3xl space-y-4 px-4 pt-4 pb-12 md:px-6">
-      <Panel title="GitHub" icon={<GitBranch size={14} aria-hidden />}>
+      <Panel title="GitHub" icon={<GitHubMark size={14} />}>
         <div className="space-y-3 px-4 py-4 text-[13px]">
           <p className="text-ink-2">{gitHubWords(held.github, agent.name)}</p>
           {owner ? (

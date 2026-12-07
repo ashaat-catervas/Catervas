@@ -12,6 +12,7 @@ import {
   Settings as SettingsIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import type { HostOffers } from "@catervas/core";
 import type { AgentView, GroupView } from "@catervas/daemon";
 import { ComingSoonTag, NewTag } from "./comingSoon";
 import { FloatingMenu, MENU_ITEM, MenuItem, MenuSeparator, anchorBelow, useContextMenu } from "./Menu";
@@ -130,19 +131,25 @@ type RailDrop = { side: keyof RailLayout; place: RailApp | null; edge: "before" 
  * first. The person drags a place between the rail and Apps, or up and down either of them, and the browser
  * remembers it; Home and Waiting on you stay at the top. A right-click on a place does the same without dragging.
  */
+/** Whether this host offers a place of the rail. The rail and the phone's places use the same rule. */
+export function placeOffered(each: RailEntry, offers: HostOffers, inWorkspace: boolean): boolean {
+  return (
+    (!each.workspaceOnly || inWorkspace) &&
+    (each.place !== "waiting" || offers.agents) &&
+    (each.place !== "jobs" || offers.jobs) &&
+    (each.place !== "email" || offers.email) &&
+    (each.place !== "visibility" || offers.visibility) &&
+    (each.place !== "library" || offers.shelf || offers.agents)
+  );
+}
+
 export function NavRail({ space, waiting }: { space: string | null; waiting: number }) {
   const state = useCatervas();
   const here = placeOf(state);
   const inWorkspace = space !== null && space !== LOOSE_SPACE;
   const [layout, setLayout] = useRailLayout();
   const [drop, setDrop] = useState<RailDrop | null>(null);
-  const offered = (each: RailEntry) =>
-    (!each.workspaceOnly || inWorkspace) &&
-    (each.place !== "waiting" || state.offers.agents) &&
-    (each.place !== "jobs" || state.offers.jobs) &&
-    (each.place !== "email" || state.offers.email) &&
-    (each.place !== "visibility" || state.offers.visibility) &&
-    (each.place !== "library" || state.offers.shelf || state.offers.agents);
+  const offered = (each: RailEntry) => placeOffered(each, state.offers, inWorkspace);
   const entry = (place: RailApp) => PLACES.find((each) => each.place === place)!;
   const top = PLACES.filter((each) => !isRailApp(each.place) && offered(each));
   const main = layout.rail.map(entry).filter(offered);
@@ -718,17 +725,25 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
 }
 
 /** The places of the rail, for a phone, where the rail itself has no room: shown at the top of the side list. */
-export function PhonePlaces({ space, waiting }: { space: string | null; waiting: number }) {
+export function PhonePlaces({ space, waiting, onShown }: { space: string | null; waiting: number; onShown?: () => void }) {
   const state = useCatervas();
   const here = placeOf(state);
   const inWorkspace = space !== null && space !== LOOSE_SPACE;
-  const shown = [...PLACES.filter((each) => (!each.workspaceOnly || inWorkspace) && (each.place !== "email" || state.offers.email)), { place: "settings" as const, label: "Settings", icon: <SettingsIcon size={20} aria-hidden /> }];
+  // The same places as the rail offers, and Settings only where this host has it (the cloud has none, 7 December 2026).
+  const shown = [
+    ...PLACES.filter((each) => placeOffered(each, state.offers, inWorkspace)),
+    ...(state.offers.settings ? [{ place: "settings" as const, label: "Settings", icon: <SettingsIcon size={20} aria-hidden /> }] : []),
+  ];
   return (
     <ul aria-label="Places" className="grid grid-cols-4 gap-1 border-b border-line p-2 md:hidden">
       {shown.map((each) => (
         <li key={each.place}>
           <button
-            onClick={() => openPlace(each.place, space)}
+            onClick={() => {
+              openPlace(each.place, space);
+              // On a phone the list covers the page, so the page is brought forward, also when it was already open.
+              onShown?.();
+            }}
             aria-current={here === each.place ? "page" : undefined}
             className={`relative flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] ${
               here === each.place ? "bg-active font-medium text-ink" : "text-ink-2"

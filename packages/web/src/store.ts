@@ -2310,9 +2310,10 @@ class Store {
     asked?: boolean;
     hidden?: boolean;
     ticked?: string[];
-  }): Promise<void> {
+  }, options: { keepAsking?: boolean } = {}): Promise<void> {
     const firstUse = await this.attempt(() => call<FirstUseView>("PUT", "/api/first-use", change));
-    if (firstUse) this.set({ firstUse, ...(change.asked !== undefined && { askingFirstUse: false }) });
+    // Answering closes the question, except on the start page, which stays open for its GitHub part.
+    if (firstUse) this.set({ firstUse, ...(change.asked !== undefined && !options.keepAsking && { askingFirstUse: false }) });
   }
 
   /** Show the first-use question again, or stop showing it without an answer. */
