@@ -111,34 +111,137 @@ describe("Visibility in the cloud", () => {
       expect((await call("ada", "GET", `/api/groups/${groupId}/visibility`)).body.google).toMatchObject({ connected: true });
 
       // From then on the workspace wakes now and then to read its numbers, with no timer of its own.
-      const wakes = await runInDurableObject(env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId)), async (instance) =>
-        (instance as unknown as { workspace: { store: { wakeups(scope: string): { key: string; at: number }[] } } }).workspace.store.wakeups("visibility"),
-      );
-      expect(wakes.map((wake) => wake.key)).toEqual(["tick"]);
-      expect(wakes[0]!.at).toBeGreaterThan(Date.now());
+      const kept = await wakes(groupId);
+      expect(kept.map((wake) => wake.key)).toEqual(["tick"]);
+      expect(kept[0]!.at).toBeGreaterThan(Date.now());
     } finally {
       services.relayApps = { google: false, cloudflare: false };
     }
   });
 
-  it("connects a person's own WordPress account, and keeps the password out of the address bar", async () => {
+  it("connects a person's own WordPress account by a pasted application password, never through an address", async () => {
     const groupId = await workspace("Visibility WordPress");
     const site = await call("ada", "PUT", `/api/groups/${groupId}/visibility/publishing`, { way: "wordpress", siteUrl: "https://wp.test" });
     expect(site.status).toBe(200);
+    // WordPress would send the new password back in the address, which the cloud's request log keeps.
+    expect((await call("ada", "GET", `/api/groups/${groupId}/visibility/wordpress`)).body).toMatchObject({ browserSignIn: false, me: null });
     const begun = await call("ada", "POST", `/api/groups/${groupId}/visibility/wordpress/connect`);
-    expect(begun.status).toBe(200);
-    const back = returnAddress(begun.body.url, "success_url");
-    expect(back.pathname).toMatch(new RegExp(`^/api/groups/${groupId}/visibility/wordpress/back/[\\w-]+$`));
+    expect(begun.status).toBe(400);
+    expect(begun.body.error).toContain("application password");
 
-    const password = encodeURIComponent("abcd efgh ijkl mnop qrst uvwx");
-    const first = await call("ada", "GET", `${back.pathname}?user_login=ada&password=${password}&site_url=https%3A%2F%2Fwp.test`);
-    expect(first.status).toBe(303);
-    expect(first.headers.get("location")).toBe(back.pathname);
-    const page = await call("ada", "GET", back.pathname);
+    const pasted = await call("ada", "PUT", `/api/groups/${groupId}/visibility/wordpress/account`, { user: "ada", password: "abcd efgh ijkl mnop qrst uvwx" });
+    expect(pasted.status).toBe(200);
     expect(services.wordpressChecks).toContain("ada:abcdefghijklmnopqrstuvwx");
-    expect(page.text).toContain("WordPress is connected as Ada Writer");
-    expect((await call("ada", "GET", `/api/groups/${groupId}/visibility/wordpress`)).body.me).toMatchObject({ name: "Ada Writer", canPublish: true });
+    expect(pasted.body.me).toMatchObject({ name: "Ada Writer", canPublish: true });
+    expect(JSON.stringify(pasted.body)).not.toContain("abcd");
     // Each person connects their own account: Bo has none.
     expect((await call("bo", "GET", `/api/groups/${groupId}/visibility/wordpress`)).body.me).toBeNull();
   });
+
+  it("does not wake a workspace that only looked at Visibility", async () => {
+    const groupId = await workspace("Visibility looked at");
+    expect((await call("ada", "GET", `/api/groups/${groupId}/visibility`)).status).toBe(200);
+    expect(await wakes(groupId)).toEqual([]);
+  });
+
+  it("reads Google's numbers, asks the AI assistants to the end, and drafts and publishes a post as a pull request", async () => {
+    services.relayApps = { google: true, cloudflare: false };
+    try {
+      const groupId = await workspace("Visibility end to end");
+      await call("ada", "POST", "/api/agents", { name: "Writer", harness: { id: "claude-code" }, groupId });
+      await googleSignedIn(groupId);
+
+      // The sites Google lists, chosen, then read: the numbers and the report come from the stand-in Search Console.
+      expect((await call("ada", "GET", `/api/groups/${groupId}/visibility/google-sites`)).body).toMatchObject([{ siteUrl: "https://acme.example/" }]);
+      services.searchAsks.length = 0;
+      const chosen = await call("ada", "PUT", `/api/groups/${groupId}/visibility/sites`, { sites: ["https://acme.example/"] });
+      expect(chosen.status).toBe(200);
+      // Choosing the sites starts the first reading in the object, without waiting for it.
+      const reportPath = `/api/groups/${groupId}/visibility/report?site=${encodeURIComponent("https://acme.example/")}`;
+      let report = await call("ada", "GET", reportPath);
+      for (let tries = 0; tries < 50 && !JSON.stringify(report.body ?? "").includes("acme tea"); tries++) {
+        await new Promise((done) => setTimeout(done, 100));
+        report = await call("ada", "GET", reportPath);
+      }
+      expect(services.searchAsks.some((ask) => ask.endsWith("/searchAnalytics/query"))).toBe(true);
+      expect(report.status).toBe(200);
+      expect(JSON.stringify(report.body)).toContain("acme tea");
+
+      // Ask now, with OpenRouter connected, a brand and questions, runs to its end in the workspace's object.
+      await openRouterConnected(groupId);
+      await call("ada", "PUT", `/api/groups/${groupId}/visibility/brand`, { name: "Acme Tea", otherNames: ["acme.example"], competitors: ["Other Tea"] });
+      expect((await call("ada", "PUT", `/api/groups/${groupId}/visibility/questions`, { questions: [{ text: "Where can I buy green tea online?", kind: "buying" }] })).status).toBe(200);
+      services.openRouterChats = 0;
+      expect((await call("ada", "POST", `/api/groups/${groupId}/visibility/ask`)).status).toBe(200);
+      for (let tries = 0; tries < 50 && (await call("ada", "GET", `/api/groups/${groupId}/visibility`)).body.ai.running; tries++) await new Promise((done) => setTimeout(done, 100));
+      expect(services.openRouterChats).toBeGreaterThan(0);
+      const answers = await call("ada", "GET", `/api/groups/${groupId}/visibility/answers`);
+      expect(JSON.stringify(answers.body)).toContain("Acme Tea is a good choice");
+
+      // A fix from Google's numbers, drafted by the workspace's agent and published as a pull request through the
+      // workspace's own GitHub sign-in.
+      const fixes = (await call("ada", "GET", `/api/groups/${groupId}/visibility/fixes`)).body as { id: string; kind: string }[];
+      const near = fixes.find((fix) => fix.kind === "near-first-page");
+      expect(near).toBeDefined();
+      const asked = await call("ada", "POST", `/api/groups/${groupId}/visibility/fixes/${near!.id}/draft`, { kind: "blog" });
+      expect(asked.status).toBe(200);
+      const draftId = (asked.body.drafts as { id: string }[])[0]!.id;
+      const words = Array.from({ length: 180 }, (_, index) => `word${index}`).join(" ");
+      await runInDurableObject(stubOf(groupId), async (instance) => {
+        const visibility = await (instance as unknown as { visibility(): Promise<{ saveDraft(caller: unknown, args: unknown): unknown }> }).visibility();
+        visibility.saveDraft({ groupId, agentName: "Writer" }, { draft: draftId, title: "Green tea online", description: "Where to buy green tea online.", slug: "green-tea-online", markdown: `# Green tea online\n\n${words}` });
+      });
+      await gitHubSignedIn(groupId);
+      const where = await call("ada", "PUT", `/api/groups/${groupId}/visibility/publishing`, { way: "github", repo: "acme/docs", folder: "content/blog" });
+      expect(where.status).toBe(200);
+      services.gitHubWrites.length = 0;
+      const published = await call("ada", "POST", `/api/groups/${groupId}/visibility/drafts/${draftId}/publish`);
+      expect(published.status).toBe(200);
+      expect(services.gitHubWrites).toEqual(expect.arrayContaining(["POST /git/refs", "PUT /contents/content/blog/green-tea-online.md", "POST /pulls"]));
+      expect(JSON.stringify(published.body)).toContain("https://github.test/acme/docs/pull/7");
+
+      // The alarm's look at what is due runs Visibility's own tick, and asks to be woken again.
+      await runInDurableObject(stubOf(groupId), async (instance) => {
+        const store = (instance as unknown as { workspace: { store: { setWakeup(scope: string, key: string, at: number): void } } }).workspace.store;
+        store.setWakeup("visibility", "tick", Date.now() - 1);
+        await (instance as unknown as { alarm(): Promise<void> }).alarm();
+      });
+      const next = await wakes(groupId);
+      expect(next.map((wake) => wake.key)).toEqual(["tick"]);
+      expect(next[0]!.at).toBeGreaterThan(Date.now() + 5 * 60_000);
+    } finally {
+      services.relayApps = { google: false, cloudflare: false };
+    }
+  });
 });
+
+const stubOf = (groupId: string) => env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+
+/** The workspace's Visibility wake-ups, as its object keeps them. */
+async function wakes(groupId: string): Promise<{ key: string; at: number }[]> {
+  return runInDurableObject(stubOf(groupId), async (instance) =>
+    (instance as unknown as { workspace: { store: { wakeups(scope: string): { key: string; at: number }[] } } }).workspace.store.wakeups("visibility"),
+  );
+}
+
+/** Sign the workspace in to Google through the stand-in relay, as an Owner's browser does. */
+async function googleSignedIn(groupId: string): Promise<void> {
+  const start = new URL((await call("ada", "POST", `/api/groups/${groupId}/visibility/connect`)).body.url);
+  const back = new URL(start.searchParams.get("return")!);
+  expect((await call("ada", "GET", `${back.pathname}?state=${start.searchParams.get("state")}&code=relay-code`)).status).toBe(200);
+}
+
+/** Connect OpenRouter as an Owner's browser does. */
+async function openRouterConnected(groupId: string): Promise<void> {
+  const begun = await call("ada", "POST", `/api/groups/${groupId}/visibility/openrouter`);
+  const back = returnAddress(begun.body.url, "callback_url");
+  expect((await call("ada", "GET", `${back.pathname}?code=good-code`)).status).toBe(200);
+}
+
+/** Sign the workspace in to GitHub with the stand-in device code. */
+async function gitHubSignedIn(groupId: string): Promise<void> {
+  const begun = await call("ada", "POST", `/api/groups/${groupId}/github/sign-in`);
+  services.tokenAsks = 0;
+  await call("ada", "GET", `/api/groups/${groupId}/github/sign-in/${begun.body.id}`);
+  expect((await call("ada", "GET", `/api/groups/${groupId}/github/sign-in/${begun.body.id}`)).body.status).toBe("done");
+}

@@ -329,8 +329,6 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   private visibilityMade: Promise<Visibility> | null = null;
   /** The alarm's wake-up that looks whether a Visibility reading, report or question is due. */
   private readonly visibilityWakeups: Wakeups;
-  /** What WordPress's sign-in came to, for the page the browser asks for next, kept a minute at most. */
-  private readonly wordPressResults = new Map<string, { title: string; detail: string; at: number }>();
 
   constructor(ctx: DurableObjectState, env: CloudEnv) {
     super(ctx, env);
@@ -1283,30 +1281,6 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       this.wakeForVisibility();
       return { done: true as const };
     });
-  }
-
-  /**
-   * WordPress sent the browser back with the account's name and its new application password. The result is kept a
-   * minute for the page the browser asks for next, at the same address without the password.
-   */
-  async completeVisibilityWordPress(state: string, query: { user_login?: string; password?: string; site_url?: string; rejected?: string }): Promise<void> {
-    const now = Date.now();
-    for (const [key, kept] of this.wordPressResults) if (kept.at + 60_000 < now) this.wordPressResults.delete(key);
-    try {
-      const wordpress = (await this.visibility()).drafts?.wordpressOf();
-      if (!wordpress) throw new CatervasError(404, "This Catervas does not publish to WordPress.");
-      const person = await wordpress.completeSignIn(state, query);
-      this.wordPressResults.set(state, { title: "Connected", detail: `WordPress is connected as ${person.name}. Posts you publish from Visibility name you as the author. You can close this tab.`, at: now });
-    } catch (failure) {
-      this.wordPressResults.set(state, { title: "Not connected", detail: (failure as Error).message, at: now });
-    }
-  }
-
-  /** What WordPress's sign-in came to, once. */
-  async wordPressResult(state: string): Promise<{ title: string; detail: string }> {
-    const kept = this.wordPressResults.get(state);
-    this.wordPressResults.delete(state);
-    return kept ?? { title: "Not connected", detail: "WordPress did not finish the sign-in. You can close this tab and press Connect WordPress again." };
   }
 
   // Called by Cloudflare.

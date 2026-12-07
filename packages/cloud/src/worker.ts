@@ -896,7 +896,7 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     return reply.code(204).send();
   });
   // The pages other sites send the browser back to after a workspace signs in to them: Google or Cloudflare through
-  // Catervas's sign-in relay, and OpenRouter and WordPress for Visibility. Each address names its workspace, so that
+  // Catervas's sign-in relay, and OpenRouter for Visibility. Each address names its workspace, so that
   // the right object is woken; the person is signed in to Catervas as for any other page, and the one-time state that
   // the workspace's object keeps protects each one.
   const backPage = (reply: RouteReply, title: string, detail: string, status = 200) => {
@@ -923,18 +923,6 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     const done = await stubOf(call.params.id).completeVisibilityOpenRouter(call.params.state, code);
     if ("refused" in done) return backPage(reply, "Not connected", done.refused.message, done.refused.status);
     return backPage(reply, "Connected", "OpenRouter is connected to Visibility. You can close this tab.");
-  });
-  table.get<{ Params: { id: string; state: string } }>("/api/groups/:id/visibility/wordpress/back/:state", async (call, reply) => {
-    await role(call.params.id, "write");
-    const query = (call.query ?? {}) as { user_login?: string; password?: string; site_url?: string; rejected?: string };
-    const stub = stubOf(call.params.id);
-    if (query.user_login === undefined && query.password === undefined && query.rejected === undefined) {
-      const result = await stub.wordPressResult(call.params.state);
-      return backPage(reply, result.title, result.detail);
-    }
-    await stub.completeVisibilityWordPress(call.params.state, query);
-    // The password leaves the address bar and the history at once: the browser asks again without it.
-    return reply.code(303).header("location", `/api/groups/${encodeURIComponent(call.params.id)}/visibility/wordpress/back/${encodeURIComponent(call.params.state)}`).header("cache-control", "no-store").send("");
   });
   // The workspace's own GitHub sign-in, which its agents use when they have none of their own (owner, 6 December
   // 2026). Everyone in the workspace sees the account; an Owner signs it in, chooses the repositories or signs it out.
