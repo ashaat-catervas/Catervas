@@ -208,4 +208,13 @@ Press **Disconnect** under **Settings**, in the **Google** part. Catervas asks G
 
 Press **Disconnect OpenRouter** under **Settings**, in the **AI assistants** part. Catervas forgets the key, and the questions and answers stay. The key still exists on OpenRouter, where you can delete it.
 
-Visibility is available in the Catervas that you install on your own computer. Catervas Cloud does not offer it yet.
+## Visibility in Catervas Cloud
+
+Catervas Cloud offers Visibility too, with four differences:
+
+- Google connects only through Catervas's own Google app. Catervas Cloud has no **Your own apps** settings. Until Catervas's Google app is ready, the AI answers work, and Google does not.
+- The route that asks Claude through your workspace's agent is not offered. Ask AI assistants through OpenRouter instead.
+- You connect WordPress only with an application password that you paste. **Connect WordPress** is not offered, because WordPress sends the new password back in the web address.
+- The times that you choose, such as the daily reading at 06:00 and the weekly report, are in UTC. Catervas Cloud looks every 10 minutes whether one of them is due, so a reading can start up to 10 minutes late.
+
+Publish as a GitHub pull request uses the GitHub account that the workspace signed in with, on the **GitHub** button at the top of the workspace.

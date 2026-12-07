@@ -9,7 +9,7 @@ import { LinksTab } from "./VisibilityLinks";
 import { call, CLAUDE_AGENT, when, type AiReport, type AiView } from "./visibilityApi";
 import type { GroupView } from "@catervas/daemon";
 import { mayManagePeople, type Members } from "./people";
-import { store } from "./store";
+import { store, useCatervas } from "./store";
 import { Button, ConfirmButton, FIELD } from "./ui";
 
 /*
@@ -374,6 +374,9 @@ function ConnectGoogle({
 }) {
   const [opened, setOpened] = useState(false);
   const done = useRef(false);
+  // In the cloud a person registers no apps of their own, so without Catervas's Google app there is no way in yet.
+  const ownApps = useCatervas().offers.ownApps;
+  const noWay = view.google.way === "none" && !ownApps;
   useEffect(() => {
     if (opened && view.google.connected && !done.current) {
       done.current = true;
@@ -410,7 +413,7 @@ function ConnectGoogle({
           </Button>
         </div>
       ) : (
-        <Button variant="primary" className="w-full justify-center" onClick={() => void start()}>
+        <Button variant="primary" className="w-full justify-center" disabled={noWay} onClick={() => void start()}>
           Continue to Google
         </Button>
       )}
@@ -419,8 +422,10 @@ function ConnectGoogle({
           ? "Uses the Google app you registered under Settings, Your own apps."
           : view.google.way === "relay"
             ? "Uses Catervas's Google app, through catervas.com."
-            : "Catervas's Google app is not ready yet, so Google asks for an app of your own first. The steps take about five minutes."}{" "}
-        {view.google.way === "relay" && (
+            : ownApps
+              ? "Catervas's Google app is not ready yet, so Google asks for an app of your own first. The steps take about five minutes."
+              : "Catervas's Google app is not ready yet, so Google cannot be connected here for now. The AI answers work without Google."}{" "}
+        {view.google.way === "relay" && ownApps && (
           <button className="font-medium text-[var(--color-focus)] underline-offset-2 hover:underline" onClick={() => void store.setUpApp("google", false)}>
             Use your own Google app instead
           </button>

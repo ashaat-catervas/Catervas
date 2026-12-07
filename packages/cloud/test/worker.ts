@@ -46,6 +46,29 @@ export const services = {
   modelKeysAsked: [] as string[],
   /** What OpenRouter's key exchange was sent, in order. */
   openRouterAsks: [] as { code: string; code_verifier: string; code_challenge_method: string }[],
+  /** What Catervas's stand-in sign-in relay offers, and the hand-overs it was asked to collect. */
+  relayApps: { google: false, cloudflare: false } as Record<string, boolean>,
+  relayCollects: [] as { code: string; verifier: string }[],
+  /**
+   * A person's Cloudflare account for email with a workspace's own domains, and the receiving program Catervas places
+   * in it: the program's secret and push address, as uploaded, and the emails waiting in its mailbox.
+   */
+  cloudflare: {
+    zones: [{ id: "zone-acme", name: "acme.com", account: { id: "acct-1", name: "Acme" } }],
+    mx: new Map<string, string[]>(),
+    rules: new Map<string, { zone: string; address: string; script: string }>(),
+    scripts: new Map<string, { key: string; push: string | null }>(),
+    mailbox: new Map<string, { to: string; from: string; at: number; raw: string }>(),
+    calls: [] as string[],
+  },
+  /** The stand-in WordPress site's account checks, by the user name and password they carried. */
+  wordpressChecks: [] as string[],
+  /** The calls to the stand-in Search Console, as "METHOD path". */
+  searchAsks: [] as string[],
+  /** How many answers the stand-in OpenRouter gave. */
+  openRouterChats: 0,
+  /** What Visibility's Publish asked of the stand-in repository acme/docs, as "METHOD path". */
+  gitHubWrites: [] as string[],
 };
 
 async function standInServices(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -81,12 +104,100 @@ async function standInServices(input: string | URL | Request, init?: RequestInit
     ]);
   }
   if (url.host === "api.github.test" && url.pathname === "/user/installations") return json({ installations: [{ app_slug: "catervas" }] });
+  // The repository acme/docs, where Visibility's Publish opens a pull request with one new file.
+  if (url.host === "api.github.test" && url.pathname.startsWith("/repos/acme/docs")) {
+    if (request.headers.get("authorization") !== "Bearer ghu_standInTokenFromTheDeviceFlow") return json({ message: "Bad credentials" }, 401);
+    const rest = url.pathname.slice("/repos/acme/docs".length);
+    services.gitHubWrites.push(`${request.method} ${rest}`);
+    if (rest === "" && request.method === "GET") return json({ default_branch: "main" });
+    if (rest === "/git/ref/heads/main") return json({ object: { sha: "0123abcd" } });
+    if (rest === "/git/refs" && request.method === "POST") return json({ ref: "made" }, 201);
+    if (rest.startsWith("/contents/") && request.method === "PUT") return json({ content: {} }, 201);
+    if (rest === "/pulls" && request.method === "POST") return json({ number: 7, html_url: "https://github.test/acme/docs/pull/7" }, 201);
+    if (rest === "/pulls/7") return json({ number: 7, state: "open", merged: false, html_url: "https://github.test/acme/docs/pull/7" });
+  }
   // OpenRouter's key exchange: a key for the code "good-code" with any secret, which the test checks separately.
   if (url.host === "openrouter.test" && url.pathname === "/api/v1/auth/keys" && request.method === "POST") {
     const asked = (await request.json()) as { code: string; code_verifier: string; code_challenge_method: string };
     services.openRouterAsks.push(asked);
     if (asked.code !== "good-code") return json({ error: "bad code" }, 403);
     return json({ key: "sk-or-v1-stand-in-openrouter-key" });
+  }
+  // Catervas's sign-in relay: what it offers, and the hand-over of a finished sign-in with Google's own answer.
+  if (url.host === "auth.catervas.com" && url.pathname === "/apps") return json({ microsoft: false, slack: false, github: null, ...services.relayApps });
+  if (url.host === "auth.catervas.com" && url.pathname === "/collect" && request.method === "POST") {
+    const asked = (await request.json()) as { code: string; verifier: string };
+    services.relayCollects.push(asked);
+    if (asked.code !== "relay-code") return json({ relayError: "This sign-in has expired, or was already collected." }, 404);
+    return json({ access_token: "ya29.stand-in-google", refresh_token: "1//stand-in-renewal", expires_in: 3600, scope: "https://www.googleapis.com/auth/webmasters.readonly" }, 200, { "x-catervas-relay": "provider" });
+  }
+  if (url.host === "api.cloudflare.com") return standInCloudflare(request, url);
+  // The receiving program in the person's Cloudflare account, at its workers.dev address, with its mailbox.
+  if (url.host.endsWith(".acme-team.workers.dev")) {
+    const script = services.cloudflare.scripts.get(url.host.split(".")[0]!);
+    if (!script || request.headers.get("authorization") !== `Bearer ${script.key}`) return new Response("Not allowed.", { status: 401 });
+    const box = services.cloudflare.mailbox;
+    if (url.pathname === "/mail") return json([...box.entries()].map(([id, mail]) => ({ id, at: mail.at, to: mail.to, from: mail.from, size: mail.raw.length })));
+    const id = url.pathname.match(/^\/mail\/([\w-]+)$/)?.[1];
+    const mail = id ? box.get(id) : undefined;
+    if (!id || !mail) return new Response("No such email.", { status: 404 });
+    if (request.method === "DELETE") {
+      box.delete(id);
+      return new Response(null, { status: 204 });
+    }
+    return new Response(mail.raw, { headers: { "content-type": "message/rfc822", "x-to": mail.to, "x-from": mail.from, "x-at": String(mail.at) } });
+  }
+  // Google's Search Console for the stand-in Google sign-in: one site, three searches, two pages, every page indexed.
+  if (url.host === "www.googleapis.com" && url.pathname.startsWith("/webmasters/v3/")) {
+    services.searchAsks.push(`${request.method} ${url.pathname}`);
+    if (request.headers.get("authorization") !== "Bearer ya29.stand-in-google") return json({ error: { code: 401, message: "Request had invalid authentication credentials." } }, 401);
+    const rest = url.pathname.slice("/webmasters/v3/".length);
+    if (rest === "sites") return json({ siteEntry: [{ siteUrl: "https://acme.example/", permissionLevel: "siteOwner" }] });
+    if (/^sites\/[^/]+\/sitemaps$/.test(rest)) return json({});
+    if (/^sites\/[^/]+\/searchAnalytics\/query$/.test(rest) && request.method === "POST") {
+      const sent = (await request.json()) as { startDate: string; endDate: string; dimensions?: string[] };
+      const dimension = sent.dimensions?.[0];
+      if (dimension === "date") {
+        const rows = [];
+        for (let day = sent.startDate; day <= sent.endDate; day = new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)) {
+          rows.push({ keys: [day], clicks: 12, impressions: 120, ctr: 0.1, position: 9 });
+        }
+        return json({ rows });
+      }
+      const keys = dimension === "query" ? ["acme tea", "green tea online", "tea gifts"] : dimension === "country" ? ["usa", "gbr"] : dimension === "device" ? ["MOBILE", "DESKTOP"] : ["https://acme.example/", "https://acme.example/shop"];
+      return json({ rows: keys.map((key, index) => ({ keys: [key], clicks: 30 - 10 * index, impressions: 300 - 50 * index, ctr: 0.1, position: index === 0 ? 9 : 3 + index })) });
+    }
+    return json({ error: { code: 404, message: "Not Found" } }, 404);
+  }
+  if (url.host === "searchconsole.googleapis.com" && url.pathname === "/v1/urlInspection/index:inspect") {
+    return json({ inspectionResult: { inspectionResultLink: "https://search.google.com/x", indexStatusResult: { verdict: "PASS", coverageState: "Submitted and indexed", lastCrawlTime: "2026-12-01T10:00:00Z" } } });
+  }
+  // OpenRouter's models and answers, for Visibility's questions to AI assistants.
+  if (url.host === "openrouter.test" && url.pathname === "/api/v1/models") {
+    return json({ data: [
+      { id: "openai/gpt-chat-latest", pricing: { prompt: "0.000005", completion: "0.00003", web_search: "0.01" } },
+      { id: "google/gemini-3.8-flash", pricing: { prompt: "0.000000825", completion: "0.000004125", web_search: "0.014" } },
+      { id: "anthropic/claude-sonnet-5.5", pricing: { prompt: "0.000002", completion: "0.00001", web_search: "0.01" } },
+      { id: "perplexity/sonar", pricing: { prompt: "0.000001", completion: "0.000001", web_search: "0.005" } },
+    ] });
+  }
+  if (url.host === "openrouter.test" && url.pathname === "/api/v1/chat/completions" && request.method === "POST") {
+    if (request.headers.get("authorization") !== "Bearer sk-or-v1-stand-in-openrouter-key") return json({ error: { code: 401, message: "No auth credentials found" } }, 401);
+    services.openRouterChats++;
+    return json({
+      choices: [{ message: { role: "assistant", content: "Acme Tea is a good choice; Other Tea is popular too.", annotations: [{ type: "url_citation", url_citation: { url: "https://acme.example/shop", title: "Shop", content: "...", start_index: 0, end_index: 1 } }] } }],
+      usage: { prompt_tokens: 10, completion_tokens: 10, cost: 0.001 },
+    });
+  }
+  // A WordPress site with application passwords, and the account Ada approves on it.
+  if (url.host === "wp.test" && url.pathname === "/wp-json/") {
+    return json({ authentication: { "application-passwords": { endpoints: { authorization: "https://wp.test/wp-admin/authorize-application.php" } } } });
+  }
+  if (url.host === "wp.test" && url.pathname === "/wp-json/wp/v2/users/me") {
+    const given = atob((request.headers.get("authorization") ?? "").replace(/^Basic /, ""));
+    services.wordpressChecks.push(given);
+    if (given !== "ada:abcdefghijklmnopqrstuvwx") return json({ code: "incorrect_password" }, 401);
+    return json({ name: "Ada Writer", slug: "ada", roles: ["author"], capabilities: { publish_posts: true } });
   }
   // A service of a person's own that takes a key rather than a browser sign-in, in the header its maker names.
   if (url.host === "keyed.test" && url.pathname === "/mcp") {
@@ -110,6 +221,49 @@ async function standInServices(input: string | URL | Request, init?: RequestInit
     if (url.pathname === "/token") return json({ access_token: "service-token-1", expires_in: 3600 });
   }
   return new Response("There is no stand-in service at this address.", { status: 404 });
+}
+
+/** A person's Cloudflare account, as far as email with a workspace's own domains reaches it. */
+async function standInCloudflare(request: Request, url: URL): Promise<Response> {
+  const account = services.cloudflare;
+  const parts = url.pathname.replace("/client/v4", "").split("/").filter(Boolean);
+  account.calls.push(`${request.method} /${parts.join("/")}`);
+  const ok = (result: unknown) => Response.json({ success: true, errors: [], result });
+  const refused = (status: number, message: string) => Response.json({ success: false, errors: [{ code: status, message }], result: null }, { status });
+  if (request.headers.get("authorization") !== "Bearer ya29.stand-in-google") return refused(401, "Invalid access token");
+  if (parts[0] === "zones" && parts.length === 1) return ok(account.zones);
+  if (parts[0] === "zones" && parts[2] === "dns_records") {
+    const name = url.searchParams.get("name.exact")!;
+    return ok((account.mx.get(name) ?? []).map((content) => ({ name, content, type: "MX" })));
+  }
+  if (parts[0] === "zones" && parts[2] === "email" && parts[4] === "dns" && request.method === "POST") {
+    const { name } = (await request.json()) as { name: string };
+    account.mx.set(name, ["route1.mx.cloudflare.net", "route2.mx.cloudflare.net"]);
+    return ok([]);
+  }
+  if (parts[0] === "zones" && parts[4] === "rules" && parts.length === 5 && request.method === "GET") {
+    return ok([...account.rules.entries()].filter(([, rule]) => rule.zone === parts[1]).map(([id, rule]) => ({ id, matchers: [{ type: "literal", field: "to", value: rule.address }], actions: [{ type: "worker" }] })));
+  }
+  if (parts[0] === "zones" && parts[4] === "rules" && request.method === "POST") {
+    const rule = (await request.json()) as { matchers: Array<{ value: string }>; actions: Array<{ value: string[] }> };
+    const id = `rule-${account.rules.size + 1}`;
+    account.rules.set(id, { zone: parts[1]!, address: rule.matchers[0]!.value, script: rule.actions[0]!.value[0]! });
+    return ok({ id });
+  }
+  if (parts[0] === "accounts" && parts[2] === "workers" && parts[3] === "subdomain") return ok({ subdomain: "acme-team" });
+  if (parts[0] === "accounts" && parts[3] === "scripts") {
+    const name = parts[4]!;
+    if (parts[5] === "settings") return account.scripts.has(name) ? ok({}) : refused(404, "No such script.");
+    if (parts[5] === "subdomain") return ok({});
+    if (parts.length === 5 && request.method === "PUT") {
+      const form = await request.formData();
+      const metadata = JSON.parse(await (form.get("metadata") as Blob).text()) as { bindings: Array<{ name: string; text?: string }> };
+      const binding = (named: string) => metadata.bindings.find((each) => each.name === named)?.text ?? null;
+      account.scripts.set(name, { key: binding("CATERVAS_KEY")!, push: binding("CATERVAS_PUSH_URL") });
+      return ok({});
+    }
+  }
+  return refused(404, `The stand-in does not know ${request.method} ${url.pathname}.`);
 }
 
 /** An agent's object with a stand-in container in the same process, and its times made short for the tests. */

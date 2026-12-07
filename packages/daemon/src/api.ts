@@ -54,6 +54,8 @@ import type { WorkspaceItem, WorkspaceItemSummary } from "./items.js";
 import { downloadDisposition, isPicture, MAX_FILE_BYTES, tooLarge } from "./files.js";
 import { registerConnectorProxy } from "./proxy.js";
 import { registerWorkspaceMcp } from "./workspace-mcp.js";
+import { registerVisibilityRoutes } from "./visibility-routes.js";
+import { registerDomainMailRoutes } from "./domain-mail-routes.js";
 import { registerWhiteboardMcp } from "./whiteboard-mcp.js";
 import { registerJobsMcp } from "./jobs-mcp.js";
 import { parseLoopSave, parseLoopSettings, parseLoopTemplateDetails } from "./loop-book.js";
@@ -241,11 +243,6 @@ const MailComposeBody = z.object({
 });
 const MailDraftChangeBody = z.object({ id: MailId, to: MailAddresses.optional(), cc: MailAddresses.optional(), subject: z.string().max(400).optional(), body: z.string().max(100_000).optional() });
 const MailMarkBody = z.object({ id: MailId, read: z.boolean().optional(), flagged: z.boolean().optional() });
-const MailDomainBody = z.object({ name: z.string().min(1).max(253) });
-const AgentIds = z.array(z.string().min(1).max(100)).max(500);
-const MailAliasBody = z.object({ name: z.string().min(1).max(64), readers: AgentIds.nullable().optional() });
-const MailReadersBody = z.object({ readers: AgentIds.nullable() });
-const MailUnreadBody = z.object({ unread: z.boolean() });
 const MailSettingsBody = z.object({
   off: z.array(z.string().min(1).max(200)).max(500).optional(),
   level: z.enum(["read", "draft", "send"]).optional(),
@@ -1240,158 +1237,17 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.group(id);
     return manager.kanban.changeCard(id, card, change, null, revision, null, personOf(request).id);
   });
-  // Visibility (visibility.ts): how Google finds the workspace's site.
-  routes.get<{ Params: Params }>("/api/groups/:id/visibility", async (request) => {
-    manager.group(request.params.id);
-    return manager.visibility.view(request.params.id);
-  });
-  routes.get<{ Params: Params; Querystring: { site?: string; range?: string } }>("/api/groups/:id/visibility/report", async (request) => {
-    manager.group(request.params.id);
-    return manager.visibility.report(request.params.id, request.query.site ?? "", request.query.range);
-  });
-  routes.get<{ Params: Params }>("/api/groups/:id/visibility/fixes", async (request) => {
-    manager.group(request.params.id);
-    return manager.visibility.fixes(request.params.id);
-  });
-  routes.put<{ Params: Params & { fix: string } }>("/api/groups/:id/visibility/fixes/:fix", async (request) => {
-    manager.group(request.params.id);
-    const person = manager.people.person(personOf(request).id);
-    return manager.visibility.chooseFix(request.params.id, request.params.fix, request.body ?? {}, person ? personName(person) : "Owner");
-  });
-  const drafts = () => {
-    if (!manager.visibility.drafts) throw new CatervasError(404, "This Catervas keeps no drafts for Visibility.");
-    return manager.visibility.drafts;
-  };
-  const whoAsks = (request: RouteRequest) => {
-    const person = manager.people.person(personOf(request).id);
-    return { id: personOf(request).id, name: person ? personName(person) : "Owner" };
-  };
-  routes.post<{ Params: Params & { fix: string } }>("/api/groups/:id/visibility/fixes/:fix/draft", async (request) => {
-    manager.group(request.params.id);
-    return drafts().ask(request.params.id, request.params.fix, request.body ?? {}, whoAsks(request));
-  });
-  routes.get<{ Params: Params }>("/api/groups/:id/visibility/drafts", async (request) => {
-    manager.group(request.params.id);
-    return drafts().view(request.params.id);
-  });
-  const wordpress = () => {
-    if (!manager.visibility.drafts?.wordpressOf()) throw new CatervasError(404, "This Catervas does not publish to WordPress.");
-    return manager.visibility.drafts.wordpressOf()!;
-  };
-  routes.get<{ Params: Params }>("/api/groups/:id/visibility/wordpress", async (request) => {
-    manager.group(request.params.id);
-    return wordpress().view(request.params.id, personOf(request).id);
-  });
-  routes.post<{ Params: Params }>("/api/groups/:id/visibility/wordpress/connect", async (request) => {
-    manager.group(request.params.id);
-    return { url: wordpress().connect(request.params.id, personOf(request).id) };
-  });
-  routes.put<{ Params: Params }>("/api/groups/:id/visibility/wordpress/account", async (request) => {
-    manager.group(request.params.id);
-    await wordpress().paste(request.params.id, personOf(request).id, request.body ?? {});
-    return wordpress().view(request.params.id, personOf(request).id);
-  });
-  routes.delete<{ Params: Params }>("/api/groups/:id/visibility/wordpress/account", async (request) => {
-    manager.group(request.params.id);
-    wordpress().disconnect(request.params.id, personOf(request).id);
-    return wordpress().view(request.params.id, personOf(request).id);
-  });
-  routes.put<{ Params: Params }>("/api/groups/:id/visibility/publishing", async (request) => {
-    manager.group(request.params.id);
-    return drafts().savePublishing(request.params.id, request.body ?? {});
-  });
-  routes.post<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft/publish", async (request) => {
-    manager.group(request.params.id);
-    return drafts().publish(request.params.id, request.params.draft, whoAsks(request));
-  });
-  routes.put<{ Params: Params }>("/api/groups/:id/visibility/drafts/limits", async (request) => {
-    manager.group(request.params.id);
-    return drafts().saveLimits(request.params.id, request.body ?? {});
-  });
-  routes.put<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft/state", async (request) => {
-    manager.group(request.params.id);
-    return drafts().choose(request.params.id, request.params.draft, request.body ?? {}, whoAsks(request).name);
-  });
-  routes.put<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft", async (request) => {
-    manager.group(request.params.id);
-    return drafts().details(request.params.id, request.params.draft, request.body ?? {}, whoAsks(request).name);
-  });
-  routes.delete<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft", async (request) => {
-    manager.group(request.params.id);
-    return drafts().remove(request.params.id, request.params.draft);
-  });
-  routes.put<{ Params: Params }>("/api/groups/:id/visibility/brand", async (request) => {
-    manager.group(request.params.id);
-    return manager.visibility.saveBrand(request.params.id, request.body ?? {});
-  });
-  routes.put<{ Params: Params }>("/api/groups/:id/visibility/settings", async (request) => {
-    manager.group(request.params.id);
-    return manager.visibility.saveSettings(request.params.id, request.body ?? {});
-  });
-  routes.post<{ Params: Params }>("/api/groups/:id/visibility/refresh", async (request) => {
-    manager.group(request.params.id);
-    return manager.visibility.refresh(request.params.id);
-  });
-  routes.post<{ Params: Params }>("/api/groups/:id/visibility/connect", async (request) => {
-    manager.group(request.params.id);
-    return { url: await manager.visibility.connect(request.params.id, personOf(request).id) };
-  });
-  routes.delete<{ Params: Params }>("/api/groups/:id/visibility/connect", async (request) => {
-    manager.group(request.params.id);
-    return manager.visibility.disconnect(request.params.id);
-  });
-  routes.get<{ Params: Params }>("/api/groups/:id/visibility/google-sites", async (request) => {
-    manager.group(request.params.id);
-    return manager.visibility.googleSites(request.params.id);
-  });
-  // Visibility's AI answers (visibility-ai.ts), through the workspace's own OpenRouter account.
-  const ai = () => {
-    if (!manager.visibility.ai) throw new CatervasError(404, "This Catervas does not ask AI assistants for Visibility.");
-    return manager.visibility.ai;
-  };
-  routes.post<{ Params: Params }>("/api/groups/:id/visibility/openrouter", async (request) => {
-    manager.group(request.params.id);
-    return { url: ai().connect(request.params.id) };
-  });
-  routes.put<{ Params: Params }>("/api/groups/:id/visibility/openrouter", async (request) => {
-    manager.group(request.params.id);
-    return ai().pasteKey(request.params.id, request.body ?? {});
-  });
-  routes.delete<{ Params: Params }>("/api/groups/:id/visibility/openrouter", async (request) => {
-    manager.group(request.params.id);
-    return ai().disconnect(request.params.id);
-  });
-  routes.put<{ Params: Params }>("/api/groups/:id/visibility/ai", async (request) => {
-    manager.group(request.params.id);
-    return ai().saveSettings(request.params.id, request.body ?? {});
-  });
-  routes.put<{ Params: Params }>("/api/groups/:id/visibility/questions", async (request) => {
-    manager.group(request.params.id);
-    return ai().saveQuestions(request.params.id, request.body ?? {});
-  });
-  routes.post<{ Params: Params }>("/api/groups/:id/visibility/questions/suggest", async (request) => {
-    manager.group(request.params.id);
-    return ai().suggestQuestions(request.params.id);
-  });
-  routes.post<{ Params: Params }>("/api/groups/:id/visibility/brand/suggest", async (request) => {
-    manager.group(request.params.id);
-    return ai().suggestBrand(request.params.id);
-  });
-  routes.post<{ Params: Params }>("/api/groups/:id/visibility/ask", async (request) => {
-    manager.group(request.params.id);
-    return ai().askNow(request.params.id);
-  });
-  routes.get<{ Params: Params; Querystring: { week?: string } }>("/api/groups/:id/visibility/answers", async (request) => {
-    manager.group(request.params.id);
-    return ai().report(request.params.id, request.query.week);
-  });
-  routes.put<{ Params: Params }>("/api/groups/:id/visibility/answers/recommends", async (request) => {
-    manager.group(request.params.id);
-    return ai().markRecommends(request.params.id, request.body ?? {});
-  });
-  routes.put<{ Params: Params }>("/api/groups/:id/visibility/sites", async (request) => {
-    manager.group(request.params.id);
-    return manager.visibility.chooseSites(request.params.id, request.body ?? {});
+  // Visibility (visibility.ts): how Google finds the workspace's site, and what AI assistants say about it. The same
+  // routes serve the cloud's workspace objects (visibility-routes.ts).
+  registerVisibilityRoutes(routes, {
+    visibility: (groupId) => {
+      manager.group(groupId);
+      return manager.visibility;
+    },
+    whoAsks: (request) => {
+      const person = manager.people.person(personOf(request).id);
+      return { id: personOf(request).id, name: person ? personName(person) : "Owner" };
+    },
   });
   // A workspace's export on a schedule into storage the company owns. Only an Owner sets it; agents have no tool for it.
   routes.get<{ Params: Params }>("/api/groups/:id/export", async (request) => {
@@ -1533,73 +1389,12 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     return { marked: true };
   });
 
-  // Email with the workspace's own domains, in the person's own Cloudflare account (domain-mail.ts). Everything but
-  // the short view needs an Owner (access.ts).
-  routes.get<{ Params: Params }>("/api/groups/:id/email/domains", async (request) => {
-    manager.group(request.params.id);
-    return manager.domainMail.view(request.params.id);
-  });
-  routes.post<{ Params: Params }>("/api/groups/:id/email/domains/sign-in", async (request) => {
-    manager.group(request.params.id);
-    return { url: await manager.domainMail.begin(request.params.id) };
-  });
-  routes.delete<{ Params: Params }>("/api/groups/:id/email/domains/sign-in", async (request) => {
-    manager.group(request.params.id);
-    return manager.domainMail.signOut(request.params.id);
-  });
-  routes.get<{ Params: Params }>("/api/groups/:id/email/domains/zones", async (request) => {
-    manager.group(request.params.id);
-    return { zones: await manager.domainMail.zones(request.params.id) };
-  });
-  routes.post<{ Params: Params }>("/api/groups/:id/email/domains", async (request, reply) => {
-    manager.group(request.params.id);
-    return reply.code(201).send(await manager.domainMail.addDomain(request.params.id, MailDomainBody.parse(request.body).name));
-  });
-  routes.post<{ Params: Params }>("/api/groups/:id/email/domains/check", async (request) => {
-    manager.group(request.params.id);
-    return manager.domainMail.check(request.params.id);
-  });
-  routes.delete<{ Params: Params & { domain: string } }>("/api/groups/:id/email/domains/:domain", async (request) => {
-    manager.group(request.params.id);
-    return manager.domainMail.removeDomain(request.params.id, request.params.domain);
-  });
-  routes.post<{ Params: Params & { domain: string } }>("/api/groups/:id/email/domains/:domain/aliases", async (request, reply) => {
-    manager.group(request.params.id);
-    const body = MailAliasBody.parse(request.body);
-    return reply.code(201).send(await manager.domainMail.addAlias(request.params.id, request.params.domain, { name: body.name, readers: body.readers ?? null }));
-  });
-  routes.put<{ Params: Params & { alias: string } }>("/api/groups/:id/email/aliases/:alias", async (request) => {
-    manager.group(request.params.id);
-    return manager.domainMail.setReaders(request.params.id, request.params.alias, MailReadersBody.parse(request.body).readers);
-  });
-  routes.delete<{ Params: Params & { alias: string } }>("/api/groups/:id/email/aliases/:alias", async (request) => {
-    manager.group(request.params.id);
-    return manager.domainMail.removeAlias(request.params.id, request.params.alias);
-  });
-  routes.get<{ Params: Params & { alias: string }; Querystring: { before?: string; search?: string } }>(
-    "/api/groups/:id/email/aliases/:alias/messages",
-    async (request) => {
-      manager.group(request.params.id);
-      const before = Number(request.query?.before);
-      return manager.domainMail.list(request.params.id, request.params.alias, {
-        ...(Number.isFinite(before) && before > 0 && { before }),
-        ...(request.query?.search && { search: request.query.search.slice(0, 200) }),
-      });
+  // Email with the workspace's own domains, in the person's own Cloudflare account (domain-mail-routes.ts).
+  registerDomainMailRoutes(routes, {
+    domainMail: (groupId) => {
+      manager.group(groupId);
+      return manager.domainMail;
     },
-  );
-  routes.get<{ Params: Params & { message: string } }>("/api/groups/:id/email/domain-messages/:message", async (request) => {
-    manager.group(request.params.id);
-    return manager.domainMail.message(request.params.id, request.params.message);
-  });
-  routes.patch<{ Params: Params & { message: string } }>("/api/groups/:id/email/domain-messages/:message", async (request) => {
-    manager.group(request.params.id);
-    manager.domainMail.mark(request.params.id, request.params.message, MailUnreadBody.parse(request.body).unread);
-    return { marked: true };
-  });
-  routes.delete<{ Params: Params & { message: string } }>("/api/groups/:id/email/domain-messages/:message", async (request) => {
-    manager.group(request.params.id);
-    manager.domainMail.delete(request.params.id, request.params.message);
-    return { deleted: true };
   });
 
   // A workspace's folders, for sorting its spreadsheets, slides and creatives. Pages do not go in folders.

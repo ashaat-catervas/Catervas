@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { receiverScriptName, receiverUpload } from "../src/mail-receiver.js";
 import { FakeReceiver, plainEmail } from "./mail-fakes.js";
@@ -60,6 +62,54 @@ describe("the receiving program", () => {
     expect(await (await call("/mail")).json()).toEqual([]);
   });
 
+  // Catervas Cloud keeps no connection open, so the program sends it a notice of each email (owner, 6 December 2026).
+  it("sends a notice of each new email to the push address, with the secret, and keeps the email until it is fetched", async () => {
+    const pushes: Array<{ authorization: string | undefined; body: string }> = [];
+    const cloud = createServer((incoming, outgoing) => {
+      let body = "";
+      incoming.on("data", (chunk) => (body += chunk));
+      incoming.on("end", () => {
+        pushes.push({ authorization: incoming.headers.authorization, body });
+        outgoing.writeHead(204).end();
+      });
+    });
+    await new Promise<void>((resolve) => cloud.listen(0, "127.0.0.1", resolve));
+    const waited: Promise<unknown>[] = [];
+    receiver.env.CATERVAS_PUSH_URL = `http://127.0.0.1:${(cloud.address() as AddressInfo).port}/api/mail-in/grp_1/acct-1`;
+    try {
+      const raw = new TextEncoder().encode(plainEmail());
+      await receiver.worker.email(
+        { to: "support@agents.acme.com", from: "dana@example.com", rawSize: raw.byteLength, raw: new Response(raw).body, setReject: () => undefined },
+        receiver.env,
+        { waitUntil: (work: Promise<unknown>) => waited.push(work) },
+      );
+      await Promise.all(waited);
+    } finally {
+      delete receiver.env.CATERVAS_PUSH_URL;
+      await new Promise<void>((resolve) => cloud.close(() => resolve()));
+    }
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]!.authorization).toBe(`Bearer ${key}`);
+    const notice = JSON.parse(pushes[0]!.body);
+    expect(notice).toMatchObject({ type: "new", to: "support@agents.acme.com" });
+    // Only the notice travels: the email itself waits in the mailbox until Catervas fetches and deletes it.
+    expect(pushes[0]!.body).not.toContain("invoice");
+    expect(((await (await call("/mail")).json()) as Array<{ id: string }>).map((each) => each.id)).toEqual([notice.id]);
+    await call(`/mail/${notice.id}`, { method: "DELETE" });
+  });
+
+  it("keeps the email when the push address cannot be reached", async () => {
+    receiver.env.CATERVAS_PUSH_URL = "http://127.0.0.1:1/nowhere";
+    try {
+      expect((await receiver.deliver("support@agents.acme.com", "dana@example.com", plainEmail())).rejected).toBeNull();
+    } finally {
+      delete receiver.env.CATERVAS_PUSH_URL;
+    }
+    const waiting = (await (await call("/mail")).json()) as Array<{ id: string }>;
+    expect(waiting).toHaveLength(1);
+    await call(`/mail/${waiting[0]!.id}`, { method: "DELETE" });
+  });
+
   it("answers a ping, so that Catervas notices a connection that died", () => {
     const told: string[] = [];
     receiver.mailbox.webSocketMessage({ send: (message: string) => told.push(message) }, "ping");
@@ -77,6 +127,11 @@ describe("what Catervas uploads", () => {
     ]);
     expect(first.migrations).toEqual({ new_tag: "v1", new_sqlite_classes: ["Mailbox"] });
     expect((receiverUpload("k", false).metadata as any).migrations).toBeUndefined();
+  });
+
+  it("gives the program the push address where Catervas keeps no connection open", () => {
+    const bindings = (receiverUpload("k", true, "https://app.example/api/mail-in/grp_1/acct-1").metadata as any).bindings;
+    expect(bindings).toContainEqual({ type: "plain_text", name: "CATERVAS_PUSH_URL", text: "https://app.example/api/mail-in/grp_1/acct-1" });
   });
 
   it("names each workspace's program as Cloudflare allows", () => {

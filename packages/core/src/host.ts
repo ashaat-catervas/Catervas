@@ -40,9 +40,10 @@ export interface HostOffers {
    */
   cardWorkMarks: boolean;
   /**
-   * Each workspace's own mailbox, an Outlook account an Owner signs in to on the Email place: the person reads and
-   * writes email there, and the workspace's agents read it, write drafts and ask to send. The workspace owns the
-   * mailbox; a person cannot connect a private mailbox of their own (owner, 5 December 2026).
+   * The Email place. On a person's own computer it holds the workspace's Outlook mailbox, which an Owner signs in to
+   * (the person reads and writes email there; agents read it, write drafts and ask to send), and email with the
+   * workspace's own domains in the person's Cloudflare account. The workspace owns both; a person cannot connect a
+   * private mailbox of their own (owner, 5 December 2026). Catervas Cloud offers only the own domains (6 December 2026).
    */
   email: boolean;
   /** A workspace's export on a schedule into storage the company owns, which an Owner sets on the workspace's settings. */

@@ -25,7 +25,7 @@ import { CatervasError } from "../../daemon/src/errors.js";
 import { tooLarge } from "../../daemon/src/files.js";
 import { newId } from "../../daemon/src/names.js";
 import { answerFetch } from "../../daemon/src/routes-fetch.js";
-import { RouteTable, answerError, type RouteRequest } from "../../daemon/src/routes.js";
+import { RouteTable, answerError, type RouteReply, type RouteRequest } from "../../daemon/src/routes.js";
 import type { Call, Identity, Person } from "../../daemon/src/sockets.js";
 import { Accounts, type PlaceKind } from "./accounts.js";
 import { connectorFrom } from "./agent-connections.js";
@@ -35,7 +35,7 @@ import { asksYou, firstReader, withFirstReaders } from "./inbox.js";
 import { newTurnId, trace, TURN_HEADER } from "./trace.js";
 import { internetFrom, type Answer, type CloudAgentView } from "./agent-object.js";
 import { limitFrom } from "./spending.js";
-import { modelKeyFrom, PEOPLE_HEADER, PERSON_HEADER, type CloudEnv } from "./workspace-object.js";
+import { MAIL_PUSH_PREFIX, modelKeyFrom, PEOPLE_HEADER, PERSON_HEADER, type CloudEnv } from "./workspace-object.js";
 
 /** The pieces a deployment plugs into the Worker. */
 export interface WorkerPieces {
@@ -123,8 +123,9 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     activity: false,
     // What an agent does with each card, as a mark on the board, needs each agent object to tell the workspace object (card kcard_669f08a4a7).
     cardWorkMarks: false,
-    // The Email place in the cloud is a piece of work of its own (card kcard_8cd3d55a6f).
-    email: false,
+    // The Email place with the workspace's own domains, in the person's own Cloudflare account, whose receiving program
+    // sends each new email's notice to the Worker (owner, 6 December 2026). No Outlook mailbox is offered here.
+    email: true,
     // The export in the cloud is to be made in parts, through Catervas's own file storage; it is not built yet.
     exports: false,
     // The handover is offered: its zip file is sent as it is made, one file at a time, so it needs no storage of its
@@ -132,7 +133,9 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     handover: true,
     // Levels of access to connectors are checked by the installed Catervas only; the cloud's check is not built yet.
     connectorAccess: false,
-    visibility: false,
+    // Visibility runs in each workspace's object (visibility-cloud.ts). Google's Search Console is signed in through
+    // Catervas's sign-in relay, and the route to Claude through the workspace's agent is not offered.
+    visibility: true,
     // The onboarding: each person's answer and checklist, kept for that person (owner, 6 December 2026).
     firstUse: true,
     settings: false,
@@ -295,6 +298,8 @@ async function answer(pieces: WorkerPieces, request: Request, env: CloudEnv): Pr
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/api/")) return Response.json({ error: "There is nothing at this address." }, { status: 404 });
   if (url.pathname === "/api/health") return Response.json({ ok: true });
+  // A receiving program's notice of a new email, which comes with the program's own secret and no sign-in.
+  if (url.pathname.startsWith(MAIL_PUSH_PREFIX)) return mailPushed(request, url, env);
   // A page on another site that a signed-in person visits must not act for them (gap 8 of the cloud audit).
   if (fromAnotherSite(request)) return Response.json({ error: ANOTHER_SITE }, { status: 403 });
   const accounts = new Accounts(env.ACCOUNTS);
@@ -361,6 +366,31 @@ async function answer(pieces: WorkerPieces, request: Request, env: CloudEnv): Pr
     const { status, body } = answerError(error, url.pathname, tooLarge);
     return Response.json(body, { status });
   }
+}
+
+/**
+ * A notice from the receiving program in a person's Cloudflare account that a new email for one of a workspace's own
+ * domains is waiting (domain-mail.ts). Cloudflare Access lets this one path through without a sign-in, so the Worker
+ * answers it before asking who is calling. Only a POST to a workspace the account database knows reaches the
+ * workspace's object, which checks the program's secret and collects the email. A wrong secret gets the same answer
+ * as an unknown workspace, so the answer tells a stranger nothing.
+ */
+async function mailPushed(request: Request, url: URL, env: CloudEnv): Promise<Response> {
+  const parts = url.pathname.slice(MAIL_PUSH_PREFIX.length).split("/");
+  const refused = Response.json({ error: "Not allowed." }, { status: 401 });
+  if (request.method !== "POST" || parts.length !== 2) return refused;
+  let groupId: string;
+  let accountId: string;
+  try {
+    groupId = decodeURIComponent(parts[0]!);
+    accountId = decodeURIComponent(parts[1]!);
+  } catch {
+    return refused;
+  }
+  if (!/^[\w-]{1,100}$/.test(groupId) || !/^[\w-]{1,100}$/.test(accountId)) return refused;
+  if (!(await new Accounts(env.ACCOUNTS).workspace(groupId))) return refused;
+  const taken = await env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId)).mailPushed(accountId, request.headers.get("authorization"));
+  return taken ? new Response(null, { status: 204 }) : refused;
 }
 
 /**
@@ -892,6 +922,35 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     await role(call.params.id, "converse");
     if (!(await stubOf(call.params.id).dismissNotice(person.id, call.params.notice))) throw new CatervasError(404, "There is no such notice.");
     return reply.code(204).send();
+  });
+  // The pages other sites send the browser back to after a workspace signs in to them: Google or Cloudflare through
+  // Catervas's sign-in relay, and OpenRouter for Visibility. Each address names its workspace, so that
+  // the right object is woken; the person is signed in to Catervas as for any other page, and the one-time state that
+  // the workspace's object keeps protects each one.
+  const backPage = (reply: RouteReply, title: string, detail: string, status = 200) => {
+    const clean = (words: string) => words.replace(/[<>&"]/g, "");
+    return reply
+      .code(status)
+      .header("content-type", "text/html; charset=utf-8")
+      .header("cache-control", "no-store")
+      .header("referrer-policy", "no-referrer")
+      .send(`<!doctype html><meta charset="utf-8"><title>Catervas: ${clean(title)}</title><h1 style="font:600 20px system-ui;margin:3em 3em 0">${clean(title)}</h1><p style="font:16px system-ui;margin:1em 3em">${clean(detail)}</p>`);
+  };
+  table.get<{ Params: { id: string } }>("/api/groups/:id/oauth/callback", async (call, reply) => {
+    await role(call.params.id, "manage-connections");
+    const query = (call.query ?? {}) as Record<string, string>;
+    if (!query.state || !query.code) return backPage(reply, "Not connected", "The sign-in was not completed. You can close this tab and press Connect again.", 400);
+    const done = await stubOf(call.params.id).completeWorkspaceSignIn(query.state, query.code, query.iss);
+    if ("refused" in done) return backPage(reply, "Not connected", done.refused.message, done.refused.status);
+    return backPage(reply, "Connected", `${done.value.connector} is now signed in. You can close this tab.`);
+  });
+  table.get<{ Params: { id: string; state: string } }>("/api/groups/:id/visibility/openrouter/back/:state", async (call, reply) => {
+    await role(call.params.id, "manage-connections");
+    const code = ((call.query ?? {}) as Record<string, string>).code;
+    if (!code) return backPage(reply, "Not connected", "OpenRouter did not finish the sign-in. You can close this tab and press Connect OpenRouter again.", 400);
+    const done = await stubOf(call.params.id).completeVisibilityOpenRouter(call.params.state, code);
+    if ("refused" in done) return backPage(reply, "Not connected", done.refused.message, done.refused.status);
+    return backPage(reply, "Connected", "OpenRouter is connected to Visibility. You can close this tab.");
   });
   // The workspace's own GitHub sign-in, which its agents use when they have none of their own (owner, 6 December
   // 2026). Everyone in the workspace sees the account; an Owner signs it in, chooses the repositories or signs it out.
