@@ -40,6 +40,8 @@ export type WorkspaceNews =
   | { type: "agent"; agent: unknown }
   /** The people of the workspace changed: someone joined, left, was removed or changed role. The dashboard reads them again. */
   | { type: "people"; groupId: string }
+  /** The mail of the workspace's own domains changed: new mail, a domain or an alias. The dashboard reads it again. */
+  | { type: "email"; groupId: string }
   /** A notice for one person, such as the warning that most of the spending limit is used. */
   | { type: "notice"; notice: { id: string; personId: string; kind: string; text: string; at: number } };
 

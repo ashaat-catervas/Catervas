@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import WebSocket from "ws";
+import type WebSocket from "ws";
 import { CLOUDFLARE_MAIL_HOST, CLOUDFLARE_SCOPES, CloudflareApi, cloudflareSender, type CloudflareSend, type CloudflareZone } from "./cloudflare-api.js";
 import { CatervasError } from "./errors.js";
 import { parseMail, type ParsedMail } from "./mail-parse.js";
@@ -32,6 +32,11 @@ import type { Secrets } from "./vault.js";
  * aliases needs the sign-in.
  *
  * Agents read the mail of the aliases an Owner lets them read, through the workspace connection (email-mcp.ts).
+ *
+ * Catervas Cloud has no part that runs all the time, so it keeps no connection open. There the receiving program sends
+ * a notice of each new email to an address of the cloud instead (`push`, owner, 6 December 2026), and the cloud
+ * collects the email then. It also collects what waits when a domain is added and, at most once a minute, when the
+ * Email place is opened, in case a notice did not arrive.
  */
 
 /** The connector name the workspace's Cloudflare sign-in is kept under. */
@@ -126,10 +131,28 @@ export interface DomainMailOptions {
   cloudflare?: (groupId: string) => CloudflareSend;
   /** How Catervas reaches a receiving program over HTTP; tests give a stand-in. */
   fetch?: (input: string, init?: RequestInit) => Promise<Response>;
-  /** How Catervas opens a WebSocket to a receiving program; tests give a stand-in. */
+  /**
+   * How Catervas opens a WebSocket to a receiving program. The daemon gives the `ws` one, and tests a stand-in. Left
+   * out, as in the cloud, no connection is opened.
+   */
   socket?: (url: string, key: string) => WebSocket;
+  /**
+   * The address of this Catervas where a receiving program sends a notice of each new email, for one workspace and
+   * Cloudflare account. Given where Catervas keeps no connection open (the cloud); then `socket` is not used.
+   */
+  push?: (groupId: string, accountId: string) => string;
+  /** Keep the host running until work started in the background has ended (the cloud's objects). */
+  keepAlive?: (work: Promise<unknown>) => void;
+  /**
+   * The most bytes one kept email's row may hold. A cloud object's database takes rows of 2 MB at most, so there a
+   * larger email is kept without its raw form, and its text is cut. Left out, as on a computer, every email is whole.
+   */
+  mostRowBytes?: number;
   now?: () => number;
 }
+
+/** In push mode, how long after one look at the waiting mail the Email place's opening looks again. */
+const LOOK_AGAIN_MS = 60_000;
 
 /**
  * "changed" for anything the Email place shows, and "arrived" only when new mail was kept, which wakes the jobs that
@@ -137,6 +160,8 @@ export interface DomainMailOptions {
  */
 export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arrived: [groupId: string] }> {
   private readonly links = new Map<string, Link>();
+  /** In push mode, when each receiving program's mailbox was last looked at, by `linkKey`. */
+  private readonly looked = new Map<string, number>();
   private readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
   private readonly now: () => number;
   private stopped = false;
@@ -167,6 +192,7 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
   /* ---------- The view ---------- */
 
   async view(groupId: string): Promise<DomainMailView> {
+    if (this.options.push) this.lookSoon(groupId);
     const signedIn = this.options.signIn.isSignedIn(groupId, CLOUDFLARE_CONNECTOR);
     const receivers = new Map(this.options.store.mailReceivers(groupId).map((receiver) => [receiver.accountId, receiver]));
     const counts = new Map(this.options.store.domainEmailCounts(groupId).map((each) => [each.address, each]));
@@ -182,7 +208,8 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
         status: domain.status,
         note: domain.note,
         accountName: receivers.get(domain.accountId)?.accountName ?? domain.accountId,
-        live: this.links.get(linkKey(groupId, domain.accountId))?.live === true,
+        // In push mode there is no connection: the receiving program reaches Catervas with each notice.
+        live: this.options.push ? receivers.has(domain.accountId) : this.links.get(linkKey(groupId, domain.accountId))?.live === true,
         aliases: aliases
           .filter((alias) => alias.domainId === domain.id)
           .map((alias) => ({
@@ -298,7 +325,7 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
    * domain of that account is added; the person can delete it in Cloudflare.
    */
   async removeDomain(groupId: string, domainId: string): Promise<DomainMailView> {
-    const domain = this.domain(groupId, domainId);
+    const domain = this.domainOf(groupId, domainId);
     const api = this.api(groupId);
     for (const alias of this.options.store.mailAliases(groupId).filter((each) => each.domainId === domain.id)) {
       await api.removeRule(domain.zoneId, alias.ruleId);
@@ -323,7 +350,7 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
   /* ---------- Aliases ---------- */
 
   async addAlias(groupId: string, domainId: string, given: { name: string; readers: string[] | null }): Promise<DomainMailView> {
-    const domain = this.domain(groupId, domainId);
+    const domain = this.domainOf(groupId, domainId);
     const local = given.name.trim().toLowerCase();
     if (!LOCAL_PART.test(local)) {
       throw new CatervasError(400, "Use letters, digits, dots, dashes or plus signs for the alias, such as support or billing.");
@@ -358,7 +385,7 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
 
   /** Change which agents may read an alias's mail. Needs no Cloudflare sign-in. */
   setReaders(groupId: string, aliasId: string, readers: string[] | null): Promise<DomainMailView> {
-    this.alias(groupId, aliasId);
+    this.aliasOf(groupId, aliasId);
     this.options.store.setMailAliasReaders(aliasId, readers === null ? null : [...new Set(readers)]);
     this.emit("changed", groupId);
     return this.view(groupId);
@@ -366,8 +393,8 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
 
   /** Remove an alias: its Cloudflare rule, so that its mail is refused from now on, and the mail kept of it. */
   async removeAlias(groupId: string, aliasId: string): Promise<DomainMailView> {
-    const alias = this.alias(groupId, aliasId);
-    const domain = this.domain(groupId, alias.domainId);
+    const alias = this.aliasOf(groupId, aliasId);
+    const domain = this.domainOf(groupId, alias.domainId);
     await this.api(groupId).removeRule(domain.zoneId, alias.ruleId);
     this.options.store.deleteMailAlias(alias.id);
     this.options.store.deleteDomainEmailsOf(groupId, alias.address);
@@ -395,7 +422,7 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
 
   /** The emails of one alias, or of every alias with "all", newest first. */
   list(groupId: string, alias: string, options: { before?: number; search?: string } = {}): DomainEmailList {
-    const addresses = alias === "all" ? this.options.store.mailAliases(groupId).map((each) => each.address) : [this.alias(groupId, alias).address];
+    const addresses = alias === "all" ? this.options.store.mailAliases(groupId).map((each) => each.address) : [this.aliasOf(groupId, alias).address];
     return this.page(groupId, addresses, options);
   }
 
@@ -480,7 +507,7 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
       key = randomBytes(32).toString("base64url");
       this.options.vault.set(keyKey(groupId, zone.accountId), key);
     }
-    await api.uploadScript(zone.accountId, script, receiverUpload(key, !kept));
+    await api.uploadScript(zone.accountId, script, receiverUpload(key, !kept, this.options.push?.(groupId, zone.accountId) ?? null));
     await api.showScript(zone.accountId, script);
     const receiver: MailReceiverRow = {
       groupId,
@@ -507,12 +534,18 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
 
   private open(link: Link): void {
     if (link.closed || this.stopped) return;
+    // In push mode no connection is kept: what waits is collected once, and each notice brings the rest.
+    if (this.options.push) {
+      this.background(this.collect(link));
+      return;
+    }
+    if (!this.options.socket) return;
     const secret = this.options.vault.get(keyKey(link.receiver.groupId, link.receiver.accountId));
     if (!secret) return;
     const url = `${link.receiver.url.replace(/^http/, "ws")}/socket`;
     let socket: WebSocket;
     try {
-      socket = this.options.socket ? this.options.socket(url, secret) : new WebSocket(url, { headers: { authorization: `Bearer ${secret}` } });
+      socket = this.options.socket(url, secret);
     } catch {
       this.again(link);
       return;
@@ -609,6 +642,44 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
     for (const link of this.links.values()) if (link.receiver.groupId === groupId) await this.collect(link);
   }
 
+  /**
+   * A receiving program's notice of a new email, sent to this Catervas's push address with the program's secret. The
+   * secret is compared in constant time; a wrong one is refused. Then the mailbox is collected.
+   */
+  async pushed(groupId: string, accountId: string, authorization: string | null): Promise<boolean> {
+    const receiver = this.options.store.mailReceivers(groupId).find((each) => each.accountId === accountId);
+    const secret = receiver ? this.options.vault.get(keyKey(groupId, accountId)) : undefined;
+    if (!receiver || !secret || !sameText(authorization ?? "", `Bearer ${secret}`)) return false;
+    await this.collect(this.linkFor(receiver));
+    return true;
+  }
+
+  /** In push mode, look at what waits for each receiving program of the workspace, at most once a minute. */
+  private lookSoon(groupId: string): void {
+    const now = this.now();
+    for (const receiver of this.options.store.mailReceivers(groupId)) {
+      const key = linkKey(groupId, receiver.accountId);
+      if (now - (this.looked.get(key) ?? 0) < LOOK_AGAIN_MS) continue;
+      this.looked.set(key, now);
+      this.background(this.collect(this.linkFor(receiver)));
+    }
+  }
+
+  /** The link of a receiving program, made without a connection where none is kept yet (push mode). */
+  private linkFor(receiver: MailReceiverRow): Link {
+    const key = linkKey(receiver.groupId, receiver.accountId);
+    const found = this.links.get(key);
+    if (found) return found;
+    const link: Link = { receiver, socket: null, live: false, retryMs: FIRST_RETRY_MS, retry: null, ping: null, collecting: null, again: false, closed: false };
+    this.links.set(key, link);
+    return link;
+  }
+
+  private background(work: Promise<unknown>): void {
+    if (this.options.keepAlive) this.options.keepAlive(work);
+    else void work;
+  }
+
   private async collectOnce(link: Link): Promise<void> {
     const { groupId, accountId, url } = link.receiver;
     const secret = this.options.vault.get(keyKey(groupId, accountId));
@@ -626,6 +697,12 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
       const address = (answer.headers.get("x-to") ?? (typeof entry.to === "string" ? entry.to : "")).toLowerCase();
       const at = Number(answer.headers.get("x-at") ?? entry.at);
       const parsed = readSafely(raw);
+      const most = this.options.mostRowBytes;
+      // Where rows are small, the raw form of a large email is left out (nothing reads it back yet), and the text is
+      // cut to a size that fits even when every character takes three bytes.
+      const keptRaw = most !== undefined && raw.byteLength > most / 2 ? new Uint8Array(0) : raw;
+      const room = most === undefined ? Infinity : Math.floor((most - keptRaw.byteLength) / 4);
+      const text = parsed.text.length > room ? `${parsed.text.slice(0, room)}\n\n(Catervas kept only the start of this long email.)` : parsed.text;
       this.options.store.addDomainEmail({
         id: `dmail_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
         groupId,
@@ -638,10 +715,10 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
         subject: parsed.subject,
         sentAt: parsed.date,
         receivedAt: Number.isFinite(at) && at > 0 ? at : this.now(),
-        text: parsed.text,
+        text,
         attachments: parsed.attachments,
         unread: true,
-        raw,
+        raw: keptRaw,
       });
       kept = true;
       // Deleted from the mailbox only once it is kept here; one kept twice is kept once, by its id.
@@ -668,17 +745,18 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
           throw new CatervasError(401, "Cloudflare no longer accepts this workspace's sign-in. Sign in to Cloudflare again, on the Email place.");
         }
         return token;
-      });
+      }, this.fetch);
     return new CloudflareApi(send);
   }
 
-  private domain(groupId: string, domainId: string): MailDomainRow {
+  // Not named "domain": Cloudflare's EventEmitter has a property of that name, which would hide the method.
+  private domainOf(groupId: string, domainId: string): MailDomainRow {
     const domain = this.options.store.mailDomains(groupId).find((each) => each.id === domainId);
     if (!domain) throw new CatervasError(404, "This domain is not in this workspace.");
     return domain;
   }
 
-  private alias(groupId: string, aliasId: string): MailAliasRow {
+  private aliasOf(groupId: string, aliasId: string): MailAliasRow {
     const alias = this.options.store.mailAliases(groupId).find((each) => each.id === aliasId);
     if (!alias) throw new CatervasError(404, "This alias is not in this workspace.");
     return alias;
@@ -698,6 +776,14 @@ function readSafely(raw: Uint8Array): ParsedMail {
   } catch {
     return { messageId: null, from: null, to: [], cc: [], replyTo: null, subject: "(Catervas could not read this email)", date: null, text: "Catervas could not read this email. Its raw form is kept.", attachments: [] };
   }
+}
+
+/** Whether two texts are the same, compared in a time that does not depend on where they differ. */
+function sameText(given: string, wanted: string): boolean {
+  if (given.length !== wanted.length) return false;
+  let differ = 0;
+  for (let i = 0; i < given.length; i++) differ |= given.charCodeAt(i) ^ wanted.charCodeAt(i);
+  return differ === 0;
 }
 
 const linkKey = (groupId: string, accountId: string) => `${groupId}|${accountId}`;

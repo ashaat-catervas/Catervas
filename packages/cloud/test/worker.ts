@@ -49,6 +49,18 @@ export const services = {
   /** What Catervas's stand-in sign-in relay offers, and the hand-overs it was asked to collect. */
   relayApps: { google: false, cloudflare: false } as Record<string, boolean>,
   relayCollects: [] as { code: string; verifier: string }[],
+  /**
+   * A person's Cloudflare account for email with a workspace's own domains, and the receiving program Catervas places
+   * in it: the program's secret and push address, as uploaded, and the emails waiting in its mailbox.
+   */
+  cloudflare: {
+    zones: [{ id: "zone-acme", name: "acme.com", account: { id: "acct-1", name: "Acme" } }],
+    mx: new Map<string, string[]>(),
+    rules: new Map<string, { zone: string; address: string; script: string }>(),
+    scripts: new Map<string, { key: string; push: string | null }>(),
+    mailbox: new Map<string, { to: string; from: string; at: number; raw: string }>(),
+    calls: [] as string[],
+  },
   /** The stand-in WordPress site's account checks, by the user name and password they carried. */
   wordpressChecks: [] as string[],
   /** The calls to the stand-in Search Console, as "METHOD path". */
@@ -118,6 +130,22 @@ async function standInServices(input: string | URL | Request, init?: RequestInit
     services.relayCollects.push(asked);
     if (asked.code !== "relay-code") return json({ relayError: "This sign-in has expired, or was already collected." }, 404);
     return json({ access_token: "ya29.stand-in-google", refresh_token: "1//stand-in-renewal", expires_in: 3600, scope: "https://www.googleapis.com/auth/webmasters.readonly" }, 200, { "x-catervas-relay": "provider" });
+  }
+  if (url.host === "api.cloudflare.com") return standInCloudflare(request, url);
+  // The receiving program in the person's Cloudflare account, at its workers.dev address, with its mailbox.
+  if (url.host.endsWith(".acme-team.workers.dev")) {
+    const script = services.cloudflare.scripts.get(url.host.split(".")[0]!);
+    if (!script || request.headers.get("authorization") !== `Bearer ${script.key}`) return new Response("Not allowed.", { status: 401 });
+    const box = services.cloudflare.mailbox;
+    if (url.pathname === "/mail") return json([...box.entries()].map(([id, mail]) => ({ id, at: mail.at, to: mail.to, from: mail.from, size: mail.raw.length })));
+    const id = url.pathname.match(/^\/mail\/([\w-]+)$/)?.[1];
+    const mail = id ? box.get(id) : undefined;
+    if (!id || !mail) return new Response("No such email.", { status: 404 });
+    if (request.method === "DELETE") {
+      box.delete(id);
+      return new Response(null, { status: 204 });
+    }
+    return new Response(mail.raw, { headers: { "content-type": "message/rfc822", "x-to": mail.to, "x-from": mail.from, "x-at": String(mail.at) } });
   }
   // Google's Search Console for the stand-in Google sign-in: one site, three searches, two pages, every page indexed.
   if (url.host === "www.googleapis.com" && url.pathname.startsWith("/webmasters/v3/")) {
@@ -193,6 +221,49 @@ async function standInServices(input: string | URL | Request, init?: RequestInit
     if (url.pathname === "/token") return json({ access_token: "service-token-1", expires_in: 3600 });
   }
   return new Response("There is no stand-in service at this address.", { status: 404 });
+}
+
+/** A person's Cloudflare account, as far as email with a workspace's own domains reaches it. */
+async function standInCloudflare(request: Request, url: URL): Promise<Response> {
+  const account = services.cloudflare;
+  const parts = url.pathname.replace("/client/v4", "").split("/").filter(Boolean);
+  account.calls.push(`${request.method} /${parts.join("/")}`);
+  const ok = (result: unknown) => Response.json({ success: true, errors: [], result });
+  const refused = (status: number, message: string) => Response.json({ success: false, errors: [{ code: status, message }], result: null }, { status });
+  if (request.headers.get("authorization") !== "Bearer ya29.stand-in-google") return refused(401, "Invalid access token");
+  if (parts[0] === "zones" && parts.length === 1) return ok(account.zones);
+  if (parts[0] === "zones" && parts[2] === "dns_records") {
+    const name = url.searchParams.get("name.exact")!;
+    return ok((account.mx.get(name) ?? []).map((content) => ({ name, content, type: "MX" })));
+  }
+  if (parts[0] === "zones" && parts[2] === "email" && parts[4] === "dns" && request.method === "POST") {
+    const { name } = (await request.json()) as { name: string };
+    account.mx.set(name, ["route1.mx.cloudflare.net", "route2.mx.cloudflare.net"]);
+    return ok([]);
+  }
+  if (parts[0] === "zones" && parts[4] === "rules" && parts.length === 5 && request.method === "GET") {
+    return ok([...account.rules.entries()].filter(([, rule]) => rule.zone === parts[1]).map(([id, rule]) => ({ id, matchers: [{ type: "literal", field: "to", value: rule.address }], actions: [{ type: "worker" }] })));
+  }
+  if (parts[0] === "zones" && parts[4] === "rules" && request.method === "POST") {
+    const rule = (await request.json()) as { matchers: Array<{ value: string }>; actions: Array<{ value: string[] }> };
+    const id = `rule-${account.rules.size + 1}`;
+    account.rules.set(id, { zone: parts[1]!, address: rule.matchers[0]!.value, script: rule.actions[0]!.value[0]! });
+    return ok({ id });
+  }
+  if (parts[0] === "accounts" && parts[2] === "workers" && parts[3] === "subdomain") return ok({ subdomain: "acme-team" });
+  if (parts[0] === "accounts" && parts[3] === "scripts") {
+    const name = parts[4]!;
+    if (parts[5] === "settings") return account.scripts.has(name) ? ok({}) : refused(404, "No such script.");
+    if (parts[5] === "subdomain") return ok({});
+    if (parts.length === 5 && request.method === "PUT") {
+      const form = await request.formData();
+      const metadata = JSON.parse(await (form.get("metadata") as Blob).text()) as { bindings: Array<{ name: string; text?: string }> };
+      const binding = (named: string) => metadata.bindings.find((each) => each.name === named)?.text ?? null;
+      account.scripts.set(name, { key: binding("CATERVAS_KEY")!, push: binding("CATERVAS_PUSH_URL") });
+      return ok({});
+    }
+  }
+  return refused(404, `The stand-in does not know ${request.method} ${url.pathname}.`);
 }
 
 /** An agent's object with a stand-in container in the same process, and its times made short for the tests. */

@@ -2,11 +2,11 @@
 
 The **Email** place of a workspace receives email sent to the workspace's own domains, such as <support@acme.com>. An Owner of the workspace adds the domains and makes **aliases** on them: addresses such as support or billing. Each email arrives in the Email place within seconds, and the agents that an Owner chooses can read it.
 
-A sidebar on the left of the Email place lists every domain of the workspace, with its aliases under it. Choose an alias to see its emails. Each workspace has its own domains, and no other workspace can see them or their mail. Email is in the Catervas that you install on your computer. Catervas Cloud does not have it yet.
+A sidebar on the left of the Email place lists every domain of the workspace, with its aliases under it. Choose an alias to see its emails. Each workspace has its own domains, and no other workspace can see them or their mail. In Catervas Cloud, the Email place has only your own domains. It has no Outlook mailbox.
 
 ## Your own domains
 
-Your domain must use Cloudflare for its DNS, in your own Cloudflare account. Catervas signs in to that account and uses Cloudflare's email service there. Receiving mail on Cloudflare is free. The mail goes from Cloudflare to your Catervas, and never passes through a server of Catervas.
+Your domain must use Cloudflare for its DNS, in your own Cloudflare account. Catervas signs in to that account and uses Cloudflare's email service there. Receiving mail on Cloudflare is free. The mail goes from Cloudflare to your Catervas. On your own computer, it never passes through a server of Catervas. In Catervas Cloud, your Catervas is on a server of Catervas.
 
 Only an Owner of the workspace can add domains and aliases, read their mail, or remove them.
 
@@ -43,6 +43,8 @@ The names and sizes of attachments show under the email. Catervas does not open 
 ### How mail arrives at once
 
 Catervas keeps a connection open to the receiving program in your Cloudflare account, and the program sends each email over it as soon as the email arrives. If your computer is off or Catervas is not running, the program keeps the email in your Cloudflare account. When Catervas starts again, it collects every waiting email, and the program then deletes its copy. A line at the top of an alias says when Catervas is not connected.
+
+Catervas Cloud keeps no connection open. Instead, the receiving program tells Catervas Cloud about each new email as soon as it arrives, and Catervas Cloud collects the email at once. If that message does not arrive, the program keeps the email. Catervas Cloud then collects it the next time someone opens the Email place.
 
 Mail keeps arriving when the Cloudflare sign-in ends. You need to sign in again only to add or remove domains and aliases.
 

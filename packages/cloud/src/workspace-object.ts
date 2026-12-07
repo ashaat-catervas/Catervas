@@ -41,6 +41,8 @@ import { SIGN_IN_RELAY_URL, SignInRelay } from "../../daemon/src/sign-in-relay.j
 import { GoogleApp } from "../../daemon/src/google.js";
 import { VISIBILITY_SIGN_IN, type Visibility } from "../../daemon/src/visibility.js";
 import { registerVisibilityRoutes } from "../../daemon/src/visibility-routes.js";
+import { DomainMail } from "../../daemon/src/domain-mail.js";
+import { registerDomainMailRoutes } from "../../daemon/src/domain-mail-routes.js";
 import type { Wakeups } from "../../daemon/src/wakeups.js";
 import { ObjectSecrets, vaultKeyBytes } from "./vault.js";
 import { cloudVisibility, usesVisibility, VISIBILITY_TICK_MS } from "./visibility-cloud.js";
@@ -268,6 +270,16 @@ export interface HarnessChoices {
 }
 /** How the id of an approval request begins when Catervas itself asks it, and not the harness, as on the daemon. */
 export const OWNER_QUESTION = "catervas-ask-";
+
+/**
+ * Where a receiving program in a person's Cloudflare account sends its notice of each new email, for one workspace
+ * and account. The Worker answers it before any sign-in, because the program has none: it carries its own secret,
+ * which the workspace's object checks. Cloudflare Access lets this path through without a sign-in.
+ */
+export const MAIL_PUSH_PREFIX = "/api/mail-in/";
+export function mailPushPath(groupId: string, accountId: string): string {
+  return `${MAIL_PUSH_PREFIX}${encodeURIComponent(groupId)}/${encodeURIComponent(accountId)}`;
+}
 /** Catervas's own tools for agents, by the last part of their address at `http://catervas.internal`. */
 export const AGENT_TOOLS = ["workspace", "whiteboard", "jobs"] as const;
 
@@ -327,6 +339,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   private signInMade: ConnectorSignIn | null = null;
   /** Visibility, the workspace's SEO and AEO app, made the first time it is asked for. */
   private visibilityMade: Promise<Visibility> | null = null;
+  /** The mail of the workspace's own domains, made the first time it is asked for, once the vault opens. */
+  private domainMailMade: Promise<DomainMail> | null = null;
   /** The alarm's wake-up that looks whether a Visibility reading, report or question is due. */
   private readonly visibilityWakeups: Wakeups;
 
@@ -385,6 +399,26 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         return { id, name: known?.name ?? "Owner" };
       },
     });
+    // Email with the workspace's own domains (domain-mail-routes.ts). The cloud offers no Outlook mailbox, so the short
+    // view of the Outlook part says that it is not offered here, and the Email place shows only the domains.
+    registerDomainMailRoutes(this.routes, {
+      domainMail: async (id) => {
+        this.workspace.mustBe(id);
+        return this.domainMail();
+      },
+    });
+    this.routes.get<{ Params: { id: string } }>("/api/groups/:id/email", async (request) => ({
+      groupId: this.workspace.mustBe(request.params.id),
+      offered: false,
+      signedIn: false,
+      ended: false,
+      account: null,
+      canSend: false,
+      note: null,
+      settings: { off: [], level: "draft", folders: "main" },
+      folders: [],
+      counts: { agentDrafts: 0, waiting: 0 },
+    }));
     this.visibilityWakeups = this.wakeups.wakeupsFor("visibility", () => this.visibilityTick(), Date.now);
     this.visibilityWakeups.start();
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -1218,6 +1252,10 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         this.wakeForVisibility();
         return { connector: "Google Search Console" };
       }
+      if (DomainMail.isConnector(done.connector)) {
+        (await this.domainMail()).completed(this.workspace.spec().id);
+        return { connector: "Cloudflare" };
+      }
       return { connector: done.connector };
     });
   }
@@ -1250,6 +1288,48 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       this.visibilityMade = null;
     });
     return this.visibilityMade;
+  }
+
+  /**
+   * The workspace's email with its own domains (domain-mail.ts). The cloud keeps no connection open to the receiving
+   * program in the person's Cloudflare account: the program sends a notice of each new email to the push address
+   * below, which the Worker passes to `mailPushed`, and the email is collected then (owner, 6 December 2026).
+   */
+  private domainMail(): Promise<DomainMail> {
+    this.domainMailMade ??= (async () => {
+      const secrets = await this.secrets();
+      const signIn = await this.workspaceSignIn();
+      const relay = new SignInRelay(this.env.SIGN_IN_RELAY_URL || SIGN_IN_RELAY_URL, this.send());
+      const mail = new DomainMail({
+        signIn,
+        vault: secrets,
+        store: this.workspace.store,
+        offered: async () => (await relay.apps()).cloudflare,
+        fetch: this.send(),
+        push: (groupId, accountId) => `${this.origin()}${mailPushPath(groupId, accountId)}`,
+        keepAlive: (work) => this.ctx.waitUntil(work),
+        // A cloud object's database takes rows of 2 MB at most.
+        mostRowBytes: 1_800_000,
+      });
+      mail.on("changed", (groupId) => this.tell({ type: "email", groupId }));
+      return mail;
+    })();
+    this.domainMailMade.catch(() => {
+      this.domainMailMade = null;
+    });
+    return this.domainMailMade;
+  }
+
+  /**
+   * Called by the Worker: a receiving program's notice of a new email, with the program's secret, which is checked
+   * here. Answers whether the notice was taken; the email is collected before this answers.
+   */
+  async mailPushed(accountId: string, authorization: string | null): Promise<boolean> {
+    const spec = this.workspace.specOrNull();
+    if (!spec || !this.workspace.store.mailReceivers(spec.id).some((each) => each.accountId === accountId)) return false;
+    const taken = await (await this.domainMail()).pushed(spec.id, accountId, authorization);
+    await this.settle();
+    return taken;
   }
 
   /** Wake the workspace now and then while it uses Visibility, to look whether something is due. */
@@ -1460,7 +1540,7 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
           }),
       };
       // read_visibility and save_visibility_draft, where the deployment can open the vault that Visibility needs.
-    }, this.workspace.notices, await this.visibility().catch(() => undefined));
+    }, this.workspace.notices, await this.visibility().catch(() => undefined), undefined, await this.domainMail().catch(() => undefined));
     await registerWhiteboardMcp(table, this.whiteboardHost(), (agentId) => {
       const found = mirror(agentId);
       return { agentId, agentName: found.name, groupId: groupId(), fullAccess: found.approvals === "auto-all", ask: (question, kind) => this.askOwner(agentId, question, kind) };
