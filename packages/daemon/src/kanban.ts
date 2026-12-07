@@ -812,7 +812,8 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     const offered = kind === "yes-no" ? ["Yes", "No"] : (ask?.choices ?? []);
     const picked = [...new Set(input.choices ?? [])];
     if (kind === "choice" || kind === "yes-no") {
-      if (picked.length === 0) throw new CatervasError(400, "Pick an answer.");
+      // The person may write their own answer instead of picking one of the choices offered.
+      if (picked.length === 0 && text === "") throw new CatervasError(400, "Pick an answer, or write your own.");
       if (picked.some((choice) => !offered.includes(choice))) throw new CatervasError(400, "That answer is not one of the choices offered.");
       if (picked.length > 1 && !(kind === "choice" && ask?.multiple)) throw new CatervasError(400, "Pick one answer.");
     } else if (picked.length > 0) {
@@ -1402,6 +1403,7 @@ function commentView(record: KanbanCommentRecord): KanbanComment {
 function answerWords(kind: KanbanAskKind, button: string | null, choices: string[], text: string): string {
   const note = text === "" ? "" : text;
   if (kind === "text") return `Answer: ${note}`;
+  if ((kind === "choice" || kind === "yes-no") && choices.length === 0) return `Answer, in their own words instead of the choices offered: ${note}`;
   if (kind === "choice" || kind === "yes-no") return `Answer: ${choices.join(", ")}${note ? `\n\nNote: ${note}` : ""}`;
   if (kind === "action") return `Done: ${button ?? "Done"}${note ? `\n\nNote: ${note}` : ""}`;
   return `Marked as done${note ? `\n\nNote: ${note}` : "."}`;
