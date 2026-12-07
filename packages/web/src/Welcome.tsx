@@ -6,7 +6,7 @@ import { workspaceAgentName } from "@catervas/core";
 import { LOGOS } from "./logos";
 import { store, useCatervas } from "./store";
 import { choiceOf } from "./firstUse";
-import { Checklist, FirstUseInvite } from "./FirstUse";
+import { FirstUseInvite } from "./FirstUse";
 import { Button, Cato, FIELD, LogoLockup, ThemeChoiceControl } from "./ui";
 import type { Where } from "./where";
 export type { Where } from "./where";
@@ -376,7 +376,6 @@ export function Welcome({
             </dl>
           </div>
           <div className="mt-8 space-y-3">
-            <Checklist />
             <FirstUseInvite />
           </div>
           <h2 className="mt-10 font-display text-[18px] font-semibold">{words.heading}</h2>

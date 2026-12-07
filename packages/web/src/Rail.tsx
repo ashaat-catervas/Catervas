@@ -212,7 +212,7 @@ export function Rail({
         {!shownGroup && space !== LOOSE_SPACE && <li className="px-2 py-1 text-[12px] text-ink-3">Nothing here yet.</li>}
       </ul>
       <div className="space-y-0.5 border-t border-line p-2 empty:hidden">
-        <FirstStepsRow className={`${ROW} ${rowTone(false)}`} onOpen={() => openPlace("home", space)} />
+        <FirstStepsRow className={`${ROW} ${rowTone(false)}`} />
         {offers.signOut && (
           // A plain link: the sign-in in front of the host ends the session at this address and shows its own page.
           <a href={SIGN_OUT_ADDRESS} className={`${ROW} ${rowTone(false)}`}>

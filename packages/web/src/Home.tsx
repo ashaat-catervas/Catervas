@@ -8,7 +8,6 @@ import { groupJobCount, recentConversations, runningCount } from "./overview";
 import { JobsComingUp, useListedJobs } from "./JobsView";
 import { AgentContextMenu, AgentMenuButton, useContextMenu } from "./Menu";
 import { NewAgent, WorkspaceMark } from "./Rail";
-import { Checklist } from "./FirstUse";
 import { Directory, openDirectory } from "./Directory";
 import { offersLibrary } from "./hostOffers";
 import { HomePrompt } from "./HomePrompt";
@@ -181,7 +180,7 @@ export function Home({
           <HomePrompt agents={agents} />
         </div>
         <NeedsYou agents={agents} onOpen={onOpen} />
-        <Checklist />
+        {/* The first-use checklist moved to the Home of its workspace on 6 December 2026. */}
         {/* The panels arrive one after another as the page opens (styles.css). */}
         <div className="stagger grid items-start gap-4 @4xl:grid-cols-[minmax(0,1fr)_minmax(300px,340px)]">
           <Panel

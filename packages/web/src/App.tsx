@@ -62,6 +62,7 @@ import { DeletedList, DeletedPageView } from "./DeletedPages";
 import { iconFor, toneFor } from "./itemIcon";
 import { foldersOf, itemsOf, trailTo } from "./workspaceItems";
 import { FirstUseQuestion, useFirstUseTicks } from "./FirstUse";
+import { mayMakeWorkspaces } from "./people";
 import { OwnAppSetup } from "./OwnAppSetup";
 
 // The whiteboard brings its own drawing library, so it is loaded only when one is opened.
@@ -297,9 +298,9 @@ export function App() {
         <ConnectionLine state={state} />
         {/* The Settings panel covers the page, so while it is open the notice is shown inside it instead. */}
         {!(panelAgent && state.settingsPanel) && <ProblemNotice state={state} className="mx-4 mt-4 md:mx-6" />}
-        {/* The first time Catervas is opened, before anything exists, it asks what the person wants it for. */}
-        {state.firstUse && ((!state.firstUse.asked && noRail) || state.askingFirstUse) ? (
-          <FirstUseQuestion again={state.askingFirstUse && state.firstUse.asked} />
+        {/* While a person has no workspace, and may make one, the start page asks for their first project. */}
+        {state.firstUse && ((noRail && mayMakeWorkspaces(state.me)) || state.askingFirstUse) ? (
+          <FirstUseQuestion again={state.askingFirstUse && state.firstUse.asked && !noRail} />
         ) : state.page === "library" ? (
           <Library
             connectors={state.connectors}
