@@ -30,6 +30,10 @@ export const COLOURS = {
   indigoLight: "#c4c9ff",
   lime: "#8fd14f",
   limeLight: "#d2f0ad",
+  magenta: "#d65cf5",
+  magentaLight: "#f0c4fb",
+  teal: "#1fb8a8",
+  tealLight: "#a8ece4",
 } as const;
 
 export interface SymbolProps {
@@ -299,5 +303,58 @@ export function AppsSymbol({ size = 20, className }: SymbolProps) {
       <rect x="2.5" y="13" width="8.5" height="8.5" rx="2.2" fill={COLOURS.blue} />
       <rect x="13" y="13" width="8.5" height="8.5" rx="2.2" fill={COLOURS.green} />
     </svg>
+  );
+}
+
+/**
+ * Connectors: a magenta plug with pale prongs and a cord, a slot cut across its body (owner, 7 December 2026: symbols
+ * for connectors and skills in the style of the places).
+ */
+export function ConnectorsSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={
+        <>
+          <rect x="7.6" y="1.5" width="2.8" height="6.5" rx="1.2" />
+          <rect x="13.6" y="1.5" width="2.8" height="6.5" rx="1.2" />
+          <path d="M4.5 7.5h15v4.2a7.5 7.5 0 0 1-15 0z" />
+          <rect x="10.4" y="17" width="3.2" height="5.5" rx="1.2" />
+        </>
+      }
+      cut={<path d="M9 11.6h6" strokeWidth="2.2" />}
+      body={
+        <>
+          <rect x="7.6" y="1.5" width="2.8" height="6.5" rx="1.2" fill={COLOURS.magentaLight} />
+          <rect x="13.6" y="1.5" width="2.8" height="6.5" rx="1.2" fill={COLOURS.magentaLight} />
+          <path d="M4.5 7.5h15v4.2a7.5 7.5 0 0 1-15 0z" fill={COLOURS.magenta} />
+          <rect x="10.4" y="17" width="3.2" height="5.5" rx="1.2" fill={COLOURS.magenta} />
+        </>
+      }
+    />
+  );
+}
+
+/** Skills: a teal open book, its right page pale, with lines of writing cut out of both pages. */
+export function SkillsSymbol(props: SymbolProps) {
+  const left = "M1.5 5.2c3.4-1.6 7-1.4 9.7.6v15.4c-2.7-1.8-6.3-2-9.7-.6z";
+  const right = "M22.5 5.2c-3.4-1.6-7-1.4-9.7.6v15.4c2.7-1.8 6.3-2 9.7-.6z";
+  return (
+    <CutSymbol
+      {...props}
+      keep={
+        <>
+          <path d={left} />
+          <path d={right} />
+        </>
+      }
+      cut={<path d="M4.6 9.6c1.4-.4 2.9-.3 4 .3M4.6 13.6c1.4-.4 2.9-.3 4 .3M19.4 9.6c-1.4-.4-2.9-.3-4 .3M19.4 13.6c-1.4-.4-2.9-.3-4 .3" strokeWidth="1.6" />}
+      body={
+        <>
+          <path d={left} fill={COLOURS.teal} />
+          <path d={right} fill={COLOURS.tealLight} />
+        </>
+      }
+    />
   );
 }

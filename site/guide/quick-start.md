@@ -39,9 +39,9 @@ A workspace holds the work for one project, such as one product or one client. I
 
 1. Under **What is the project called?**, type the name of one product or one client.
 2. Under **What kind of project is it?**, choose the closest kind, such as **Software product** or **Client work**.
-3. Next to **Its agent**, choose the agent program, such as Goose.
+3. In the list beside the small agent figure, choose the agent program, such as Goose.
 4. Press **Make the workspace**.
-5. Under **Connect GitHub**, sign the workspace in to GitHub. If the project has no code, skip this step.
+5. Under **Connect**, with GitHub's logo, sign the workspace in to GitHub. If the project has no code, skip this step.
 6. Press **Open the workspace**.
 
 **You see:** the new workspace's Home, with its agent in the list beside the dark bar. A checklist called **First steps** leads you through the next steps.

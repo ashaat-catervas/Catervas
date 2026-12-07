@@ -1,4 +1,6 @@
-import { Archive, ArrowLeft, ShieldCheck, BookOpen, Bot, Check, ChevronRight, FileText, Folder, FolderPlus, GalleryVerticalEnd, GitBranch, Image as ImageIcon, Layers, MessageSquare, Plug, Plus, Share2, Sheet, Trash2 } from "lucide-react";
+import { GitHubConnectPanel } from "./GitHubConnect";
+import { GitHubMark } from "./WorkspaceGitHub";
+import { Archive, ArrowLeft, ShieldCheck, Bot, Check, ChevronRight, FileText, Folder, FolderPlus, GalleryVerticalEnd, Image as ImageIcon, Layers, MessageSquare, Plus, Share2, Sheet, Trash2 } from "lucide-react";
 import { PagesDashboard } from "./PagesDashboard";
 import { FilesDashboard } from "./FilesDashboard";
 import { WhiteboardsDashboard } from "./WhiteboardsDashboard";
@@ -25,7 +27,7 @@ import { Panel, PanelEmpty, RecentList, SharedAccess, StateBar, usePeek } from "
 import { AgentListRow } from "./Home";
 import { HomeHero } from "./HomePrompt";
 import { PageMark } from "./PageTree";
-import { PagesSymbol, ScheduleSymbol } from "./placeSymbols";
+import { ConnectorsSymbol, PagesSymbol, ScheduleSymbol, SkillsSymbol } from "./placeSymbols";
 import { groupJobCount, recentConversations, runningCount } from "./overview";
 import { FolderMenu, ItemMenu } from "./Folders";
 import { FOLDER_TONE, iconFor, MAKE_TONE, toneFor } from "./itemIcon";
@@ -700,20 +702,21 @@ function Workspace({
         {tab === "settings" && offers.handover && ownerHere && !offers.shelf && <div className="mt-4 max-w-3xl">{handover}</div>}
         {tab === "access" && (
           <div className="max-w-3xl space-y-4">
-            <Section
-              title="GitHub"
-              icon={<GitBranch size={15} aria-hidden />}
-              hint="The account its agents act as and commit under, unless one has its own."
-            >
-              <GitHubSection agent={group} github={github} />
-            </Section>
-            <Section
-              title="Connectors"
-              icon={<Plug size={15} aria-hidden />}
-              hint="One key or sign-in for every agent here. Changes apply on the next start."
-            >
-              <Connectors agent={group} library={connectors} catalog={catalog} />
-            </Section>
+            {offers.shelf ? (
+              <>
+                <Section title="GitHub" icon={<GitHubMark size={15} />} hint="The account its agents act as and commit under, unless one has its own.">
+                  <GitHubSection agent={group} github={github} />
+                </Section>
+                <Section title="Connectors" icon={<ConnectorsSymbol size={17} />} hint="One key or sign-in for every agent here. Changes apply on the next start.">
+                  <Connectors agent={group} library={connectors} catalog={catalog} />
+                </Section>
+              </>
+            ) : (
+              // In the cloud the workspace signs in to GitHub by itself and each agent keeps its own connectors. Until
+              // 7 December 2026 this tab showed the computer's forms there, and the GitHub part said "GitHub sign-in is
+              // not set up for this installation yet" (owner, from the checklist's Connect GitHub).
+              <CloudWorkspaceAccess group={group} members={members} owner={ownerHere} />
+            )}
             {offers.connectorAccess && (
               <Section
                 title="Levels of access"
@@ -728,13 +731,11 @@ function Workspace({
                 />
               </Section>
             )}
-            <Section
-              title="Skills"
-              icon={<BookOpen size={15} aria-hidden />}
-              hint="Instructions every agent here can call on. Changes apply on the next start."
-            >
-              <Skills agent={group} library={skills} catalog={skillCatalog} />
-            </Section>
+            {offers.shelf && (
+              <Section title="Skills" icon={<SkillsSymbol size={17} />} hint="Instructions every agent here can call on. Changes apply on the next start.">
+                <Skills agent={group} library={skills} catalog={skillCatalog} />
+              </Section>
+            )}
             {offers.exports && (
               <Section title="Export" icon={<Archive size={15} aria-hidden />} hint="A full copy of the workspace, on a schedule, into storage your company owns.">
                 <WorkspaceExport group={group} people={groupPeople} />
@@ -1033,10 +1034,11 @@ export const CLOUD_ACCESS_PANEL_WORDS = {
 export function CloudWorkspaceAccess({ group, members, owner }: { group: GroupView; members: AgentView[]; owner: boolean }) {
   return (
     <>
-      <Section title="GitHub" icon={<GitBranch size={15} aria-hidden />} hint={CLOUD_ACCESS_PANEL_WORDS.github}>
-        <CloudWorkspaceGitHubButton group={group} owner={owner} />
-      </Section>
-      <Section title="Connectors" icon={<Plug size={15} aria-hidden />} hint={CLOUD_ACCESS_PANEL_WORDS.connectors}>
+      {/* The workspace's GitHub sign-in in place, with its logo, as on the start page (owner, 7 December 2026). */}
+      <div className="panel px-4 py-4 text-[13px]">
+        <GitHubConnectPanel group={group} owner={owner} way="cloud" />
+      </div>
+      <Section title="Connectors" icon={<ConnectorsSymbol size={17} />} hint={CLOUD_ACCESS_PANEL_WORDS.connectors}>
         {members.length === 0 ? (
           <p className="text-[13px] text-ink-3">{CLOUD_ACCESS_PANEL_WORDS.noAgents}</p>
         ) : (
@@ -1174,7 +1176,7 @@ function Group({
         <>
           <Section
             title="GitHub"
-            icon={<GitBranch size={15} aria-hidden />}
+            icon={<GitHubMark size={15} />}
             hint="The account its agents act as and commit under, unless one has its own."
           >
             <GitHubSection agent={group} github={github} />
@@ -1182,7 +1184,7 @@ function Group({
 
           <Section
             title="Connectors"
-            icon={<Plug size={15} aria-hidden />}
+            icon={<ConnectorsSymbol size={17} />}
             hint="One key or sign-in for every agent here. A new connection restarts the running agents by themselves, and their tasks carry on. A removed one goes on the next start."
           >
             <Connectors agent={group} library={connectors} catalog={catalog} />
@@ -1212,7 +1214,7 @@ function Group({
 
       <Section
         title="Skills"
-        icon={<BookOpen size={15} aria-hidden />}
+        icon={<SkillsSymbol size={17} />}
         hint="Instructions every agent here can call on. Changes apply on the next start."
       >
         <Skills agent={group} library={skills} catalog={skillCatalog} />

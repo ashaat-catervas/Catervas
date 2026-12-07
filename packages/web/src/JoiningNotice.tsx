@@ -1,8 +1,9 @@
-import { GitBranch, Plug } from "lucide-react";
+import { ConnectorsSymbol } from "./placeSymbols";
 import { useEffect, useRef, useState } from "react";
 import type { GroupView } from "@catervas/daemon";
 import { inviterWords, joinedKey, namesInWords, roleWord, workspaceToWelcome, type Me, type Members } from "./people";
 import { Button } from "./ui";
+import { GitHubMark } from "./WorkspaceGitHub";
 
 /** Whether this browser has a note, read without failing where storage is closed. */
 function hasNote(key: string): boolean {
@@ -60,45 +61,35 @@ export function JoiningNotice({ groups, people, me }: { groups: GroupView[]; peo
             {me.name ? `, ${me.name.split(" ")[0]}` : ""}
           </h2>
           <p id="joining-lead" className="mt-2 text-[14px] leading-relaxed text-ink-2">
-            {inviter ?? "An Owner"} added you as {role === "owner" ? "an Owner" : "a Member"}. Before you write to an agent, here is one
-            thing to know: <strong className="font-semibold text-ink">the agents here work through the workspace&rsquo;s own accounts</strong>, not yours.
+            {inviter ?? "An Owner"} added you as {role === "owner" ? "an Owner" : "a Member"}.{" "}
+            <strong className="font-semibold text-ink">The agents here use the workspace&rsquo;s own accounts</strong>, not yours.
           </p>
         </div>
         <ul className="mx-6 mt-3 rounded-lg border border-line max-sm:mx-5">
           <li className="flex items-center gap-3 border-b border-line px-3.5 py-3 last:border-b-0">
-            <span aria-hidden className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-ink text-canvas">
-              <GitBranch size={15} />
+            {/* GitHub's mark stands for the word "GitHub", which it keeps as its label. */}
+            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-ink text-canvas">
+              <GitHubMark size={16} label="GitHub" />
             </span>
             <div className="min-w-0 text-[14px]">
               {group.github ? (
                 <>
-                  GitHub, as <strong className="font-semibold">@{group.github.login}</strong>
-                  <p className="text-[12px] text-ink-3">The agents push code and open pull requests with this account.</p>
+                  <strong className="font-semibold">@{group.github.login}</strong>
+                  <p className="text-[12px] text-ink-3">The agents push code as this account.</p>
                 </>
               ) : (
-                <>
-                  No GitHub account yet
-                  <p className="text-[12px] text-ink-3">When an Owner adds one, the agents act with it for everyone here.</p>
-                </>
+                "No account yet"
               )}
             </div>
           </li>
           <li className="flex items-center gap-3 px-3.5 py-3">
-            <span aria-hidden className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-active text-ink-2">
-              <Plug size={15} />
+            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-active text-ink-2" role="img" aria-label="Connections" title="Connections">
+              <ConnectorsSymbol size={17} />
             </span>
-            <div className="min-w-0 text-[14px]">
-              {connectors.length > 0 ? namesInWords(connectors) : "No connections yet"}
-              <p className="text-[12px] text-ink-3">
-                {connectors.length > 0
-                  ? `${connectors.length} ${connectors.length === 1 ? "connection" : "connections"} the agents use for everyone here`
-                  : "Connections an Owner adds are used for everyone here."}
-              </p>
-            </div>
+            <div className="min-w-0 text-[14px]">{connectors.length > 0 ? namesInWords(connectors) : "No connections yet"}</div>
           </li>
         </ul>
         <ul className="list-disc space-y-1.5 px-6 pt-4 pl-11 text-[14px] leading-relaxed text-ink-2 max-sm:px-5 max-sm:pl-10">
-          <li>When you ask an agent to do something, it does it with these accounts, in the workspace&rsquo;s name.</li>
           <li>Everyone in {group.name} sees every conversation, and your name is on each message you write.</li>
           <li>Only an Owner can add or remove an account.{role === "owner" ? ` You are an ${roleWord(role)}.` : ""}</li>
         </ul>
