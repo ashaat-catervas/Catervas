@@ -35,7 +35,7 @@ export function CloudWorkspaceGitHubButton({ group, owner }: { group: GroupView;
   useEffect(() => {
     void store.workspaceGitHub(group.id).then((got) => got && setStatus(got));
   }, [group.id]);
-  const login = status?.signedIn ? (status.login ?? "GitHub") : null;
+  const login = status?.signedIn ? (status.login ?? "Signed in") : null;
   const label = login ? `GitHub: ${group.name} acts as ${login}` : "Connect GitHub to this workspace";
   return (
     <>
@@ -74,7 +74,7 @@ export function CloudWorkspaceGitHubPanel({
   const signedIn = status?.signedIn === true;
   return (
     <div className="space-y-4 pr-8">
-      <GitHubHeading login={signedIn ? (status?.login ?? "a GitHub account") : null} />
+      <GitHubHeading login={signedIn ? (status?.login ?? "an account") : null} />
       <p className="text-ink-2">{withGitHubMarks(CLOUD_GITHUB_WORDS.explain)}</p>
       {owner ? (
         <SignIn groupId={group.id} signedIn={signedIn} onStatus={onStatus} />

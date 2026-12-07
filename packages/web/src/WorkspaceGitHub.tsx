@@ -222,7 +222,7 @@ function Repositories({ group, accountId, login }: { group: GroupView; accountId
       {chosen && (
         <ul className="divide-y divide-line rounded-md border border-line">
           {connectedNames.length === 0 && (
-            <li className="px-3 py-2.5 text-ink-3">No repositories connected, so the agents cannot reach any on GitHub.</li>
+            <li className="px-3 py-2.5 text-ink-3">{withGitHubMarks("No repositories connected, so the agents cannot reach any on GitHub.")}</li>
           )}
           {connectedNames.map((name) => {
             const check = shown.find((each) => each.fullName.toLowerCase() === name.toLowerCase());
