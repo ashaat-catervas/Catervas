@@ -1,4 +1,6 @@
-import { GitBranch, Plug } from "lucide-react";
+import { GitHubMark } from "./WorkspaceGitHub";
+import { ConnectorsSymbol } from "./placeSymbols";
+import { GitBranch } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { GroupView } from "@catervas/daemon";
 import { inviterWords, joinedKey, namesInWords, roleWord, workspaceToWelcome, type Me, type Members } from "./people";
@@ -67,7 +69,7 @@ export function JoiningNotice({ groups, people, me }: { groups: GroupView[]; peo
         <ul className="mx-6 mt-3 rounded-lg border border-line max-sm:mx-5">
           <li className="flex items-center gap-3 border-b border-line px-3.5 py-3 last:border-b-0">
             <span aria-hidden className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-ink text-canvas">
-              <GitBranch size={15} />
+              <GitHubMark size={15} />
             </span>
             <div className="min-w-0 text-[14px]">
               {group.github ? (
@@ -85,7 +87,7 @@ export function JoiningNotice({ groups, people, me }: { groups: GroupView[]; peo
           </li>
           <li className="flex items-center gap-3 px-3.5 py-3">
             <span aria-hidden className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-active text-ink-2">
-              <Plug size={15} />
+              <ConnectorsSymbol size={17} />
             </span>
             <div className="min-w-0 text-[14px]">
               {connectors.length > 0 ? namesInWords(connectors) : "No connections yet"}

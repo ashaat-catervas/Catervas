@@ -1,3 +1,4 @@
+import { SkillsSymbol } from "./placeSymbols";
 import { BookOpen } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { AgentView } from "@catervas/daemon";
@@ -54,7 +55,7 @@ export function CloudSkills({ agent }: { agent: AgentView }) {
           {said}
         </p>
       )}
-      <Panel title="Skills" icon={<BookOpen size={14} aria-hidden />} count={agent.skills.length}>
+      <Panel title="Skills" icon={<SkillsSymbol size={16} />} count={agent.skills.length}>
         {agent.skills.length === 0 ? (
           <p className="px-4 py-4 text-[13px] text-ink-2">
             {agent.name} has no skills yet. A skill is a set of instructions the agent follows for one kind of work, such as reviewing code or writing a
@@ -79,7 +80,7 @@ export function CloudSkills({ agent }: { agent: AgentView }) {
         )}
       </Panel>
       {owner ? (
-        <Panel title="Add a skill" icon={<BookOpen size={14} aria-hidden />} count={offered.length}>
+        <Panel title="Add a skill" icon={<SkillsSymbol size={16} />} count={offered.length}>
           <div className="px-4 pt-4">
             <label className="block text-[12px] text-ink-2" htmlFor="cloud-skill-search">
               Search the {library.length} ready-made skills

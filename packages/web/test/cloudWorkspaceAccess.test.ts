@@ -13,7 +13,10 @@ describe("a workspace's connectors in the cloud", () => {
     expect(page).toContain("each agent has its own connectors and its own sign-ins");
     expect(page).toContain("Connectors of Gus");
     expect(page).toContain("Open the Library");
-    expect(page).toContain("Connect GitHub");
+    // The workspace's GitHub sign-in sits in place, with the GitHub logo (owner, 7 December 2026); before, the Access
+    // tab showed the computer's GitHub form, which said that GitHub sign-in was not set up.
+    expect(page).toContain("Sign in to GitHub");
+    expect(page).not.toContain("not set up for this installation");
   });
 
   it("asks for an agent first in a workspace that has none", () => {
