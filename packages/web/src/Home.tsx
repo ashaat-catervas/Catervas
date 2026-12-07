@@ -1,5 +1,5 @@
 import { isChanging, wakeButtons } from "./wake";
-import { Blocks, Bot, CalendarClock, ChevronRight, Layers, LoaderCircle, MessageSquare, Play, Search, Square } from "lucide-react";
+import { Bot, ChevronRight, Layers, LoaderCircle, MessageSquare, Play, Search, Square } from "lucide-react";
 import { useRef, useState } from "react";
 import { useSlidingPill } from "./motion";
 import type { AgentView, BoardView, GroupView, HarnessAccount, HarnessView, SessionView } from "@catervas/daemon";
@@ -12,6 +12,7 @@ import { Checklist } from "./FirstUse";
 import { Directory, openDirectory } from "./Directory";
 import { offersLibrary } from "./hostOffers";
 import { HomePrompt } from "./HomePrompt";
+import { LibrarySymbol, ScheduleSymbol } from "./placeSymbols";
 import { store, useCatervas } from "./store";
 import { Button, PageHeader, Seal, StatusDot, StatusPill, statusOf, type Status } from "./ui";
 
@@ -167,7 +168,7 @@ export function Home({
         action={
           <div className="flex items-center gap-1">
             {offersLibrary(offers) && (
-              <Button variant="quiet" icon={<Blocks size={14} aria-hidden />} onClick={openDirectory}>
+              <Button variant="quiet" icon={<LibrarySymbol size={14} />} onClick={openDirectory}>
                 Library
               </Button>
             )}
@@ -274,7 +275,7 @@ export function Home({
           <div className="stagger grid gap-4 @2xl:grid-cols-2 @4xl:grid-cols-1">
             <Panel
               title="Schedule"
-              icon={<CalendarClock size={14} aria-hidden />}
+              icon={<ScheduleSymbol size={16} />}
               count={jobs?.length}
             >
               {/* Said first, so that the times are read as what they are. */}

@@ -160,7 +160,7 @@ function BoardCard({
               ))}
             </svg>
           ) : (
-            <Presentation size={28} className={`${WHITEBOARD_TONE} opacity-60`} />
+            <Presentation size={28} aria-hidden className={WHITEBOARD_TONE} />
           )}
         </span>
         <span className="flex flex-1 flex-col gap-1 p-3">

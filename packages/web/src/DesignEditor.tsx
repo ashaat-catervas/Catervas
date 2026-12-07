@@ -10,7 +10,7 @@ import {
   Play,
   MessageCircle,
   Plus,
-  Presentation,
+  FileDown,
   Redo2,
   SendToBack,
   Square,
@@ -582,7 +582,7 @@ export default function DesignEditor({ groupId, item }: { groupId: string; item:
             <MenuItem icon={<ImageIcon size={14} />} onSelect={() => void exportPictures(2)}>
               Pictures, at twice the size
             </MenuItem>
-            <MenuItem icon={<Presentation size={14} />} onSelect={() => void exportPowerPoint(false)}>
+            <MenuItem icon={<FileDown size={14} />} onSelect={() => void exportPowerPoint(false)}>
               PowerPoint file
             </MenuItem>
           </FloatingMenu>

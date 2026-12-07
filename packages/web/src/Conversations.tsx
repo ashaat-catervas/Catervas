@@ -1,5 +1,4 @@
 import {
-  CalendarClock,
   Check,
   ChevronDown,
   Clock,
@@ -23,6 +22,7 @@ import { remoteMark, statusMark, type RemoteMark, type StatusMark } from "./conv
 import { store, useCatervas } from "./store";
 import { choosePanel, usePanelChoice } from "./chatPanelChoice";
 import { canWrite, sleepsWhenIdle } from "./wake";
+import { ScheduleSymbol } from "./placeSymbols";
 import { Button, buttonClass, Cato, FIELD, ROW, rowTone } from "./ui";
 
 export type Preview = { port: number; url: string };
@@ -265,7 +265,7 @@ function ConversationRow({
         {status ? <StatusIcon mark={status} /> : <span aria-hidden className="w-[13px] shrink-0" />}
         {session.job && (
           <span role="img" aria-label={`A run of the job ${session.job.name}`} title={`A run of the job “${session.job.name}”`} className="shrink-0 text-ink-3">
-            <CalendarClock size={13} aria-hidden />
+            <ScheduleSymbol size={13} />
           </span>
         )}
         {session.fromCatervas && (
