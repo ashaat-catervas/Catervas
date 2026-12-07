@@ -25,7 +25,7 @@ import { CatervasError } from "../../daemon/src/errors.js";
 import { tooLarge } from "../../daemon/src/files.js";
 import { newId } from "../../daemon/src/names.js";
 import { answerFetch } from "../../daemon/src/routes-fetch.js";
-import { RouteTable, answerError, type RouteRequest } from "../../daemon/src/routes.js";
+import { RouteTable, answerError, type RouteReply, type RouteRequest } from "../../daemon/src/routes.js";
 import type { Call, Identity, Person } from "../../daemon/src/sockets.js";
 import { Accounts, type PlaceKind } from "./accounts.js";
 import { connectorFrom } from "./agent-connections.js";
@@ -132,7 +132,9 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     handover: true,
     // Levels of access to connectors are checked by the installed Catervas only; the cloud's check is not built yet.
     connectorAccess: false,
-    visibility: false,
+    // Visibility runs in each workspace's object (visibility-cloud.ts). Google's Search Console is signed in through
+    // Catervas's sign-in relay, and the route to Claude through the workspace's agent is not offered.
+    visibility: true,
     // The onboarding: each person's answer and checklist, kept for that person (owner, 6 December 2026).
     firstUse: true,
     settings: false,
@@ -892,6 +894,47 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     await role(call.params.id, "converse");
     if (!(await stubOf(call.params.id).dismissNotice(person.id, call.params.notice))) throw new CatervasError(404, "There is no such notice.");
     return reply.code(204).send();
+  });
+  // The pages other sites send the browser back to after a workspace signs in to them: Google or Cloudflare through
+  // Catervas's sign-in relay, and OpenRouter and WordPress for Visibility. Each address names its workspace, so that
+  // the right object is woken; the person is signed in to Catervas as for any other page, and the one-time state that
+  // the workspace's object keeps protects each one.
+  const backPage = (reply: RouteReply, title: string, detail: string, status = 200) => {
+    const clean = (words: string) => words.replace(/[<>&"]/g, "");
+    return reply
+      .code(status)
+      .header("content-type", "text/html; charset=utf-8")
+      .header("cache-control", "no-store")
+      .header("referrer-policy", "no-referrer")
+      .send(`<!doctype html><meta charset="utf-8"><title>Catervas: ${clean(title)}</title><h1 style="font:600 20px system-ui;margin:3em 3em 0">${clean(title)}</h1><p style="font:16px system-ui;margin:1em 3em">${clean(detail)}</p>`);
+  };
+  table.get<{ Params: { id: string } }>("/api/groups/:id/oauth/callback", async (call, reply) => {
+    await role(call.params.id, "manage-connections");
+    const query = (call.query ?? {}) as Record<string, string>;
+    if (!query.state || !query.code) return backPage(reply, "Not connected", "The sign-in was not completed. You can close this tab and press Connect again.", 400);
+    const done = await stubOf(call.params.id).completeWorkspaceSignIn(query.state, query.code, query.iss);
+    if ("refused" in done) return backPage(reply, "Not connected", done.refused.message, done.refused.status);
+    return backPage(reply, "Connected", `${done.value.connector} is now signed in. You can close this tab.`);
+  });
+  table.get<{ Params: { id: string; state: string } }>("/api/groups/:id/visibility/openrouter/back/:state", async (call, reply) => {
+    await role(call.params.id, "manage-connections");
+    const code = ((call.query ?? {}) as Record<string, string>).code;
+    if (!code) return backPage(reply, "Not connected", "OpenRouter did not finish the sign-in. You can close this tab and press Connect OpenRouter again.", 400);
+    const done = await stubOf(call.params.id).completeVisibilityOpenRouter(call.params.state, code);
+    if ("refused" in done) return backPage(reply, "Not connected", done.refused.message, done.refused.status);
+    return backPage(reply, "Connected", "OpenRouter is connected to Visibility. You can close this tab.");
+  });
+  table.get<{ Params: { id: string; state: string } }>("/api/groups/:id/visibility/wordpress/back/:state", async (call, reply) => {
+    await role(call.params.id, "write");
+    const query = (call.query ?? {}) as { user_login?: string; password?: string; site_url?: string; rejected?: string };
+    const stub = stubOf(call.params.id);
+    if (query.user_login === undefined && query.password === undefined && query.rejected === undefined) {
+      const result = await stub.wordPressResult(call.params.state);
+      return backPage(reply, result.title, result.detail);
+    }
+    await stub.completeVisibilityWordPress(call.params.state, query);
+    // The password leaves the address bar and the history at once: the browser asks again without it.
+    return reply.code(303).header("location", `/api/groups/${encodeURIComponent(call.params.id)}/visibility/wordpress/back/${encodeURIComponent(call.params.state)}`).header("cache-control", "no-store").send("");
   });
   // The workspace's own GitHub sign-in, which its agents use when they have none of their own (owner, 6 December
   // 2026). Everyone in the workspace sees the account; an Owner signs it in, chooses the repositories or signs it out.

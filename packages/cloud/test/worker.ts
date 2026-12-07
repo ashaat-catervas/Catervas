@@ -46,6 +46,11 @@ export const services = {
   modelKeysAsked: [] as string[],
   /** What OpenRouter's key exchange was sent, in order. */
   openRouterAsks: [] as { code: string; code_verifier: string; code_challenge_method: string }[],
+  /** What Catervas's stand-in sign-in relay offers, and the hand-overs it was asked to collect. */
+  relayApps: { google: false, cloudflare: false } as Record<string, boolean>,
+  relayCollects: [] as { code: string; verifier: string }[],
+  /** The stand-in WordPress site's account checks, by the user name and password they carried. */
+  wordpressChecks: [] as string[],
 };
 
 async function standInServices(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -87,6 +92,24 @@ async function standInServices(input: string | URL | Request, init?: RequestInit
     services.openRouterAsks.push(asked);
     if (asked.code !== "good-code") return json({ error: "bad code" }, 403);
     return json({ key: "sk-or-v1-stand-in-openrouter-key" });
+  }
+  // Catervas's sign-in relay: what it offers, and the hand-over of a finished sign-in with Google's own answer.
+  if (url.host === "auth.catervas.com" && url.pathname === "/apps") return json({ microsoft: false, slack: false, github: null, ...services.relayApps });
+  if (url.host === "auth.catervas.com" && url.pathname === "/collect" && request.method === "POST") {
+    const asked = (await request.json()) as { code: string; verifier: string };
+    services.relayCollects.push(asked);
+    if (asked.code !== "relay-code") return json({ relayError: "This sign-in has expired, or was already collected." }, 404);
+    return json({ access_token: "ya29.stand-in-google", refresh_token: "1//stand-in-renewal", expires_in: 3600, scope: "https://www.googleapis.com/auth/webmasters.readonly" }, 200, { "x-catervas-relay": "provider" });
+  }
+  // A WordPress site with application passwords, and the account Ada approves on it.
+  if (url.host === "wp.test" && url.pathname === "/wp-json/") {
+    return json({ authentication: { "application-passwords": { endpoints: { authorization: "https://wp.test/wp-admin/authorize-application.php" } } } });
+  }
+  if (url.host === "wp.test" && url.pathname === "/wp-json/wp/v2/users/me") {
+    const given = atob((request.headers.get("authorization") ?? "").replace(/^Basic /, ""));
+    services.wordpressChecks.push(given);
+    if (given !== "ada:abcdefghijklmnopqrstuvwx") return json({ code: "incorrect_password" }, 401);
+    return json({ name: "Ada Writer", slug: "ada", roles: ["author"], capabilities: { publish_posts: true } });
   }
   // A service of a person's own that takes a key rather than a browser sign-in, in the header its maker names.
   if (url.host === "keyed.test" && url.pathname === "/mcp") {

@@ -585,11 +585,12 @@ export function standInEnv(): Record<string, string> {
 
 /**
  * Whether a tool's own name, as the harness gives it, is read_goal or report_goal of the workspace connection, as
- * `isGoalToolName` on the daemon says: Claude Code writes "mcp__catervas-workspace__report_goal".
+ * `isGoalToolName` on the daemon says: Claude Code writes "mcp__catervas-workspace__report_goal". save_visibility_draft
+ * counts too, as `isSaveDraftToolName` on the daemon: it only keeps, as a page, a draft a person asked for in Visibility.
  */
 function isGoalTool(name: string | undefined): boolean {
   const match = typeof name === "string" ? /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name) : null;
-  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "read_goal" || match[2] === "report_goal");
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "read_goal" || match[2] === "report_goal" || match[2] === "save_visibility_draft");
 }
 
 /** A fingerprint of a tool's name and exactly what it was given. */

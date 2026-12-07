@@ -36,6 +36,14 @@ import { ObjectVault, type VaultEntry } from "./vault.js";
 import { AgentConnections, gitHubConfigOf, type Send } from "./agent-connections.js";
 import { Workspace, type WorkspaceNews } from "./workspace.js";
 import { workspaceRoutes } from "./workspace-routes.js";
+import { ConnectorSignIn, type PendingSignIn, type PendingSignIns } from "../../daemon/src/oauth.js";
+import { SIGN_IN_RELAY_URL, SignInRelay } from "../../daemon/src/sign-in-relay.js";
+import { GoogleApp } from "../../daemon/src/google.js";
+import { VISIBILITY_SIGN_IN, type Visibility } from "../../daemon/src/visibility.js";
+import { registerVisibilityRoutes } from "../../daemon/src/visibility-routes.js";
+import type { Wakeups } from "../../daemon/src/wakeups.js";
+import { ObjectSecrets, vaultKeyBytes } from "./vault.js";
+import { cloudVisibility, usesVisibility, VISIBILITY_TICK_MS } from "./visibility-cloud.js";
 import { WELCOME_PAGE_EMOJI, WELCOME_PAGE_NAME, welcomePageMarkdown } from "../../daemon/src/welcome-page.js";
 import { createKnowledgeBase } from "../../daemon/src/knowledge-base.js";
 import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
@@ -95,6 +103,10 @@ export interface CloudEnv {
    */
   AGENT_MODEL?: string;
   AGENT_EFFORT?: string;
+  /** OpenRouter's address, where a person signs in for Goose and for Visibility's AI answers; a stand-in in the tests. */
+  OPENROUTER_SITE?: string;
+  /** Catervas's sign-in relay, through which a workspace signs in to Google and Cloudflare. Left out, auth.catervas.com. */
+  SIGN_IN_RELAY_URL?: string;
 }
 
 /** The pieces a deployment plugs into a workspace's object. Each has a built-in piece. */
@@ -218,6 +230,8 @@ export const PEOPLE_HEADER = "x-catervas-people";
 
 /** Where among the object's own values the people of the workspace, and the containers running, are kept. */
 const PEOPLE_KEY = "catervas.people";
+/** The address people last reached the workspace at, such as https://app.catervas.com. */
+const ORIGIN_KEY = "catervas.origin";
 const RUNNING_KEY = "catervas.containers-running";
 /** The agents refused a waking for the workspace's cap, oldest first. Each is told when a place frees. */
 const WAITING_KEY = "catervas.containers-waiting";
@@ -307,6 +321,16 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
    * answer. Kept while the object is awake only: a question whose object was put away meanwhile is answered "no".
    */
   private readonly ownerQuestions = new Map<string, (allowed: boolean) => void>();
+  /** The workspace's sealed vault, read and written at once, once the deployment's key is read. */
+  private secretsMade: ObjectSecrets | null = null;
+  /** The workspace's own sign-ins to services through Catervas's sign-in relay, made once the vault opens. */
+  private signInMade: ConnectorSignIn | null = null;
+  /** Visibility, the workspace's SEO and AEO app, made the first time it is asked for. */
+  private visibilityMade: Promise<Visibility> | null = null;
+  /** The alarm's wake-up that looks whether a Visibility reading, report or question is due. */
+  private readonly visibilityWakeups: Wakeups;
+  /** What WordPress's sign-in came to, for the page the browser asks for next, kept a minute at most. */
+  private readonly wordPressResults = new Map<string, { title: string; detail: string; at: number }>();
 
   constructor(ctx: DurableObjectState, env: CloudEnv) {
     super(ctx, env);
@@ -348,6 +372,23 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       keepAlive: (work) => ctx.waitUntil(work),
     });
     this.routes = workspaceRoutes(this.workspace);
+    // Visibility's routes, the same as a person's own computer serves (visibility-routes.ts).
+    registerVisibilityRoutes(this.routes, {
+      visibility: async (id) => {
+        this.workspace.mustBe(id);
+        const visibility = await this.visibility();
+        this.wakeForVisibility();
+        return visibility;
+      },
+      whoAsks: (request) => {
+        const id = request.person?.id;
+        if (!id) throw new CatervasError(401, "Not signed in.");
+        const known = (ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? []).find((person) => person.id === id);
+        return { id, name: known?.name ?? "Owner" };
+      },
+    });
+    this.visibilityWakeups = this.wakeups.wakeupsFor("visibility", () => this.visibilityTick(), Date.now);
+    this.visibilityWakeups.start();
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     // An object woken for any reason carries on with what its notices and jobs were doing.
     if (this.workspace.specOrNull()) this.workspace.boot();
@@ -644,6 +685,7 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     } catch {
       // Emptied already by an earlier forget, in this same run of the object.
     }
+    this.visibilityWakeups.close();
     this.workspace.close();
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, "This workspace was deleted.");
     if (spec) await this.workspace.bytes.removeGroup(spec.id);
@@ -1118,6 +1160,155 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     this.ctx.storage.kv.put(ACCEPTED_KEY, all);
   }
 
+  // The workspace's own sign-ins, and Visibility (owner, 6 December 2026: "take them to production").
+
+  /** The workspace's sealed vault, read and written at once, as the daemon's code that keeps sign-ins needs. */
+  private async secrets(): Promise<ObjectSecrets> {
+    if (this.secretsMade) return this.secretsMade;
+    const key = await vaultKeyBytes(this.env.VAULT_KEY);
+    if (!key) throw new CatervasError(503, "This deployment has no vault key, so it cannot keep sign-ins.");
+    this.secretsMade = new ObjectSecrets(this.ctx.storage.kv, key);
+    return this.secretsMade;
+  }
+
+  /** The address people reach Catervas at, as the last call to this workspace came. */
+  private origin(): string {
+    return this.ctx.storage.kv.get<string>(ORIGIN_KEY) ?? "https://catervas.invalid";
+  }
+
+  /**
+   * The workspace's own sign-ins to services, such as Google's Search Console for Visibility, made through Catervas's
+   * sign-in relay: the cloud offers no apps of a person's own. The browser comes back to an address inside the
+   * workspace, which the Worker passes here. Sign-ins under way are kept sealed, because the object may be put away
+   * before the browser is back.
+   */
+  async workspaceSignIn(): Promise<ConnectorSignIn> {
+    if (this.signInMade) return this.signInMade;
+    const secrets = await this.secrets();
+    const prefix = "oauth-pending/";
+    const pending: PendingSignIns = {
+      get: (state) => {
+        const kept = secrets.get(prefix + state);
+        return kept ? (JSON.parse(kept) as PendingSignIn) : undefined;
+      },
+      set: (state, entry) => secrets.set(prefix + state, JSON.stringify(entry)),
+      delete: (state) => secrets.removePrefix(prefix + state),
+      entries: () =>
+        this.vault.names(prefix).flatMap((name) => {
+          const entry = pending.get(name.slice(prefix.length));
+          return entry ? [[name.slice(prefix.length), entry] as [string, PendingSignIn]] : [];
+        }),
+    };
+    const send = this.send();
+    const relay = new SignInRelay(this.env.SIGN_IN_RELAY_URL || SIGN_IN_RELAY_URL, send);
+    // No Google app of its own: a Google sign-in goes through the relay, and only ever to Google's services.
+    this.signInMade = new ConnectorSignIn(secrets, () => `${this.origin()}/api/groups/${encodeURIComponent(this.workspace.spec().id)}/oauth/callback`, {
+      pending,
+      fetch: send,
+      relay,
+      google: new GoogleApp(null),
+    });
+    return this.signInMade;
+  }
+
+  /** The browser came back from a service the workspace signs in to through the relay. */
+  async completeWorkspaceSignIn(state: string, code: string, iss?: string): Promise<Answer<{ connector: string }>> {
+    return guarded(async () => {
+      const done = await (await this.workspaceSignIn()).complete(state, code, iss);
+      if (done.connector === VISIBILITY_SIGN_IN) {
+        (await this.visibility()).connected(this.workspace.spec().id);
+        this.wakeForVisibility();
+        return { connector: "Google Search Console" };
+      }
+      return { connector: done.connector };
+    });
+  }
+
+  private send(): typeof fetch {
+    return (this.pieces().send ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init))) as typeof fetch;
+  }
+
+  /** The workspace's Visibility, made the first time it is asked for, once the vault opens. */
+  private visibility(): Promise<Visibility> {
+    this.visibilityMade ??= (async () => {
+      const secrets = await this.secrets();
+      const signIn = await this.workspaceSignIn();
+      const config = await gitHubConfigOf(this.env);
+      return cloudVisibility({
+        workspace: this.workspace,
+        members: () => this.pieces().agents.members(this.workspace.spec().id),
+        secrets,
+        signIn,
+        origin: () => this.origin(),
+        gitHubAccount: () => ({ signedIn: this.vault.entry("github-token") !== null, repositories: this.ctx.storage.kv.get<string[]>(GITHUB_REPOSITORIES) ?? [] }),
+        gitHubToken: async () => this.gitHubSignIn().gitHubToken(await gitHubConfigOf(this.env)),
+        githubApi: config.apiUrl,
+        githubWeb: config.webUrl,
+        ...(this.env.OPENROUTER_SITE && { openRouterUrl: this.env.OPENROUTER_SITE }),
+        send: this.send(),
+      });
+    })();
+    this.visibilityMade.catch(() => {
+      this.visibilityMade = null;
+    });
+    return this.visibilityMade;
+  }
+
+  /** Wake the workspace now and then while it uses Visibility, to look whether something is due. */
+  private wakeForVisibility(): void {
+    if (!this.visibilityWakeups.has("tick") && usesVisibility(this.workspace)) this.visibilityWakeups.set("tick", Date.now() + VISIBILITY_TICK_MS);
+  }
+
+  /**
+   * The alarm's look at Visibility: the daily reading from Google, the weekly page, the week's AI questions and the
+   * pull requests of posts that wait for a merge are each due at their own time, which Visibility checks itself, as
+   * a person's own computer does once a minute.
+   */
+  private visibilityTick(): void {
+    if (!usesVisibility(this.workspace)) return;
+    this.visibilityWakeups.set("tick", Date.now() + VISIBILITY_TICK_MS);
+    this.ctx.waitUntil(
+      this.visibility()
+        .then((visibility) => visibility.tick())
+        .catch((error) => console.error(`Visibility's look at what is due met an error: ${(error as Error).message}`)),
+    );
+  }
+
+  /** OpenRouter sent the browser back: trade the code for the workspace's key. */
+  async completeVisibilityOpenRouter(state: string, code: string): Promise<Answer<{ done: true }>> {
+    return guarded(async () => {
+      const ai = (await this.visibility()).ai;
+      if (!ai) throw new CatervasError(404, "This Catervas does not ask AI assistants for Visibility.");
+      await ai.completeSignIn(state, code);
+      this.wakeForVisibility();
+      return { done: true as const };
+    });
+  }
+
+  /**
+   * WordPress sent the browser back with the account's name and its new application password. The result is kept a
+   * minute for the page the browser asks for next, at the same address without the password.
+   */
+  async completeVisibilityWordPress(state: string, query: { user_login?: string; password?: string; site_url?: string; rejected?: string }): Promise<void> {
+    const now = Date.now();
+    for (const [key, kept] of this.wordPressResults) if (kept.at + 60_000 < now) this.wordPressResults.delete(key);
+    try {
+      const wordpress = (await this.visibility()).drafts?.wordpressOf();
+      if (!wordpress) throw new CatervasError(404, "This Catervas does not publish to WordPress.");
+      const person = await wordpress.completeSignIn(state, query);
+      this.wordPressResults.set(state, { title: "Connected", detail: `WordPress is connected as ${person.name}. Posts you publish from Visibility name you as the author. You can close this tab.`, at: now });
+    } catch (failure) {
+      this.wordPressResults.set(state, { title: "Not connected", detail: (failure as Error).message, at: now });
+    }
+  }
+
+  /** What WordPress's sign-in came to, once. */
+  async wordPressResult(state: string): Promise<{ title: string; detail: string }> {
+    const kept = this.wordPressResults.get(state);
+    this.wordPressResults.delete(state);
+    return kept ?? { title: "Not connected", detail: "WordPress did not finish the sign-in. You can close this tab and press Connect WordPress again." };
+  }
+
   // Called by Cloudflare.
 
   async fetch(request: Request): Promise<Response> {
@@ -1126,6 +1317,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     const people = request.headers.get(PEOPLE_HEADER);
     if (people !== null) this.addPeople(JSON.parse(people) as KanbanPerson[]);
     const url = new URL(request.url);
+    // The address people reach Catervas at, for the pages other sites send the browser back to.
+    if (url.origin !== this.ctx.storage.kv.get<string>(ORIGIN_KEY)) this.ctx.storage.kv.put(ORIGIN_KEY, url.origin);
     if (/^\/api\/groups\/[^/]+\/stream$/.test(url.pathname)) return this.openStream(request, person.id);
     const answer = await answerFetch(this.routes, request, {
       tooLarge,
@@ -1292,7 +1485,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
             },
           }),
       };
-    }, this.workspace.notices);
+      // read_visibility and save_visibility_draft, where the deployment can open the vault that Visibility needs.
+    }, this.workspace.notices, await this.visibility().catch(() => undefined));
     await registerWhiteboardMcp(table, this.whiteboardHost(), (agentId) => {
       const found = mirror(agentId);
       return { agentId, agentName: found.name, groupId: groupId(), fullAccess: found.approvals === "auto-all", ask: (question, kind) => this.askOwner(agentId, question, kind) };
