@@ -1,17 +1,16 @@
+import { GitHubMark } from "./WorkspaceGitHub";
+import { ConnectorsSymbol, SkillsSymbol } from "./placeSymbols";
 import {
-  BookOpen,
   Box,
   ChevronRight,
   Copy,
   Download,
   FileCode,
   FileText,
-  GitBranch,
   GitPullRequest,
   Info,
   KeyRound,
   Layers,
-  Plug,
   Power,
   Settings2,
   ShieldCheck,
@@ -103,7 +102,7 @@ const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode }[] = [
   { id: "details", label: "Details", icon: <Info size={15} aria-hidden /> },
   { id: "general", label: "General", icon: <Settings2 size={15} aria-hidden /> },
   { id: "instructions", label: "Instructions", icon: <FileText size={15} aria-hidden /> },
-  { id: "access", label: "Access", icon: <Plug size={15} aria-hidden /> },
+  { id: "access", label: "Access", icon: <ConnectorsSymbol size={17} /> },
   { id: "harness", label: "Agent program", icon: <SlidersHorizontal size={15} aria-hidden /> },
   { id: "safety", label: "Safety", icon: <ShieldCheck size={15} aria-hidden /> },
   { id: "manage", label: "Manage", icon: <Copy size={15} aria-hidden /> },
@@ -294,14 +293,14 @@ export function Settings({
         )}
 
         {show("access") && cloud && (
-          <Section title="Access" icon={<Plug size={15} aria-hidden />}>
+          <Section title="Access" icon={<ConnectorsSymbol size={17} />}>
             <p className="text-[13px] text-ink-2">{CLOUD_ACCESS_WORDS}</p>
           </Section>
         )}
         {show("access") && !cloud && <>
         <Section
           title="GitHub"
-          icon={<GitBranch size={15} aria-hidden />}
+          icon={<GitHubMark size={15} />}
           info={
             "The GitHub account this agent acts as. Its commits carry that account's name." +
             (agent.group ? ` With no account of its own, it acts as the account of the workspace “${agent.group.name}”.` : "")
@@ -312,7 +311,7 @@ export function Settings({
 
         <Section
           title="Connectors"
-          icon={<Plug size={15} aria-hidden />}
+          icon={<ConnectorsSymbol size={17} />}
           hint="A new one restarts the agent, and its task carries on."
           info={
             "Outside services this agent can use. Each is this agent's own, with its own account. Changes apply the next time the agent is started." +
@@ -342,7 +341,7 @@ export function Settings({
 
         <Section
           title="Skills"
-          icon={<BookOpen size={15} aria-hidden />}
+          icon={<SkillsSymbol size={17} />}
           hint="Changes apply on the next start."
           info={
             "Sets of instructions this agent can call on. Changes apply the next time the agent is started." +
@@ -1340,7 +1339,7 @@ export function Skills({
         <p className="text-[13px] text-ink-3">No skills are switched on yet.</p>
       )}
       <Button
-        icon={<BookOpen size={14} aria-hidden />}
+        icon={<SkillsSymbol size={16} />}
         aria-expanded={onBrowse ? undefined : browsing}
         onClick={() => (onBrowse ? onBrowse() : setBrowsing(!browsing))}
       >
@@ -2350,6 +2349,13 @@ function ContainerLimits({ agent }: { agent: AgentView }) {
  * One card of settings: a symbol, a title, at most one short line, and the
  * controls. A longer explanation waits behind the ⓘ beside the title.
  */
+/** The symbols beside the rows of Details that name a thing with a symbol of its own, as everywhere else. */
+const DETAIL_SYMBOLS: Record<string, React.ReactNode> = {
+  GitHub: <GitHubMark size={14} />,
+  Connectors: <ConnectorsSymbol size={15} />,
+  Skills: <SkillsSymbol size={15} />,
+};
+
 /**
  * What there is to know about an agent at a glance: the facts that lists and
  * headers leave out, so that they show only names and states.
@@ -2423,7 +2429,10 @@ function Details({ agent }: { agent: AgentView }) {
       <dl className="divide-y divide-line text-[13px]">
         {rows.map(([label, value]) => (
           <div key={label} className="grid grid-cols-[136px_minmax(0,1fr)] gap-3 py-2 max-sm:grid-cols-1 max-sm:gap-0.5">
-            <dt className="text-ink-3">{label}</dt>
+            <dt className="flex items-center gap-1.5 text-ink-3">
+              {DETAIL_SYMBOLS[label]}
+              {label}
+            </dt>
             <dd className="min-w-0 text-ink">{value}</dd>
           </div>
         ))}

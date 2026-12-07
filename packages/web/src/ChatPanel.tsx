@@ -1,4 +1,5 @@
-import { BookOpen, Bot, Box, Check, ChevronDown, Circle, Download, FileText, Globe, LoaderCircle, Paperclip, Pencil, Plug, Sparkles, SquareTerminal, X } from "lucide-react";
+import { ConnectorsSymbol, SkillsSymbol } from "./placeSymbols";
+import { Bot, Box, Check, ChevronDown, Circle, Download, FileText, Globe, LoaderCircle, Paperclip, Pencil, Sparkles, SquareTerminal, X } from "lucide-react";
 import { attachmentKind, attachmentSize, type ConversationOutput, type ConversationOverview, type StoredEvent } from "@catervas/core";
 import type { AgentView } from "@catervas/daemon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -113,7 +114,7 @@ export function ChatPanel({
             {overview.uploads.length > 0 && <Used icon={<Paperclip size={15} aria-hidden />} label="Uploads" value={more(overview.uploads)} />}
             {connectors.length > 0 && (
               <Used
-                icon={<Plug size={15} aria-hidden />}
+                icon={<ConnectorsSymbol size={17} />}
                 label="Connectors"
                 value={
                   <span className="flex items-center gap-1" title={connectors.join(", ")}>
@@ -127,7 +128,7 @@ export function ChatPanel({
               />
             )}
             {web !== "" && <Used icon={<Globe size={15} aria-hidden />} label="Web" value={web} />}
-            {overview.skills.length > 0 && <Used icon={<BookOpen size={15} aria-hidden />} label="Skills" value={more(overview.skills)} />}
+            {overview.skills.length > 0 && <Used icon={<SkillsSymbol size={17} />} label="Skills" value={more(overview.skills)} />}
           </dl>
         </Section>
       )}

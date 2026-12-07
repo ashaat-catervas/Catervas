@@ -1,4 +1,5 @@
-import { Copy, ExternalLink, Plug } from "lucide-react";
+import { ConnectorsSymbol } from "./placeSymbols";
+import { Copy, ExternalLink } from "lucide-react";
 import { GitHubMark } from "./WorkspaceGitHub";
 import { useEffect, useState } from "react";
 import type { AgentView } from "@catervas/daemon";
@@ -49,7 +50,7 @@ export function CloudConnections({ agent }: { agent: AgentView }) {
           )}
         </div>
       </Panel>
-      <Panel title="Connectors" icon={<Plug size={14} aria-hidden />} count={held.connectors.length}>
+      <Panel title="Connectors" icon={<ConnectorsSymbol size={16} />} count={held.connectors.length}>
         {held.connectors.length === 0 ? (
           <p className="px-4 py-4 text-[13px] text-ink-2">
             No connectors yet. A connector lets the agent use a service, such as Notion.

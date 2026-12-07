@@ -1,4 +1,5 @@
-import { Plug, Search } from "lucide-react";
+import { ConnectorsSymbol } from "./placeSymbols";
+import { Search } from "lucide-react";
 import { ServiceLogo } from "./Catalog";
 import { useEffect, useMemo, useState } from "react";
 import type { AgentView, CatalogEntry } from "@catervas/daemon";
@@ -67,7 +68,7 @@ export function AddCloudConnector({ agent, has }: { agent: AgentView; has: strin
   }
 
   return (
-    <Panel title="Add a connector" icon={<Plug size={14} aria-hidden />} count={offered.length}>
+    <Panel title="Add a connector" icon={<ConnectorsSymbol size={16} />} count={offered.length}>
       {said && (
         <p role="status" className="mx-4 mt-4 rounded-[6px] border border-line-mid px-3 py-2 text-[13px] text-ink-2">
           {said}

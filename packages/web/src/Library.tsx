@@ -1,4 +1,5 @@
-import { ArrowLeft, BookOpen, ChevronDown, MoreHorizontal, Plug } from "lucide-react";
+import { ConnectorsSymbol, SkillsSymbol } from "./placeSymbols";
+import { ArrowLeft, ChevronDown, MoreHorizontal } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import type { ConnectorConfig } from "@catervas/core";
 import type {
@@ -388,7 +389,7 @@ function SkillMark({ size = 36 }: { size?: number }) {
       className="inline-flex shrink-0 items-center justify-center rounded-md border border-line bg-sunken text-ink-2"
       style={{ width: size, height: size }}
     >
-      <BookOpen size={size * 0.46} />
+      <SkillsSymbol size={size * 0.6} />
     </span>
   );
 }
@@ -416,10 +417,10 @@ function AddMenu({ onAdd }: { onAdd: (what: "connector" | "skill") => void }) {
       </button>
       {open && (
         <FloatingMenu at={anchorBelow(opener.current, 240)} width={240} label="Add" opener={opener} onClose={close}>
-          <MenuItem icon={<Plug size={14} />} onSelect={() => (setOpen(false), onAdd("connector"))}>
+          <MenuItem icon={<ConnectorsSymbol size={16} />} onSelect={() => (setOpen(false), onAdd("connector"))}>
             A connector by its address
           </MenuItem>
-          <MenuItem icon={<BookOpen size={14} />} onSelect={() => (setOpen(false), onAdd("skill"))}>
+          <MenuItem icon={<SkillsSymbol size={16} />} onSelect={() => (setOpen(false), onAdd("skill"))}>
             A skill you write
           </MenuItem>
         </FloatingMenu>
