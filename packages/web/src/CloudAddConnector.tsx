@@ -49,6 +49,8 @@ export function AddCloudConnector({ agent, has }: { agent: AgentView; has: strin
   }, []);
   const offered = useMemo(() => connectorsToOffer(library, has, typed), [library, has, typed]);
   const shown = typed.trim() === "" ? offered.slice(0, SHOWN_AT_FIRST) : offered;
+  // The count the search box gives is the count it searches: the connectors the agent does not have yet.
+  const toAdd = useMemo(() => connectorsToOffer(library, has, "").length, [library, has]);
 
   async function add(entry: CatalogEntry) {
     const needs = entry.connector.secrets;
@@ -84,7 +86,7 @@ export function AddCloudConnector({ agent, has }: { agent: AgentView; has: strin
             className={`${FIELD} w-full pl-8`}
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
-            placeholder={`Search ${library.length} connectors`}
+            placeholder={`Search ${toAdd} connectors`}
           />
         </label>
       </div>

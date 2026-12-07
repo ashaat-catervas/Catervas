@@ -38,6 +38,8 @@ export function CloudSkills({ agent }: { agent: AgentView }) {
   const titleOf = (name: string) => library.find((skill) => skill.name === name)?.title ?? name;
   const offered = useMemo(() => skillsToOffer(library, agent.skills, typed), [library, agent.skills, typed]);
   const shown = typed.trim() === "" ? offered.slice(0, SHOWN_AT_FIRST) : offered;
+  // The count the search box gives is the count it searches: the skills the agent does not have yet.
+  const toAdd = useMemo(() => skillsToOffer(library, agent.skills, "").length, [library, agent.skills]);
 
   async function change(name: string, has: boolean) {
     setBusy(name);
@@ -90,7 +92,7 @@ export function CloudSkills({ agent }: { agent: AgentView }) {
                 className={`${FIELD} w-full pl-8`}
                 value={typed}
                 onChange={(event) => setTyped(event.target.value)}
-                placeholder={`Search ${library.length} skills`}
+                placeholder={`Search ${toAdd} skills`}
               />
             </label>
           </div>

@@ -1433,8 +1433,9 @@ function InstructionFiles({
       {added.map((file) => (
         <InstructionsCard key={`${agent.id}-${file.id}`} agent={agent} file={file} onSaved={onSaved} removable />
       ))}
-      {/* Where no more files can be added, nothing is said: the one file above is all there is. */}
       {canAdd && <AddFileCard agent={agent} taken={added.map((file) => file.label)} onSaved={onSaved} />}
+      {/* A limit a person cannot guess is said in one line. Elsewhere the one file above is all there is. */}
+      {!canAdd && cloud && <p className="text-[12px] text-ink-3">More files, such as RULES.md, work only for an agent on your own computer.</p>}
     </>
   );
 }
@@ -2430,7 +2431,10 @@ function Details({ agent }: { agent: AgentView }) {
         {rows.map(([label, value]) => (
           <div key={label} className="grid grid-cols-[136px_minmax(0,1fr)] gap-3 py-2 max-sm:grid-cols-1 max-sm:gap-0.5">
             <dt className="flex items-center gap-1.5 text-ink-3">
-              {DETAIL_SYMBOLS[label]}
+              {/* Every label keeps the same slot for a symbol, so that the labels stay in one line. */}
+              <span aria-hidden className="inline-flex w-4 shrink-0 justify-center">
+                {DETAIL_SYMBOLS[label]}
+              </span>
               {label}
             </dt>
             <dd className="min-w-0 text-ink">{value}</dd>

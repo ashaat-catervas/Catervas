@@ -139,7 +139,7 @@ export function AddOwnCloudConnector({ agent }: { agent: AgentView }) {
           void add();
         }}
       >
-        <p className="text-ink-2">You need the address of its MCP server, or the command that starts it.</p>
+        <p className="text-ink-2">You need the address of the service's MCP server, or the command that starts its program.</p>
         {said && (
           <p role="status" className="rounded-[6px] border border-line-mid px-3 py-2 text-ink-2">
             {said}
