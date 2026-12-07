@@ -1,17 +1,17 @@
-import { Copy, ExternalLink, X } from "lucide-react";
+import { Check, Copy, ExternalLink, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { GroupView } from "@catervas/daemon";
 import { afterCheck, attemptWords, GITHUB_CHECK_MS, type GitHubAttempt } from "./cloudSignIn";
 import { Modal } from "./Directory";
 import { store, type CloudWorkspaceGitHub } from "./store";
 import { Button, ConfirmButton, FIELD } from "./ui";
-import { GitHubMark } from "./WorkspaceGitHub";
+import { GitHubHeading, GitHubMark, withGitHubMarks } from "./WorkspaceGitHub";
 
 /** The words of the workspace's GitHub panel in the cloud, kept together so that the tests can read them. */
 export const CLOUD_GITHUB_WORDS = {
-  connect: "Connect GitHub",
-  explain:
-    "The workspace's agents act as this account on GitHub, unless an agent has a GitHub sign-in of its own. GitHub shows a short code here, and you confirm it on github.com.",
+  /** The tab row's button, beside GitHub's mark, while the workspace has no account. Its label says "Connect GitHub". */
+  connect: "Connect",
+  explain: "The agents act as this account on GitHub, unless an agent has its own GitHub sign-in.",
   ownerOnly: "Only an Owner of the workspace can connect GitHub.",
   allRepositories: "The agents may work on every repository that the account can reach.",
   someRepositories: "The agents may work only on these repositories:",
@@ -19,7 +19,9 @@ export const CLOUD_GITHUB_WORDS = {
   choose: (count: number) => `Choose one of ${count} repositories`,
   noneListed: "GitHub lists no repositories for this account through Catervas's app yet.",
   allChosen: "Every repository the account reaches is chosen.",
-  more: "Give Catervas's GitHub app more repositories on GitHub",
+  /** The link's words beside GitHub's mark; `moreTitle` is its full label. */
+  more: "Give the app more repositories",
+  moreTitle: "Give Catervas's GitHub app more repositories on GitHub",
 };
 
 /**
@@ -33,7 +35,7 @@ export function CloudWorkspaceGitHubButton({ group, owner }: { group: GroupView;
   useEffect(() => {
     void store.workspaceGitHub(group.id).then((got) => got && setStatus(got));
   }, [group.id]);
-  const login = status?.signedIn ? (status.login ?? "GitHub") : null;
+  const login = status?.signedIn ? (status.login ?? "Signed in") : null;
   const label = login ? `GitHub: ${group.name} acts as ${login}` : "Connect GitHub to this workspace";
   return (
     <>
@@ -72,28 +74,12 @@ export function CloudWorkspaceGitHubPanel({
   const signedIn = status?.signedIn === true;
   return (
     <div className="space-y-4 pr-8">
-      <div className="flex items-center gap-3">
-        <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border border-line-mid bg-raised text-ink">
-          <GitHubMark size={20} />
-        </span>
-        <div className="min-w-0">
-          <h2 className="text-[16px] font-semibold">GitHub</h2>
-          <p className="truncate text-[12px] text-ink-2">
-            {signedIn ? (
-              <>
-                {group.name} is signed in as <span className="font-medium text-ink">{status?.login ?? "a GitHub account"}</span>
-              </>
-            ) : (
-              `${group.name} has no GitHub account yet.`
-            )}
-          </p>
-        </div>
-      </div>
-      <p className="text-ink-2">{CLOUD_GITHUB_WORDS.explain}</p>
+      <GitHubHeading login={signedIn ? (status?.login ?? "an account") : null} />
+      <p className="text-ink-2">{withGitHubMarks(CLOUD_GITHUB_WORDS.explain)}</p>
       {owner ? (
         <SignIn groupId={group.id} signedIn={signedIn} onStatus={onStatus} />
       ) : (
-        <p className="text-ink-3">{CLOUD_GITHUB_WORDS.ownerOnly}</p>
+        <p className="text-ink-3">{withGitHubMarks(CLOUD_GITHUB_WORDS.ownerOnly)}</p>
       )}
       {signedIn && status && <Repositories groupId={group.id} owner={owner} status={status} onStatus={onStatus} />}
     </div>
@@ -126,8 +112,16 @@ function SignIn({ groupId, signedIn, onStatus }: { groupId: string; signedIn: bo
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant={signedIn ? "plain" : "primary"} onClick={() => void begin()} disabled={starting || attempt?.status === "waiting"} aria-busy={starting}>
-          {signedIn ? "Sign in again" : "Sign in to GitHub"}
+        <Button
+          variant={signedIn ? "plain" : "primary"}
+          icon={<GitHubMark size={14} />}
+          aria-label={signedIn ? "Sign in to GitHub again" : "Sign in to GitHub"}
+          title={signedIn ? "Sign in to GitHub again" : "Sign in to GitHub"}
+          onClick={() => void begin()}
+          disabled={starting || attempt?.status === "waiting"}
+          aria-busy={starting}
+        >
+          {signedIn ? "Sign in again" : "Sign in"}
         </Button>
         {signedIn && (
           <ConfirmButton
@@ -146,18 +140,27 @@ function SignIn({ groupId, signedIn, onStatus }: { groupId: string; signedIn: bo
               <span className="font-mono text-[18px] font-semibold tracking-[0.15em]">{attempt.userCode}</span>
               <Button
                 variant="quiet"
-                icon={<Copy size={13} aria-hidden />}
+                iconOnly
+                aria-label={copied ? "Copied" : "Copy the code"}
+                title={copied ? "Copied" : "Copy the code"}
+                icon={copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
                 onClick={() => void navigator.clipboard.writeText(attempt.userCode).then(() => setCopied(true), () => undefined)}
+              />
+              <a
+                href={attempt.verificationUri}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Open GitHub"
+                title="Open GitHub"
+                className="inline-flex items-center gap-1.5 text-[13px] font-medium underline underline-offset-2"
               >
-                {copied ? "Copied" : "Copy"}
-              </Button>
-              <a href={attempt.verificationUri} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[13px] underline underline-offset-2">
-                Open GitHub
+                <GitHubMark size={14} />
+                Open
                 <ExternalLink size={12} aria-hidden />
               </a>
             </p>
           )}
-          <p className={attempt.status === "failed" ? "text-fail-ink" : "text-ink-2"}>{attemptWords(attempt)}</p>
+          <p className={attempt.status === "failed" ? "text-fail-ink" : "text-ink-2"}>{withGitHubMarks(attemptWords(attempt))}</p>
         </div>
       )}
     </div>
@@ -196,7 +199,7 @@ function Repositories({
             <li key={each} className="flex items-center gap-2 text-[13px]">
               <span className="min-w-0 flex-1 truncate font-mono">{each}</span>
               {owner && (
-                <Button variant="quiet" iconOnly aria-label={`Remove ${each}`} icon={<X size={14} aria-hidden />} onClick={() => void save(status.repositories.filter((name) => name !== each))} />
+                <Button variant="quiet" iconOnly aria-label={`Remove ${each}`} title={`Remove ${each}`} icon={<X size={14} aria-hidden />} onClick={() => void save(status.repositories.filter((name) => name !== each))} />
               )}
             </li>
           ))}
@@ -224,11 +227,11 @@ export function RepositoryPicker({
   onChoose: (name: string) => void;
   onAdd: (name: string) => void;
 }) {
-  if (choices === null) return <p className="text-ink-3">{CLOUD_GITHUB_WORDS.reading}</p>;
+  if (choices === null) return <p className="text-ink-3">{withGitHubMarks(CLOUD_GITHUB_WORDS.reading)}</p>;
   return (
     <div className="space-y-2">
       {offered.length === 0 ? (
-        <p className="text-ink-3">{choices.repositories.length === 0 ? CLOUD_GITHUB_WORDS.noneListed : CLOUD_GITHUB_WORDS.allChosen}</p>
+        <p className="text-ink-3">{withGitHubMarks(choices.repositories.length === 0 ? CLOUD_GITHUB_WORDS.noneListed : CLOUD_GITHUB_WORDS.allChosen)}</p>
       ) : (
         <form
           className="flex flex-wrap items-center gap-2"
@@ -255,7 +258,14 @@ export function RepositoryPicker({
         </form>
       )}
       {choices.moreOnGitHub && (
-        <a href={choices.moreOnGitHub} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[13px] underline underline-offset-2">
+        <a
+          href={choices.moreOnGitHub}
+          target="_blank"
+          rel="noreferrer"
+          title={CLOUD_GITHUB_WORDS.moreTitle}
+          className="inline-flex items-center gap-1.5 text-[13px] underline underline-offset-2"
+        >
+          <GitHubMark size={13} />
           {CLOUD_GITHUB_WORDS.more}
           <ExternalLink size={12} aria-hidden />
         </a>

@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { FirstUseView, GroupView } from "@catervas/daemon";
 import { checklistChosen, checklistWorkspace, stepsFor, type Seen } from "../src/firstUse.js";
-import { CHECKLIST_WORDS } from "../src/FirstUse";
-import { gitHubWay } from "../src/GitHubConnect";
+import { CHECKLIST_WORDS, START_WORDS } from "../src/FirstUse";
+import { gitHubWay, withoutGitHub } from "../src/GitHubConnect";
+import { CHOICES } from "../src/firstUse.js";
 
 // The owner's faults of 6 December 2026 in Catervas Cloud: the welcome page offered agents in two places and a GitHub
 // step with no button, the checklist lived on that page instead of the workspace's Home, and a hidden checklist could
@@ -78,5 +79,36 @@ describe("the checklist", () => {
     expect(checklistChosen(firstUse({ hidden: true }))).toBe(true);
     expect(checklistChosen(firstUse({ use: null }))).toBe(false);
     expect(CHECKLIST_WORDS.hidden).toMatch(/First steps/);
+  });
+});
+
+// The owner asked on 7 December 2026 for fewer words and more symbols, and no explaining of what is obvious.
+describe("the start page's and the checklist's words", () => {
+  it("shows GitHub's mark in place of the word in its buttons, and keeps the word as their label", () => {
+    expect(withoutGitHub("Connect GitHub")).toBe("Connect");
+    expect(withoutGitHub("Choose one")).toBe("Choose one");
+    expect(source("GitHubConnect.tsx")).toMatch(/"aria-label": label, title: label/);
+    expect(source("FirstUse.tsx")).toMatch(/Connect <GitHubMark size=\{18\} label="GitHub"/);
+  });
+
+  it("keeps one line under the heading and one short line or none under each step", () => {
+    expect(START_WORDS.lead.length).toBeLessThanOrEqual(100);
+    for (const choice of CHOICES) expect(choice.line.length).toBeLessThanOrEqual(60);
+    for (const use of CHOICES.map((choice) => choice.id))
+      for (const cloud of [true, false]) {
+        const g = group("g", []);
+        for (const step of stepsFor(use, seen({ groups: [g], workspaceGitHub: cloud }))) expect(step.explain.length, step.id).toBeLessThanOrEqual(110);
+      }
+  });
+
+  it("still says that Catervas provides no AI model where an AI account is asked for", () => {
+    for (const cloud of [true, false]) {
+      const step = stepsFor("other", seen({ groups: [group("g", [])], workspaceGitHub: cloud })).find((each) => each.id === "sign-in")!;
+      expect(step.explain).toMatch(/Catervas provides no AI model/);
+    }
+  });
+
+  it("hides the checklist with a close symbol that keeps its words as its label and tooltip", () => {
+    expect(source("FirstUse.tsx")).toMatch(/iconOnly aria-label="Hide the checklist" title="Hide the checklist"/);
   });
 });
