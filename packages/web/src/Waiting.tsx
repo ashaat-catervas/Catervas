@@ -104,7 +104,7 @@ export function WaitingOnYou({
           </nav>
         )}
         {decisions.length > 0 && groupId !== null && (
-          <Section id="waiting-decisions" title="Decisions" hint="Pick one of the answers the agent offers. Add a note if you want to say more." count={decisions.length}>
+          <Section id="waiting-decisions" title="Decisions" hint="Pick one of the answers the agent offers, or write your own answer." count={decisions.length}>
             {cardItems(decisions, groupId, youId)}
           </Section>
         )}

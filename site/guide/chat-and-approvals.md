@@ -251,13 +251,13 @@ In each section, the newest request is at the top and the oldest is at the botto
 | What the agent needs | How you answer |
 | --- | --- |
 | Your own words | Write in the box and press **Send answer** |
-| One of a few choices | Press the choice. Where you can choose several, tick them and press **Send answer** |
-| Yes or no | Press **Yes** or **No** |
-| Something you must do | Do it, then press the button, such as **I made the Discord app** |
+| One of a few choices | Press the choice. Where you can choose several, tick them and press **Send answer**. If no choice fits, write in the box **Or write your own answer** and press **Send my answer** |
+| Yes or no | Press **Yes** or **No**. Or write your own answer in the box and press **Send my answer** |
+| Something you must do | Do it, then press the button, such as **I made the Discord app**. Or write in the box and press **Send reply**, and the card stays open |
 
 The same card also shows in the chat that the agent asked from, under its reply, with the same buttons. So you can answer it in the chat or on **Waiting on you**. In both cases, Catervas marks the question as answered in both places at once. The agent gets your answer one time only.
 
-**Add a note** opens a box for a few words that go with a choice, a yes or no, or a finished task. Your answer goes directly back to the conversation that the agent asked from, so the agent continues where it stopped. If that agent is no longer in the workspace, your answer goes to the workspace's agent instead, and the card says so. Catervas also writes the answer on the card as a comment and moves the card to the board's **Done** column.
+Each card has a box for your own words. If you write in the box and then press a choice, **Yes**, **No** or the button of a task, your words go with that answer as a note. If you write in the box and press **Send my answer**, your words are the whole answer, and the agent knows that you chose none of its choices. On a task, **Send reply** sends your words to the agent, and the card stays on the page until you press the button. Your answer goes directly back to the conversation that the agent asked from, so the agent continues where it stopped. If that agent is no longer in the workspace, your answer goes to the workspace's agent instead, and the card says so. Catervas also writes the answer on the card as a comment and moves the card to the board's **Done** column.
 
 **Waiting on you** also lists the other cards on the workspace's board that someone gave to you and that are not done yet. An example is the cards in a column for your own tasks. Each of these cards has a box for a reply and a **Mark as done** button. The reply reaches the agent that made the card. If that agent left, the reply reaches the workspace's agent. **Open the card** opens the card on the board.
 
@@ -271,7 +271,7 @@ When you talk with an agent, it can ask you a quick question at once, such as wh
 - a few choices, of which you tick several
 - **Yes** and **No**
 
-If the card holds one question with one answer, a press on a choice sends it at once. In other cases, choose an answer for every question and press **Send answers**. A question with choices also has a box, **Or write your own answer**, for when no choice fits.
+If the card holds one question with one answer, a press on a choice sends it at once. In other cases, choose an answer for every question and press **Send answers**. Each question, a yes or no question too, also has a box, **Or write your own answer**, for when no choice fits.
 
 Your answers go to the agent as your next message in the same conversation, so you see them in the chat. The card then says that you answered it. If the agent still replies when you answer, your answers wait until the agent finishes. If you write in the chat instead of on the card, the card closes. As a result, an old answer cannot reach a conversation that continued without it.
 

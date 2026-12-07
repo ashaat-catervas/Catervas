@@ -38,7 +38,7 @@ export const KANBAN_TOOLS = [
   {
     name: "ask_the_person",
     description:
-      'Ask the person you work for a question, a decision, or something they must do, on Waiting on you. It becomes a card given to the person, which they answer in place: in their own words ("text"), by picking one or more of a few choices ("choice"), by yes or no ("yes-no"), or by pressing a button once they have done what you asked ("action", such as making a Discord app). The question also shows in the chat you asked it from, answerable there too. Use it whenever you need the person to decide something, answer a question, choose, say yes or no, or do something only they can do, such as making a Discord app, signing in somewhere or paying for something. Their answer is written on the card and comes back to you in this conversation, so end your reply after asking, and go on when it arrives. Ask one question per call, written so it can be answered without reading anything else; put what they need to know in "details", with links to pages as [[Page name]]. Never write "open questions" into a page, a report or a plan instead, where nobody is told they wait: when a page needs the answer, name the page in "details" and write the answer into the page once it comes. A quick question while the person is talking with you in a chat may instead go on a card in that chat, with ask_in_chat.',
+      'Ask the person you work for a question, a decision, or something they must do, on Waiting on you. It becomes a card given to the person, which they answer in place: in their own words ("text"), by picking one or more of a few choices ("choice"), by yes or no ("yes-no"), or by pressing a button once they have done what you asked ("action", such as making a Discord app). On every kind, the person can also write their own answer instead of a choice or the button: a "choice" or "yes-no" answer then comes back with no choice picked, in their words, and on an "action" card their words come as a reply while the card stays open. The question also shows in the chat you asked it from, answerable there too. Use it whenever you need the person to decide something, answer a question, choose, say yes or no, or do something only they can do, such as making a Discord app, signing in somewhere or paying for something. Their answer is written on the card and comes back to you in this conversation, so end your reply after asking, and go on when it arrives. Ask one question per call, written so it can be answered without reading anything else; put what they need to know in "details", with links to pages as [[Page name]]. Never write "open questions" into a page, a report or a plan instead, where nobody is told they wait: when a page needs the answer, name the page in "details" and write the answer into the page once it comes. A quick question while the person is talking with you in a chat may instead go on a card in that chat, with ask_in_chat.',
     inputSchema: {
       type: "object",
       properties: {
@@ -239,7 +239,8 @@ function askWords(card: KanbanCardView) {
   const answer = ask.answer
     ? {
         ...(ask.answer.choices.length > 0 && { picked: ask.answer.choices }),
-        ...(ask.answer.text !== "" && { [ask.kind === "text" ? "text" : "note"]: ask.answer.text }),
+        // Words with no choice picked are the person's own answer in place of the choices, not a note on one.
+        ...(ask.answer.text !== "" && { [ask.kind === "text" || (ask.answer.choices.length === 0 && ask.kind !== "action") ? "text" : "note"]: ask.answer.text }),
         by: ask.answer.person?.name ?? "the person",
         at: new Date(ask.answer.at).toISOString(),
       }
