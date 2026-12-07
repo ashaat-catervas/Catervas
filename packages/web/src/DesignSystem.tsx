@@ -1079,7 +1079,7 @@ function SheetHeader({ children, onClose }: { children: ReactNode; onClose: () =
 /** A component, animation or mockup at full size: its look and width, comments on spots, its notes and its code. */
 function Viewer({ view, base, groupId, theme: startTheme, entry, onClose, onEdit, onLay, onChanged, onProblem }: Shared & { entry: DesignEntry; onClose: () => void; onEdit: () => void; onLay: () => void }) {
   const [theme, setTheme] = useState<PreviewTheme>(startTheme);
-  const [device, setDevice] = useState<DeviceWidth>(entry.section === "mockups" ? "desktop" : "fit");
+  const [device, setDevice] = useState<DeviceWidth>("fit");
   const [run, setRun] = useState(entry.section === "animations" ? 0 : 1);
   const [commenting, setCommenting] = useState(false);
   const [spot, setSpot] = useState<{ x: number; y: number } | null>(null);
@@ -1091,7 +1091,9 @@ function Viewer({ view, base, groupId, theme: startTheme, entry, onClose, onEdit
   const numbers = pinNumbers(open);
   const pins = open.filter((comment) => comment.x !== null && comment.y !== null);
   const deviceWidth = DEVICE_WIDTHS.find((each) => each.id === device)!.width;
-  const width = canvas ? canvas.width : (deviceWidth ?? null);
+  // A mockup is made for a width of its own, such as a phone's, which Fit shows.
+  const ownWidth = entry.section === "mockups" && typeof entry.data.width === "number" ? entry.data.width : null;
+  const width = canvas ? canvas.width : (deviceWidth ?? ownWidth);
   const fixedHeight = entry.section === "mockups" ? (typeof entry.data.height === "number" ? entry.data.height : 800) : null;
   const remove = async () => {
     try {

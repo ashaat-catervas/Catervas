@@ -778,7 +778,7 @@ export class DesignSystem {
     const entry = entries.find((each) => each.id === entryId);
     if (!entry || !CODE_SECTIONS.includes(entry.section)) throw new CatervasError(404, "That preview is no longer in the design system.");
     const dark = theme === "dark";
-    const html = typeof entry.data.html === "string" ? entry.data.html : "";
+    const html = withAssets(typeof entry.data.html === "string" ? entry.data.html : "", entries);
     const css = typeof entry.data.css === "string" ? entry.data.css : "";
     const js = typeof entry.data.js === "string" ? entry.data.js : "";
     const screen = entry.section === "mockups";
@@ -978,6 +978,19 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
     if (!made && !closed) throw new CatervasError(400, "Give text for a comment, or reply_to with close true.");
     return compact({ comment: made?.id, closed: closed ? replyTo : undefined, open: `[Open the Design System](/workspaces/${encodeURIComponent(groupId)}/design-system)` });
   }
+}
+
+/**
+ * Pictures of the design's assets in a preview's HTML: `src="asset:logo"`, or `src="var(--ds-asset-logo)"` as agents
+ * also write it, become the asset's own data address, so that the picture shows inside the closed frame.
+ */
+export function withAssets(html: string, entries: DesignEntry[]): string {
+  return html.replace(/\bsrc=(["'])\s*(?:asset:|var\(\s*--ds-asset-)([a-z0-9-]+)\s*\)?\s*\1/gi, (whole, quote: string, slug: string) => {
+    const asset = entries.find((entry) => entry.section === "assets" && entry.slug === slug.toLowerCase());
+    if (!asset) return whole;
+    const address = typeof asset.data.svg === "string" && asset.data.svg.trim() !== "" ? svgAddress(asset.data.svg) : typeof asset.data.dataUrl === "string" ? asset.data.dataUrl : null;
+    return address ? `src=${quote}${address}${quote}` : whole;
+  });
 }
 
 /** The CSS variable an agent uses for an entry, or nothing for code. */

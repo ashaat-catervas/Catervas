@@ -165,6 +165,19 @@ describe("the closed frame", () => {
     expect(html).not.toContain("</script><script>alert(1)");
   });
 
+  it("shows an asset as a picture where the HTML names it as asset:NAME or var(--ds-asset-NAME)", async () => {
+    await client.call("POST", `${base()}/entries`, { section: "assets", name: "Logo", data: { kind: "logo", svg: "<svg xmlns='http://www.w3.org/2000/svg'/>" } });
+    const saved = await client.call<DesignEntry>("POST", `${base()}/entries`, {
+      section: "components",
+      name: "Header",
+      data: { html: `<img src="asset:logo" alt="a"><img src='var(--ds-asset-logo)' alt="b"><img src="asset:missing" alt="c">` },
+    });
+    const html = await (await raw("GET", `${base()}/frame/${saved.id}`)).text();
+    expect(html.match(/src="data:image\/svg\+xml;charset=utf-8,/g)).toHaveLength(1);
+    expect(html.match(/src='data:image\/svg\+xml;charset=utf-8,/g)).toHaveLength(1);
+    expect(html).toContain('src="asset:missing"');
+  });
+
   it("is not served for a colour, which has no code", async () => {
     const view = await client.call<DesignSystemView>("GET", base());
     const paper = view.entries.find((entry) => entry.name === "Paper")!;
