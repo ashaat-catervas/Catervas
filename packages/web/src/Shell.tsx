@@ -497,7 +497,7 @@ function AppsPlaces({
                   <MenuSeparator />
                 </>
               )}
-              {places.length === 0 && <p className="px-2.5 py-1.5 text-[12px] text-ink-3">Nothing here yet. Drag a place from the dark bar onto Apps to keep it here.</p>}
+              {places.length === 0 && <p className="px-2.5 py-1.5 text-[12px] text-ink-3">Nothing here. Drag a place from the dark bar onto Apps.</p>}
               {places.length > 0 && (
                 <p className="px-2.5 pt-1.5 pb-1 text-[11px] leading-snug text-ink-3">Drag a place onto the dark bar to keep it there.</p>
               )}
@@ -548,6 +548,7 @@ export function TopBar({
           aria-keyshortcuts="Control+K Meta+K"
           className="flex h-9 w-full max-w-[460px] items-center gap-2 rounded-lg border border-line bg-canvas px-3 text-left text-[13px] text-ink-3 transition-colors hover:border-line-mid hover:text-ink-2 max-sm:w-9 max-sm:justify-center max-sm:px-0"
           aria-label="Search"
+          title={`Search (${COMMAND_KEY})`}
         >
           <Search size={15} aria-hidden />
           <span className="flex-1 max-sm:hidden">Search pages, agents and chats</span>

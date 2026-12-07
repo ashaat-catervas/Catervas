@@ -26,7 +26,7 @@ export function WorkspaceKeysView({ group, people }: { group: GroupView; people:
       <Panel title="Model key" icon={<KeyRound size={14} aria-hidden />}>
         {failed ? (
           <div className="flex flex-wrap items-center gap-3 px-4 py-5 text-[13px]">
-            <p className="min-w-0 flex-1 text-ink-2">The model key and spending of {group.name} could not be read. Catervas may not be answering.</p>
+            <p className="min-w-0 flex-1 text-ink-2">Catervas could not read the model key and spending of {group.name}.</p>
             <Button onClick={read}>Try again</Button>
           </div>
         ) : (
@@ -42,18 +42,18 @@ export function WorkspaceKeysView({ group, people }: { group: GroupView; people:
         <div className="space-y-3 px-4 py-4 text-[13px]">
           {held.key.saved ? (
             <p className="text-ink-2">
-              {keptKindWords(held.key.kind)} is saved for this workspace
+              {keptKindWords(held.key.kind)} is saved
               {held.key.savedAt ? ` since ${new Date(held.key.savedAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}` : ""}
-              {savedBy ? `, by ${savedBy}` : ""}. Every agent here uses it. The key is kept sealed and is never shown again, not even to an Owner.
+              {savedBy ? `, by ${savedBy}` : ""}. Every agent here uses it. Nobody can see the key again, not even an Owner.
             </p>
           ) : (
             <p className="text-ink-2">
-              No model key is saved yet, so the agents in this workspace cannot answer.{" "}
+              No model key yet, so the agents here cannot answer. Catervas provides no AI model.{" "}
               {owner
                 ? held.key.tokensOffered
-                  ? "Paste an API key from console.anthropic.com, or a Claude subscription token made with the command claude setup-token, below."
-                  : "Paste the key from your model provider's account below."
-                : "Ask an Owner of this workspace to add one."}
+                  ? "Paste an API key from console.anthropic.com, or a Claude subscription token from claude setup-token."
+                  : "Paste a key from your model provider's account."
+                : "Ask an Owner to add one."}
             </p>
           )}
           {held.key.tokensOffered && <p className="text-[12px] text-ink-3">{TOKEN_NOTE}</p>}
@@ -67,7 +67,7 @@ export function WorkspaceKeysView({ group, people }: { group: GroupView; people:
           {owner ? (
             <LimitForm groupId={group.id} spending={held.spending} />
           ) : (
-            <p className="text-[12px] text-ink-3">Only an Owner of this workspace can change the limit.</p>
+            <p className="text-[12px] text-ink-3">Only an Owner can change the limit.</p>
           )}
         </div>
       </Panel>
@@ -102,7 +102,7 @@ function ModelKeyForm({ groupId, replacing, tokens }: { groupId: string; replaci
         void save();
       }}
     >
-      <label htmlFor={`model-key-${groupId}`} className="block text-[12px] font-medium text-ink-2">
+      <label htmlFor={`model-key-${groupId}`} className="sr-only">
         {replacing ? "Replace the key" : "Model key"}
       </label>
       <div className="flex flex-wrap items-center gap-2">
@@ -222,7 +222,7 @@ function LimitForm({ groupId, spending }: { groupId: string; spending: Spending 
         </Button>
       </div>
       <p className="text-[12px] text-ink-3">
-        Each Owner is told under Waiting on you at four fifths of the limit{spending.limitUsd !== null ? ` (${dollars(spending.limitUsd * 0.8)})` : ""}. At the limit the agents stop using the model until it is raised or the month ends. Leave it empty for no limit.
+        Owners are told at four fifths of the limit{spending.limitUsd !== null ? ` (${dollars(spending.limitUsd * 0.8)})` : ""}. At the limit the agents stop using the model until an Owner raises it or the month ends.
       </p>
       {problem && (
         <p role="alert" className="text-[12px] text-fail-ink">

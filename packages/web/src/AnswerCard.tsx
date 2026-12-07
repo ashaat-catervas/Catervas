@@ -183,7 +183,7 @@ export function AnswerCard({
                 value={text}
                 maxLength={10_000}
                 autoFocus={noting}
-                placeholder={ask === null ? "Write a reply for the agent, or a note as you mark it done." : undefined}
+                placeholder={ask === null ? "A reply, or a note to keep as you mark it done…" : undefined}
                 onChange={(event) => setText(event.target.value)}
               />
             </>
@@ -224,7 +224,7 @@ export function AnswerCard({
               </>
             )}
             {ask?.kind === "action" && (
-              <Button variant="primary" disabled={busy} onClick={() => void send({ text: note }, "Marked as done. The agent has been told.")}>
+              <Button variant="primary" disabled={busy} onClick={() => void send({ text: note }, "Marked as done. The agent was told.")}>
                 {ask.button ?? "Done"}
               </Button>
             )}
