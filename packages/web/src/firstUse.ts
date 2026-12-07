@@ -88,15 +88,22 @@ export interface Seen {
   groups: GroupView[];
   jobStatuses: JobStatus[];
   firstUse: FirstUseView;
+  /**
+   * Whether the workspace signs in to GitHub by itself and chooses its repositories there, as in Catervas Cloud, where
+   * an agent reports no repositories of its own (`offers.hostedAgents` without `offers.github`).
+   */
+  workspaceGitHub?: boolean;
 }
 
 /**
- * The workspace the checklist is about: the first workspace that has an agent
- * in it, or else the first workspace. A person who makes several still gets
- * one clear path through one of them.
+ * The workspace the checklist is about: the person's first workspace, the oldest one. A person who makes several still
+ * gets one clear path through one of them. Until 7 December 2026 it was the first workspace with an agent, so the
+ * checklist moved to another workspace when the first one had no agent yet (QA on staging).
  */
 function workspaceOf(seen: Seen): GroupView | null {
-  return seen.groups.find((group) => group.members.length > 0) ?? seen.groups[0] ?? null;
+  let oldest: GroupView | null = null;
+  for (const group of seen.groups) if (oldest === null || (group.createdAt ?? 0) < (oldest.createdAt ?? 0)) oldest = group;
+  return oldest;
 }
 
 /** Whether an agent has a reply recorded after a moment, such as the moment a step was ticked. */
@@ -156,8 +163,9 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
     {
       id: "sign-in",
       title: "Sign the agent in to its AI account",
-      explain:
-        "An agent needs your Claude, ChatGPT or other AI account to think with. For Claude, the agent's own Terminal tab does it, step by step.",
+      explain: seen.workspaceGitHub
+        ? "An agent needs an AI account to think with. Sign it in with ChatGPT or OpenRouter in its settings, or an Owner adds the workspace's model key on the Model and spending tab."
+        : "An agent needs your Claude, ChatGPT or other AI account to think with. For Claude, the agent's own Terminal tab does it, step by step.",
       done: members.length > 0 && members.every(signedIn),
       button: needsSignIn ? { label: "Sign it in", action: { kind: "sign-in", agentId: needsSignIn.id } } : null,
     },
@@ -255,13 +263,25 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
     case "software": {
       const withRepo = members.find((each) => each.repositories.length > 0) ?? null;
       steps.push(
-        {
-          id: "repository",
-          title: "Choose the repository the agent works on",
-          explain: "A repository is the folder of code kept on GitHub.",
-          done: withRepo !== null,
-          button: agent ? { label: "Choose one", action: { kind: "agent-access", agentId: agent.id } } : null,
-        },
+        seen.workspaceGitHub
+          ? {
+              // In the cloud the workspace's GitHub window chooses the repositories, and an agent reports none of its
+              // own, so this step is done once the workspace is signed in to GitHub, which reaches every repository it
+              // may. Until 7 December 2026 it pointed at an agent setting the cloud does not have and never ticked.
+              id: "repository",
+              title: "Choose the repository the agent works on",
+              explain:
+                "A repository is the folder of code kept on GitHub. The workspace's GitHub window lists them; with none chosen, the agent may work on every repository the account reaches.",
+              done: ticks.github !== undefined || group?.github != null,
+              button: group ? { label: "Choose one", action: { kind: "github", groupId: group.id } } : null,
+            }
+          : {
+              id: "repository",
+              title: "Choose the repository the agent works on",
+              explain: "A repository is the folder of code kept on GitHub.",
+              done: withRepo !== null,
+              button: agent ? { label: "Choose one", action: { kind: "agent-access", agentId: agent.id } } : null,
+            },
         {
           id: "change",
           title: "Ask it for one small change",

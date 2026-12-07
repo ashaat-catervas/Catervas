@@ -276,7 +276,7 @@ export function App() {
         </div>
       )}
       {/* Announced politely, and never takes the keyboard: Undo is there to press, not focused. */}
-      <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2">
+      <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-4 bottom-4 z-40 flex justify-center">
         {state.doneNotice && (
           <div
             key={state.doneNotice.id}
