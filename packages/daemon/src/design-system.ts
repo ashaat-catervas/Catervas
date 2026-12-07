@@ -943,7 +943,10 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
       problems,
       emptySections: empty,
       open: { address: open, link: `[Open the Design System](${open})` },
-      nextStep: "When you finish, give the person the Markdown link in open, so that they can see the design system in their dashboard.",
+      nextStep:
+        empty.length > 0
+          ? `When the person asked you to create the design system, fill each section in emptySections too: ${empty.join(", ")}. Make Animations and Mockups as code, and give Assets the logo as SVG. Then give the person the Markdown link in open, so that they can see the design system in their dashboard.`
+          : "When you finish, give the person the Markdown link in open, so that they can see the design system in their dashboard.",
     });
   }
 

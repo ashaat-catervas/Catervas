@@ -84,6 +84,8 @@ describe("the Design System's tools", () => {
       fields: { name: "Launch", summary: "A tool to plan rocket launches.", personality: ["calm", "exact"] },
     });
     expect(overview.data!.saved).toEqual(["Overview fields"]);
+    // While sections are empty, the answer names them and says to fill them when the person asked for the whole design system.
+    expect(overview.data!.nextStep).toMatch(/fill each section in emptySections too: Colours, Typography/);
     const colours = await tool("write_design_system", {
       section: "colors",
       items: [
