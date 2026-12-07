@@ -1022,16 +1022,34 @@ function SectionComments(props: Shared & { section: DesignSection }) {
   );
 }
 
+/** The layers open now, oldest first. */
+const openLayers: { current: HTMLDivElement | null }[] = [];
+
 /** A level-2 layer over the page, closed by its button, by Escape or by a press on the veil. */
 function Layer({ label, wide = false, side = true, onClose, children }: { label: string; wide?: boolean; side?: boolean; onClose: () => void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     box.current?.focus();
-    return () => opener?.focus?.();
+    // Escape closes the layer on top even when the focus left it, as it does after a button inside it is pressed and
+    // goes away. Only the newest layer answers, so a layer opened from another closes first.
+    openLayers.push(box);
+    const keys = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || openLayers[openLayers.length - 1] !== box || event.defaultPrevented) return;
+      event.preventDefault();
+      close.current();
+    };
+    window.addEventListener("keydown", keys);
+    return () => {
+      window.removeEventListener("keydown", keys);
+      openLayers.splice(openLayers.indexOf(box), 1);
+      opener?.focus?.();
+    };
   }, []);
   return (
-    <div className={`fixed inset-0 z-40 flex ${side ? "justify-end" : "items-center justify-center md:p-6"}`} onKeyDown={(event) => event.key === "Escape" && (event.stopPropagation(), onClose())}>
+    <div className={`fixed inset-0 z-40 flex ${side ? "justify-end" : "items-center justify-center md:p-6"}`}>
       <div aria-hidden className="absolute inset-0 bg-black/30" onClick={onClose} />
       <div
         ref={box}
