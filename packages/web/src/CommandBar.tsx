@@ -3,7 +3,7 @@ import type { KanbanCardView, PageTextHit } from "@catervas/daemon";
 import { chatAgentsIn } from "./goal";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createElement } from "react";
-import { iconFor, toneFor } from "./itemIcon";
+import { iconFor, MAKE_TONE, toneFor } from "./itemIcon";
 import { itemHits, matchesQuery, type ItemSection } from "./itemSearch";
 import { PageMark } from "./PageTree";
 import { WorkspaceMark } from "./Rail";
@@ -230,7 +230,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         label: page.name,
         also: pageHits.words,
         where: `“${page.line}”`,
-        icon: item?.kind === "page" ? <PageMark page={item} /> : <FileText size={15} />,
+        icon: item?.kind === "page" ? <PageMark page={item} /> : <FileText size={15} className={MAKE_TONE.page} />,
         section: "Pages",
         onlyWhenSearching: true,
         run: () => store.showItem(here!, page.id),
@@ -271,7 +271,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
           label: `New page: ${title}`,
           also: "make add page note",
           where: hereGroup.name,
-          icon: <FileText size={14} />,
+          icon: <FileText size={14} className={MAKE_TONE.page} />,
           section: "Actions",
           onlyWhenSearching: true,
           makesNew: true,

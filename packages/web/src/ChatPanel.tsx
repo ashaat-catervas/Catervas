@@ -1,4 +1,4 @@
-import { Bot, Box, Check, ChevronDown, Circle, Download, FileText, Globe, LoaderCircle, Paperclip, Pencil, Plug, Sparkles, SquareTerminal, X } from "lucide-react";
+import { BookOpen, Bot, Box, Check, ChevronDown, Circle, Download, FileText, Globe, LoaderCircle, Paperclip, Pencil, Plug, Sparkles, SquareTerminal, X } from "lucide-react";
 import { attachmentKind, attachmentSize, type ConversationOutput, type ConversationOverview, type StoredEvent } from "@catervas/core";
 import type { AgentView } from "@catervas/daemon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -127,7 +127,7 @@ export function ChatPanel({
               />
             )}
             {web !== "" && <Used icon={<Globe size={15} aria-hidden />} label="Web" value={web} />}
-            {overview.skills.length > 0 && <Used icon={<Sparkles size={15} aria-hidden />} label="Skills" value={more(overview.skills)} />}
+            {overview.skills.length > 0 && <Used icon={<BookOpen size={15} aria-hidden />} label="Skills" value={more(overview.skills)} />}
           </dl>
         </Section>
       )}

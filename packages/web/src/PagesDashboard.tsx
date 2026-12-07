@@ -165,7 +165,7 @@ export function PagesDashboard({ group, items }: { group: GroupView; items: Work
       )}
 
       {view.total === 0 ? (
-        <Panel title="Pages" icon={<FileText size={14} aria-hidden />} count={0}>
+        <Panel title="Pages" icon={<FileText size={14} aria-hidden className={MAKE_TONE.page} />} count={0}>
           <PanelEmpty action={newPage}>
             {group.name} has no pages yet. A page holds writing, such as notes, a plan or a report. Agents in the workspace can write pages too.
           </PanelEmpty>
@@ -218,7 +218,7 @@ export function PagesDashboard({ group, items }: { group: GroupView; items: Work
               </ul>
             </section>
           )}
-          {!asCards && <Panel title={query.trim() !== "" || changedBy !== "anyone" ? "Pages found" : "All pages"} icon={<FileText size={14} aria-hidden />} count={view.all.length}>
+          {!asCards && <Panel title={query.trim() !== "" || changedBy !== "anyone" ? "Pages found" : "All pages"} icon={<FileText size={14} aria-hidden className={MAKE_TONE.page} />} count={view.all.length}>
             {view.all.length === 0 ? (
               <p className="px-4 py-4 text-[13px] text-ink-2">No page matches that.</p>
             ) : (

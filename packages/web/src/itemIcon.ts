@@ -1,6 +1,25 @@
 import { FileText, GalleryVerticalEnd, Image, Sheet, type LucideIcon } from "lucide-react";
 import { itemWord, type Makeable, type WorkspaceItemSummary } from "./workspaceItems";
 
+/*
+ * One thing, one colour (owner, 2026-12-06). A symbol that stands for one of these things takes its colour from here
+ * or from src/placeSymbols.tsx, everywhere: sidebar rows, panel headings, menus, search results, pickers and empty
+ * states. test/symbolColours.test.ts refuses a grey one.
+ *
+ *   a page                    FileText in MAKE_TONE.page (blue)
+ *   a spreadsheet             Sheet in MAKE_TONE.spreadsheet (green)
+ *   slides                    GalleryVerticalEnd in MAKE_TONE.slides (orange)
+ *   a creative                Image in MAKE_TONE.creative (orange)
+ *   a whiteboard              Presentation in WHITEBOARD_TONE (purple)
+ *   a folder                  Folder in FOLDER_TONE (amber)
+ *   a card on the board       BoardSymbol
+ *   a job, or the schedule    ScheduleSymbol
+ *   Home, Waiting on you, Pages, Sheets and slides, Whiteboards, Library, Visibility, Apps: the place's own symbol
+ *
+ * Actions (Plus, Trash, Search, Pencil), agents (Cato), workspaces (Layers), connectors (Plug) and skills (BookOpen)
+ * have no colour of their own and stay neutral.
+ */
+
 /** The icon for each thing a workspace keeps. Slides are a stack of pages; a creative is a picture. */
 export const MAKE_ICON: Record<Makeable, LucideIcon> = {
   page: FileText,

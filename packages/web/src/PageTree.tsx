@@ -1,6 +1,7 @@
 import { ChevronRight, FileText, Plus } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
 import { ItemMenu } from "./Folders";
+import { MAKE_TONE } from "./itemIcon";
 import { useContextMenu } from "./Menu";
 import {
   buildPageTree,
@@ -72,7 +73,7 @@ export function PageMark({ page, size = 15 }: { page: Pick<WorkspaceItemSummary,
       </span>
     );
   }
-  return <FileText size={size} aria-hidden className="text-kind-page" />;
+  return <FileText size={size} aria-hidden className={MAKE_TONE.page} />;
 }
 
 // ---- Dragging ---------------------------------------------------------------------------------------

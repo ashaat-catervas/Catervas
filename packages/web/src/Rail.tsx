@@ -243,7 +243,7 @@ function ColumnListRow({ icon, label, count, open, onOpen }: { icon: React.React
 }
 
 const PAGES_LISTS: { id: PagesList; label: string; icon: React.ReactNode }[] = [
-  { id: "all", label: "All pages", icon: <FileText size={15} aria-hidden /> },
+  { id: "all", label: "All pages", icon: <FileText size={15} aria-hidden className={MAKE_TONE.page} /> },
   { id: "mine", label: "Mine", icon: <UserRound size={15} aria-hidden /> },
   { id: "pinned", label: "Pinned", icon: <Pin size={15} aria-hidden /> },
   { id: "recent", label: "Recent", icon: <Clock size={15} aria-hidden /> },
@@ -294,7 +294,7 @@ function PagesColumn({ group, selectedItemId }: { group: GroupView; selectedItem
 }
 
 const FILES_LISTS: { id: PagesList; label: string; icon: React.ReactNode }[] = [
-  { id: "all", label: "All sheets and slides", icon: <Sheet size={15} aria-hidden /> },
+  { id: "all", label: "All sheets and slides", icon: <Sheet size={15} aria-hidden className={MAKE_TONE.spreadsheet} /> },
   { id: "mine", label: "Mine", icon: <UserRound size={15} aria-hidden /> },
   { id: "pinned", label: "Pinned", icon: <Pin size={15} aria-hidden /> },
   { id: "recent", label: "Recent", icon: <Clock size={15} aria-hidden /> },
@@ -347,7 +347,7 @@ function FilesColumn({ group, selectedItemId }: { group: GroupView; selectedItem
 }
 
 const BOARDS_LISTS: { id: BoardsList; label: string; icon: React.ReactNode }[] = [
-  { id: "all", label: "All whiteboards", icon: <Presentation size={15} aria-hidden /> },
+  { id: "all", label: "All whiteboards", icon: <Presentation size={15} aria-hidden className={WHITEBOARD_TONE} /> },
   { id: "pinned", label: "Pinned", icon: <Pin size={15} aria-hidden /> },
 ];
 
