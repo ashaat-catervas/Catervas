@@ -7,6 +7,7 @@ import { z } from "zod";
 import { CatervasError } from "./errors.js";
 import type { Store } from "./store.js";
 import type { Secrets } from "./vault.js";
+import { memoryStates, type PendingStates, type VisibilitySignInHost } from "./visibility-host.js";
 
 /**
  * Visibility's Publish to WordPress (Phase 3, part 4). Each person who publishes connects their own WordPress account,
@@ -39,6 +40,8 @@ export interface WordPressView {
   people: WordPressPerson[];
   /** The person who asks: their own account on the site, or null. */
   me: WordPressPerson | null;
+  /** Whether Connect WordPress is offered here; where it is not, a person pastes an application password. */
+  browserSignIn: boolean;
 }
 
 export const WordPressPasteInput = z.object({
@@ -140,9 +143,17 @@ export function wordPressSaid(status: number | null, body: unknown): string {
   return `WordPress refused the request${message ? `. WordPress said: ${message}` : ` (${status})`}.`;
 }
 
+/** A WordPress sign-in under way: who pressed Connect WordPress, in which workspace, for which site, and when. */
+export interface WordPressSignIn {
+  groupId: string;
+  personId: string;
+  siteUrl: string;
+  at: number;
+}
+
 export class VisibilityWordPress {
   /** Sign-ins begun, by their one-time state. */
-  private readonly pending = new Map<string, { groupId: string; personId: string; siteUrl: string; at: number }>();
+  private readonly pending: PendingStates<WordPressSignIn>;
 
   constructor(
     private readonly store: Store,
@@ -151,7 +162,11 @@ export class VisibilityWordPress {
     private readonly baseUrl: () => string,
     private readonly now: () => number = Date.now,
     private readonly fetcher: typeof fetch = (input, init) => fetch(input, init),
-  ) {}
+    /** Where sign-ins under way are kept and where WordPress sends the browser back, where the host differs. */
+    private readonly host: VisibilitySignInHost<WordPressSignIn> = {},
+  ) {
+    this.pending = host.pending ?? memoryStates();
+  }
 
   private key(groupId: string, personId: string): string {
     return `agent/${groupId}/visibility/wordpress/${personId}`;
@@ -160,7 +175,7 @@ export class VisibilityWordPress {
   view(groupId: string, personId: string | null): WordPressView {
     const site = this.store.visibilityWordPressSite(groupId);
     const people = this.store.visibilityWordPressPeople(groupId);
-    return { siteUrl: site?.siteUrl ?? null, people, me: people.find((person) => person.personId === personId) ?? null };
+    return { siteUrl: site?.siteUrl ?? null, people, me: people.find((person) => person.personId === personId) ?? null, browserSignIn: this.host.browserSignIn !== false };
   }
 
   /**
@@ -194,10 +209,15 @@ export class VisibilityWordPress {
   connect(groupId: string, personId: string): string {
     const site = this.store.visibilityWordPressSite(groupId);
     if (!site) throw new CatervasError(400, "Choose your WordPress site first, under Settings in Visibility.");
-    for (const [state, begun] of this.pending) if (begun.at + SIGN_IN_MS < this.now()) this.pending.delete(state);
+    if (this.host.browserSignIn === false) {
+      throw new CatervasError(400, "Here you connect WordPress by pasting an application password: in WordPress, open your profile, make an application password named Catervas Visibility, and paste it under Settings in Visibility.");
+    }
+    for (const [state, begun] of [...this.pending.entries()]) if (begun.at + SIGN_IN_MS < this.now()) this.pending.delete(state);
     const state = randomBytes(24).toString("base64url");
     this.pending.set(state, { groupId, personId, siteUrl: site.siteUrl, at: this.now() });
-    const back = `${this.baseUrl().replace(/\/\/localhost(?=[:/]|$)/, "//127.0.0.1").replace(/\/+$/, "")}/api/visibility/wordpress/back/${state}`;
+    const back = this.host.backUrl
+      ? this.host.backUrl(groupId, state)
+      : `${this.baseUrl().replace(/\/\/localhost(?=[:/]|$)/, "//127.0.0.1").replace(/\/+$/, "")}/api/visibility/wordpress/back/${state}`;
     const url = new URL(site.authorizationUrl);
     url.searchParams.set("app_name", WORDPRESS_APP_NAME);
     url.searchParams.set("app_id", WORDPRESS_APP_ID);
@@ -272,7 +292,10 @@ export class VisibilityWordPress {
     try {
       const response = await this.fetcher(url, {
         method,
-        redirect: account ? "error" : "follow",
+        // With the password, a redirect is never followed, so that it cannot carry the password to another address.
+        // A redirect then answers as itself and is refused as any answer that is not WordPress's. ("error" here would
+        // be refused by Cloudflare's runtime, which runs Visibility in the cloud.)
+        redirect: account ? "manual" : "follow",
         headers: {
           accept: "application/json",
           "user-agent": "Catervas Visibility",

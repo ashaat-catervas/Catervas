@@ -60,6 +60,8 @@ export interface GitHubConfig {
   webUrl: string;
   apiUrl: string;
   now?: () => number;
+  /** How GitHub's API is reached. Left out, the internet; the cloud's tests give a stand-in. */
+  fetch?: typeof fetch;
 }
 
 /** How many GitHub sign-ins this copy of Catervas starts with Catervas's own app, in any hour and in any 24 hours. */
@@ -553,7 +555,7 @@ export class GitHub {
 
   private async send(method: string, route: string, token: string, payload: unknown): Promise<{ status: number | null; body: any }> {
     try {
-      const response = await fetch(`${this.config.apiUrl}${route}`, {
+      const response = await (this.config.fetch ?? fetch)(`${this.config.apiUrl}${route}`, {
         method,
         headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "catervas", "content-type": "application/json" },
         body: JSON.stringify(payload),
@@ -568,7 +570,7 @@ export class GitHub {
 
   private async get(route: string, token: string): Promise<{ status: number | null; body: any }> {
     try {
-      const response = await fetch(`${this.config.apiUrl}${route}`, {
+      const response = await (this.config.fetch ?? fetch)(`${this.config.apiUrl}${route}`, {
         headers: {
           accept: "application/vnd.github+json",
           authorization: `Bearer ${token}`,

@@ -62,6 +62,8 @@ export interface WordPressView {
   siteUrl: string | null;
   people: WordPressPerson[];
   me: WordPressPerson | null;
+  /** Whether Connect WordPress is offered; where it is not, as in Catervas Cloud, a person pastes an application password. */
+  browserSignIn?: boolean;
 }
 
 /** The workspace's WordPress site and the accounts connected to it, read again whenever `stamp` changes. */
@@ -312,10 +314,13 @@ function BlogDraft({
               {publishingNow ? (publishing.way === "github" ? "Opening the pull request…" : "Publishing…") : "Publish"}
             </Button>
           )}
-          {draft.state === "draft" && publishing.way === "wordpress" && wordpress && !wordpress.me && (
+          {draft.state === "draft" && publishing.way === "wordpress" && wordpress && !wordpress.me && wordpress.browserSignIn !== false && (
             <Button dense variant="primary" icon={<Send size={14} />} className="mt-1" onClick={() => void connectWordPress(base, onProblem, onWordPress)}>
               Connect WordPress
             </Button>
+          )}
+          {draft.state === "draft" && publishing.way === "wordpress" && wordpress && !wordpress.me && wordpress.browserSignIn === false && (
+            <p className="mt-1 text-[12px] text-ink-3">To publish, connect your WordPress account under Settings, in Where posts go.</p>
           )}
           <DraftButtons draft={draft} base={base} groupId={groupId} onChange={onChange} onProblem={onProblem} />
           {draft.state === "draft" && (
@@ -481,11 +486,13 @@ export function PublishSettings({ base, groupId, owner, onProblem }: { base: str
             </Button>
           ) : (
             <>
-              <Button dense variant="primary" onClick={() => void connectWordPress(base, onProblem, readWordPress)}>
-                Connect WordPress
-              </Button>
-              <details className="text-[12px] text-ink-2">
-                <summary className="cursor-pointer">Paste an application password instead</summary>
+              {wordpress.browserSignIn !== false && (
+                <Button dense variant="primary" onClick={() => void connectWordPress(base, onProblem, readWordPress)}>
+                  Connect WordPress
+                </Button>
+              )}
+              <details className="text-[12px] text-ink-2" open={wordpress.browserSignIn === false}>
+                <summary className="cursor-pointer">{wordpress.browserSignIn === false ? "Connect with an application password" : "Paste an application password instead"}</summary>
                 <p className="mt-1 text-ink-3">In WordPress, open your profile, make an application password named Catervas Visibility, and paste it here.</p>
                 <div className="mt-2 flex flex-wrap items-end gap-2">
                   <input className={`${FIELD} w-40`} placeholder="WordPress user name" aria-label="WordPress user name" value={paste.user} onChange={(event) => setPaste({ ...paste, user: event.target.value })} />

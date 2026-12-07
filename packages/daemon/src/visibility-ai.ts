@@ -6,6 +6,7 @@ import type { Kanban } from "./kanban.js";
 import type { Store } from "./store.js";
 import type { Secrets } from "./vault.js";
 import type { BrandDocuments, VisibilityBrand, VisibilityTimer } from "./visibility.js";
+import { memoryStates, type PendingStates, type VisibilitySignInHost } from "./visibility-host.js";
 
 /*
  * Visibility's second part: what AI assistants say about a workspace's site (owner, 5 December 2026; the plan is the
@@ -276,10 +277,17 @@ function openRouterSaid(status: number, body: unknown): { words: string; stop: A
   return { words: `OpenRouter answered ${status}${said ? `: ${said}` : "."}`, stop: null };
 }
 
+/** An OpenRouter sign-in under way: the workspace, the PKCE verifier, and until when it may come back. */
+export interface OpenRouterSignIn {
+  groupId: string;
+  verifier: string;
+  until: number;
+}
+
 export class VisibilityAi {
   private readonly running = new Set<string>();
   private readonly progress = new Map<string, { answered: number; expected: number }>();
-  private readonly signIns = new Map<string, { groupId: string; verifier: string; until: number }>();
+  private readonly signIns: PendingStates<OpenRouterSignIn>;
   private prices: { at: number; models: Map<string, ModelPrice> } | null = null;
 
   constructor(
@@ -297,7 +305,11 @@ export class VisibilityAi {
     private readonly claude: ClaudeAgentRoute | null = null,
     /** The workspace's pages that most likely describe the brand; without it, the brand cannot be filled from them. */
     private readonly documents: ((groupId: string) => BrandDocuments) | null = null,
-  ) {}
+    /** Where sign-ins under way are kept and where OpenRouter sends the browser back, where the host differs. */
+    private readonly host: VisibilitySignInHost<OpenRouterSignIn> = {},
+  ) {
+    this.signIns = host.pending ?? memoryStates();
+  }
 
   /** The agent that answers for Claude in a workspace, or why none can. */
   private claudeRoute(groupId: string): { agentId: string; name: string } | { reason: string } {
@@ -349,12 +361,12 @@ export class VisibilityAi {
   connect(groupId: string): string {
     this.record(groupId);
     const now = this.now();
-    for (const [state, pending] of this.signIns) if (pending.until < now) this.signIns.delete(state);
+    for (const [state, pending] of [...this.signIns.entries()]) if (pending.until < now) this.signIns.delete(state);
     const state = base64url(randomBytes(24));
     const verifier = base64url(randomBytes(32));
     this.signIns.set(state, { groupId, verifier, until: now + SIGN_IN_FOR_MS });
     const challenge = base64url(createHash("sha256").update(verifier).digest());
-    const back = `${this.baseUrl()}/api/visibility/openrouter/back/${state}`;
+    const back = this.host.backUrl ? this.host.backUrl(groupId, state) : `${this.baseUrl()}/api/visibility/openrouter/back/${state}`;
     return `${this.openRouterUrl}/auth?callback_url=${encodeURIComponent(back)}&code_challenge=${challenge}&code_challenge_method=S256&key_label=${encodeURIComponent("Catervas Visibility")}`;
   }
 
