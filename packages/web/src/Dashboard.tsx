@@ -1,10 +1,9 @@
+import { GitHubMark } from "./WorkspaceGitHub";
+import { ConnectorsSymbol, SkillsSymbol } from "./placeSymbols";
 import {
-  BookOpen,
   Clock,
-  GitBranch,
   Info,
   MessageSquare,
-  Plug,
   TriangleAlert,
 } from "lucide-react";
 import { openQuestion } from "./needsYou";
@@ -337,7 +336,7 @@ export function SharedAccess({ group, onManage }: { group: GroupView; onManage: 
     <dl className="text-[13px]">
       <div className="flex items-start gap-3 px-4 py-3">
         <dt className="flex w-[92px] shrink-0 items-center gap-2 text-ink-3">
-          <GitBranch size={14} aria-hidden />
+          <GitHubMark size={14} />
           GitHub
         </dt>
         <dd className="min-w-0 flex-1">
@@ -355,7 +354,7 @@ export function SharedAccess({ group, onManage }: { group: GroupView; onManage: 
       </div>
       <div className="flex items-start gap-3 border-t border-line px-4 py-3">
         <dt className="flex w-[92px] shrink-0 items-center gap-2 text-ink-3">
-          <Plug size={14} aria-hidden />
+          <ConnectorsSymbol size={16} />
           Connectors
         </dt>
         <dd className="min-w-0 flex-1">
@@ -378,7 +377,7 @@ export function SharedAccess({ group, onManage }: { group: GroupView; onManage: 
       </div>
       <div className="flex items-start gap-3 border-t border-line px-4 py-3">
         <dt className="flex w-[92px] shrink-0 items-center gap-2 text-ink-3">
-          <BookOpen size={14} aria-hidden />
+          <SkillsSymbol size={16} />
           Skills
         </dt>
         <dd className="min-w-0 flex-1">

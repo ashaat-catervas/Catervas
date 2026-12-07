@@ -1,13 +1,11 @@
 import { isChanging, wakeButtons } from "./wake";
 import {
   ArrowUpRight,
-  BookOpen,
   Copy,
   Info,
   MessageSquare,
   MoreHorizontal,
   Play,
-  Plug,
   RotateCw,
   Settings2,
   Square,
@@ -23,7 +21,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import type { AgentView } from "@catervas/daemon";
 import { store, useCatervas } from "./store";
 import { oneAgentRefusal } from "./goal";
-import { ScheduleSymbol } from "./placeSymbols";
+import { ConnectorsSymbol, ScheduleSymbol, SkillsSymbol } from "./placeSymbols";
 
 /** Where a menu opened from a button sits: just below it, kept inside the window. */
 export function anchorBelow(element: HTMLElement | null, width: number): { top: number; left: number } {
@@ -217,8 +215,8 @@ export function FloatingMenu({
  */
 const TAB_ICONS: Record<AgentTab, ReactNode> = {
   chat: <MessageSquare size={14} />,
-  connectors: <Plug size={14} />,
-  skills: <BookOpen size={14} />,
+  connectors: <ConnectorsSymbol size={16} />,
+  skills: <SkillsSymbol size={16} />,
   loops: <Repeat size={14} />,
   terminal: <SquareTerminal size={14} />,
   customize: <SlidersHorizontal size={14} />,

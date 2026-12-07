@@ -1,17 +1,16 @@
+import { GitHubMark } from "./WorkspaceGitHub";
+import { ConnectorsSymbol, SkillsSymbol } from "./placeSymbols";
 import {
-  BookOpen,
   Box,
   ChevronRight,
   Copy,
   Download,
   FileCode,
   FileText,
-  GitBranch,
   GitPullRequest,
   Info,
   KeyRound,
   Layers,
-  Plug,
   Power,
   Settings2,
   ShieldCheck,
@@ -103,7 +102,7 @@ const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode }[] = [
   { id: "details", label: "Details", icon: <Info size={15} aria-hidden /> },
   { id: "general", label: "General", icon: <Settings2 size={15} aria-hidden /> },
   { id: "instructions", label: "Instructions", icon: <FileText size={15} aria-hidden /> },
-  { id: "access", label: "Access", icon: <Plug size={15} aria-hidden /> },
+  { id: "access", label: "Access", icon: <ConnectorsSymbol size={17} /> },
   { id: "harness", label: "Agent program", icon: <SlidersHorizontal size={15} aria-hidden /> },
   { id: "safety", label: "Safety", icon: <ShieldCheck size={15} aria-hidden /> },
   { id: "manage", label: "Manage", icon: <Copy size={15} aria-hidden /> },
@@ -295,14 +294,14 @@ export function Settings({
         )}
 
         {show("access") && cloud && (
-          <Section title="Access" icon={<Plug size={15} aria-hidden />}>
+          <Section title="Access" icon={<ConnectorsSymbol size={17} />}>
             <p className="text-[13px] text-ink-2">{CLOUD_ACCESS_WORDS}</p>
           </Section>
         )}
         {show("access") && !cloud && <>
         <Section
           title="GitHub"
-          icon={<GitBranch size={15} aria-hidden />}
+          icon={<GitHubMark size={15} />}
           hint="The account it acts as and commits under."
           info={
             "The GitHub account this agent acts as. Its commits carry that account's name." +
@@ -314,7 +313,7 @@ export function Settings({
 
         <Section
           title="Connectors"
-          icon={<Plug size={15} aria-hidden />}
+          icon={<ConnectorsSymbol size={17} />}
           hint="Outside services it can use. A new connection restarts the agent by itself, and a task it was doing carries on. A removed one goes on the next start."
           info={
             "Outside services this agent can use. Each is this agent's own, with its own account. Changes apply the next time the agent is started." +
@@ -345,7 +344,7 @@ export function Settings({
 
         <Section
           title="Skills"
-          icon={<BookOpen size={15} aria-hidden />}
+          icon={<SkillsSymbol size={17} />}
           hint="Instructions it can call on. Changes apply on the next start."
           info={
             "Sets of instructions this agent can call on. Changes apply the next time the agent is started." +
@@ -1348,7 +1347,7 @@ export function Skills({
         <p className="text-[13px] text-ink-3">No skills are switched on yet.</p>
       )}
       <Button
-        icon={<BookOpen size={14} aria-hidden />}
+        icon={<SkillsSymbol size={16} />}
         aria-expanded={onBrowse ? undefined : browsing}
         onClick={() => (onBrowse ? onBrowse() : setBrowsing(!browsing))}
       >
