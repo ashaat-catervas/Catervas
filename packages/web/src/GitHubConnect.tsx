@@ -22,20 +22,20 @@ export function gitHubWay(offers: { github: boolean; hostedAgents: boolean }): "
  * Whether the workspace is signed in to GitHub, and the means to learn it again. On a computer the workspace says it
  * itself; in the cloud the workspace's own sign-in is asked for, once for each workspace.
  */
-export function useWorkspaceGitHub(group: GroupView): { connected: boolean; cloud: CloudWorkspaceGitHub | null; onCloud: (status: CloudWorkspaceGitHub) => void } {
+export function useWorkspaceGitHub(group: GroupView): { connected: boolean; byCode: CloudWorkspaceGitHub | null; onByCode: (status: CloudWorkspaceGitHub) => void } {
   const { offers } = useCatervas();
   const way = gitHubWay(offers);
-  const [cloud, setCloud] = useState<CloudWorkspaceGitHub | null>(null);
+  const [byCode, setByCode] = useState<CloudWorkspaceGitHub | null>(null);
   useEffect(() => {
     if (way !== "cloud") return;
     let live = true;
-    void store.workspaceGitHub(group.id).then((got) => live && got && setCloud(got));
+    void store.workspaceGitHub(group.id).then((got) => live && got && setByCode(got));
     return () => {
       live = false;
     };
   }, [group.id, way]);
-  const connected = way === "computer" ? group.github != null : cloud?.signedIn === true;
-  return { connected, cloud, onCloud: setCloud };
+  const connected = way === "computer" ? group.github != null : byCode?.signedIn === true;
+  return { connected, byCode, onByCode: setByCode };
 }
 
 /**
@@ -45,12 +45,12 @@ export function useWorkspaceGitHub(group: GroupView): { connected: boolean; clou
 export function GitHubConnectPanel({ group, owner, onConnected }: { group: GroupView; owner: boolean; onConnected?: () => void }) {
   const { offers, github } = useCatervas();
   const way = gitHubWay(offers);
-  const { connected, cloud, onCloud } = useWorkspaceGitHub(group);
+  const { connected, byCode, onByCode } = useWorkspaceGitHub(group);
   useEffect(() => {
     if (connected) onConnected?.();
   }, [connected, onConnected]);
   if (way === "computer") return <WorkspaceGitHubPanel group={group} github={github} />;
-  if (way === "cloud") return <CloudWorkspaceGitHubPanel group={group} owner={owner} status={cloud} onStatus={onCloud} />;
+  if (way === "cloud") return <CloudWorkspaceGitHubPanel group={group} owner={owner} status={byCode} onStatus={onByCode} />;
   return null;
 }
 
