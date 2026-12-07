@@ -2429,7 +2429,7 @@ function Details({ agent }: { agent: AgentView }) {
     <div>
       <dl className="divide-y divide-line text-[13px]">
         {rows.map(([label, value]) => (
-          <div key={label} className="grid grid-cols-[136px_minmax(0,1fr)] gap-3 py-2 max-sm:grid-cols-1 max-sm:gap-0.5">
+          <div key={label} className="grid grid-cols-[164px_minmax(0,1fr)] gap-3 py-2 max-sm:grid-cols-1 max-sm:gap-0.5">
             <dt className="flex items-center gap-1.5 text-ink-3">
               {/* Every label keeps the same slot for a symbol, so that the labels stay in one line. */}
               <span aria-hidden className="inline-flex w-4 shrink-0 justify-center">
