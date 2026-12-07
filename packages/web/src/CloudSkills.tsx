@@ -1,4 +1,4 @@
-import { BookOpen } from "lucide-react";
+import { BookOpen, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { AgentView } from "@catervas/daemon";
 import { Panel } from "./Dashboard";
@@ -57,8 +57,7 @@ export function CloudSkills({ agent }: { agent: AgentView }) {
       <Panel title="Skills" icon={<BookOpen size={14} aria-hidden />} count={agent.skills.length}>
         {agent.skills.length === 0 ? (
           <p className="px-4 py-4 text-[13px] text-ink-2">
-            {agent.name} has no skills yet. A skill is a set of instructions the agent follows for one kind of work, such as reviewing code or writing a
-            report.
+            No skills yet. A skill is a set of instructions for one kind of work, such as reviewing code.
           </p>
         ) : (
           <ul>
@@ -81,16 +80,18 @@ export function CloudSkills({ agent }: { agent: AgentView }) {
       {owner ? (
         <Panel title="Add a skill" icon={<BookOpen size={14} aria-hidden />} count={offered.length}>
           <div className="px-4 pt-4">
-            <label className="block text-[12px] text-ink-2" htmlFor="cloud-skill-search">
-              Search the {library.length} ready-made skills
+            <label className="relative flex items-center">
+              <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 text-ink-3" />
+              <span className="sr-only">Search the {library.length} ready-made skills</span>
+              <input
+                id="cloud-skill-search"
+                type="search"
+                className={`${FIELD} w-full pl-8`}
+                value={typed}
+                onChange={(event) => setTyped(event.target.value)}
+                placeholder={`Search ${library.length} skills`}
+              />
             </label>
-            <input
-              id="cloud-skill-search"
-              className={`${FIELD} mt-1 w-full`}
-              value={typed}
-              onChange={(event) => setTyped(event.target.value)}
-              placeholder="For example: review, research, spreadsheet"
-            />
           </div>
           {shown.length === 0 ? (
             <p className="px-4 py-4 text-[13px] text-ink-2">{typed.trim() === "" ? `${agent.name} has every ready-made skill.` : "No skill matches that."}</p>
@@ -110,7 +111,7 @@ export function CloudSkills({ agent }: { agent: AgentView }) {
             </ul>
           )}
           {typed.trim() === "" && offered.length > shown.length && (
-            <p className="px-4 py-3 text-[12px] text-ink-3">Showing {shown.length} of {offered.length}. Search to find the others.</p>
+            <p className="px-4 py-3 text-[12px] text-ink-3">Showing {shown.length} of {offered.length}.</p>
           )}
         </Panel>
       ) : (

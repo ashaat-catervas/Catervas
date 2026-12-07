@@ -199,9 +199,8 @@ Catervas does not write the ready-made set's few lines about what the agent is f
 
 An Owner of the workspace can also give an agent in the cloud one connector or one skill at a time. The Owner does this from its entry in the Library or from the agent's own tabs.
 
-On the agent's **Connectors** tab, **Add a connector** lists the ready-made connectors, with a search box. Each row says how you use the connector:
+On the agent's **Connectors** tab, **Add a connector** lists the ready-made connectors with their logos, and a search box. Most connectors are signed in to from the browser after you add them, and their rows say nothing more. Other rows say how you use the connector:
 
-- you sign in to it from the browser after you add it
 - it needs no sign-in
 - it runs as a program inside the agent's computer
 - it needs a key.

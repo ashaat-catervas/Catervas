@@ -23,10 +23,10 @@ export function AgentConnectors({ agent }: { agent: AgentView }) {
           title={`Connected to ${agent.name}`}
           note={
             rows.length === 0
-              ? "Nothing yet. Choose a connector below to let the agent use a service, such as Notion or Stripe."
-              : `A new connection restarts the agent by itself, and a task it was doing carries on. A removed one goes on its next start.${
+              ? "Nothing yet."
+              : `A new connection restarts the agent, and its task carries on.${
                   agent.group && own < rows.length
-                    ? ` The ones from the workspace “${agent.group.name}” are changed on the workspace's screen; to use a different account for one, add the same connector here.`
+                    ? ` The ones from “${agent.group.name}” change on the workspace's screen. To use another account for one, add it here.`
                     : ""
                 }`
           }
@@ -43,7 +43,7 @@ export function AgentConnectors({ agent }: { agent: AgentView }) {
           only="connector"
           forAgent={agent}
           title="Add a connector"
-          intro={`The same connectors as in the Library, by category. Choose one to add it to ${agent.name}; it gets its own copy and its own sign-in.`}
+          intro={`Each one added to ${agent.name} gets its own sign-in.`}
         />
       </div>
     </div>

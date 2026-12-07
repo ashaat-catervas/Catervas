@@ -26,7 +26,7 @@ export function AgentsOverview({ agents, onOpen, onBack }: { agents: AgentView[]
     <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <PageHeader
         title="Agents"
-        subtitle={agents.length === 0 ? "No agents here yet." : `${agents.length} ${agents.length === 1 ? "agent" : "agents"}, with the ready-made sets each was given.`}
+        subtitle={agents.length === 0 ? "No agents here yet." : `${agents.length} ${agents.length === 1 ? "agent" : "agents"}`}
         onBack={onBack}
       />
       <div className="px-4 pb-6 md:px-6">
@@ -64,12 +64,15 @@ export function AgentsOverview({ agents, onOpen, onBack }: { agents: AgentView[]
                         </span>
                       ))
                     ) : (
-                      <>
-                        <span className="text-[12px] text-ink-3">No ready-made set yet</span>
-                        <Button variant="quiet" dense onClick={toLibrary}>
-                          Add one
-                        </Button>
-                      </>
+                      <Button
+                        variant="quiet"
+                        dense
+                        icon={<Layers size={12} aria-hidden />}
+                        title={`${agent.name} has no ready-made set yet. Add one from the Library.`}
+                        onClick={toLibrary}
+                      >
+                        Add a set
+                      </Button>
                     )}
                   </div>
                 </li>

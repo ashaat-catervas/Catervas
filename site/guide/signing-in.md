@@ -88,7 +88,7 @@ The workspace's spending limit does not apply to an agent on your own OpenRouter
 
 Catervas in the cloud is in testing, with invited people only. These sections tell how it works for them.
 
-In Catervas in the cloud, an agent thinks with its workspace's model key. An Owner adds this key on the workspace's **Model and spending** tab. An agent that runs Claude Code can think with your own Claude subscription instead.
+In Catervas in the cloud, an agent thinks with its workspace's model key. An Owner adds this key on the workspace's **Model and spending** tab. While the workspace has no model key, one notice above the agent's message box says so, with **Add the model key**. The chat does not say it again under a refused reply or a failed run. An agent that runs Claude Code can think with your own Claude subscription instead.
 
 1. Open the agent's **Settings**, then **Agent program**.
 2. Press **Use my Claude subscription**.

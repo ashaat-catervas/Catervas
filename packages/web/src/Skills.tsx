@@ -134,9 +134,9 @@ export function SkillsPage({
           title={`Switched on for ${agent.name}`}
           note={
             held.length === 0
-              ? "Nothing yet. Choose a skill below to give the agent a set of instructions it reads when a task calls for it."
-              : `Each agent has its own skills: switching one off here changes no other agent. Changes take effect the next time the agent starts.${
-                  fromWorkspace > 0 && agent.group ? ` The ones from the workspace “${agent.group.name}” are switched off on the workspace's screen.` : ""
+              ? "Nothing yet."
+              : `Changes apply on the next start.${
+                  fromWorkspace > 0 && agent.group ? ` The ones from “${agent.group.name}” are switched off on the workspace's screen.` : ""
                 }`
           }
         >
@@ -152,7 +152,7 @@ export function SkillsPage({
           only="skill"
           forAgent={agent}
           title="Add a skill"
-          intro={`The same skills as in the Library, by category. Choose one to add it to ${agent.name}. A skill is a set of instructions the agent reads only when a task calls for it, so having many does not slow it down.`}
+          intro="A skill is a set of instructions the agent reads only when a task calls for it, so many skills do not slow it down."
         />
       </div>
     </div>

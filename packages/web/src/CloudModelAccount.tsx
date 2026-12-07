@@ -5,6 +5,10 @@ import { mayManagePeople } from "./people";
 import { store, useCatervas } from "./store";
 import { Terminal } from "./Terminal";
 import { Button } from "./ui";
+import { COLOURED_LOGOS } from "./logos";
+
+/** Claude's own mark, beside the words of a button that uses a Claude subscription. */
+const CLAUDE_MARK = <img src={COLOURED_LOGOS["claude-docs"]} alt="" width={14} height={14} aria-hidden />;
 
 /**
  * Which model account a cloud agent thinks with: the workspace's model key, or one person's own Claude
@@ -82,7 +86,7 @@ function ClaudeModelAccount({ agent }: { agent: AgentView }) {
       )}
 
       {owner && account.subscriptionsOffered && claudeCode && account.uses === "workspace-key" && !asking && (
-        <Button onClick={() => setAsking(true)}>Use my Claude subscription</Button>
+        <Button icon={CLAUDE_MARK} onClick={() => setAsking(true)}>Use my Claude subscription</Button>
       )}
 
       {owner && claudeCode && account.uses === "subscription" && !mine && !asking && (
@@ -111,11 +115,11 @@ function ClaudeModelAccount({ agent }: { agent: AgentView }) {
       {owner && account.uses === "subscription" && !asking && (
         <div className="flex flex-wrap gap-2">
           {mine && (
-            <Button variant={account.signedIn === true ? "plain" : "primary"} onClick={() => setSigningIn(true)}>
+            <Button variant={account.signedIn === true ? "plain" : "primary"} icon={CLAUDE_MARK} onClick={() => setSigningIn(true)}>
               Sign in to Claude
             </Button>
           )}
-          {!mine && claudeCode && <Button onClick={() => setAsking(true)}>Use my subscription instead</Button>}
+          {!mine && claudeCode && <Button icon={CLAUDE_MARK} onClick={() => setAsking(true)}>Use my subscription instead</Button>}
           <Button variant="quiet" disabled={switching} onClick={() => void choose("workspace-key")}>
             Use the workspace's key instead
           </Button>
@@ -144,7 +148,7 @@ const CHATGPT_DEVICE_CHECK_MS = 3000;
 
 /** The words of the ChatGPT sign-in with a device code, kept together so that the tests can read them. */
 export const CHATGPT_DEVICE_WORDS = {
-  waiting: (name: string) => `Catervas checks every few seconds. When OpenAI accepts the code, ${name} starts again on your ChatGPT plan. The code works for 15 minutes.`,
+  waiting: (name: string) => `When OpenAI accepts the code, ${name} starts again on your ChatGPT plan. The code works for 15 minutes.`,
   switchOn:
     "If OpenAI says that this sign-in is not allowed, switch on device code sign-in in ChatGPT's settings, under Security, and start again. You can also sign in with the browser instead.",
 };

@@ -1,4 +1,5 @@
-import { Plug } from "lucide-react";
+import { Plug, Search } from "lucide-react";
+import { ServiceLogo } from "./Catalog";
 import { useEffect, useMemo, useState } from "react";
 import type { AgentView, CatalogEntry } from "@catervas/daemon";
 import { holdsFrom } from "./CloudSkills";
@@ -17,11 +18,15 @@ export function connectorsToOffer(library: CatalogEntry[], has: string[], typed:
     .filter((entry) => words === "" || `${entry.title} ${entry.name} ${entry.description} ${entry.category}`.toLowerCase().includes(words));
 }
 
-/** What a card says about how a library connector is used in the cloud, before it is added. */
-export function howItConnects(entry: CatalogEntry, why: string | undefined): string {
+/**
+ * What a card says about how a library connector is used in the cloud, before it is added, or null for nothing. Most
+ * connectors are signed in to from the browser after adding, and the line that says so after adding is enough, so
+ * their cards say nothing. A key kept where the agent could read it is always said.
+ */
+export function howItConnects(entry: CatalogEntry, why: string | undefined): string | null {
   if (why) return why;
-  if (entry.connector.secrets.length > 0) return "It needs a key, which you paste here. The key is kept inside the agent's computer, where the agent could read it.";
-  if (entry.connector.kind === "http") return entry.connector.signIn ? "You sign in to it from the browser after adding it." : "It needs no key and no sign-in.";
+  if (entry.connector.secrets.length > 0) return "It needs a key, which is kept inside the agent's computer, where the agent could read it.";
+  if (entry.connector.kind === "http") return entry.connector.signIn ? null : "It needs no key and no sign-in.";
   return "It is a program that runs inside the agent's computer, with no key.";
 }
 
@@ -69,16 +74,18 @@ export function AddCloudConnector({ agent, has }: { agent: AgentView; has: strin
         </p>
       )}
       <div className="px-4 pt-4">
-        <label className="block text-[12px] text-ink-2" htmlFor="cloud-connector-search">
-          Search the {library.length} ready-made connectors
+        <label className="relative flex items-center">
+          <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 text-ink-3" />
+          <span className="sr-only">Search the {library.length} ready-made connectors</span>
+          <input
+            id="cloud-connector-search"
+            type="search"
+            className={`${FIELD} w-full pl-8`}
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+            placeholder={`Search ${library.length} connectors`}
+          />
         </label>
-        <input
-          id="cloud-connector-search"
-          className={`${FIELD} mt-1 w-full`}
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-          placeholder="For example: Notion, search, database"
-        />
       </div>
       {shown.length === 0 ? (
         <p className="px-4 py-4 text-[13px] text-ink-2">{typed.trim() === "" ? `${agent.name} has every ready-made connector.` : "No connector matches that."}</p>
@@ -88,13 +95,15 @@ export function AddCloudConnector({ agent, has }: { agent: AgentView; has: strin
             const why = notHere[entry.name];
             const needs = entry.connector.secrets;
             const ready = needs.every((name) => (keys[name] ?? "").trim() !== "");
+            const how = howItConnects(entry, why);
             return (
               <li key={entry.name} className="border-b border-line px-4 py-3 text-[13px] last:border-b-0">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <ServiceLogo name={entry.name} size={32} />
                   <div className="min-w-0 flex-1">
                     <p className="font-medium">{entry.title}</p>
                     <p className="text-[12px] text-ink-2">{entry.description}</p>
-                    <p className="text-[12px] text-ink-3">{howItConnects(entry, why)}</p>
+                    {how && <p className="text-[12px] text-ink-3">{how}</p>}
                   </div>
                   {!why && asking !== entry.name && (
                     <Button variant="plain" onClick={() => void add(entry)} disabled={busy !== null} aria-busy={busy === entry.name}>
@@ -141,7 +150,7 @@ export function AddCloudConnector({ agent, has }: { agent: AgentView; has: strin
         </ul>
       )}
       {typed.trim() === "" && offered.length > shown.length && (
-        <p className="px-4 py-3 text-[12px] text-ink-3">Showing {shown.length} of {offered.length}. Search to find the others.</p>
+        <p className="px-4 py-3 text-[12px] text-ink-3">Showing {shown.length} of {offered.length}.</p>
       )}
     </Panel>
   );

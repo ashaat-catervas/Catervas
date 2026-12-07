@@ -96,7 +96,7 @@ type SectionId = SettingsSection;
 
 /** What an agent's Access settings say in the cloud, where its accounts are set from its Connectors tab. */
 export const CLOUD_ACCESS_WORDS =
-  "In the cloud, this agent signs in to GitHub and to its connectors from its own Connectors tab. It thinks with the workspace's model key, or with a person's own Claude subscription chosen under Agent program. Its skills are added one at a time on its own Skills tab, or several at once with a ready-made set, from the Library.";
+  "GitHub and connectors are on its Connectors tab. Its model account is under Agent program. Skills are added one at a time on its own Skills tab, or as a ready-made set from the Library.";
 
 /** Settings are split into these few sections, so only one short set of cards shows at a time. */
 const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode }[] = [
@@ -267,7 +267,6 @@ export function Settings({
         <Section
           title="Workspace"
           icon={<Layers size={15} aria-hidden />}
-          hint={agent.group ? "Shares its GitHub, connectors and skills." : undefined}
           info="An agent's workspace is chosen when the agent is made and cannot be changed afterwards. An agent in a workspace uses the workspace's GitHub account, connectors and skills, in addition to its own, which stay private to it."
         >
           {agent.group ? (
@@ -303,7 +302,6 @@ export function Settings({
         <Section
           title="GitHub"
           icon={<GitBranch size={15} aria-hidden />}
-          hint="The account it acts as and commits under."
           info={
             "The GitHub account this agent acts as. Its commits carry that account's name." +
             (agent.group ? ` With no account of its own, it acts as the account of the workspace “${agent.group.name}”.` : "")
@@ -315,7 +313,7 @@ export function Settings({
         <Section
           title="Connectors"
           icon={<Plug size={15} aria-hidden />}
-          hint="Outside services it can use. A new connection restarts the agent by itself, and a task it was doing carries on. A removed one goes on the next start."
+          hint="A new one restarts the agent, and its task carries on."
           info={
             "Outside services this agent can use. Each is this agent's own, with its own account. Changes apply the next time the agent is started." +
             (agent.group
@@ -330,7 +328,6 @@ export function Settings({
           <Section
             title="Levels of access"
             icon={<ShieldCheck size={15} aria-hidden />}
-            hint="What it may do with each kind of tool of its connectors."
             info="Each connector's tools are sorted into categories, such as reading or sending. For each category you choose Denied, Ask or Always allow. Catervas checks every use of a tool against these levels, whichever agent program the agent runs."
           >
             <ConnectorAccess
@@ -346,7 +343,7 @@ export function Settings({
         <Section
           title="Skills"
           icon={<BookOpen size={15} aria-hidden />}
-          hint="Instructions it can call on. Changes apply on the next start."
+          hint="Changes apply on the next start."
           info={
             "Sets of instructions this agent can call on. Changes apply the next time the agent is started." +
             (agent.group ? ` It can also call on the skills of the workspace “${agent.group.name}”.` : "")
@@ -358,7 +355,6 @@ export function Settings({
         <Section
           title="Slack"
           icon={<Hash size={15} aria-hidden />}
-          hint="Talk to it from Slack, through a Slack app of its own."
           info="This agent gets its own Slack app, in any Slack workspace you choose. You talk to it in a direct message with its bot. Other agents are not connected by this; each can have its own app. Only the person who pairs with the bot is listened to; anyone else who writes to it is ignored."
         >
           <SlackSection agent={agent} />
@@ -370,7 +366,6 @@ export function Settings({
         <Section
           title={`${harnessName(agent.harness.id)} account`}
           icon={<KeyRound size={15} aria-hidden />}
-          hint="The AI account its agent program thinks with."
           info={
             cloud
               ? agent.harness.id === "goose"
@@ -400,7 +395,6 @@ export function Settings({
         <Section
           title={`${harnessName(agent.harness.id)} options`}
           icon={<SlidersHorizontal size={15} aria-hidden />}
-          hint="Choices its agent program offers, such as the model."
           info={
             optionsWords(agent)?.info ??
             "A change applies at once, in conversations already open as well as new ones. The mode, the model and the effort can also be chosen under the message box in the chat. The mode decides when the agent program stops to ask you, and each program has its own modes. These are the choices the program itself reports, so they appear once a conversation has been opened."
@@ -454,7 +448,7 @@ export function Settings({
         <Section
           title="Approvals"
           icon={<ShieldCheck size={15} aria-hidden />}
-          hint="When it must ask you first. Applies on the next start."
+          hint="Applies on the next start."
         >
           <fieldset className="space-y-2.5">
             <legend className="sr-only">When the agent needs permission</legend>
@@ -512,8 +506,7 @@ export function Settings({
           </label>
           {chatRefused && <p className="mt-1.5 text-[12px] text-ink-2">{chatRefused} So {agent.name} stays an agent that only runs jobs.</p>}
           <p className="mt-1.5 text-[12px] text-ink-2">
-            While a run goes, its conversation is this agent's only chat, so that you can approve or deny what it asks. It costs nothing between runs,
-            because it is {cloud ? "asleep" : "stopped"}. Past runs are on its Schedule tab.
+            You approve or deny what it asks in the run's conversation. Past runs are on its Schedule tab.
           </p>
         </Section>
         )}
@@ -522,7 +515,6 @@ export function Settings({
         <Section
           title="Start with Catervas"
           icon={<Power size={15} aria-hidden />}
-          hint="Start it whenever Catervas starts."
         >
           <label className="flex cursor-pointer items-center gap-2.5 text-[13px]">
             <input
@@ -542,7 +534,7 @@ export function Settings({
           <Section
             title="Container limits"
             icon={<Box size={15} aria-hidden />}
-            hint="Memory and processor limits. Apply on the next start."
+            hint="Applies on the next start."
           >
             <ContainerLimits agent={agent} />
           </Section>
@@ -1428,7 +1420,6 @@ function InstructionFiles({
   onSaved: (files: HarnessFileView[]) => void;
   cloud: boolean;
 }) {
-  const harnessName = useHarnessName();
   const harness = useCatervas().harnesses.find((each) => each.id === agent.harness.id);
   // Only a program that reads a folder of extra instructions is offered added files; in the cloud the agent's
   // computer keeps only its instructions file for now.
@@ -1443,15 +1434,8 @@ function InstructionFiles({
       {added.map((file) => (
         <InstructionsCard key={`${agent.id}-${file.id}`} agent={agent} file={file} onSaved={onSaved} removable />
       ))}
-      {canAdd ? (
-        <AddFileCard agent={agent} taken={added.map((file) => file.label)} onSaved={onSaved} />
-      ) : (
-        <p className="text-[12px] text-ink-3">
-          {cloud
-            ? "In the cloud an agent has one instructions file for now. More files, such as RULES.md, can be added to an agent on your own computer."
-            : `${harnessName(agent.harness.id)} reads no other instruction files, so only the file above can be changed here.`}
-        </p>
-      )}
+      {/* Where no more files can be added, nothing is said: the one file above is all there is. */}
+      {canAdd && <AddFileCard agent={agent} taken={added.map((file) => file.label)} onSaved={onSaved} />}
     </>
   );
 }
@@ -2392,7 +2376,7 @@ function Details({ agent }: { agent: AgentView }) {
         "None"
       ),
     ],
-    ["Harness", harness ? `${harness.name}${harness.version ? ` ${harness.version}` : ""}` : agent.harness.id],
+    ["Agent program", harness ? `${harness.name}${harness.version ? ` ${harness.version}` : ""}` : agent.harness.id],
     ["Runs", agent.runtime.type === "local" ? "On this computer" : "In a container"],
     ["Model account", account],
     ["GitHub", agent.github ? `${agent.github.login}${agent.githubInherited ? ", from the workspace" : ""}` : "Not connected"],
