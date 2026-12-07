@@ -88,8 +88,24 @@ describe("one colour for one thing", () => {
     expect(found).toEqual([]);
   });
 
-  it("marks a job with the Schedule symbol, and keeps the plain clock only for the time a job wakes up", () => {
-    // The time of day a job runs is a setting, not the job, so its clock stays neutral there.
+  it("never keeps a kind or a place symbol as a bare value, where its colour cannot be checked", () => {
+    // HomePrompt.tsx kept a grey page, a timer and a board in a table of symbols, so the search for tags missed them.
+    // The tables of itemIcon.ts give the colour beside the symbol. FileChip.tsx draws attached files, Directory.tsx
+    // and loopSymbols.ts draw pictures a person chooses, and ChatPanel.tsx marks a file an agent read.
+    const bare = /[:?]\s*(FileText|Sheet|GalleryVerticalEnd|Presentation|ImageIcon|SquareKanban|KanbanSquare|Timer|Blocks)\b(?![.=<(\w])/;
+    const kept = ["itemIcon.ts", "FileChip.tsx", "Directory.tsx", "loopSymbols.ts", "ChatPanel.tsx", "Visibility.tsx"];
+    const found = FILES.filter(({ file, text }) => !kept.includes(file) && text.split("\n").some((line) => !/^\s*(import|\})/.test(line) && bare.test(line))).map(({ file }) => file);
+    expect(found).toEqual([]);
+  });
+
+  it("shows the Email symbol on the empty Email place", () => {
+    const email = FILES.find(({ file }) => file === "Email.tsx")!.text;
+    expect(email).not.toMatch(/<Mail\b/);
+  });
+
+  it("marks a job with the Schedule symbol, and keeps the plain clock only for times", () => {
+    // The time of day a job runs is a setting, not the job, so its clock stays neutral there, as does the clock of
+    // "Today in this workspace" in the Home preview, which stands for the day, not for one job.
     const clocks = FILES.flatMap(({ file, text }) => (uses(text, "CalendarClock").length > 0 ? [file] : []));
     expect(clocks.sort()).toEqual(["JobsView.tsx", "NewJobChat.tsx", "preview/HomePreview.tsx"]);
     const home = FILES.find(({ file }) => file === "Home.tsx")!.text;

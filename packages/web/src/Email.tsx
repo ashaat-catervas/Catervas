@@ -6,7 +6,6 @@ import {
   Folder,
   Forward,
   Inbox,
-  Mail,
   Paperclip,
   PenLine,
   Reply,
@@ -23,6 +22,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AgentDraftView, AgentView, GroupView, MailboxView, MailListItem, MailListView, MailMessageView } from "@catervas/daemon";
 import { mayManagePeople } from "./people";
 import { store, useCatervas } from "./store";
+import { EmailSymbol } from "./placeSymbols";
 import { Button, ConfirmButton, Switch } from "./ui";
 import type { DomainMailView } from "@catervas/daemon";
 import { AddDomain, AliasInbox, DomainSettings, DomainsSidebar, choiceExists, firstChoice, keepChoice, keptChoice, type EmailChoice } from "./EmailDomains";
@@ -160,7 +160,7 @@ function Empty({ title, text, children }: { title: string; text: string; childre
   return (
     <div className="mx-auto flex max-w-[560px] flex-col items-center py-16 text-center">
       <span aria-hidden className="flex size-16 items-center justify-center rounded-2xl border border-line-mid bg-sunken">
-        <Mail size={30} className="text-ink-2" />
+        <EmailSymbol size={30} />
       </span>
       <h3 className="mt-4 font-display text-[22px] font-bold">{title}</h3>
       <p className="mt-2 text-[13.5px] leading-relaxed text-ink-3">{text}</p>
