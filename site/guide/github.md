@@ -67,7 +67,7 @@ Catervas asks you to sign in again only when GitHub no longer renews the sign-in
 
 ## A workspace's GitHub account
 
-A workspace can have one GitHub account that all its agents act as. The account's name sits at the right end of the row of tabs on the workspace's page, with GitHub's logo. It is beside **Overview**, **Board** and the other tabs. While the workspace has no account, the same place says **Connect GitHub**. Press it to open the workspace's GitHub panel. In the panel, you connect an account, change it, and choose the repositories that its agents work on.
+A workspace can have one GitHub account that all its agents act as. The account's name sits at the right end of the row of tabs on the workspace's page, with GitHub's logo. It is beside **Overview**, **Board** and the other tabs. While the workspace has no account, the same place says **Connect GitHub**. On a phone, only GitHub's logo shows there, to keep room for the tabs. Press it to open the workspace's GitHub panel. In the panel, you connect an account, change it, and choose the repositories that its agents work on.
 
 An agent can have an account of its own, set in its own **Settings**. Such an agent acts as that account instead. The workspace's choice of repositories does not apply to that agent.
 

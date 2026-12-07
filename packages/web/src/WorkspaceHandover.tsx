@@ -18,8 +18,7 @@ export function WorkspaceHandover({ group }: { group: GroupView }) {
     <ol className="max-w-prose list-decimal space-y-4 pl-5 text-[13px]">
       <li className="space-y-2">
         <p>
-          Download the whole workspace as one zip file for the client: its pages as Markdown, its spreadsheets as Excel files, its slides as
-          PowerPoint files, its board, whiteboards, jobs and files. It holds no key, password or sign-in.
+          One zip file of the whole workspace, in Markdown, Excel and PowerPoint files. It holds no key, password or sign-in.
         </p>
         <a
           href={`/api/groups/${group.id}/export/download`}
@@ -32,8 +31,8 @@ export function WorkspaceHandover({ group }: { group: GroupView }) {
       </li>
       <li className="space-y-2">
         <p>
-          Close the workspace. Catervas deletes its agents with their folders, connectors, keys and sign-ins, and then the workspace with its
-          pages, board and files. Download the zip file first: nothing of the workspace is kept after.
+          Catervas deletes the agents, their folders, connectors, keys and sign-ins, and the workspace with its pages, board and files.
+          Download the zip file first. Nothing is kept after.
         </p>
         {!closing ? (
           <Button variant="danger" onClick={() => setClosing(true)}>

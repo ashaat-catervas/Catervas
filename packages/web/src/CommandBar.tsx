@@ -359,7 +359,8 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
             aria-expanded
             aria-controls="command-results"
             aria-activedescendant={ordered[pick] ? `command-${ordered[pick].id}` : undefined}
-            placeholder="Search pages and cards, go to an agent or workspace, or make one…"
+            aria-label="Search pages and cards, go to an agent or workspace, or make one"
+            placeholder="Search, go to or make…"
             spellCheck={false}
             autoComplete="off"
             className="bare h-12 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-ink-3"
