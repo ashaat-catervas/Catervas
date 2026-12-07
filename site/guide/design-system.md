@@ -1,0 +1,97 @@
+# Design System
+
+The Design System keeps the look and the voice of a project in one place: its colours, text styles, spacing, corners, shadows, lines, components, animations, whole screens, the way it talks to its users, and its logos and pictures. You and the workspace's agent both read and change it. Each workspace has its own Design System, so the design of one client never shows in another client's workspace.
+
+The agent can make a live example of a component, an animation or a whole screen. You see it work in the Design System, in the light and the dark look, at the width of a phone, a tablet or a computer. You can comment on any part of it and send a suggestion to the agent.
+
+## Opening the Design System
+
+Press **Apps** on the dark bar, then **Design System**. For its first two weeks in your browser, it has a small **New** label there. You can drag **Design System** onto the dark bar to keep it there, as with any other place.
+
+You can also ask the workspace's agent, for example "Create the design system for this project". When the agent finishes, it answers with an **Open the Design System** link, which opens it in the same tab.
+
+## Starting a design system
+
+The first time, the Design System is empty and shows **Start the design system**.
+
+- To have the agent make it, keep or change the request in the box, then press **Send to** and the agent's name. The agent gets the request as a card on the board. Its changes show in the Design System while it works.
+- To make it yourself, press **fill it in yourself**. The Overview opens for you to fill.
+
+## The sections
+
+The list on the left shows the twelve sections. A green dot means that a section holds something, and an empty ring means that it is still empty. A number shows how many items a section holds.
+
+| Section | What it holds |
+|---|---|
+| Overview | The project's name, what it is, who it is for, a few words for its personality, and its principles. |
+| Colours | Each colour in the light and the dark look, with when to use it. When a colour names the colour it sits on, the card shows the contrast and whether text in it is easy to read. |
+| Typography | Each text style, shown as a sample: font, size, weight, line height and letter spacing. |
+| Spacing | The steps of space, drawn as bars. |
+| Corner radius | How round the corners are, drawn on a box. |
+| Shadows | Each shadow, drawn on a light and a dark card. |
+| Strokes | Each line width and style, drawn on a box. |
+| Components | The building blocks, such as buttons and cards, running live. |
+| Animations | How things move, with their timing. |
+| Mockups | Whole screens, which the agent writes or you lay out from components. |
+| Communication style | How the product talks to its users: from "few words and more symbols" to "explain everything fully", its tone, words to use and avoid, and examples. |
+| Assets | Logos, icons, pictures and fonts. |
+
+Each section also has **Notes and rules**, for what to follow and what to avoid, and **Comments** on the whole section.
+
+The **Light** and **Dark** choice at the top changes the look of every preview, so you can check both looks of your project. It does not change the look of Catervas itself.
+
+## Adding and changing items
+
+1. Open a section.
+2. Press **Add** and the name of the item, such as **Add colour**.
+3. Fill in the name and the fields, then press **Save**.
+
+To change an item, press it. To delete it, press it, then press **Delete** at the foot of the panel.
+
+To change the order of a section, drag an item to a new place. You can also select an item and press **Alt** with an arrow key.
+
+To add assets, drop files on the dashed box in **Assets**, or press **Choose files**. The Design System keeps SVG, PNG, JPEG, GIF and WebP pictures and WOFF, TTF and OTF fonts of up to 2 MB. A font that you add is used in the type samples and in every preview.
+
+## Seeing components, animations and screens
+
+Each component and mockup shows a small live preview on its card. An animation stays still until you press **Play**, so that nothing moves by itself. Press **Replay** to see it again.
+
+Press the arrows on a card to open it at full size. There you can:
+
+- Choose **Light** or **Dark**.
+- Choose the width: **Fit**, **Phone**, **Tablet** or **Desktop**.
+- Read **About** for what the item is and when to use it.
+- Read and change its **Code**, then press **Save and run**.
+
+A preview runs inside a closed frame. Its code cannot reach Catervas, your sign-ins or the internet, so a preview shows only what is inside it.
+
+## Laying out a screen from components
+
+1. Open **Mockups**.
+2. Press **Lay out components**.
+3. Give the mockup a name.
+4. Drag components from the list on the left onto the canvas, or press **Add** beside one.
+5. Drag a component to move it. Drag the small square at its corner to change its size.
+6. Press **Save mockup**.
+
+To move the chosen component with the keyboard, press the arrow keys, with **Shift** for bigger steps. Press **Delete** to take it off the canvas. To change a saved layout later, open the mockup and press **Edit layout**.
+
+## Comments and suggestions
+
+To comment on a spot of a preview:
+
+1. Open the component, animation or mockup at full size.
+2. Press **Comment on a spot**, then click the spot.
+3. Choose **Comment** or **Suggestion**, write it, then press **Post**.
+
+A numbered pin marks the spot, and the same number shows beside the comment. To comment on a colour or another item, press the item and write in **Comments** in its panel.
+
+To have the agent make a suggested change, press **Send to** and the agent's name on the suggestion. The agent gets it as a card on the board. When it makes the change, it replies to the suggestion and marks it done.
+
+Press **Comments** at the top to see every open comment of the Design System in one list.
+
+## Asking the agent for changes
+
+Press **Ask** and the agent's name at the top. Write what you want, or pick one of the examples, such as "Make a mockup of the main screen on a phone", then press **Send to** and the agent's name.
+
+The agent reads the Design System before it makes anything people see, and follows it.

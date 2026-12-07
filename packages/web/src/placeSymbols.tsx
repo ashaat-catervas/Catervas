@@ -303,6 +303,19 @@ export function VisibilitySymbol(props: SymbolProps) {
 /** Google's four colours, used only by the Visibility symbol, which stands for Google search. */
 const GOOGLE = { blue: "#4285f4", red: "#ea4335", yellow: "#fbbc05", green: "#34a853" } as const;
 
+/** Design System: a violet tile with three swatches fanned like a colour card, for a project's look and voice. */
+export function DesignSystemSymbol({ size = 20, className }: SymbolProps) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" aria-hidden className={className}>
+      <rect x="1.5" y="1.5" width="21" height="21" rx="5" fill={COLOURS.violetDeep} />
+      <rect x="5" y="5" width="5" height="14" rx="1.5" fill="#ffffff" />
+      <rect x="10.5" y="5" width="5" height="14" rx="1.5" fill={COLOURS.yellow} transform="rotate(14 13 12)" />
+      <rect x="15" y="6" width="4.5" height="12" rx="1.5" fill={COLOURS.violetLight} transform="rotate(28 17 12)" />
+      <circle cx="7.5" cy="16" r="1.2" fill={COLOURS.violetDeep} />
+    </svg>
+  );
+}
+
 /** Apps: four shapes in the colours of the places it holds, yellow, pink, blue and green. It needs no cut-outs. */
 export function AppsSymbol({ size = 20, className }: SymbolProps) {
   return (

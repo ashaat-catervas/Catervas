@@ -67,10 +67,13 @@ export function GitHubConnectButton({ group, label, onConnected }: { group: Grou
   useEffect(() => {
     if (connected) onConnected();
   }, [connected, onConnected]);
+  // GitHub's mark stands for the word "GitHub" in the button, which keeps its full words as its label and tooltip.
+  const shown = withoutGitHub(label);
+  const named = shown === label ? {} : { "aria-label": label, title: label };
   return (
     <>
-      <Button className="mt-2" variant="primary" icon={<GitHubMark size={14} />} onClick={() => setOpen(true)}>
-        {label}
+      <Button className="mt-2" variant="primary" icon={<GitHubMark size={14} />} onClick={() => setOpen(true)} {...named}>
+        {shown}
       </Button>
       {open && (
         <Modal label={`GitHub for ${group.name}`} onClose={() => setOpen(false)}>
@@ -79,4 +82,9 @@ export function GitHubConnectButton({ group, label, onConnected }: { group: Grou
       )}
     </>
   );
+}
+
+/** A button's words with the word "GitHub" left out, where GitHub's mark stands beside them: "Connect GitHub" is "Connect". */
+export function withoutGitHub(label: string): string {
+  return label.replace(/\s*\bGitHub\b/, "").trim() || label;
 }

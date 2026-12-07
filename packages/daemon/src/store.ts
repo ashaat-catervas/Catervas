@@ -1339,6 +1339,47 @@ const MIGRATIONS: string[] = [
      group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
      version_before INTEGER NOT NULL
    );`,
+  // The Design System app under Apps (card kcard_25bc602712, 7 December 2026): one design system for each workspace.
+  // A section keeps its notes and, for the Overview and the communication style, its fields; an entry is one colour,
+  // text style, component, mockup, asset or other item of a section; a comment sits on an entry or a section.
+  `CREATE TABLE IF NOT EXISTS design_system_sections (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     section TEXT NOT NULL,
+     notes TEXT NOT NULL DEFAULT '',
+     data TEXT NOT NULL DEFAULT '{}',
+     changed_at INTEGER NOT NULL,
+     changed_by TEXT,
+     PRIMARY KEY (group_id, section)
+   );
+   CREATE TABLE IF NOT EXISTS design_system_entries (
+     id TEXT PRIMARY KEY,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     section TEXT NOT NULL,
+     name TEXT NOT NULL,
+     position REAL NOT NULL,
+     data TEXT NOT NULL,
+     changed_at INTEGER NOT NULL,
+     changed_by TEXT
+   );
+   CREATE INDEX IF NOT EXISTS design_system_entries_group ON design_system_entries(group_id, section, position);
+   CREATE TABLE IF NOT EXISTS design_system_comments (
+     id TEXT PRIMARY KEY,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     target TEXT NOT NULL,
+     parent_id TEXT,
+     kind TEXT NOT NULL,
+     text TEXT NOT NULL,
+     x REAL,
+     y REAL,
+     author TEXT NOT NULL,
+     by_agent INTEGER NOT NULL,
+     state TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     closed_at INTEGER,
+     closed_by TEXT,
+     card_id TEXT
+   );
+   CREATE INDEX IF NOT EXISTS design_system_comments_group ON design_system_comments(group_id, created_at);`,
 ];
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
@@ -2243,6 +2284,9 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   session_trims: "agent",
   workspace_activity: "workspace",
   workspace_activity_versions: "workspace",
+  design_system_sections: "workspace",
+  design_system_entries: "workspace",
+  design_system_comments: "workspace",
   kanban_sub_cards: "workspace",
   page_blocks: "workspace",
   page_deleted: "workspace",
