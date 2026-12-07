@@ -60,6 +60,7 @@ export function WhiteboardsDashboard({ group }: { group: GroupView }) {
 
       <section aria-labelledby="boards-list" className="space-y-2">
         <h2 id="boards-list" className="flex items-center gap-2 text-[13px] font-semibold">
+          <Presentation size={14} aria-hidden className={WHITEBOARD_TONE} />
           {BOARDS_LIST_TITLES[list]}
           <span className="tabular font-normal text-ink-3">{shown.length}</span>
           {list !== "all" && (

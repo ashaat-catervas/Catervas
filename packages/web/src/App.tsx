@@ -80,7 +80,9 @@ function Whiteboard(props: React.ComponentProps<typeof LazyWhiteboard>) {
 
 export function App() {
   const state = useCatervas();
-  const [narrow, setNarrow] = useState<"list" | "agent">("list");
+  // On a phone the list covers the page. An address that names a page, such as a link to Waiting on you, opens on that
+  // page; only the bare address opens on the list.
+  const [narrow, setNarrow] = useState<"list" | "agent">(() => (typeof window !== "undefined" && window.location.pathname !== "/" ? "agent" : "list"));
   const [commandOpen, setCommandOpen] = useState(false);
   const [railHidden, setRailHidden] = useRailHidden();
   // The open agent's tab is kept in the store, because it is part of the address (`address.ts`).
@@ -257,6 +259,7 @@ export function App() {
             setNarrow("agent");
             store.showPage(page);
           }}
+          onShowPage={() => setNarrow("agent")}
         />
       )}
       {state.working && (

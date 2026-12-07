@@ -1,4 +1,4 @@
-import { FileText, MessagesSquare, Moon, Play, Plus, Search, Settings as SettingsIcon, Settings2, Sheet, Square, Sun, Layers, Mic, RotateCw, UserCheck } from "lucide-react";
+import { FileText, MessagesSquare, Moon, Play, Search, Settings as SettingsIcon, Settings2, Sheet, Square, Sun, Layers, Mic, RotateCw, UserCheck } from "lucide-react";
 import type { KanbanCardView, PageTextHit } from "@catervas/daemon";
 import { chatAgentsIn } from "./goal";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -192,6 +192,15 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         run: () => store.showGlobalSettings("check"),
       },
     );
+    // Places this host does not offer are not listed: the cloud has no Settings, Discord or voice typing yet, and
+    // before 7 December 2026 these entries opened a page that said so.
+    const notOffered = new Set<string>([
+      ...(state.offers.settings ? [] : ["settings", "settings-accounts", "settings-backups", "settings-check"]),
+      ...(state.offers.discord ? [] : ["discord"]),
+      ...(state.offers.voice ? [] : ["voice"]),
+      ...(state.offers.shelf || state.offers.agents ? [] : ["library"]),
+    ]);
+    for (let index = list.length - 1; index >= 0; index -= 1) if (notOffered.has(list[index]!.id)) list.splice(index, 1);
     for (const group of state.groups) {
       list.push({
         id: `group-${group.id}`,
@@ -260,7 +269,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
           label: `New card: ${title}`,
           also: "make add card task board",
           where: hereGroup.name,
-          icon: <Plus size={14} />,
+          icon: <BoardSymbol size={15} />,
           section: "Actions",
           onlyWhenSearching: true,
           makesNew: true,

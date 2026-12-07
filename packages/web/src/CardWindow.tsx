@@ -225,7 +225,9 @@ export function CardWindow({
           </Button>
         </div>
 
-        <div className={`grid min-h-0 flex-1 max-md:overflow-y-auto ${timelineShown ? "md:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]" : ""}`}>
+        {/* On a phone the card and its timeline stack and scroll together; as grid rows they shrank and overlapped, so
+            the sub-cards and files were hidden under the timeline (QA, 7 December 2026). */}
+        <div className={`min-h-0 flex-1 max-md:block max-md:overflow-y-auto md:grid ${timelineShown ? "md:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]" : ""}`}>
           {/* The card itself. */}
           <div className="min-h-0 space-y-5 px-5 py-4 md:overflow-y-auto md:px-8 md:py-6">
             <p className="flex items-center gap-2 text-[12px] text-ink-3">

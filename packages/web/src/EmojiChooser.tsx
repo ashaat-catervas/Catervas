@@ -37,7 +37,7 @@ export function PageEmoji({ page, hero = false }: { page: WorkspaceItemSummary; 
               ? // At the top of a page the emoji is large, as Notion shows a page's icon above its title.
                 "-ml-1 flex size-[84px] shrink-0 items-center justify-center rounded-lg hover:bg-hover"
               : // A page with no emoji offers one quietly, shown fully when the top of the page is pointed at.
-                "-ml-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[13px] text-ink-3 opacity-60 group-hover/hero:opacity-100 hover:bg-hover hover:text-ink-2 focus-visible:opacity-100"
+                "-ml-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[13px] text-ink-2 hover:bg-hover hover:text-ink"
         }
         onClick={() => (at ? close(false) : setAt(anchorBelow(opener.current, WIDTH)))}
       >
