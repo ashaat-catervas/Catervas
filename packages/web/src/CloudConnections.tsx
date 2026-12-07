@@ -34,7 +34,9 @@ export function CloudConnections({ agent }: { agent: AgentView }) {
     return <p className="px-4 py-5 text-[13px] text-ink-3 md:px-6">Reading what {agent.name} is signed in to…</p>;
   }
   return (
-    <div className="max-w-3xl space-y-4 px-4 py-4 md:px-6">
+    // The agent's tab area has a fixed height, so this tab scrolls on its own, as the other tabs do.
+    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="max-w-3xl space-y-4 px-4 pt-4 pb-12 md:px-6">
       <Panel title="GitHub" icon={<GitBranch size={14} aria-hidden />}>
         <div className="space-y-3 px-4 py-4 text-[13px]">
           <p className="text-ink-2">{gitHubWords(held.github, agent.name)}</p>
@@ -61,6 +63,7 @@ export function CloudConnections({ agent }: { agent: AgentView }) {
       </Panel>
       {owner && <AddCloudConnector agent={agent} has={held.connectors.map((each) => each.name)} />}
       {owner && <AddOwnCloudConnector agent={agent} />}
+    </div>
     </div>
   );
 }
