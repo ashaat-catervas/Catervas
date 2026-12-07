@@ -882,6 +882,8 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
       css: cssForAgent(view.entries),
       ...(empty.length > 0 && { emptySections: empty }),
       openComments: openComments.map((comment) => ({ id: comment.id, kind: comment.kind, on: this.whereIs(groupId, comment.target), by: comment.author, text: comment.text })),
+      nextStep:
+        "Follow this design in anything people see. To design a website, an app or a screen, first make it here as a mockup with write_design_system (section mockups), so that the person sees it in the Design System, then give them the link in open. Build it in files only after that, or when the person asks.",
     };
   }
 

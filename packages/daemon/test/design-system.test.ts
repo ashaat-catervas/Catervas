@@ -74,6 +74,7 @@ describe("the Design System's tools", () => {
   it("say which sections are empty and give the link, before anything is written", async () => {
     const { data } = await tool("read_design_system", {});
     expect(data!.emptySections).toHaveLength(12);
+    expect(data!.nextStep).toMatch(/first make it here as a mockup with write_design_system/);
     expect((data!.open as { link: string }).link).toBe(`[Open the Design System](/workspaces/${launch.id}/design-system)`);
   });
 
