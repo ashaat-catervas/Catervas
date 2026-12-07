@@ -1,3 +1,4 @@
+import WebSocket from "ws";
 import { HistoryTrim } from "./history-trim.js";
 import type { CardMoves } from "./kanban-moves.js";
 import { WorkspaceMail } from "./email-sources.js";
@@ -599,6 +600,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       vault: this.vault,
       store: this.store,
       offered: options.cloudflareOffered ?? (async () => false),
+      // The daemon keeps a WebSocket open to each receiving program (domain-mail.ts); the cloud has none.
+      socket: (url, key) => new WebSocket(url, { headers: { authorization: `Bearer ${key}` } }),
       ...options.domainMail,
     });
     this.domainMail.start();

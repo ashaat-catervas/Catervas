@@ -9,6 +9,12 @@
  * email, keeps it in the workspace's own database, and deletes it from the mailbox. While no Catervas is connected,
  * the mailbox keeps the email until one connects and asks for what is waiting.
  *
+ * Where Catervas cannot keep a connection open, as in Catervas Cloud, which has no part that runs all the time, the
+ * program also sends a short notice of each new email to an address of that Catervas (CATERVAS_PUSH_URL), with the
+ * same secret (owner, 6 December 2026). Only the notice is sent, never the email: the email waits in the mailbox until
+ * Catervas fetches and deletes it, so a notice that fails to arrive loses nothing, and Catervas collects the email the
+ * next time it looks.
+ *
  * The program never reads the email itself: Cloudflare's free plan allows little processing time, so the daemon
  * reads it (mail-parse.ts). An email is kept in pieces of at most 1 MiB, because a Durable Object's row is at most
  * 8 MB and an email can be 25 MiB. Every request needs the workspace's own secret, CATERVAS_KEY, which only that
@@ -19,7 +25,7 @@
  */
 
 /** Changed whenever the source changes, so that Catervas uploads it again to accounts that have an older one. */
-export const RECEIVER_VERSION = 1;
+export const RECEIVER_VERSION = 2;
 
 /** The name of the Durable Object class, created once with its SQLite storage by the first upload. */
 export const RECEIVER_CLASS = "Mailbox";
@@ -50,7 +56,7 @@ export default {
     if (!allowed(request, env)) return new Response("Not allowed.", { status: 401 });
     return mailbox(env).fetch(request);
   },
-  async email(message, env) {
+  async email(message, env, ctx) {
     if (message.rawSize > MOST) {
       message.setReject("This email is larger than 25 MB.");
       return;
@@ -63,6 +69,21 @@ export default {
     });
     // Thrown, so that Cloudflare does not accept an email the mailbox could not keep.
     if (!answer.ok) throw new Error("The mailbox could not keep this email.");
+    // Where Catervas asked for it, a notice of the new email goes to Catervas at once. The email is kept already, so a
+    // notice that fails is only late: Catervas collects what waits the next time it looks.
+    if (env.CATERVAS_PUSH_URL) {
+      const notice = await answer.text();
+      const sent = fetch(env.CATERVAS_PUSH_URL, {
+        method: "POST",
+        headers: { authorization: "Bearer " + env.CATERVAS_KEY, "content-type": "application/json" },
+        body: notice,
+      }).then(
+        () => undefined,
+        () => undefined,
+      );
+      if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(sent);
+      else await sent;
+    }
   },
 };
 
@@ -136,7 +157,7 @@ export class Mailbox {
         // A socket that closed meanwhile; its Catervas asks for what waits when it connects again.
       }
     }
-    return new Response(null, { status: 201 });
+    return new Response(notice, { status: 201, headers: { "content-type": "application/json" } });
   }
 
   webSocketMessage(socket, message) {
@@ -156,8 +177,9 @@ export class Mailbox {
 /**
  * What Catervas uploads to Cloudflare: the source, and the metadata that binds the mailbox and the secret. The first
  * upload creates the Durable Object class with SQLite storage; a later one, for a new version, leaves it as it is.
+ * With a push address, the program also sends a notice of each new email there (Catervas Cloud).
  */
-export function receiverUpload(key: string, first: boolean): { source: string; metadata: Record<string, unknown> } {
+export function receiverUpload(key: string, first: boolean, push: string | null = null): { source: string; metadata: Record<string, unknown> } {
   return {
     source: RECEIVER_SOURCE,
     metadata: {
@@ -166,6 +188,7 @@ export function receiverUpload(key: string, first: boolean): { source: string; m
       bindings: [
         { type: "durable_object_namespace", name: "MAILBOX", class_name: RECEIVER_CLASS },
         { type: "secret_text", name: "CATERVAS_KEY", text: key },
+        ...(push ? [{ type: "plain_text", name: "CATERVAS_PUSH_URL", text: push }] : []),
       ],
       ...(first && { migrations: { new_tag: "v1", new_sqlite_classes: [RECEIVER_CLASS] } }),
       tags: ["catervas-mail"],
