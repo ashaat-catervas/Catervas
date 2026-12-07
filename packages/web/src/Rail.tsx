@@ -5,7 +5,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
-  Bot,
   ChevronRight,
   Clock,
   FileText,
@@ -51,7 +50,7 @@ import { WorkspaceDeleteQuestion } from "./WorkspaceDelete";
 import { FOLDER_TONE, MAKE_TONE, WHITEBOARD_TONE } from "./itemIcon";
 import { BoardSymbol, ScheduleSymbol } from "./placeSymbols";
 import { SIGN_OUT_ADDRESS } from "./cloudWords";
-import { Button, FIELD, Logo, ROW, rowTone, Seal, StatusDot, statusOf, ThemeChoiceControl } from "./ui";
+import { Button, Cato, FIELD, Logo, ROW, rowTone, Seal, StatusDot, statusOf, ThemeChoiceControl } from "./ui";
 import { AccountChoice, ImportQuestion, WhereQuestion, type Where } from "./Welcome";
 import { FolderTree, NameForm as RenameForm } from "./Folders";
 import { PageTree, setPageOpen, SidebarHeading } from "./PageTree";
@@ -85,6 +84,7 @@ export function Rail({
   onPick,
   page,
   onPage,
+  onShowPage,
   onHide,
   containers,
   accounts,
@@ -104,6 +104,8 @@ export function Rail({
   /** Which page is open, and how to open another. */
   page: State["page"];
   onPage: (page: NavPage) => void;
+  /** Brings the page forward on a phone, where the list covers it. */
+  onShowPage?: () => void;
   /** Hides the sidebar on a wide screen. */
   onHide: () => void;
   agents: AgentView[];
@@ -135,7 +137,7 @@ export function Rail({
       aria-label="Workspace"
       className={`h-full w-full shrink-0 flex-col border-r border-line bg-sidebar md:w-[264px] ${className}`}
     >
-      <PhonePlaces space={space} waiting={waiting} />
+      <PhonePlaces space={space} waiting={waiting} onShown={onShowPage} />
       <div className="flex h-14 shrink-0 items-center justify-between gap-2 pr-2 pl-4">
         <h2 className="min-w-0 truncate font-display text-[18px] font-bold">{heading}</h2>
         <div className="flex items-center gap-1">
@@ -212,7 +214,7 @@ export function Rail({
         {!shownGroup && space !== LOOSE_SPACE && <li className="px-2 py-1 text-[12px] text-ink-3">Nothing here yet.</li>}
       </ul>
       <div className="space-y-0.5 border-t border-line p-2 empty:hidden">
-        <FirstStepsRow className={`${ROW} ${rowTone(false)}`} />
+        <FirstStepsRow className={`${ROW} ${rowTone(false)}`} onShown={onShowPage} />
         {offers.signOut && (
           // A plain link: the sign-in in front of the host ends the session at this address and shows its own page.
           <a href={SIGN_OUT_ADDRESS} className={`${ROW} ${rowTone(false)}`}>
@@ -1206,7 +1208,7 @@ export function NewAgent({
           {making === "choose" && offersItems ? (
             <div className="p-1" role="menu">
               {offers.agents && <button role="menuitem" className={CHOICE} onClick={() => setMaking("agent")}>
-                <Bot size={16} aria-hidden className="mt-0.5 text-ink-3" />
+                <Cato program="brand" size={16} className="mt-0.5 shrink-0" />
                 <span>
                   <span className="block font-medium">{oneAgent ? "New agent that only runs jobs" : "New agent"}</span>
                   <span className="block text-[12px] text-ink-3">

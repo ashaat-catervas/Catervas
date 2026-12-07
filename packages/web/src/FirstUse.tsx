@@ -41,7 +41,9 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
   const [made, setMade] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<FirstUseChoice | null>(again ? (firstUse?.use ?? null) : null);
+  // An earlier answer is kept, also for a person who answered the old question and still has no workspace.
+  const [kind, setKind] = useState<FirstUseChoice | null>(firstUse?.use ?? null);
+  const [tried, setTried] = useState(false);
   const [words, setWords] = useState("");
   const [busy, setBusy] = useState(false);
   const [workspaceProgram, setWorkspaceProgram] = useWorkspaceProgram();
@@ -58,6 +60,7 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
   }, [madeGroup !== null]);
 
   async function answer() {
+    setTried(true);
     if (!ready || busy || made) return;
     setBusy(true);
     try {
@@ -67,7 +70,10 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
       await store.changeFirstUse({ use: kind, ...(own && { words: own }), hidden: false });
       if (!first) {
         await store.changeFirstUse({ asked: true });
-        store.showPage("home");
+        // The checklist lives on its workspace's Home, so the person is taken there to see it.
+        const home = checklistWorkspace(store.snapshot());
+        if (home) store.showGroup(home.id, "overview");
+        else store.showPage("home");
         return;
       }
       // The page stays open while the workspace is made, for the GitHub part that follows on it.
@@ -76,6 +82,10 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
       if (!(await store.createGroup(name.trim(), withAgent, program))) return;
       const groupId = store.snapshot().selectedGroupId;
       if (!groupId) return;
+      // The question counts as answered as soon as the workspace exists, so that a reload during the GitHub part, as a
+      // phone does on coming back from GitHub, keeps the kind and the checklist (QA, 7 December 2026). The page stays
+      // open for the GitHub part until the person leaves it.
+      await store.changeFirstUse({ asked: true }, { keepAsking: github !== null });
       if (github === null) await finish(groupId);
       else setMade(groupId);
     } finally {
@@ -84,7 +94,7 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
   }
 
   async function finish(groupId: string | null = made) {
-    await store.changeFirstUse({ asked: true });
+    store.askFirstUse(false);
     if (groupId) store.showGroup(groupId, "overview");
     else store.showPage("home");
   }
@@ -172,11 +182,19 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
         {made === null && (
           <div className={`mt-8 flex flex-wrap items-center gap-x-3 gap-y-2 ${first ? "sm:pl-8" : ""}`}>
             {first && <WorkspaceProgram value={workspaceProgram} onChange={setWorkspaceProgram} />}
-            <Button type="submit" variant="primary" disabled={!ready || busy} aria-busy={busy}>
+            <Button type="submit" variant="primary" disabled={busy} aria-disabled={!ready} aria-busy={busy} className={ready ? "" : "opacity-60"}>
               {first ? (busy ? "Making the workspace…" : "Make the workspace") : "Use this checklist"}
             </Button>
             {askedAgain && (
-              <Button variant="quiet" onClick={() => store.askFirstUse(false)}>
+              <Button
+                variant="quiet"
+                onClick={() => {
+                  store.askFirstUse(false);
+                  // Back to the workspace's Home, where the checklist is, rather than to whatever page lay under this one.
+                  const home = checklistWorkspace(store.snapshot());
+                  if (home) store.showGroup(home.id, "overview");
+                }}
+              >
                 Cancel
               </Button>
             )}
@@ -221,6 +239,15 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
             </Button>
             {!connected && <span className="text-[12px] text-ink-3">You can also connect GitHub later, from the workspace's GitHub button.</span>}
           </div>
+        )}
+        {tried && !ready && made === null && (
+          <p role="alert" className={`mt-2 text-[13px] text-fail-ink ${first ? "sm:pl-8" : ""}`}>
+            {first && name.trim() === "" && kind === null
+              ? "Type the project's name and choose its kind first."
+              : first && name.trim() === ""
+                ? "Type the project's name first."
+                : "Choose the kind of project first."}
+          </p>
         )}
         {first && made === null && (
           <p className="mt-3 text-[12px] text-ink-3 sm:pl-8">
@@ -301,9 +328,10 @@ export function useFirstUseTicks(): void {
             groups: state.groups,
             jobStatuses: state.jobStatuses,
             firstUse,
+            workspaceGitHub: gitHubWay(state.offers) === "cloud",
           })
         : [],
-    [firstUse, state.agents, state.groups, state.jobStatuses],
+    [firstUse, state.agents, state.groups, state.jobStatuses, state.offers],
   );
   const fresh = firstUse ? newlyDone(steps, firstUse) : [];
   // Opening the page an agent wrote is seen here, wherever the person opened it from.
@@ -353,6 +381,7 @@ export function Checklist({ groupId }: { groupId: string }) {
     groups: state.groups,
     jobStatuses: state.jobStatuses,
     firstUse,
+    workspaceGitHub: gitHubWay(state.offers) === "cloud",
   });
   const done = steps.filter((step) => step.done).length;
   const next = steps.find((step) => !step.done) ?? null;
@@ -537,7 +566,7 @@ function StepButton({ action, label }: { action: StepAction; label: string }) {
           </label>
           {programs.length > 1 && (
             <label className="block text-[12px]">
-              <span className="block text-ink-2">The AI it thinks with</span>
+              <span className="block text-ink-2">Its agent program</span>
               <select className={`${FIELD} mt-1`} value={program} onChange={(event) => setProgram(event.target.value)}>
                 {programs.map((harness) => (
                   <option key={harness.id} value={harness.id}>
@@ -608,7 +637,7 @@ function go(action: StepAction): void {
  * A row at the foot of the sidebar that keeps the checklist in sight from every page. It stays while the checklist is
  * hidden, as the way to show it again, until every step is done.
  */
-export function FirstStepsRow({ className }: { className: string }) {
+export function FirstStepsRow({ className, onShown }: { className: string; onShown?: () => void }) {
   const state = useCatervas();
   const { firstUse } = state;
   if (!checklistChosen(firstUse)) return null;
@@ -617,6 +646,7 @@ export function FirstStepsRow({ className }: { className: string }) {
     groups: state.groups,
     jobStatuses: state.jobStatuses,
     firstUse,
+    workspaceGitHub: gitHubWay(state.offers) === "cloud",
   });
   const done = steps.filter((step) => step.done).length;
   const group = checklistWorkspace(state);
@@ -628,6 +658,8 @@ export function FirstStepsRow({ className }: { className: string }) {
       onClick={() => {
         if (firstUse.hidden) void store.changeFirstUse({ hidden: false });
         store.showGroup(group.id, "overview");
+        // On a phone the list covers the page, so the workspace's Home is brought forward.
+        onShown?.();
       }}
     >
       <ListChecks size={16} aria-hidden />
