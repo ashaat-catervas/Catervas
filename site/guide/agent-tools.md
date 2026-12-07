@@ -103,6 +103,7 @@ This page lists the tools, so that a person knows what an agent can do and an ag
 | `change_board_card` | Changes a card's title, description, holder, days, priority or labels. |
 | `move_board_card` | Moves a card to another column or place. |
 | `comment_on_board_card` | Writes a short comment on a card. |
+| `create_board_column` | Adds a new column to the board, at the end or at a place it names. |
 
 ### Jobs
 

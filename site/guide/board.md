@@ -120,9 +120,9 @@ Press a heading, such as **Due** or **Given to**, to put the cards in every grou
 
 ## What agents can do on the board
 
-The workspace's agent can read the board, add cards and sub-cards, change them, move them to another column and write comments. Ask in your own words. For example, ask "keep track of the bugs we found today on the board" or "move your card to Done when you have finished".
+The workspace's agent can read the board, add cards and sub-cards, change them, move them to another column and write comments. It can also add a new column to the board, such as Review. It cannot rename, delete or move a column. Ask in your own words. For example, ask "keep track of the bugs we found today on the board" or "move your card to Done when you have finished".
 
-Only you give cards to agents. The agent can take a card for itself, or give a card to you or to nobody. It never gives a card to another agent. When it thinks that a card belongs with someone else, it says so in its reply, and you decide.
+The agent can give a card to itself when it takes up the work on that card. It can also give a card to you or to nobody. Only you give cards to other agents, so an agent never gives a card to another agent. When it thinks that a card belongs with someone else, it says so in its reply, and you decide.
 
 When you give a card to an agent, Catervas tells that agent in a message, with what the card says. If the agent is stopped, Catervas starts it first. The message opens a conversation of its own in the agent, called **Card ·** followed by the card's title. Later news about the card goes to the same conversation, such as a comment that you write on it. The agent's instructions ask it to keep its cards up to date:
 
