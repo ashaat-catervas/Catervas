@@ -199,12 +199,10 @@ export function VisibilityHero({
               ))}
             </ul>
           )}
-          <p className="mt-3 flex flex-wrap items-center justify-center gap-x-1.5 text-[12px] text-ink-3">
-            <Bot size={13} aria-hidden />
-            <span>
-              {agent.name} can change the brand, questions, AI models and times, and set up daily or weekly jobs.
-              {autoPublish === null ? "" : autoPublish ? " It publishes posts without approval." : " You publish each post yourself."}
-            </span>
+          <p className="mt-3 text-center text-[12px] text-balance text-ink-3">
+            <Bot size={13} aria-hidden className="mr-1 inline align-[-2px]" />
+            {agent.name} can change the brand, questions, AI models and times, and set up daily or weekly jobs.
+            {autoPublish === null ? "" : autoPublish ? " It publishes posts without approval." : " You publish each post yourself."}{" "}
             <button type="button" className="font-medium text-[var(--color-focus)] underline-offset-2 hover:underline" onClick={onSettings}>
               Settings
             </button>
