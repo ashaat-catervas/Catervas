@@ -1,7 +1,7 @@
-import { ArrowUp, Bot, CalendarClock, Lightbulb, Radar, Settings2 } from "lucide-react";
+import { ArrowUp, Bot, Lightbulb, Radar, Settings2 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import type { AgentView } from "@catervas/daemon";
-import { VisibilitySymbol } from "./placeSymbols";
+import { ScheduleSymbol, VisibilitySymbol } from "./placeSymbols";
 import { store } from "./store";
 import { Button, Seal } from "./ui";
 import { sleepsWhenIdle } from "./wake";
@@ -55,7 +55,7 @@ export function suggestionsFor(input: { fixes: Fix[]; openRouter: boolean | null
 const ICON: Record<Suggestion["icon"], ReactNode> = {
   fix: <Lightbulb size={14} aria-hidden />,
   ai: <Radar size={14} aria-hidden />,
-  job: <CalendarClock size={14} aria-hidden />,
+  job: <ScheduleSymbol size={14} />,
   settings: <Settings2 size={14} aria-hidden />,
 };
 
