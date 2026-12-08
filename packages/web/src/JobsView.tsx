@@ -808,9 +808,17 @@ function WakesUp({
                 {address}
               </option>
             ))}
-            {(outlook !== false || !email.address) && <option value="">The Outlook mailbox</option>}
+            {outlook !== false ? (
+              <option value="">The Outlook mailbox</option>
+            ) : (
+              !email.address && (
+                <option value="" disabled>
+                  {(addresses ?? []).length === 0 ? "No address yet" : "Choose an address"}
+                </option>
+              )
+            )}
           </select>
-          {!email.address && (
+          {!email.address && outlook !== false && (
             <input
               aria-label="Which folder"
               className={`${FIELD} w-full max-sm:h-11 pointer-coarse:h-11`}
