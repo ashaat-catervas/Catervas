@@ -98,10 +98,12 @@ export const GOOSE_IN_BOX: CloudHarness = {
 const GOOSE_MODELS: Record<string, string> = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5" };
 /**
  * The model Goose starts on for each service. Goose 1.62.0 refuses to open a conversation without GOOSE_MODEL when
- * the service comes from GOOSE_PROVIDER, and its sign-ins do not save one. The ChatGPT and OpenRouter names are
- * Goose's own defaults for those services; a model a person chose is still given to each conversation as it opens.
+ * the service comes from GOOSE_PROVIDER, and its sign-ins do not save one. The OpenRouter name is Goose's own
+ * default. Goose's ChatGPT default, gpt-5.5, is refused by OpenAI on a ChatGPT plan, so the ChatGPT name is
+ * gpt-5.6-sol, one that worked there (owner, 8 December 2026; CHATGPT_PLAN_MODEL in packages/adapters/src/acp.ts).
+ * A model a person chose is still given to each conversation as it opens.
  */
-export const GOOSE_DEFAULT_MODELS = { chatgpt_codex: "gpt-5.5", openrouter: "anthropic/claude-sonnet-5.5", anthropic: "claude-sonnet-5-5" } as const;
+export const GOOSE_DEFAULT_MODELS = { chatgpt_codex: "gpt-5.6-sol", openrouter: "anthropic/claude-sonnet-5.5", anthropic: "claude-sonnet-5-5" } as const;
 
 /** Where an agent's OpenRouter key is kept in its vault, and the address the proxy puts it in for. */
 const OPENROUTER_SECRET = "openrouter-key";

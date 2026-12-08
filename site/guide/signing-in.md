@@ -23,6 +23,8 @@ To use your ChatGPT plan:
 
 The page returns to Goose on your computer. Catervas then starts the agent again, and the agent uses your ChatGPT plan. This sign-in belongs to this one agent. It works only for an agent on this computer, not for an agent in a container. **Sign out** removes it.
 
+On a ChatGPT plan, the agent starts on the model GPT-5.6 Sol. You can choose GPT-5.6 Terra or GPT-5.6 Luna in the chat instead. Catervas does not offer GPT-5.6, GPT-5.5 or GPT-5.4 on a ChatGPT plan, because OpenAI refuses them there.
+
 To use an OpenRouter account:
 
 1. Press **Sign in with OpenRouter**. The agent does not have to run.
@@ -72,7 +74,7 @@ To use your ChatGPT plan, first switch on device code sign-in in ChatGPT's setti
 2. Press **Open OpenAI's sign-in page**, and sign in to your ChatGPT account there.
 3. Type the code on that page.
 
-Catervas checks every few seconds. When OpenAI accepts the code, the agent starts again on your ChatGPT plan. The code works for 15 minutes. The sign-in stays in the agent's own computer and never passes through Catervas.
+Catervas checks every few seconds. When OpenAI accepts the code, the agent starts again on your ChatGPT plan. The code works for 15 minutes. The sign-in stays in the agent's own computer and never passes through Catervas. The agent starts on GPT-5.6 Sol, and you can choose GPT-5.6 Terra or GPT-5.6 Luna in the chat.
 
 If OpenAI does not allow the code, you can press **Sign in with ChatGPT in the browser instead**:
 

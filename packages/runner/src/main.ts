@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 // Only the protocol client is taken from the adapters, so that the one-file
 // build of the runner does not carry the rest of them.
-import { AcpConnection, HarnessRefusal } from "@catervas/adapters/acp";
+import { AcpConnection, HarnessRefusal, hiddenChoices } from "@catervas/adapters/acp";
 import type { HarnessConnection } from "@catervas/adapters";
 import {
   RUNNER_PROTOCOL_VERSION,
@@ -161,6 +161,8 @@ const connection: HarnessConnection = new AcpConnection(
   launch.systemPrompt,
   // Claude Code keeps its record of each conversation here. It is read to learn when what a conversation waits on has ended.
   launch.env.CLAUDE_CONFIG_DIR ? path.join(launch.env.CLAUDE_CONFIG_DIR, "projects") : null,
+  // Goose on a ChatGPT plan does not offer the models OpenAI refuses there.
+  hiddenChoices(launch.harnessId, launch.env),
 );
 
 function writePidFile(): void {
