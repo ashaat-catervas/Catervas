@@ -72,6 +72,19 @@ describe("a workspace made as a ready-made space", () => {
     expect(jobs.map((job) => [job.name, job.on])).toEqual([["Monday money check", false]]);
   });
 
+  it("works for every space: its columns, pages, ecosystem and switched-off job", async () => {
+    for (const space of READY_MADE_SPACES) {
+      const group = await client.call<GroupView>("POST", "/api/groups", { name: `Every ${space.id}`, welcomePage: true, firstAgent: true, agentHarness: "fake", space: space.id });
+      expect(await columnsOf(group), space.id).toEqual(space.columns);
+      expect(await pagesOf(group), space.id).toEqual(expect.arrayContaining(space.pages.map((page) => page.name)));
+      const agent = await client.agent(group.members[0]!);
+      expect(agent.state, space.id).toBe("running");
+      expect(agent.ecosystems, space.id).toEqual([space.ecosystem]);
+      const jobs = await client.call<{ name: string; on: boolean }[]>("GET", `/api/groups/${group.id}/jobs`);
+      expect(jobs.map((job) => [job.name, job.on]), space.id).toEqual(space.jobs.map((job) => [job.name, false]));
+    }
+  });
+
   it("still gets its columns and pages when it has no agent", async () => {
     const group = await client.call<GroupView>("POST", "/api/groups", { name: "Words", welcomePage: true, space: "content" });
     const space = READY_MADE_SPACES.find((each) => each.id === "content")!;

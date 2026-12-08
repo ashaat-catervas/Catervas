@@ -264,7 +264,7 @@ describe("a new workspace on the cloud host", () => {
 
   // Card kcard_f85a081cd1: a ready-made space gives the board its columns and the workspace its starter pages.
   it("comes with a ready-made space's columns and starter pages, after its Welcome page", async () => {
-    const made = await call("ada", "POST", "/api/groups", { name: `Spaced ${++made_}`, welcomePage: true, space: "marketing" });
+    const made = await call("ada", "POST", "/api/groups", { name: `Spaced ${++made_}`, firstAgent: true, welcomePage: true, space: "marketing" });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     const pages = (made.body.items as { name: string; kind: string; parentId: string | null; position: number }[])
       .filter((item) => item.kind === "page" && item.parentId === null)

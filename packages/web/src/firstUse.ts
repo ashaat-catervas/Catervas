@@ -1,4 +1,4 @@
-import type { ReadyMadeSpaceId } from "@catervas/core";
+import type { ConnectorConfig, ReadyMadeSpaceId } from "@catervas/core";
 import type { AgentView, FirstUseChoice, FirstUseView, GroupView, JobStatus } from "@catervas/daemon";
 import { itemsOf } from "./workspaceItems";
 
@@ -55,6 +55,14 @@ export const CHOICES: Choice[] = [
     workspace: "My first project",
   },
 ];
+
+/**
+ * Whether a connector reaches an account of the person's: it needs a key or a sign-in. The connectors a ready-made
+ * space gives at first need neither (a test in the daemon's ecosystems.test.ts holds them to that).
+ */
+function ofAnAccount(connector: ConnectorConfig): boolean {
+  return connector.secrets.length > 0 || (connector.kind === "http" && (connector.signIn === true || Object.keys(connector.headers ?? {}).length > 0));
+}
 
 /** The ready-made space a kind of project starts as, or null for a kind that starts empty (card kcard_f85a081cd1). */
 export function spaceOf(id: FirstUseChoice | null): ReadyMadeSpaceId | null {
@@ -232,13 +240,15 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
       );
       break;
     case "finance": {
-      const connected = members.find((each) => each.connectors.length > 0) ?? null;
+      // Only a connector to an account of the person's counts. The Financial management space gives its agent
+      // connectors that need no account, such as fetch, and those would tick this step from the start.
+      const connected = members.find((each) => each.connectors.some(ofAnAccount)) ?? null;
       steps.push(
         {
           id: "connect",
           title: "Connect the service that keeps your books",
           explain: "A connector lets the agent use a service such as QuickBooks or Harvest as you, in this workspace only.",
-          done: connected !== null || (group?.connectors.length ?? 0) > 0,
+          done: connected !== null || (group?.connectors.some(ofAnAccount) ?? false),
           button: { label: "Choose a service", action: { kind: "library" } },
         },
         {
