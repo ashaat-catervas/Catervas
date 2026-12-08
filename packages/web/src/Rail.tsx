@@ -1183,17 +1183,14 @@ export function NewAgent({
           <Plus size={15} aria-hidden />
         </button>
       ) : variant === "group" ? (
-        // On a phone only the plus shows, so the workspace's name keeps its row; the words stay for screen readers.
         <Button
           ref={opener}
           icon={<Plus size={14} aria-hidden />}
           aria-expanded={open}
           aria-haspopup="menu"
-          title="New agent"
-          className="max-sm:size-11 max-sm:justify-center max-sm:px-0"
           onClick={toggle}
         >
-          <span className="max-sm:sr-only">New agent</span>
+          New agent
         </Button>
       ) : (
         <Button
