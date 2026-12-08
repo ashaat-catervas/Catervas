@@ -11,6 +11,7 @@ describe("Cato's body colour", () => {
     expect(programOf("codex")).toBe("codex");
     expect(programOf("hermes")).toBe("hermes");
     expect(programOf("openclaw")).toBe("openclaw");
+    expect(programOf("goose")).toBe("goose");
     expect(programOf("some-new-harness")).toBe("other");
   });
 });

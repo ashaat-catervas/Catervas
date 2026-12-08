@@ -225,8 +225,8 @@ export function Library({
           title="Library"
           intro={
             agents.length === 0
-              ? "Every connector and skill Catervas offers. Make an agent to give them to: each agent gets its own copy and its own sign-in."
-              : "A connector lets an agent use a service, such as Notion or Stripe, signed in as you. A skill is a set of instructions it reads when a task calls for it. Each agent gets its own copy and its own sign-in."
+              ? "Make an agent to give these to. Each agent gets its own copy and sign-in."
+              : "A connector lets an agent use a service as you. A skill is instructions it reads when needed."
           }
           actions={shelf ? <AddMenu onAdd={setAdding} /> : undefined}
           lead={(kind) => {
@@ -236,7 +236,7 @@ export function Library({
                 {mine.length > 0 && (
                   <Shelf
                     title="Yours"
-                    note="Added to this Catervas by address or written here. Nothing here is used until you give it to an agent."
+                    note="Not used until you give it to an agent."
                     onShowAll={!allYours && mine.length > YOURS_SHOWN ? () => setAllYours(true) : undefined}
                   >
                     <ul className="-mx-2 [&>li:last-child_.rule]:border-transparent">
@@ -289,7 +289,7 @@ export function Library({
                 <div className="min-w-0 flex-1">
                   <h3 className="text-[15px] font-semibold">Not in the library?</h3>
                   <p className="text-[13px] text-ink-2">
-                    Add any MCP server by its address, or write a skill of your own. It goes under Yours, ready to give to an agent.
+                    Add an MCP server or write your own skill.
                   </p>
                 </div>
                 <div className="flex gap-2">
@@ -308,8 +308,8 @@ export function Library({
           <h2 className="pr-8 text-[16px] font-semibold">{adding === "connector" ? "Add a connector" : "Write a skill"}</h2>
           <p className="mt-1 pr-8 text-[13px] text-ink-2">
             {adding === "connector"
-              ? "Any MCP server, by the address its maker gives or by the command that starts it."
-              : "A skill is a set of instructions an agent reads when a task calls for it."}
+              ? "Any MCP server, by its address or its start command."
+              : "Instructions an agent reads when a task needs them."}
           </p>
           <div className="mt-4">
             {adding === "connector" ? <NewConnector onClose={() => setAdding(null)} /> : <NewSkill onClose={() => setAdding(null)} />}

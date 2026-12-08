@@ -3,7 +3,7 @@ export interface ModelKeyStatus {
   saved: boolean;
   /** Which kind is kept: an API key, or a Claude subscription token made with `claude setup-token`. */
   kind?: "api-key" | "subscription-token";
-  /** Whether this Catervas takes a Claude subscription token in place of an API key. Staging only. */
+  /** Whether this Catervas takes a Claude subscription token in place of an API key. Only where the deployment switches it on. */
   tokensOffered?: boolean;
   savedAt?: number;
   savedBy?: string | null;
@@ -107,7 +107,7 @@ export function checkModelKey(text: string): { ok: true; key: string } | { ok: f
 
 /** The sentence on the screen where a subscription token is saved, by the owner's brief of 2026-11-21. */
 export const TOKEN_NOTE =
-  "A Claude subscription token is for internal tests on this staging copy only. Once it is saved, every member's messages here run on the subscription of the person who made the token.";
+  "A Claude subscription token is for testing only, for a limited time. Once it is saved, every member's messages here run on the subscription of the person who made the token.";
 
 /** What the Spending panel says where the workspace keeps a subscription token, which Catervas does not count. */
 export const TOKEN_SPENDING = "Catervas does not count a Claude subscription, and the limit below does not apply to it. Anthropic applies its own limits.";

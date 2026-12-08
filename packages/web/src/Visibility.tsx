@@ -8,7 +8,8 @@ import { FixesTab, TopFixes } from "./VisibilityFixes";
 import { BlogDraftsTab, DraftLimits, PublishSettings } from "./VisibilityDrafts";
 import { LinksTab } from "./VisibilityLinks";
 import { call, CLAUDE_AGENT, when, type AiReport, type AiView } from "./visibilityApi";
-import type { AgentView, GroupView } from "@catervas/daemon";
+import type { AgentView, GroupView, JobSummary } from "@catervas/daemon";
+import { wakesWords } from "./JobParts";
 import { VisibilityHero } from "./VisibilityHome";
 import { mayManagePeople, type Members } from "./people";
 import { store, useCatervas } from "./store";
@@ -46,6 +47,8 @@ interface View {
   brandSuggestion: Brand;
   refresh: { running: boolean; time: string; lastSuccessAt: number | null; lastAttemptAt: number | null; lastError: string | null };
   schedule: { read: Timer; report: Timer & { day: number } };
+  /** The workspace's jobs that belong to Visibility, oldest first. */
+  jobIds: string[];
   inspectionError: string | null;
   ai: AiView | null;
 }
@@ -1079,6 +1082,7 @@ function SettingsTab({
       {section(
         "Schedule",
         <>
+          <VisibilityJobs groupId={decodeURIComponent(base.split("/")[3] ?? "")} jobIds={view.jobIds} />
           <p className="font-medium text-ink">Read new Google data</p>
           <p className="text-ink-2">
             Visibility reads new numbers from Google every day at this time.
@@ -1117,6 +1121,70 @@ function SettingsTab({
             {view.ai?.canAsk ? `, with asking the AI assistants (${view.ai.ask.words.toLowerCase()}), which is set under AI assistants` : ""}.
           </p>
         </>,
+      )}
+    </div>
+  );
+}
+
+/** The ids of a workspace's jobs that belong to Visibility, read again when `stamp` changes; empty for null. */
+export function useVisibilityJobIds(groupId: string | null, stamp: unknown): Set<string> {
+  const [ids, setIds] = useState<string[]>([]);
+  useEffect(() => {
+    let current = true;
+    if (groupId === null) return;
+    void call<View>("GET", `/api/groups/${groupId}/visibility`).then(
+      (seen) => current && setIds(seen.jobIds ?? []),
+      () => current && setIds([]),
+    );
+    return () => {
+      current = false;
+    };
+  }, [groupId, stamp]);
+  return new Set(groupId === null ? [] : ids);
+}
+
+/**
+ * The jobs that belong to Visibility (owner, 8 December 2026): those the agent made with create_visibility_job or gave
+ * to Visibility. Each opens on the workspace's Schedule, where it is changed, switched and run.
+ */
+function VisibilityJobs({ groupId, jobIds }: { groupId: string; jobIds: string[] }) {
+  const [jobs, setJobs] = useState<JobSummary[] | null>(null);
+  const wanted = jobIds.join(",");
+  useEffect(() => {
+    let current = true;
+    if (wanted === "") return;
+    void store.groupJobs(groupId).then(
+      (list) => current && setJobs(list),
+      () => current && setJobs([]),
+    );
+    return () => {
+      current = false;
+    };
+  }, [groupId, wanted]);
+  const mine = jobIds.flatMap((id) => jobs?.find((job) => job.id === id) ?? []);
+  return (
+    <div className="space-y-1 pb-2">
+      <p className="font-medium text-ink">Jobs of your agent</p>
+      {jobIds.length === 0 ? (
+        <p className="text-ink-2">No job belongs to Visibility yet. Ask the agent above to set up a daily or weekly job, and it shows here.</p>
+      ) : jobs === null ? (
+        <p className="text-ink-3">Reading the jobs…</p>
+      ) : (
+        <>
+          <p className="text-ink-2">The agent runs these jobs for Visibility, and writes their drafts and notes here, under Fixes, Blog drafts and Links.</p>
+          <ul className="divide-y divide-line rounded-lg border border-line">
+            {mine.map((job) => (
+              <li key={job.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2">
+                <span className="min-w-0 basis-full font-medium sm:flex-1 sm:basis-auto">{job.name}</span>
+                <span className="text-ink-2">{wakesWords(job.schedule, job.card, job.pullRequestComment, job.email)}</span>
+                <span className="text-ink-3">{job.on ? "Switched on" : "Switched off"}</span>
+                <Button variant="quiet" dense onClick={() => store.showJob(groupId, job.id)}>
+                  Open
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

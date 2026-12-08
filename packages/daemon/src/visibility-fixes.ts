@@ -17,11 +17,16 @@ import type { ReportRow, VisibilityInspection } from "./visibility.js";
  * A fifth kind, "link-chance", is shown apart, on the Links tab (part 5): a page of another site that AI answers cite
  * while they name competitors and not the product. A short, honest note to that page's owner can earn a mention.
  *
+ * The agent can also add fixes of its own (owner, 8 December 2026: every draft and outreach note is written in
+ * Visibility): "agent-change", a change to a page or file of the site that the agent found, and "link-chance", a page
+ * of another site that the agent found. They are kept in visibility_agent_fixes and stay in the list until a person or
+ * the agent marks them done or rejected.
+ *
  * A fix has a fixed id made from its kind, its site and its subject, so that a person's choice about it (done or
  * rejected) stays with it from week to week. The list is worked out again at each read; only those choices are kept.
  */
 
-export type FixKind = "near-first-page" | "not-named" | "cited-unnamed" | "indexing" | "link-chance";
+export type FixKind = "near-first-page" | "not-named" | "cited-unnamed" | "indexing" | "link-chance" | "agent-change";
 export const FIX_STATES = ["new", "drafted", "approved", "rejected", "shipped"] as const;
 export type FixState = (typeof FIX_STATES)[number];
 
@@ -41,6 +46,8 @@ export interface FixEvidence {
   /** indexing: Google's words for the page's state, and the page's report in Search Console. */
   coverage?: string;
   link?: string | null;
+  /** A fix the agent added itself: the agent's name. */
+  addedBy?: string;
 }
 
 export interface VisibilityFix {
@@ -80,6 +87,40 @@ export interface KeptFix {
 
 /** What a person may set on the Fixes tab. "drafted" and "approved" come from the drafts, in a later part. */
 export const FixChoiceInput = z.object({ state: z.enum(["new", "rejected", "shipped"]) });
+
+/** A fix the agent added itself, as kept in visibility_agent_fixes. */
+export interface AgentFix {
+  id: string;
+  kind: "agent-change" | "link-chance";
+  siteUrl: string | null;
+  subject: string;
+  title: string;
+  why: string;
+  addedBy: string;
+  addedAt: number;
+}
+
+/** What the agent gives to add a fix of its own (add_visibility_fix). */
+export const AgentFixInput = z.object({
+  kind: z.enum(["page", "link"]),
+  page: z.string().trim().min(1).max(500),
+  fix: z.string().trim().min(3).max(120),
+  why: z.string().trim().min(3).max(400),
+});
+
+/** The agent's own fixes as Visibility lists them; they come after an equal fix that the numbers found. */
+export function agentFixes(kept: AgentFix[]): Omit<VisibilityFix, "state" | "changedAt" | "changedBy" | "old">[] {
+  return kept.map((fix) => ({
+    id: fix.id,
+    kind: fix.kind,
+    siteUrl: fix.siteUrl,
+    subject: fix.subject,
+    title: fix.title,
+    why: fix.why,
+    evidence: { page: fix.subject, addedBy: fix.addedBy },
+    score: 50,
+  }));
+}
 
 /** At most this many fixes of the kind "near-first-page" for each site, so that one busy site does not fill the list. */
 export const NEAR_FIXES_PER_SITE = 10;
@@ -136,13 +177,17 @@ export function googleFixes(siteUrl: string, nearFirstPage: ReportRow[], problem
   for (const problem of problems) {
     // NEUTRAL covers pages left out on purpose, such as a page that asks not to be indexed, so those come lower.
     const failed = problem.verdict === "FAIL" || problem.verdict === "PARTIAL";
+    // A page that answers "not found" cannot go into Google's results as it is: it is either broken or removed, so
+    // the fix says to repair it or send its visitors to a page that exists. Its id stays the same, so a choice stays.
+    const missing = /not found|404/i.test(problem.coverage);
+    const said = `Google's URL Inspection says: "${problem.coverage || problem.verdict}".`;
     fixes.push({
       id: fixId("indexing", siteUrl, problem.page),
       kind: "indexing",
       siteUrl,
       subject: problem.page,
-      title: `Get ${pathOf(problem.page)} into Google's results`,
-      why: `Google's URL Inspection says: "${problem.coverage || problem.verdict}".`,
+      title: missing ? `Repair or redirect ${pathOf(problem.page)}, which answers "not found"` : `Get ${pathOf(problem.page)} into Google's results`,
+      why: missing ? `${said} If the page was removed on purpose, redirect its address to the closest page that exists, or reject this fix.` : said,
       evidence: { page: problem.page, coverage: problem.coverage, link: problem.link },
       score: failed ? 80 : 45,
     });

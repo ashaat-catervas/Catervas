@@ -11,12 +11,12 @@ import { DraftButtons, useDrafts, type Draft, type DraftsView } from "./Visibili
 
 export interface Fix {
   id: string;
-  kind: "near-first-page" | "not-named" | "cited-unnamed" | "indexing" | "link-chance";
+  kind: "near-first-page" | "not-named" | "cited-unnamed" | "indexing" | "link-chance" | "agent-change";
   siteUrl: string | null;
   subject: string;
   title: string;
   why: string;
-  evidence: { competitors?: string[]; models?: string[]; questions?: string[]; page?: string; link?: string | null };
+  evidence: { competitors?: string[]; models?: string[]; questions?: string[]; page?: string; link?: string | null; addedBy?: string };
   score: number;
   state: "new" | "drafted" | "approved" | "rejected" | "shipped";
   changedAt: number | null;
@@ -30,6 +30,7 @@ const KIND_LABEL: Record<Fix["kind"], string> = {
   "not-named": "AI answers",
   "cited-unnamed": "AI answers",
   "link-chance": "Link chance",
+  "agent-change": "Found by the agent",
 };
 
 const STATE_LABEL: Record<Fix["state"], string> = { new: "New", drafted: "Drafted", approved: "Approved", rejected: "Rejected", shipped: "Done" };
@@ -170,7 +171,7 @@ export function FixesTab({ base, groupId, stamp, onProblem }: { base: string; gr
   return (
     <div className="space-y-3">
       <p className="text-ink-3">
-        Visibility works out these fixes from Google's numbers and the newest AI answers, the most useful first. Mark a fix done when you changed your site, or reject it when it does not
+        Visibility works out these fixes from Google's numbers and the newest AI answers, the most useful first, and your agent adds those it finds. Mark a fix done when you changed your site, or reject it when it does not
         fit.
       </p>
       <span role="tablist" aria-label="Which fixes" className="flex gap-1">

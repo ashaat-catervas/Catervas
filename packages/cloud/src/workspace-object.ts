@@ -98,7 +98,8 @@ export interface CloudEnv {
   INVITATIONS_PER_DAY?: string;
   /**
    * "on" where the workspace's model key may be a Claude subscription token, made with `claude setup-token`, in place
-   * of an API key. Staging only, for the owner's own internal testing, by the owner's decision of 2026-11-21.
+   * of an API key. On staging for the owner's own testing (owner, 2026-11-21), and on production for invited testers,
+   * for a limited time (owner, 2026-12-08).
    */
   CLAUDE_SUBSCRIPTION_TOKENS?: string;
   /**
@@ -1047,7 +1048,7 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     return { key, kind };
   }
 
-  /** Whether this deployment takes a Claude subscription token as a workspace's model key: staging only. */
+  /** Whether this deployment takes a Claude subscription token as a workspace's model key. */
   private takesTokens(): boolean {
     return this.env.CLAUDE_SUBSCRIPTION_TOKENS === "on";
   }
