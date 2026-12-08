@@ -3,9 +3,10 @@ import { z } from "zod";
 /**
  * A workspace's goal, and what Catervas itself tells a workspace's agent.
  *
- * A workspace holds one agent that the person talks to (and, beside it, any
- * number of agents that only run jobs). The person can set a goal for the
- * workspace; Catervas hands it to that agent, which reports on it. What is
+ * A workspace may hold several agents that the person talks to (owner,
+ * 7 December 2026), beside any number that only run jobs. The person can set
+ * a goal for the workspace; Catervas hands it to the oldest agent that the
+ * person talks to, which reports on it. What is
  * here is shared by the daemon, which carries the notices, and the dashboard,
  * which shows them.
  */

@@ -99,7 +99,6 @@ export {
   type GoalView,
   type NoticeLimits,
 } from "./notices.js";
-export { ONE_AGENT_RULE, refuseSecondAgent } from "./one-agent.js";
 export type { VoiceService, VoiceStatus } from "./voice.js";
 export { FIRST_USES, type FirstUseChoice, type FirstUseView } from "./first-use.js";
 export { createBackup, listBackups, restoreBackup, type BackupInfo } from "./backup.js";

@@ -6,9 +6,10 @@ import { isGoalToolName } from "../src/manager.js";
 import { Client, sleep, tempHome } from "./helpers.js";
 
 /**
- * A workspace holds one agent that the person talks to, beside any number of
- * agents that only run jobs (owner, 26 November 2026). What Catervas tells
- * that agent, the cards it is given and the goal the person sets, comes to it
+ * A workspace may hold several agents that the person talks to, beside any
+ * number of agents that only run jobs (owner, 7 December 2026; from
+ * 26 November 2026 it held only one). They form no team. What Catervas tells
+ * the workspace's agent, the cards it is given and the goal the person sets, comes to it
  * as notices. The stand-in harness uses the workspace tools as "catervas ..."
  * at the start of a message tells it to, and answers a notice as a line
  * "fake: ..." in it says; see its own notes.
@@ -74,33 +75,34 @@ async function waitForGoal(groupId: string, done: (view: GoalView) => boolean, t
   }
 }
 
-describe("one agent in each workspace", () => {
-  it("refuses a second agent the person talks to, and allows agents that only run jobs", async () => {
+describe("several agents in each workspace", () => {
+  it("makes a second agent the person talks to beside the first, and agents that only run jobs", async () => {
     const group = await newGroup();
     const first = await client.createAgent({ name: `First${counter}`, groupId: group.id, start: false });
-    const second = await refused(client.createAgent({ name: `Second${counter}`, groupId: group.id, start: false }));
-    expect(second.status).toBe(409);
-    expect(second.message).toContain(`already has its agent, ${first.name}`);
+    const second = await client.createAgent({ name: `Second${counter}`, groupId: group.id, start: false });
+    expect(second.jobsOnly).toBe(false);
     const jobs = await client.createAgent({ name: `Jobs${counter}`, groupId: group.id, start: false, jobsOnly: true });
     expect(jobs.jobsOnly).toBe(true);
-    // Another workspace, and no workspace at all, are not held back.
-    const other = await newGroup();
-    await client.createAgent({ name: `Elsewhere${counter}`, groupId: other.id, start: false });
-    await client.createAgent({ name: `Alone${counter}`, start: false });
     const names = (await client.call<AgentView[]>("GET", "/api/agents")).filter((agent) => agent.group?.id === group.id).map((agent) => agent.name);
-    expect(names.sort()).toEqual([first.name, jobs.name].sort());
+    expect(names.sort()).toEqual([first.name, second.name, jobs.name].sort());
+    // The goal goes to the oldest agent that the person talks to.
+    expect((await goal(group.id)).agent).toMatchObject({ id: first.id });
   });
 
-  it("refuses to let an agent that only runs jobs chat again while the workspace has its agent", async () => {
+  it("keeps an agent to talk to when the first is deleted, and lets an agent that only runs jobs talk at any time", async () => {
+    // The fault of 7 December 2026: Goose was added beside Claude Code, Claude Code was deleted, and no agent was left to talk to.
     const group = await newGroup();
-    const first = await client.createAgent({ name: `Chat${counter}`, groupId: group.id, start: false });
+    const first = await client.createAgent({ name: `Claude${counter}`, groupId: group.id, start: false });
+    const added = await client.createAgent({ name: `Goose${counter}`, groupId: group.id, start: false });
     const jobs = await client.createAgent({ name: `Runner${counter}`, groupId: group.id, start: false, jobsOnly: true });
-    const switched = await refused(client.call("PATCH", `/api/agents/${jobs.id}`, { jobsOnly: false }));
-    expect(switched.status).toBe(409);
-    // Once the workspace's agent is gone, the one that only ran jobs may become it.
+    const switched = await client.call<AgentView>("PATCH", `/api/agents/${jobs.id}`, { jobsOnly: false });
+    expect(switched.jobsOnly).toBe(false);
     await client.call("DELETE", `/api/agents/${first.id}`);
-    const now = await client.call<AgentView>("PATCH", `/api/agents/${jobs.id}`, { jobsOnly: false });
-    expect(now.jobsOnly).toBe(false);
+    const left = (await client.call<AgentView[]>("GET", "/api/agents")).filter((agent) => agent.group?.id === group.id);
+    expect(left.map((agent) => agent.id).sort()).toEqual([added.id, jobs.id].sort());
+    expect(left.every((agent) => !agent.jobsOnly)).toBe(true);
+    // The goal now goes to the oldest agent left.
+    expect((await goal(group.id)).agent).toMatchObject({ id: added.id });
   });
 
   it("gives the workspace's agent no team connection, and the goal's tools in the workspace connection", async () => {

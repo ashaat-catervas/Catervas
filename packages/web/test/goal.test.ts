@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { catervasOpening, catervasOpenings, withWorkspaceNote } from "@catervas/core";
 import type { AgentView } from "@catervas/daemon";
 import { buildTranscript } from "../src/chat";
-import { chatAgentsIn, goalWords, ONE_AGENT_RULE, oneAgentRefusal } from "../src/goal";
+import { chatAgentsIn, goalWords } from "../src/goal";
 
 type Agent = Pick<AgentView, "id" | "name" | "jobsOnly" | "group">;
 const agent = (id: string, groupId: string | null, jobsOnly = false): Agent => ({
@@ -21,7 +21,7 @@ describe("the words of the goal", () => {
   });
 });
 
-describe("one agent to talk to in a workspace", () => {
+describe("the agents to talk to in a workspace", () => {
   const agents = [agent("ada", "g"), agent("bo", "g", true), agent("cy", "h", true), agent("di", null)];
 
   it("finds the agents of a workspace that the person talks to, leaving out those that only run jobs", () => {
@@ -29,25 +29,15 @@ describe("one agent to talk to in a workspace", () => {
     expect(chatAgentsIn("h", agents)).toEqual([]);
   });
 
-  it("refuses another agent to talk to where the workspace has one, and says why", () => {
-    expect(oneAgentRefusal("g", agents)).toBe(`This workspace already has its agent, ADA. ${ONE_AGENT_RULE}`);
-    expect(oneAgentRefusal("h", agents)).toBeNull();
-    // Where the workspace was chosen from several, the sentence names it.
-    expect(oneAgentRefusal("g", agents, { workspace: "Shop" })).toBe(`The workspace “Shop” already has its agent, ADA. ${ONE_AGENT_RULE}`);
-    // An agent in no workspace is under no such rule.
-    expect(oneAgentRefusal(null, agents)).toBeNull();
+  it("finds every one of several agents to talk to, oldest first", () => {
+    // A workspace may hold several agents that the person talks to (owner, 7 December 2026).
+    const several = [agent("ada", "g"), agent("bo", "g", true), agent("eve", "g")];
+    expect(chatAgentsIn("g", several).map((each) => each.id)).toEqual(["ada", "eve"]);
   });
 
-  it("does not count the agent being changed against itself", () => {
-    expect(oneAgentRefusal("g", agents, { except: "ada" })).toBeNull();
-    // A jobs-only agent of a workspace that has its agent cannot become a second one.
-    expect(oneAgentRefusal("g", agents, { except: "bo" })).toContain("ADA");
-  });
-
-  it("names the oldest agent of a workspace made before the rule, which may hold several", () => {
-    const older = [agent("ada", "g"), agent("eve", "g")];
-    expect(chatAgentsIn("g", older)).toHaveLength(2);
-    expect(oneAgentRefusal("g", older, { except: "ada" })).toContain("EVE");
+  it("finds the agent left to talk to once the oldest is gone", () => {
+    const left = [agent("bo", "g", true), agent("eve", "g")];
+    expect(chatAgentsIn("g", left).map((each) => each.id)).toEqual(["eve"]);
   });
 });
 

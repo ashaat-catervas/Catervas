@@ -342,8 +342,8 @@ const MIGRATIONS: string[] = [
      run_id TEXT NOT NULL REFERENCES job_runs(id) ON DELETE CASCADE,
      PRIMARY KEY (agent_id, session_id)
    );`,
-  // Until 26 November 2026 the agents of one workspace could write to each other as a team. A workspace now
-  // holds one agent that the person talks to, and these tables carry what Catervas tells it (notices.ts):
+  // Until 26 November 2026 the agents of one workspace could write to each other as a team. They no longer
+  // do, and these tables carry what Catervas tells the workspace's agent (notices.ts):
   // `team_messages` the notices, `team_conversations` which conversation each card goes to, and
   // `team_state` how the goal stands. What was saved before stays as it was. The rest of this note is how
   // the tables were first meant.

@@ -35,8 +35,8 @@ export type JobOwner = { groupId: string } | { agentId: string };
 
 /** What the job book needs from the rest of Catervas. */
 export interface JobBookHost {
-  /** The agents of a workspace. */
-  members(groupId: string): { id: string; name: string }[];
+  /** The agents of a workspace, and whether each only runs jobs. */
+  members(groupId: string): { id: string; name: string; jobsOnly?: boolean }[];
   /** An agent's name, or null when it has been deleted. */
   agentName(agentId: string): string | null;
   /** The effort levels the agent's harness offers, or null when it offers none. */
@@ -588,6 +588,21 @@ export class JobBook {
 
   private ownerIdOf(owner: JobOwner): string {
     return this.store.ownerIdOf(owner);
+  }
+
+  /**
+   * Refuse an agent that gives a workspace's job to another agent the person talks to. The agents of a workspace work
+   * independently and do not hand each other work (owner, 7 December 2026): an agent may choose itself, or an agent
+   * that only runs jobs, as a job's runner. The person may choose any agent of the workspace.
+   */
+  refuseHandOver(groupId: string, wanted: string, callerId: string): void {
+    const members = this.host.members(groupId);
+    const member = members.find((each) => each.id === wanted) ?? members.find((each) => each.name === wanted);
+    if (!member || member.id === callerId || member.jobsOnly === true) return;
+    throw new CatervasError(
+      403,
+      `${member.name} is another agent that the person talks to, so you cannot give it a job. You can run the job yourself, or give it to an agent that only runs jobs. To tell ${member.name} something, write a comment on a board card that is given to it, or ask the person to choose ${member.name} as the runner in Catervas.`,
+    );
   }
 
   /** The agent chosen to run a job. A workspace's job is run by one of its agents; an agent's own job by that agent. */

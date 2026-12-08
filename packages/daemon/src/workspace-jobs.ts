@@ -146,7 +146,7 @@ export const JOB_TOOLS = [
       type: "object",
       properties: {
         ...jobSchema,
-        runner: { type: "string", description: "The name of the workspace's agent that runs the job. You, if left out." },
+        runner: { type: "string", description: "The name of the workspace's agent that runs the job: you, or an agent that only runs jobs. You, if left out." },
         on: { type: "boolean", description: "Whether the job is switched on, so that it wakes up on its schedule. True if left out; give false only when the person wants it set up but not running yet." },
         effort,
         model,
@@ -166,7 +166,7 @@ export const JOB_TOOLS = [
       properties: {
         job,
         ...jobSchema,
-        runner: { type: "string", description: "The name of the workspace's agent that runs the job. Unchanged if left out." },
+        runner: { type: "string", description: "The name of the workspace's agent that runs the job: you, or an agent that only runs jobs. Unchanged if left out." },
         on: { type: "boolean", description: "Switch the job on or off. Unchanged if left out." },
         effort,
         model,
@@ -304,6 +304,8 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
       };
     }
     case "create_job": {
+      const wantedRunner = runnerArg(args);
+      if (wantedRunner !== undefined) book.refuseHandOver(caller.groupId, wantedRunner, caller.agentId);
       const input = parseJobSave({
         name: args.name,
         schedule: args.schedule,
@@ -332,6 +334,7 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
         args.email !== undefined ||
         args.steps !== undefined;
       const runner = runnerArg(args);
+      if (runner !== undefined) book.refuseHandOver(caller.groupId, runner, caller.agentId);
       const effortWanted = text(args, "effort", true);
       if (replacing) {
         const input = parseJobSave({

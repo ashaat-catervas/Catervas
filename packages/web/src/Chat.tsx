@@ -429,6 +429,10 @@ function Empty({ agent }: { agent: AgentView }) {
           It has no chat of its own. When one of its jobs runs, the run's conversation shows in the list beside this, so that you can approve or deny what
           it asks. Past runs are on its Schedule tab.
         </p>
+        {/* Switched back here, so that a workspace whose agents all only run jobs never leaves the person without a chat. */}
+        <Button className="mt-4" onClick={() => void store.update(agent.id, { jobsOnly: false })}>
+          Chat with {agent.name}
+        </Button>
       </div>
     );
   }

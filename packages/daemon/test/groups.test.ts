@@ -402,13 +402,12 @@ describe("an agent's group", () => {
       connectorId: database.id,
       secrets: { DB_PASSWORD: "group-password" },
     });
-    // A copy goes in the same workspace, which holds one agent that the person talks to, so the original only runs
-    // jobs, and so does its copy.
+    // A copy goes in the same workspace. A copy of an agent that only runs jobs only runs jobs too.
     const original = await newMember(space.id, { name: "grouped", jobsOnly: true });
     const copy = await client.call<AgentView>("POST", `/api/agents/${original.id}/duplicate`);
     expect(copy.group?.id).toBe(space.id);
     expect(copy.jobsOnly).toBe(true);
-    // With no agent in the workspace that the person talks to, the copy may become it, and is asked what it was given.
+    // The copy may start talking, and is asked what it was given.
     await client.call("PATCH", `/api/agents/${copy.id}`, { jobsOnly: false });
     await start(copy.id);
     expect((await connectorsSeenBy(copy.id))[0].env).toContainEqual({
@@ -416,11 +415,10 @@ describe("an agent's group", () => {
       value: "group-password",
     });
     expect((await group(space.id)).members.sort()).toEqual([original.id, copy.id].sort());
-    // A copy of the workspace's agent would be a second one, and is refused.
-    await expect(client.call("POST", `/api/agents/${copy.id}/duplicate`)).rejects.toMatchObject({
-      status: 409,
-      message: expect.stringContaining("already has its agent"),
-    });
+    // A copy of an agent the person talks to is a second agent to talk to in the same workspace (owner, 7 December 2026).
+    const second = await client.call<AgentView>("POST", `/api/agents/${copy.id}/duplicate`);
+    expect(second.group?.id).toBe(space.id);
+    expect(second.jobsOnly).toBe(false);
   });
 });
 

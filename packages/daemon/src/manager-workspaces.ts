@@ -319,7 +319,7 @@ export class WorkspaceManager {
       this.store,
       this.jobs,
       {
-        members: (groupId) => this.members(groupId).map(({ id, name }) => ({ id, name })),
+        members: (groupId) => this.members(groupId).map(({ id, name, jobsOnly }) => ({ id, name, jobsOnly })),
         agentName: (agentId) => this.store.getAgent(agentId)?.spec.name ?? null,
         efforts: (agentId) => agents.effortLevels(agentId),
         boards: (owner) => this.jobBoardsOf(owner),
