@@ -149,6 +149,24 @@ describe("publishing a blog post as a GitHub pull request", () => {
     github.publishRefusal = null;
     expect(store().visibilityDraft(group.id, refused.id)!.state).toBe("draft");
   });
+
+  it("lets the agent publish only after a person switches on publishing without approval, in that person's name", async () => {
+    const visibility = client.daemon.manager.visibility;
+    const caller = { groupId: group.id, agentName: "Baker" };
+    const post = draft("vdraft_auto00001", "auto-post");
+    await expect(visibility.agentTool(caller, "publish_visibility_draft", { draft: post.id })).rejects.toMatchObject({ status: 403 });
+    expect(store().visibilityDraft(group.id, post.id)!.state).toBe("draft");
+    await client.call("PUT", `${base()}/publishing/auto`, { on: true });
+    const opened = github.opened.length;
+    const answer = (await visibility.agentTool(caller, "publish_visibility_draft", { draft: post.id })) as { state: string; pullRequest: string };
+    expect(answer.state).toBe("in-review");
+    expect(github.opened).toHaveLength(opened + 1);
+    expect(github.opened.at(-1)!.body).toContain("The workspace's agent Baker wrote this post and published it from Visibility");
+    expect(github.opened.at(-1)!.body).toContain("Owner switched on publishing without approval");
+    expect(github.files.at(-1)!.content).toContain('author: "Owner"');
+    expect(store().visibilityDraft(group.id, post.id)).toMatchObject({ state: "in-review", publishedBy: "Baker" });
+    await client.call("PUT", `${base()}/publishing/auto`, { on: false });
+  });
 });
 
 /*

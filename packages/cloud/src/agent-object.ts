@@ -15,7 +15,7 @@ import type { SessionRecord } from "../../daemon/src/store.js";
 import { Store } from "../../daemon/src/store.js";
 import { turnNews } from "../../daemon/src/notices.js";
 import { isFinishStep, JOBS_CONNECTOR } from "../../daemon/src/job-runs.js";
-import { WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
+import { VISIBILITY_TOOL_NAMES, WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
 import { WHITEBOARD_CONNECTOR } from "../../daemon/src/whiteboard-mcp.js";
 import { BOX_KEY_ENV, CloudflareBox, nextSize, SIZES, type AgentBox, type BoxSize } from "./agent-box.js";
 import { AgentSaves, type SaveKind } from "./agent-files.js";
@@ -429,6 +429,16 @@ interface ChatGptDevice {
 export const CHATGPT_DEVICE_OFF =
   "OpenAI did not start the sign-in with a code. Switch on device code sign-in in ChatGPT's settings, under Security, then try again. You can also sign in with the browser instead.";
 
+/** A ChatGPT browser sign-in under way, as the agent's object keeps it: the page Goose gave, and which attempt it is. */
+interface ChatGptSignIn {
+  page: string | null;
+  /** Each start gets a new one, so that the late answer of a cancelled attempt never ends a newer one. */
+  attempt?: string;
+}
+
+/** The return address that makes Goose stop waiting at once, when the person cancels a browser sign-in. */
+const CHATGPT_CANCEL_RETURN = "/auth/callback?error=cancelled&error_description=The%20sign-in%20was%20cancelled.";
+
 /** How long a pasted ChatGPT address waits for Goose's answer before the person is told it was sent. */
 const CHATGPT_RESULT_WAIT_MS = 30_000;
 
@@ -593,12 +603,12 @@ export function standInEnv(): Record<string, string> {
 
 /**
  * Whether a tool's own name, as the harness gives it, is read_goal or report_goal of the workspace connection, as
- * `isGoalToolName` on the daemon says: Claude Code writes "mcp__catervas-workspace__report_goal". save_visibility_draft
- * counts too, as `isSaveDraftToolName` on the daemon: it only keeps, as a page, a draft a person asked for in Visibility.
+ * `isGoalToolName` on the daemon says: Claude Code writes "mcp__catervas-workspace__report_goal". Visibility's tools
+ * count too, as `isSaveDraftToolName` on the daemon (owner, 7 December 2026).
  */
 function isGoalTool(name: string | undefined): boolean {
   const match = typeof name === "string" ? /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name) : null;
-  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "read_goal" || match[2] === "report_goal" || match[2] === "save_visibility_draft");
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "read_goal" || match[2] === "report_goal" || VISIBILITY_TOOL_NAMES.has(match[2]!));
 }
 
 /** A fingerprint of a tool's name and exactly what it was given. */
@@ -2580,6 +2590,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const waitingMessages = this.inbox().length > 0 && !this.get<boolean>(K.heldForSignIn);
     // A ChatGPT sign-in under way waits for the person's browser inside the container, so the agent stays awake.
     const signingIn = this.get(K.chatgptSignIn) != null || this.get(K.chatgptDevice) != null;
+    // A code that waits is looked at here too, so that the sign-in finishes, or ends when its code expires, even
+    // when nobody has the agent's settings open. It runs after this look, since it needs the queue this look holds.
+    if (this.get(K.chatgptDevice) != null) this.ctx.waitUntil(this.chatGptDeviceStatus().then(() => undefined));
     const idle = !signingIn && this.terminals === 0 && !waitingMessages && (stats?.commands.length ?? 0) === 0 && (busy.length === 0 || onlyWaiting);
 
     if (this.get<boolean>(K.raise) && busy.length === 0 && this.inbox().length === 0) {
@@ -2647,9 +2660,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const subscriptionsOffered = this.subscriptionsOffered();
     const router = this.openRouter();
     if (router) return { uses: "openrouter", person: { id: router.personId, name: router.name }, signedIn: true, email: null, waitingForSignIn: false, subscriptionsOffered };
-    const underWay = this.get<{ page: string | null }>(K.chatgptSignIn) ?? null;
-    const kept = this.get<ChatGptDevice>(K.chatgptDevice);
-    const device = kept ? { userCode: kept.userCode, verificationUrl: kept.verificationUrl, expiresAt: kept.expiresAt } : null;
+    const kept = this.get<ChatGptSignIn>(K.chatgptSignIn);
+    const underWay = kept ? { page: kept.page } : null;
+    const code = this.get<ChatGptDevice>(K.chatgptDevice);
+    const device = code ? { userCode: code.userCode, verificationUrl: code.verificationUrl, expiresAt: code.expiresAt } : null;
     const chat = this.chatgpt();
     if (chat) return { uses: "chatgpt", person: { id: chat.personId, name: chat.name }, signedIn: true, email: null, waitingForSignIn: false, subscriptionsOffered, chatgptSignIn: underWay, chatgptDevice: device };
     if (underWay || device) return { uses: "workspace-key", person: null, signedIn: null, email: null, waitingForSignIn: false, subscriptionsOffered, chatgptSignIn: underWay, chatgptDevice: device };
@@ -2736,6 +2750,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
       const before = this.subscription();
       const router = this.openRouter();
       const chat = this.chatgpt();
+      // Choosing an account ends a ChatGPT sign-in still under way, so that the person is never held in it.
+      await this.endChatGptAttempts();
       const same = uses === "workspace-key" ? before === null && router === null && chat === null : before?.personId === person.id;
       if (same) return this.view();
       // Leaving a ChatGPT plan forgets Goose's sign-in in the container, where it is awake.
@@ -2799,6 +2815,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
         const body = (await answer.json().catch(() => null)) as { key?: unknown } | null;
         if (!answer.ok || typeof body?.key !== "string" || body.key === "") throw new CatervasError(502, `OpenRouter did not give a key (it answered ${answer.status}).`);
         await this.vault.set(OPENROUTER_SECRET, body.key, person.id);
+        await this.endChatGptAttempts();
         if (this.box?.running) await this.sleep("its model account was changed");
         this.kv<ModelAccount>(K.modelAccount, { uses: "openrouter", personId: person.id, name: person.name ?? person.email ?? "Someone", since: Date.now() });
         await this.tellWorkspace();
@@ -2817,20 +2834,23 @@ export class AgentObject extends DurableObject<CloudEnv> {
     return guarded(async () => {
       if (this.record().spec.harness.id !== GOOSE_IN_BOX.id) throw new CatervasError(400, "Only an agent on Goose signs in with ChatGPT.");
       if ((await this.internet()).locked) throw new CatervasError(409, "A locked agent reaches only the addresses an Owner lets it reach, and a ChatGPT plan needs OpenAI's own addresses. Open the agent's internet first.");
-      if (this.get(K.chatgptSignIn) != null) throw new CatervasError(409, "A ChatGPT sign-in is already under way for this agent.");
+      const attempt = crypto.randomUUID();
       await this.serial(async () => {
+        // A sign-in started before, in either way, ends first: a new start is how a person leaves a stuck one.
+        await this.endChatGptAttempts();
         if (!this.box?.running || !this.link) await this.wake("a ChatGPT sign-in");
         await this.boxCall("/browser-pages-clear");
-        this.kv(K.chatgptSignIn, { page: null });
+        this.kv<ChatGptSignIn>(K.chatgptSignIn, { page: null, attempt });
         this.kv(K.chatgptOutcome, null);
       });
       // Goose answers only when the sign-in has ended, so its answer is waited for apart from this call.
-      this.ctx.waitUntil(this.runChatGptSignIn(person));
+      this.ctx.waitUntil(this.runChatGptSignIn(person, attempt));
       for (let waited = 0; waited < 20_000; waited += 500) {
+        if (this.get<ChatGptSignIn>(K.chatgptSignIn)?.attempt !== attempt) return { page: null };
         const pages = ((await this.boxCall("/browser-pages")) as { pages?: string[] }).pages ?? [];
         const page = pages.find((each) => URL.canParse(each) && new URL(each).origin === CHATGPT_PAGE_ORIGIN);
         if (page) {
-          this.kv(K.chatgptSignIn, { page });
+          this.kv<ChatGptSignIn>(K.chatgptSignIn, { page, attempt });
           await this.tellWorkspace();
           return { page };
         }
@@ -2852,9 +2872,16 @@ export class AgentObject extends DurableObject<CloudEnv> {
       if (this.record().spec.harness.id !== GOOSE_IN_BOX.id) throw new CatervasError(400, "Only an agent on Goose signs in with ChatGPT.");
       if ((await this.internet()).locked) throw new CatervasError(409, "A locked agent reaches only the addresses an Owner lets it reach, and a ChatGPT plan needs OpenAI's own addresses. Open the agent's internet first.");
       return this.serial(async () => {
+        // A sign-in started before, in either way, ends first: a new start is how a person leaves a stuck one.
+        await this.endChatGptAttempts();
         if (!this.box?.running || !this.link) await this.wake("a ChatGPT sign-in");
-        const answer = (await this.boxCall("/chatgpt-device", {})) as { userCode?: string; verificationUrl?: string; expiresAt?: number; error?: string };
-        if (answer.error || !answer.userCode || !answer.verificationUrl) throw new CatervasError(502, CHATGPT_DEVICE_OFF);
+        const answer = (await this.boxCall("/chatgpt-device", {})) as { userCode?: string; verificationUrl?: string; expiresAt?: number; error?: string; off?: boolean };
+        if (answer.error || !answer.userCode || !answer.verificationUrl) {
+          // Until 8 December 2026 every refusal read as "switch on device code sign-in", which hid the real cause.
+          const why = answer.off || !answer.error ? CHATGPT_DEVICE_OFF : `${answer.error} Try again in a moment, or sign in with the browser instead.`;
+          this.note("error", { message: `The ChatGPT sign-in with a code did not start: ${answer.error ?? "no code was given"}` });
+          throw new CatervasError(502, why);
+        }
         const started: ChatGptDevice = {
           userCode: answer.userCode,
           verificationUrl: answer.verificationUrl,
@@ -2895,11 +2922,45 @@ export class AgentObject extends DurableObject<CloudEnv> {
       }
       if (answer.status === "failed" || answer.status === "none" || Date.now() > kept.expiresAt) {
         this.kv(K.chatgptDevice, null);
+        const why = answer.status === "none" ? "The agent's computer lost the code, because it restarted." : (answer.error ?? "The code expired.");
+        this.note("error", { message: `The ChatGPT sign-in with a code did not finish: ${why}` });
         await this.tellWorkspace();
-        return { status: "failed" as const, error: `${answer.error ?? "The code expired."} Start the sign-in again.` };
+        return { status: "failed" as const, error: `${why} Start the sign-in again.` };
       }
       return { status: "waiting" as const };
     });
+  }
+
+  /** The person cancelled a ChatGPT sign-in under way, in either way. The agent keeps the account it had. */
+  async cancelChatGptSignIn(): Promise<Answer<{ cancelled: boolean }>> {
+    return guarded(async () =>
+      this.serial(async () => {
+        const cancelled = await this.endChatGptAttempts();
+        if (cancelled) await this.tellWorkspace();
+        return { cancelled };
+      }),
+    );
+  }
+
+  /**
+   * End every ChatGPT sign-in under way, without a word to the person: a browser sign-in is forgotten and Goose is
+   * told to stop waiting for its address, and a device code is forgotten in the container too. Called inside serial.
+   * Says whether anything was under way.
+   */
+  private async endChatGptAttempts(): Promise<boolean> {
+    const browser = this.get<ChatGptSignIn>(K.chatgptSignIn) != null;
+    const device = this.get<ChatGptDevice>(K.chatgptDevice) != null;
+    if (browser) {
+      this.kv(K.chatgptSignIn, null);
+      // Goose waits up to 5 minutes for the address, and a second sign-in waits behind the first. An error in the
+      // return address ends its wait at once (chatgpt_codex's callback route sends the error on).
+      if (this.box?.running) await this.boxCall("/sign-in-return", { path: CHATGPT_CANCEL_RETURN }).catch(() => undefined);
+    }
+    if (device) {
+      this.kv(K.chatgptDevice, null);
+      if (this.box?.running) await this.boxCall("/chatgpt-device-cancel", {}).catch(() => undefined);
+    }
+    return browser || device;
   }
 
   /** The person pasted the address ChatGPT sent their browser to: it is passed on to Goose in the container. */
@@ -2935,9 +2996,12 @@ export class AgentObject extends DurableObject<CloudEnv> {
   }
 
   /** Wait for Goose's answer to its ChatGPT sign-in, then start the agent again on the person's plan. */
-  private async runChatGptSignIn(person: { id: string; name?: string | null; email?: string | null }): Promise<void> {
+  private async runChatGptSignIn(person: { id: string; name?: string | null; email?: string | null }, attempt: string): Promise<void> {
+    // A cancelled attempt, or one a newer start replaced, ends without touching what came after it.
+    const current = () => this.get<ChatGptSignIn>(K.chatgptSignIn)?.attempt === attempt;
     try {
       await this.link!.request("harness.signIn", { methodId: "chatgpt", request: CHATGPT_REQUEST }, CHATGPT_SIGN_IN_MS);
+      if (!current()) return;
       this.kv(K.chatgptOutcome, { ok: true, at: Date.now() });
       await this.serial(async () => {
         this.kv<ModelAccount>(K.modelAccount, { uses: "chatgpt", personId: person.id, name: person.name ?? person.email ?? "Someone", since: Date.now() });
@@ -2949,6 +3013,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
         await this.tellWorkspace();
       });
     } catch (error) {
+      if (!current()) return;
       this.kv(K.chatgptSignIn, null);
       this.kv(K.chatgptOutcome, { ok: false, error: (error as Error).message, at: Date.now() });
       this.note("error", { message: `The ChatGPT sign-in did not finish: ${(error as Error).message}` });

@@ -71,18 +71,20 @@ Catervas keeps the OpenRouter key encrypted, outside the agent's computer, and a
 To use your ChatGPT plan, first switch on device code sign-in in ChatGPT's settings, under **Security**. Then:
 
 1. Press **Sign in with ChatGPT**. Catervas wakes the agent, which takes a few seconds, and shows a short code.
-2. Press **Open OpenAI's sign-in page**, and sign in to your ChatGPT account there.
-3. Type the code on that page.
+2. Press **Copy the code and open OpenAI**. Catervas copies the code and opens OpenAI's page in a new tab.
+3. Sign in to your ChatGPT account on that page, paste the code and approve.
 
-Catervas checks every few seconds. When OpenAI accepts the code, the agent starts again on your ChatGPT plan. The code works for 15 minutes. The sign-in stays in the agent's own computer and never passes through Catervas. The agent starts on GPT-5.6 Sol, and you can choose GPT-5.6 Terra or GPT-5.6 Luna in the chat.
+You do not need to come back to Catervas with anything. Catervas notices by itself when OpenAI accepts the code, and the agent starts again on your ChatGPT plan. The code works for 15 minutes. The sign-in stays in the agent's own computer and never passes through Catervas. The agent starts on GPT-5.6 Sol, and you can choose GPT-5.6 Terra or GPT-5.6 Luna in the chat.
 
-If OpenAI does not allow the code, you can press **Sign in with ChatGPT in the browser instead**:
+While a sign-in waits, the other choices stay on the page. **Cancel** ends the sign-in, and the agent keeps the account it had. **Get a new ChatGPT code** ends the old code and gives a new one. A press on any other choice also ends a sign-in that waits.
+
+If OpenAI does not allow the code, you can press **Sign in with ChatGPT in the browser instead**, under the choices:
 
 1. Press **Open the ChatGPT sign-in page**, and sign in there.
 2. Copy the address of the page that ChatGPT then shows. The page does not open, and its address starts with `http://localhost:1455`.
 3. Paste the address into Catervas within 5 minutes of opening the sign-in page, and press **Send**. Catervas then says whether the sign-in worked.
 
-ChatGPT sends your browser to your own computer, not to the agent's computer in the cloud. So the page cannot open, and that is expected. Goose waits only 5 minutes for the address, and each address works only once. **Use the workspace's key instead** leaves either account.
+ChatGPT sends your browser to your own computer, not to the agent's computer in the cloud. So the page cannot open, and that is expected. OpenAI lets this sign-in return only to that address, so Catervas cannot catch it for you. Goose waits only 5 minutes for the address, and each address works only once. **Use the workspace's key instead** leaves either account.
 
 The workspace's spending limit does not apply to an agent on your own OpenRouter account or ChatGPT plan. You pay OpenRouter or OpenAI directly.
 

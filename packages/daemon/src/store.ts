@@ -1380,6 +1380,14 @@ const MIGRATIONS: string[] = [
      card_id TEXT
    );
    CREATE INDEX IF NOT EXISTS design_system_comments_group ON design_system_comments(group_id, created_at);`,
+  // Visibility's agent may publish blog posts without a person's approval where a person switched this on (owner,
+  // 7 December 2026). A row means it is on; it names the person who switched it on, whose WordPress account posts.
+  `CREATE TABLE IF NOT EXISTS visibility_auto_publish (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     person_id TEXT NOT NULL,
+     person_name TEXT NOT NULL,
+     on_at INTEGER NOT NULL
+   );`,
   // A library of design systems (owner, 7 December 2026, card kcard_9687894a43): a workspace holds several design
   // systems, each with its own twelve sections. The rows of each live in tables keyed by the design system. What a
   // workspace kept in the tables of the step above becomes its first design system, with an id made from the
@@ -2327,6 +2335,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   visibility_drafts: "workspace",
   visibility_publishing: "workspace",
   visibility_publish_ways: "workspace",
+  visibility_auto_publish: "workspace",
   visibility_draft_posts: "workspace",
   visibility_wordpress_sites: "workspace",
   visibility_wordpress_people: "workspace",

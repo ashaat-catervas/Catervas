@@ -2432,6 +2432,19 @@ export class WorkspaceData {
       .run(groupId, settings.way, settings.repo, settings.folder, settings.base, settings.postsUrl);
   }
 
+  /** Who switched on publishing without approval in Visibility, and when; undefined while it is off. */
+  visibilityAutoPublish(groupId: string): { personId: string; personName: string; onAt: number } | undefined {
+    const row = this.db.prepare(`SELECT person_id, person_name, on_at FROM visibility_auto_publish WHERE group_id = ?`).get(groupId) as
+      | { person_id: string; person_name: string; on_at: number }
+      | undefined;
+    return row ? { personId: row.person_id, personName: row.person_name, onAt: row.on_at } : undefined;
+  }
+
+  setVisibilityAutoPublish(groupId: string, on: { personId: string; personName: string; onAt: number } | null): void {
+    if (on === null) this.db.prepare(`DELETE FROM visibility_auto_publish WHERE group_id = ?`).run(groupId);
+    else this.db.prepare(`INSERT OR REPLACE INTO visibility_auto_publish (group_id, person_id, person_name, on_at) VALUES (?, ?, ?, ?)`).run(groupId, on.personId, on.personName, on.onAt);
+  }
+
   setVisibilityDraftLimits(groupId: string, limits: { perDay: number; waiting: number }): void {
     this.db
       .prepare(

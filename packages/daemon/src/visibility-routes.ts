@@ -80,6 +80,10 @@ export function registerVisibilityRoutes(routes: RouteTable, host: VisibilityRou
     const visibility = await host.visibility(request.params.id);
     return drafts(visibility).savePublishing(request.params.id, request.body ?? {});
   });
+  routes.put<{ Params: Params }>("/api/groups/:id/visibility/publishing/auto", async (request) => {
+    const visibility = await host.visibility(request.params.id);
+    return drafts(visibility).setAutoPublish(request.params.id, request.body ?? {}, host.whoAsks(request));
+  });
   routes.post<{ Params: Params & { draft: string } }>("/api/groups/:id/visibility/drafts/:draft/publish", async (request) => {
     const visibility = await host.visibility(request.params.id);
     return drafts(visibility).publish(request.params.id, request.params.draft, host.whoAsks(request));
