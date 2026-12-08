@@ -146,8 +146,11 @@ export const CHATGPT_DEVICE_WORDS = {
   copyAndOpen: "Copy the code and open OpenAI",
   copied: "The code is copied. Paste it on OpenAI's page and approve.",
   waiting: (name: string) => `This page notices by itself when OpenAI accepts the code, and ${name} starts again on your ChatGPT plan. The code works for 15 minutes.`,
+  // OpenAI refuses the code until the person switched this on: the owner's sign-in in production failed this way
+  // on 7 December 2026, while the words sat in small grey text under the code. So it is the first step now.
   switchOn:
-    "If OpenAI says that this sign-in is not allowed, switch on device code sign-in in ChatGPT's settings, under Security, and start again. You can also sign in with the browser instead.",
+    "First time only: in ChatGPT, open Settings, then Security, and switch on device code sign-in. On a ChatGPT Business or Enterprise plan, an admin of the ChatGPT workspace switches it on in its permissions.",
+  notAllowed: "If OpenAI's page says that this sign-in is not allowed, this setting is still off.",
 };
 
 /**
@@ -267,7 +270,9 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
 
       {owner && device && (
         <div className="notice space-y-2 px-3 py-3">
+          <p className="font-medium">1. {CHATGPT_DEVICE_WORDS.switchOn}</p>
           <p className="flex flex-wrap items-center gap-3">
+            <span>2.</span>
             <span className="font-mono text-[18px] font-semibold tracking-[0.15em]" aria-label="Your ChatGPT code">
               {device.userCode}
             </span>
@@ -276,10 +281,10 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
             </Button>
           </p>
           <p role="status">
-            {copied ? CHATGPT_DEVICE_WORDS.copied : "Sign in to ChatGPT on OpenAI's page, type this code there and approve."}
+            3. {copied ? CHATGPT_DEVICE_WORDS.copied : "Sign in to ChatGPT on OpenAI's page, type this code there and approve."}
           </p>
           <p className="text-ink-2">{CHATGPT_DEVICE_WORDS.waiting(agent.name)}</p>
-          <p className="text-[12px] text-ink-3">{CHATGPT_DEVICE_WORDS.switchOn}</p>
+          <p className="text-[12px] text-ink-2">{CHATGPT_DEVICE_WORDS.notAllowed} You can also sign in with the browser instead.</p>
           <div className="flex flex-wrap gap-2">
             <Button variant="quiet" disabled={busy} onClick={() => void cancel()}>
               Cancel
