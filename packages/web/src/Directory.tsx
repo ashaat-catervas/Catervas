@@ -222,7 +222,7 @@ export function Directory({
       items: usedItems,
     },
     trending: { title: "Trending", note: "Hand-picked for the work people most often give agents now.", items: ofKind(pick(items, TRENDING), kind) },
-    new: { title: "New", note: "Added to the library most recently, newest first.", items: ofKind(pick(items, NEWEST.map((each) => each.key)), kind) },
+    new: { title: "New", note: "Newest first.", items: ofKind(pick(items, NEWEST.map((each) => each.key)), kind) },
   };
   const perCategory = categoryCounts(shown);
   const found = searchDirectory(shown, query);
@@ -387,7 +387,7 @@ export function EcosystemsSection() {
     <div id="ecosystems" className="scroll-mt-4">
       <Shelf
         title="Ready-made sets"
-        note="A ready-made set of connectors and skills for one kind of work, added to an agent in one step."
+        note="Connectors and skills for one kind of work, added to an agent in one step."
       >
         <RowGrid>
           {ecosystems.map((ecosystem) => (

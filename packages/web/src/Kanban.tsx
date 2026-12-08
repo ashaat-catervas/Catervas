@@ -317,8 +317,7 @@ function BoardSettings({ group, board }: { group: GroupView; board: KanbanBoard 
           <div className="flex items-start gap-3">
             <span className="min-w-0 flex-1">
               <span className="block text-[13px]">Tell an agent when it is given a card</span>
-              <span className="block text-[12px] text-ink-3">It gets a message with what the card says.</span>
-            </span>
+                          </span>
             <Switch label="Tell an agent when it is given a card" on={rules.tellAssignee} onChange={(on) => set({ tellAssignee: on })} />
           </div>
           <p className="text-[12px] text-ink-3">Only you give cards to agents. An agent can take a card for itself.</p>
@@ -336,8 +335,7 @@ function EmptyBoard({ onAdd }: { onAdd: () => void }) {
       <div className="min-w-[14rem] flex-1">
         <h2 className="text-[15px] font-semibold">This board has no cards yet</h2>
         <p className="mt-0.5 max-w-xl text-[13px] text-ink-2">
-          A card is a piece of work. Give one to an agent, and the agent can move it to Doing and Done as it works and
-          write what it did on the card. Agents can add cards too, when you ask them to keep track of something.
+          A card is a piece of work. Give one to an agent, and it moves the card as it works.
         </p>
       </div>
       <Button variant="primary" icon={<Plus size={14} aria-hidden />} onClick={onAdd}>

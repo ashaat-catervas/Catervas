@@ -467,7 +467,7 @@ function JobEditor({ owner, agents, jobId }: { owner: JobsOwner; agents: AgentVi
       <JobHeader owner={owner} jobId={jobId} detail={detail} draft={draft} onRename={(name) => update({ ...draft, name })} onDetail={setDetail} />
       {detail?.drawing && <DrawingLine detail={detail} onDetail={setDetail} />}
       {jobId === null && (
-        <p className="rounded-md border border-line bg-sunken px-3.5 py-2.5 text-[13px] text-ink-2">A new job is made switched off, so that it does not run before its steps are right. Run now tries it once.</p>
+        <p className="rounded-md border border-line bg-sunken px-3.5 py-2.5 text-[13px] text-ink-2">A new job starts switched off. Run now tries it once.</p>
       )}
       <div role="tablist" aria-label="Parts of the job" className="flex gap-1 border-b border-line pb-2 md:hidden">
         {(["steps", "settings", ...(runsPanel ? ["runs"] : [])] as const).map((each) => (
@@ -646,7 +646,7 @@ function DrawingLine({ detail, onDetail }: { detail: JobDetail; onDetail: (detai
       <ConfirmButton
         dense
         confirmLabel="Remove the drawing"
-        question={`Remove the drawing from "${drawing.boardName}"? The job stays as it is and keeps running on its schedule. Only the drawing on the whiteboard goes. You can draw it again at any time.`}
+        question={`Remove the drawing from "${drawing.boardName}"? The job keeps running. You can draw it again.`}
         onConfirm={() => void store.removeJobDrawing(detail.id).then((read) => read && onDetail(read))}
       >
         Remove the drawing
@@ -689,7 +689,7 @@ function DrawDialog({
         <h2 id="draw-title" className="text-[16px] font-semibold">
           Show "{detail.name}" on a whiteboard
         </h2>
-        <p className="text-ink-2">The job stays here. The drawing always shows the same job, and a change made there is made here too.</p>
+        <p className="text-ink-2">A change on the drawing changes this job too.</p>
         <fieldset className="space-y-1">
           <legend className="sr-only">Which whiteboard</legend>
           {boards.map((board) => (
