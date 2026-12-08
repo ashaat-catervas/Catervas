@@ -75,7 +75,7 @@ The **Google** tab lists the pages that Google does not show in its results, eac
 
 The **Fixes** tab lists what to change on your site, the most useful first. Catervas works out the list from the numbers it already keeps, so it asks nothing of Google or of an AI model. Each fix says why, with its numbers. A fix comes from one of four kinds of evidence:
 
-- A search that shows your site at positions 8 to 20, just below Google's first page. A better title, description or page can often bring it to the first page. Catervas leaves out a search that Google showed fewer than 10 times in 4 weeks, because it brings almost no clicks even on the first page. It also leaves out a search that a program sent, such as one with "site:" in it or a web address.
+- A search that shows your site at positions 8 to 20, just below Google's first page. A better title, description or page can often bring it to the first page. Catervas leaves out only a search that a program sent, such as one with "site:" in it or a web address, because no page can answer it. A search that Google showed only a few times stays in the list, below the busier ones. If a fix is no use, reject it, and it does not come back.
 - A page that Google does not show in its results, with Google's reason.
 - A buyer question where no AI answer named your brand, with the competitors that the answers named instead.
 - A page of your site that AI answers cite, while the answers do not name your brand. The page possibly does not say clearly who you are.

@@ -7,8 +7,9 @@ import type { ReportRow, VisibilityInspection } from "./visibility.js";
  * Visibility's list of fixes (Phase 3, part 1): what to change first, worked out from the numbers Visibility already
  * keeps, with no call to Google, OpenRouter or a model. Four kinds of evidence make a fix, as the specification asks:
  *
- * - a search that shows the site at positions 8 to 20, the closest to Google's first page, shown at least
- *   NEAR_FIX_MIN_IMPRESSIONS times and typed by a person (machineSearch);
+ * - a search that shows the site at positions 8 to 20, the closest to Google's first page, typed by a person and not
+ *   sent by a program (machineSearch). A search shown only a few times stays in the list, below the busier ones, so
+ *   that a young site still gets fixes; a person or agent rejects one that is no use, and it stays rejected;
  * - a buyer question where no AI answer names the product;
  * - a page of the site that an AI answer cites without naming the product;
  * - a page that Google's URL Inspection says is not in Google's results.
@@ -84,18 +85,13 @@ export const FixChoiceInput = z.object({ state: z.enum(["new", "rejected", "ship
 export const NEAR_FIXES_PER_SITE = 10;
 
 /**
- * A search near the first page becomes a fix only when Google showed it at least this often in 4 weeks. At position
- * 8 to 20, a search shown fewer times brings no click even on the first page, so the fix is work for nothing.
- */
-export const NEAR_FIX_MIN_IMPRESSIONS = 10;
-
-/**
- * True for a search that a person did not type as words: one that holds Google's operators, such as "-site:x.com"
- * or "inurl:", or that is a web address. Programs that watch the web send such searches, and no page can answer them.
+ * True for a search that a person did not type as words: one that holds Google's operators with a value straight
+ * after the colon, such as "-site:x.com" or "inurl:menu", or that is a web address. Programs that watch the web send
+ * such searches, and no page can answer them. Only these leave the list of fixes; the agent still reads every search.
  */
 export function machineSearch(query: string): boolean {
   const words = query.trim();
-  return /(^|\s)-?(site|inurl|allinurl|intitle|allintitle|intext|allintext|inanchor|filetype|ext|related|cache|info|link|before|after):/i.test(words) || /^(https?:\/\/|www\.)\S+$/i.test(words);
+  return /(^|\s)-?(site|inurl|allinurl|intitle|allintitle|intext|allintext|inanchor|filetype|ext|related|cache|info|link|before|after):\S/i.test(words) || /^(https?:\/\/|www\.)\S+$/i.test(words);
 }
 
 export function fixId(kind: FixKind, siteUrl: string | null, subject: string): string {
@@ -122,7 +118,7 @@ function listWords(names: string[]): string {
 /** The fixes that one site's Google numbers give. */
 export function googleFixes(siteUrl: string, nearFirstPage: ReportRow[], problems: VisibilityInspection[]): Omit<VisibilityFix, "state" | "changedAt" | "changedBy" | "old">[] {
   const fixes: Omit<VisibilityFix, "state" | "changedAt" | "changedBy" | "old">[] = [];
-  const near = nearFirstPage.filter((row) => row.impressions >= NEAR_FIX_MIN_IMPRESSIONS && !machineSearch(row.key)).slice(0, NEAR_FIXES_PER_SITE);
+  const near = nearFirstPage.filter((row) => !machineSearch(row.key)).slice(0, NEAR_FIXES_PER_SITE);
   const most = Math.max(1, ...near.map((row) => row.impressions));
   for (const row of near) {
     fixes.push({

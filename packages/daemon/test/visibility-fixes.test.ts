@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AiReport } from "../src/visibility-ai.js";
-import { aiFixes, fixId, googleFixes, machineSearch, mergeFixes, NEAR_FIX_MIN_IMPRESSIONS, NEAR_FIXES_PER_SITE, pathOf, type KeptFix } from "../src/visibility-fixes.js";
+import { aiFixes, fixId, googleFixes, machineSearch, mergeFixes, NEAR_FIXES_PER_SITE, pathOf, type KeptFix } from "../src/visibility-fixes.js";
 import { checkDraft } from "../src/visibility-drafts.js";
 
 /* Visibility's fixes are worked out from numbers already kept, so these tests need no stand-in service. */
@@ -17,21 +17,21 @@ describe("fixes from Google's numbers", () => {
     expect(fixes[0]!.score).toBeGreaterThan(fixes[1]!.score);
   });
 
-  it("makes no fix of a search shown too seldom, or of a search that a program sent", () => {
+  it("makes no fix of a search that a program sent, and keeps a search shown only a few times", () => {
     const fixes = googleFixes(SITE, [
       row("sourdough near me", 11, 40),
       row(`"harbourbakery.com" -site:harbourbakery.com -site:facebook.com -site:x.com`, 10, 30),
       row("inurl:bakery harbour", 12, 25),
       row("https://www.harbourbakery.com/menu", 9, 20),
-      row("rye bread login", 9.8, NEAR_FIX_MIN_IMPRESSIONS - 1),
-      row("rye bread", 14, NEAR_FIX_MIN_IMPRESSIONS),
+      row("rye bread login", 9.8, 5),
+      row("rye bread", 14, 1),
     ], []);
-    expect(fixes.map((fix) => fix.subject)).toEqual(["sourdough near me", "rye bread"]);
+    expect(fixes.map((fix) => fix.subject)).toEqual(["sourdough near me", "rye bread login", "rye bread"]);
   });
 
   it("tells a search with operators or a web address from words that a person typed", () => {
     for (const query of ["-site:x.com bread", "bread site:x.com", "intitle:bread", "FILETYPE:pdf menu", "www.harbourbakery.com", "http://x.com/a"]) expect(machineSearch(query)).toBe(true);
-    for (const query of ["harbourbakery.com", "bread website", "site plan bakery", "what is link building", "bread -rye"]) expect(machineSearch(query)).toBe(false);
+    for (const query of ["harbourbakery.com", "bread website", "site plan bakery", "what is link building", "bread -rye", "info: bakery prices", "before: and after: cakes"]) expect(machineSearch(query)).toBe(false);
   });
 
   it("ranks a page that failed URL Inspection above one left out on purpose", () => {
