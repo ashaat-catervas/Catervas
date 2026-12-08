@@ -122,7 +122,7 @@ export class Workspace {
     );
     this.jobs = new JobRunner(this.store, options.jobHost, { wakeups: options.wakeups, keepAlive: options.keepAlive });
     this.jobBook = new JobBook(this.store, this.jobs, {
-      members: (groupId) => options.agents.members(groupId).map(({ id, name }) => ({ id, name })),
+      members: (groupId) => options.agents.members(groupId).map(({ id, name, jobsOnly }) => ({ id, name, jobsOnly })),
       agentName: (agentId) => options.agents.agent(agentId)?.spec.name ?? null,
       efforts: () => null,
       ...(options.jobExtras && {
