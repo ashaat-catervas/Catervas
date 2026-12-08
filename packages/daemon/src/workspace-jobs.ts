@@ -125,6 +125,9 @@ const jobSchema = {
   },
 } as const;
 
+/** The steps of a job, as create_job takes them; Visibility's create_visibility_job takes the same. */
+export const JOB_STEPS_SCHEMA = jobSchema.steps;
+
 export const JOB_TOOLS = [
   {
     name: "list_jobs",

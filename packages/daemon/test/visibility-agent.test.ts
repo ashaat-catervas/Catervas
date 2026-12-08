@@ -1,0 +1,171 @@
+import fs from "node:fs";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { isSaveDraftToolName } from "../src/manager.js";
+import { WORKSPACE_CONNECTOR, type AgentView, type GroupView } from "../src/index.js";
+import type { DraftsView } from "../src/visibility-drafts.js";
+import { VISIBILITY_TOOL_NAMES, WORKSPACE_TEXT } from "../src/workspace-mcp.js";
+import { boot, Client, tempHome } from "./helpers.js";
+
+/*
+ * Visibility's agent tools (owner, 7 December 2026): the workspace's own agent changes Visibility's settings, asks the
+ * AI assistants, reads their answers, marks fixes, starts drafts and sets up daily or weekly jobs, in ask mode and in
+ * full access alike. It publishes only where a person switched on publishing without approval, and never changes the
+ * monthly limit or the connections. The calls go through the workspace connector, as the agent's harness makes them.
+ */
+
+let home: string;
+let client: Client;
+let group: GroupView;
+let agent: AgentView;
+let mcp: Mcp;
+
+class Mcp {
+  private next = 1;
+  constructor(
+    readonly url: string,
+    readonly authorization: string,
+  ) {}
+
+  static async of(agent: AgentView): Promise<Mcp> {
+    const session = await client.newSession(agent.id);
+    const servers = JSON.parse(await client.ask(agent.id, session.id, "connectors")) as { name: string; url: string; headers: { name: string; value: string }[] }[];
+    const server = servers.find((each) => each.name === WORKSPACE_CONNECTOR)!;
+    return new Mcp(server.url, server.headers.find((h) => h.name === "Authorization")!.value);
+  }
+
+  async rpc(method: string, params: Record<string, unknown> = {}): Promise<any> {
+    const response = await fetch(this.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: this.authorization },
+      body: JSON.stringify({ jsonrpc: "2.0", id: this.next++, method, params }),
+    });
+    const body = await response.json();
+    if (body.error) throw new Error(body.error.message);
+    return body.result;
+  }
+
+  /** Call a tool; a refusal comes back as `{ error }`. */
+  async call(name: string, args: Record<string, unknown> = {}): Promise<any> {
+    const result = await this.rpc("tools/call", { name, arguments: args });
+    const text = result.content[0].text as string;
+    return result.isError ? { error: text } : JSON.parse(text);
+  }
+}
+
+beforeAll(async () => {
+  home = tempHome();
+  client = await boot(home);
+  group = await client.call<GroupView>("POST", "/api/groups", { name: "Harbour" });
+  agent = await client.createAgent({ name: "Baker", groupId: group.id, start: true });
+  mcp = await Mcp.of(agent);
+});
+
+afterAll(async () => {
+  await client.destroyAll();
+  await client.daemon.close();
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+describe("the workspace agent's Visibility tools", () => {
+  it("offers every Visibility tool, and Catervas lets each run without asking the person", async () => {
+    const offered = ((await mcp.rpc("tools/list")).tools as { name: string }[]).map((tool) => tool.name);
+    for (const name of ["read_visibility", "change_visibility_settings", "ask_ai_assistants", "read_visibility_answers", "choose_visibility_fix", "start_visibility_draft", "save_visibility_draft", "publish_visibility_draft", "create_visibility_job"]) {
+      expect(offered).toContain(name);
+      expect(VISIBILITY_TOOL_NAMES.has(name)).toBe(true);
+      expect(isSaveDraftToolName(`mcp__${WORKSPACE_CONNECTOR}__${name}`)).toBe(true);
+    }
+    // Other tools still ask, and a tool of the same name on another connector is not Catervas's.
+    expect(isSaveDraftToolName(`mcp__${WORKSPACE_CONNECTOR}__create_job`)).toBe(false);
+    expect(isSaveDraftToolName("mcp__other__change_visibility_settings")).toBe(false);
+    expect(WORKSPACE_TEXT.instructions()).toContain("create_visibility_job");
+  });
+
+  it("changes the brand, the questions, the models and the times, and keeps what it was not given", async () => {
+    const first = await mcp.call("change_visibility_settings", { brand: { name: "Harbour Bakery", competitors: ["Crust Co"] } });
+    expect(first.changed).toEqual(["brand"]);
+    expect(first.settings.brand).toEqual({ name: "Harbour Bakery", otherNames: [], competitors: ["Crust Co"], exclude: [] });
+    // Only the other names change; the name and the competitors stay.
+    const second = await mcp.call("change_visibility_settings", {
+      brand: { otherNames: ["harbourbakery.com"] },
+      questions: [{ text: "Where can I buy fresh sourdough in Portland?", kind: "buying" }, { text: "Is Harbour Bakery open on Sundays?", kind: "brand" }],
+      models: ["openai/gpt-chat-latest", "perplexity/sonar"],
+      ask_day: "Thursday",
+      ask_time: "09:30",
+      read_every_day_at: "05:15",
+      weekly_page_day: 2,
+      weekly_page_time: "10:00",
+    });
+    expect(second.changed).toEqual(["brand", "times", "ai"]);
+    expect(second.settings).toMatchObject({
+      brand: { name: "Harbour Bakery", otherNames: ["harbourbakery.com"], competitors: ["Crust Co"] },
+      readEveryDayAt: "05:15",
+      weeklyPage: { day: "Tuesday", time: "10:00" },
+      ai: { openRouterConnected: false, models: ["openai/gpt-chat-latest", "perplexity/sonar"], askEvery: { day: "Thursday", time: "09:30" }, monthlyLimitUsd: 20 },
+    });
+    expect(second.settings.ai.questions.map((question: { kind: string }) => question.kind)).toEqual(["buying", "brand"]);
+    // The person's view says the same.
+    const view = await client.call<{ brand: { otherNames: string[] }; ai: { models: string[] } }>("GET", `/api/groups/${group.id}/visibility`);
+    expect(view.brand.otherNames).toEqual(["harbourbakery.com"]);
+    expect(view.ai.models).toEqual(["openai/gpt-chat-latest", "perplexity/sonar"]);
+    // read_visibility gives the settings too.
+    expect((await mcp.call("read_visibility")).settings.readEveryDayAt).toBe("05:15");
+  });
+
+  it("never changes the monthly limit or the connections, and refuses a wrong time", async () => {
+    expect((await mcp.call("change_visibility_settings", { monthlyLimit: 500 })).error).toBeTruthy();
+    expect((await mcp.call("change_visibility_settings", { read_every_day_at: "25:00" })).error).toContain("hours and minutes");
+    expect((await mcp.call("change_visibility_settings", {})).error).toContain("Give a setting to change");
+    const view = await client.call<{ ai: { monthlyLimit: number } }>("GET", `/api/groups/${group.id}/visibility`);
+    expect(view.ai.monthlyLimit).toBe(20);
+  });
+
+  it("asks no AI assistant without the person's OpenRouter, and says to improve Google results and suggest OpenRouter", async () => {
+    const answer = await mcp.call("ask_ai_assistants");
+    expect(answer.asked).toBe(false);
+    expect(answer.note).toContain("suggest that the person connects their own OpenRouter account");
+    expect(answer.open.address).toBe(`/workspaces/${group.id}/visibility`);
+    expect((await mcp.call("read_visibility_answers")).note).toContain("not been asked yet");
+  });
+
+  it("sets up a daily or weekly job that it runs itself, and nothing else", async () => {
+    const steps = [{ key: "check", kind: "task", title: "Check searches", instructions: "Read read_visibility and fix the closest search." }];
+    const made = await mcp.call("create_visibility_job", { name: "Weekly SEO check", every: "Monday", time: "07:00", steps });
+    expect(made.message).toContain('The job "Weekly SEO check" was set up');
+    const daily = await mcp.call("create_visibility_job", { name: "Daily AEO check", every: "every day", time: "06:30", steps });
+    expect(daily.message).toContain("switched on");
+    expect((await mcp.call("create_visibility_job", { name: "Hourly", every: "every hour", time: "07:00", steps })).error).toContain("every day");
+    const jobs = await mcp.call("list_jobs");
+    const weekly = jobs.jobs.find((job: { name: string }) => job.name === "Weekly SEO check");
+    expect(weekly).toMatchObject({ runBy: "Baker", on: true, wakesUp: expect.stringContaining("Monday") });
+  });
+
+  it("marks fixes, starts a draft itself without a card, and publishes only when a person allows it", async () => {
+    const manager = client.daemon.manager;
+    // Without Google or answers, the list holds no fix, so a made-up one is refused.
+    const fixes = manager.visibility.fixes(group.id);
+    expect(fixes).toEqual([]);
+    expect((await mcp.call("choose_visibility_fix", { fix: "fix_0000000000000000", state: "shipped" })).error).toBeTruthy();
+    expect((await mcp.call("start_visibility_draft", { fix: "fix_0000000000000000", kind: "blog" })).error).toContain("no longer in Visibility's list");
+    // Publishing is off until a person switches it on, and the tool then says what to do instead.
+    const refused = await mcp.call("publish_visibility_draft", { draft: "vdraft_none000001" });
+    expect(refused.error).toContain("Publishing without approval is off");
+    const on = await client.call<DraftsView>("PUT", `/api/groups/${group.id}/visibility/publishing/auto`, { on: true });
+    expect(on.autoPublish).toMatchObject({ on: true, by: "Owner" });
+    // With it on, a draft that does not exist is still refused.
+    expect((await mcp.call("publish_visibility_draft", { draft: "vdraft_none000001" })).error).toBeTruthy();
+    const off = await client.call<DraftsView>("PUT", `/api/groups/${group.id}/visibility/publishing/auto`, { on: false });
+    expect(off.autoPublish).toEqual({ on: false, by: null, at: null });
+  });
+
+  it("refuses an agent's own secret on the switch: only a person allows publishing", async () => {
+    const secret = await client.secretOf(agent.id);
+    const answer = await fetch(`${client.daemon.url}/api/groups/${group.id}/visibility/publishing/auto`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+      body: JSON.stringify({ on: true }),
+    });
+    expect(answer.status).toBe(401);
+    const view = await client.call<DraftsView>("GET", `/api/groups/${group.id}/visibility/drafts`);
+    expect(view.autoPublish.on).toBe(false);
+  });
+});
