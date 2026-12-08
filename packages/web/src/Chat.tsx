@@ -387,8 +387,10 @@ function MissingKeyNotice({
   return (
     <div role="status" className="notice flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-[13px]">
       <KeyRound size={15} aria-hidden className="shrink-0" />
-      {/* Wide enough that on a phone the buttons go to their own line instead of squeezing the words. */}
-      <span className="min-w-[14rem] flex-1 max-sm:min-w-0 max-sm:basis-[calc(100%-1.75rem)]">{notice.text}</span>
+      {/* The words keep their width: with two buttons, or on a phone, the buttons go to their own line. */}
+      <span className={`min-w-0 flex-1 ${notice.signIn ? "basis-[calc(100%-1.75rem)]" : "min-w-[14rem] max-sm:min-w-0 max-sm:basis-[calc(100%-1.75rem)]"}`}>
+        {notice.text}
+      </span>
       {notice.signIn && (
         <Button dense variant="primary" onClick={() => onOpenSettings("harness")}>
           Sign in with ChatGPT or OpenRouter
