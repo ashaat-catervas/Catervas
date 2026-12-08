@@ -6,7 +6,7 @@ import type { Kanban } from "./kanban.js";
 import type { ConnectorSignIn } from "./oauth.js";
 import type { Store } from "./store.js";
 import { onSite, type AiReport, type AiView, type VisibilityAi } from "./visibility-ai.js";
-import { aiFixes, FixChoiceInput, googleFixes, mergeFixes, type VisibilityFix } from "./visibility-fixes.js";
+import { agentFixes, AgentFixInput, aiFixes, FixChoiceInput, fixId, googleFixes, mergeFixes, type VisibilityFix } from "./visibility-fixes.js";
 import type { VisibilityDrafts } from "./visibility-drafts.js";
 
 /*
@@ -177,6 +177,8 @@ export interface VisibilityView {
   refresh: { running: boolean; time: string; lastSuccessAt: number | null; lastAttemptAt: number | null; lastError: string | null };
   /** The two pieces of work Catervas does by itself, for Visibility's Settings and the workspace's Schedule. */
   schedule: { read: VisibilityTimer; report: VisibilityTimer & { day: number } };
+  /** The workspace's jobs that belong to Visibility (create_visibility_job, give_job_to_visibility), oldest first. */
+  jobIds: string[];
   /** Why the last questions to URL Inspection failed, or null. Such a failure leaves the numbers read untouched. */
   inspectionError: string | null;
   /** Asking AI assistants through the workspace's own OpenRouter account; null where this Catervas does not offer it. */
@@ -424,6 +426,7 @@ export class Visibility {
         read: timer([0, 1, 2, 3, 4, 5, 6], refreshTime, this.now()),
         report: { ...this.reportTimer(groupId, report.day, report.time), day: report.day },
       },
+      jobIds: this.store.visibilityJobIds(groupId),
       inspectionError: this.inspectionErrors.get(groupId) ?? null,
       ai: this.ai?.view(groupId) ?? null,
     };
@@ -460,7 +463,66 @@ export class Visibility {
       const hosts = this.siteHosts(groupId, record && record.brand.name !== "" ? record.brand : null);
       found.push(...aiFixes(this.ai.report(groupId), (url) => onSite(url, hosts)));
     }
+    // After the fixes the numbers found, so that a link chance the AI answers also cite keeps their evidence.
+    found.push(...agentFixes(this.store.visibilityAgentFixes(groupId)));
     return mergeFixes(found, this.store.visibilityFixes(groupId));
+  }
+
+  /**
+   * The agent adds a fix of its own (add_visibility_fix; owner, 8 December 2026: every draft and outreach note is
+   * written in Visibility, never in a page). "page" is a change to a page or file of the workspace's site, such as
+   * /faq or /llms.txt, and becomes a fix on the Fixes tab. "link" is a page of another site, and becomes a chance on
+   * the Links tab. Either can then be drafted with start_visibility_draft.
+   */
+  addAgentFix(caller: { groupId: string; agentName: string }, args: unknown): Record<string, unknown> {
+    const { groupId } = caller;
+    const input = AgentFixInput.parse(args);
+    const sites = this.store.visibilitySites(groupId);
+    const record = this.store.getVisibility(groupId);
+    const hosts = this.siteHosts(groupId, record && record.brand.name !== "" ? record.brand : null);
+    const hostOf = (address: string) => {
+      try {
+        const url = new URL(address);
+        return /^https?:$/.test(url.protocol) ? url.hostname.toLowerCase().replace(/^www\./, "") : null;
+      } catch {
+        return null;
+      }
+    };
+    let page = input.page.split("#")[0]!.trim();
+    let siteUrl: string | null = null;
+    if (input.kind === "page") {
+      if (sites.length === 0) throw new CatervasError(400, "Visibility has no site yet, so it cannot keep a change to one. Ask the person to choose the site in Visibility first.");
+      if (page.startsWith("/")) page = `https://${siteLabel(sites[0]!.siteUrl).label.split("/")[0]}${page}`;
+      const host = hostOf(page);
+      if (!host || !onSite(page, hosts)) {
+        throw new CatervasError(400, `"${input.page}" is not a page of the workspace's site. Give its address, such as https://${siteLabel(sites[0]!.siteUrl).label.split("/")[0]}/faq, or a path such as /faq. A page of another site is kind "link".`);
+      }
+      siteUrl = (sites.find((site) => siteLabel(site.siteUrl).label.split("/")[0]!.toLowerCase().replace(/^www\./, "") === host) ?? sites[0]!).siteUrl;
+    } else if (!hostOf(page) || onSite(page, hosts)) {
+      throw new CatervasError(400, `A link chance is a page of another site, with its whole address starting with https://. "${input.page}" is not one. A change to the workspace's own site is kind "page".`);
+    }
+    const kind = input.kind === "page" ? "agent-change" : "link-chance";
+    const id = kind === "agent-change" ? fixId(kind, siteUrl, `${page}\n${input.fix}`) : fixId(kind, null, page);
+    const already = this.fixes(groupId).find((fix) => fix.id === id);
+    if (!already) this.store.addVisibilityAgentFix(groupId, { id, kind, siteUrl, subject: page, title: input.fix, why: input.why, addedBy: caller.agentName, addedAt: this.now() });
+    const fix = already ?? this.fixes(groupId).find((each) => each.id === id)!;
+    return {
+      fix: fix.id,
+      kind: fix.kind,
+      state: fix.state,
+      ...(already && { note: "Visibility already had this fix, so it was kept as it was." }),
+      next: kind === "agent-change" ? "Start its draft with start_visibility_draft, this fix and kind \"change\"." : "Start its note with start_visibility_draft, this fix and kind \"note\".",
+    };
+  }
+
+  /** The workspace's jobs that belong to Visibility, oldest first. */
+  jobIds(groupId: string): string[] {
+    return this.store.visibilityJobIds(groupId);
+  }
+
+  /** A job of the workspace now belongs to Visibility: made by create_visibility_job, or given by the agent. */
+  ownJob(groupId: string, jobId: string): void {
+    this.store.addVisibilityJob(groupId, jobId, this.now());
   }
 
   /** A person marks a fix done or rejected, or opens it again. Answers with the whole list as it is now. */
@@ -615,11 +677,13 @@ export class Visibility {
     const open = { address: `/workspaces/${encodeURIComponent(groupId)}/visibility`, link: `[Open Visibility](/workspaces/${encodeURIComponent(groupId)}/visibility)` };
     const ai = this.aiForAgent(groupId);
     const fixes = this.fixesForAgent(groupId);
+    const linkChances = this.linkChancesForAgent(groupId);
     if (sites.length === 0) {
       const connected = this.signIn.isSignedIn(groupId, VISIBILITY_SIGN_IN);
       return {
         ...(ai && { ai }),
         ...(fixes.length > 0 && { fixes }),
+        ...(linkChances.length > 0 && { linkChances }),
         settings: this.settingsForAgent(groupId),
         note: "Visibility is not set up in this workspace: no Google Search Console site is chosen yet. Give the person the link in \"open\", and say which step comes next.",
         open,
@@ -648,6 +712,7 @@ export class Visibility {
       ...report,
       ...(ai && { ai }),
       ...(fixes.length > 0 && { fixes }),
+      ...(linkChances.length > 0 && { linkChances }),
       settings: this.settingsForAgent(groupId),
     };
   }
@@ -799,6 +864,8 @@ export class Visibility {
           note: "Write the draft now and hand it back with save_visibility_draft and this draft id.",
         };
       }
+      case "add_visibility_fix":
+        return this.addAgentFix(caller, args);
       case "publish_visibility_draft": {
         if (!this.drafts) throw new CatervasError(404, "This Catervas keeps no drafts for Visibility.");
         return this.drafts.publishForAgent(caller, args);
@@ -814,12 +881,36 @@ export class Visibility {
     return this.drafts.save(caller, args);
   }
 
+  /**
+   * The open chances for links, best first, for the agent: pages of other sites that AI answers cite while they name
+   * competitors, and those the agent added itself. The agent drafts a note for one with start_visibility_draft.
+   */
+  private linkChancesForAgent(groupId: string): Record<string, unknown>[] {
+    return this.fixes(groupId)
+      .filter((fix) => fix.kind === "link-chance" && (fix.state === "new" || fix.state === "drafted"))
+      .slice(0, 10)
+      .map((fix) => ({ id: fix.id, state: fix.state, page: fix.subject, fix: fix.title, why: fix.why, ...(fix.evidence.addedBy && { addedBy: fix.evidence.addedBy }), ...this.draftForAgent(groupId, fix.id) }));
+  }
+
   /** The open fixes, best first, for the agent: what to do and why, without the answers' own words. */
   private fixesForAgent(groupId: string): Record<string, unknown>[] {
     return this.fixes(groupId)
       .filter((fix) => fix.kind !== "link-chance" && (fix.state === "new" || fix.state === "drafted" || fix.state === "approved"))
       .slice(0, 10)
-      .map((fix) => ({ id: fix.id, kind: fix.kind, state: fix.state, ...(fix.siteUrl && { site: siteLabel(fix.siteUrl).label }), fix: fix.title, why: fix.why, evidence: fix.evidence }));
+      .map((fix) => ({ id: fix.id, kind: fix.kind, state: fix.state, ...(fix.siteUrl && { site: siteLabel(fix.siteUrl).label }), fix: fix.title, why: fix.why, evidence: fix.evidence, ...this.draftForAgent(groupId, fix.id) }));
+  }
+
+  /**
+   * A fix's newest draft that is not rejected, so that the agent finds the words a person approved: the draft's id,
+   * kind, state, title and the page that holds it, which read_page reads. Nothing for a fix without a draft.
+   */
+  private draftForAgent(groupId: string, fixId: string): { draft?: Record<string, unknown> } {
+    const draft = this.store
+      .visibilityDrafts(groupId)
+      .filter((each) => each.fixId === fixId && each.state !== "rejected")
+      .sort((a, b) => b.askedAt - a.askedAt)[0];
+    if (!draft) return {};
+    return { draft: { id: draft.id, kind: draft.kind, state: draft.state, title: draft.title, page: draft.pageId, ...(draft.prUrl && { pullRequest: draft.prUrl }) } };
   }
 
   /**

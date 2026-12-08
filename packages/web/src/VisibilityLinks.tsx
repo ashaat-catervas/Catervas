@@ -112,12 +112,12 @@ export function LinksTab({ base, groupId, stamp, onProblem }: { base: string; gr
   return (
     <div className="space-y-3">
       <p className="text-ink-3">
-        These pages of other sites are cited by AI assistants, which name your competitors there but not you. A short, honest note to a page's owner can earn a mention. Visibility never sends
-        anything, and never offers money, a gift or a link in return. You send each note yourself, from your own mail program.
+        These pages of other sites are cited by AI assistants, which name your competitors there but not you, or your agent found them. A short, honest note to a page's owner can earn a
+        mention. Visibility never sends anything, and never offers money, a gift or a link in return. You send each note yourself, from your own mail program.
       </p>
       {open.length === 0 ? (
         <p className="rounded-xl border border-line bg-panel p-4 text-ink-3">
-          {chances.length === 0 ? "No chances yet. Visibility finds them in the pages that AI answers cite, once it has asked the AI assistants." : "No chance is open now."}
+          {chances.length === 0 ? "No chances yet. Visibility finds them in the pages that AI answers cite, once it has asked the AI assistants, and your agent adds those it finds." : "No chance is open now."}
         </p>
       ) : (
         <ul className="divide-y divide-line rounded-xl border border-line bg-panel">

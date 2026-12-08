@@ -438,7 +438,7 @@ export class VisibilityDrafts {
         return { on: on !== undefined, by: on?.personName ?? null, at: on?.onAt ?? null };
       })(),
       blogToday: records.filter((draft) => draft.kind === "blog" && localDay(draft.askedAt) === today).length,
-      waitingNow: records.filter((draft) => draft.state === "asked" || draft.state === "draft").length,
+      waitingNow: this.waiting(groupId, records),
       drafts,
     };
   }
@@ -446,6 +446,15 @@ export class VisibilityDrafts {
   saveLimits(groupId: string, body: unknown): DraftsView {
     this.store.setVisibilityDraftLimits(groupId, DraftLimitsInput.parse(body));
     return this.view(groupId);
+  }
+
+  /**
+   * How many drafts wait for a choice. A draft whose fix someone marked done or rejected waits no more: a note marked
+   * sent on the Links tab stays a draft, but it must not hold a place under the limit for ever (8 December 2026).
+   */
+  private waiting(groupId: string, records: VisibilityDraftRecord[]): number {
+    const closed = new Set(this.store.visibilityFixes(groupId).filter((fix) => fix.state === "shipped" || fix.state === "rejected").map((fix) => fix.id));
+    return records.filter((draft) => (draft.state === "asked" || draft.state === "draft") && !closed.has(draft.fixId)).length;
   }
 
   /** A person asks the workspace's agent to draft a fix, with a card given to the agent. */
@@ -463,7 +472,7 @@ export class VisibilityDrafts {
       throw new CatervasError(400, "The agent already has a draft of this fix. Read it under Blog drafts, or reject it before you ask again.");
     }
     const limits = this.limits(groupId);
-    const waiting = records.filter((draft) => draft.state === "asked" || draft.state === "draft").length;
+    const waiting = this.waiting(groupId, records);
     if (waiting >= limits.waiting) {
       throw new CatervasError(400, `${waiting} drafts wait for a choice, which is the most this workspace allows. Approve or reject one first, or raise the number under Settings.`);
     }

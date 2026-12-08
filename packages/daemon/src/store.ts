@@ -1461,6 +1461,28 @@ const MIGRATIONS: string[] = [
    DELETE FROM design_system_comments;
    DELETE FROM design_system_entries;
    DELETE FROM design_system_sections;`,
+  // Visibility owns the workspace's SEO and AEO jobs, and the agent writes every draft there (owner, 8 December 2026).
+  // `visibility_jobs` names the jobs that belong to Visibility: a job made with create_visibility_job, or one the agent
+  // gave to Visibility. Deleting the job deletes its row. `visibility_agent_fixes` keeps the fixes the agent added
+  // itself (add_visibility_fix), so that a draft or an outreach note it found on its own has a fix to belong to.
+  `CREATE TABLE IF NOT EXISTS visibility_jobs (
+     job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     added_at INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS visibility_jobs_group ON visibility_jobs(group_id, added_at);
+   CREATE TABLE IF NOT EXISTS visibility_agent_fixes (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     id TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     site_url TEXT,
+     subject TEXT NOT NULL,
+     title TEXT NOT NULL,
+     why TEXT NOT NULL,
+     added_by TEXT NOT NULL,
+     added_at INTEGER NOT NULL,
+     PRIMARY KEY (group_id, id)
+   );`,
 ];
 
 /** The number of the step that turned each workspace's one design system into the first of a library, for its test. */
@@ -2332,6 +2354,8 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   job_access_asks: "workspace",
   visibility_days: "workspace",
   visibility_fixes: "workspace",
+  visibility_agent_fixes: "workspace",
+  visibility_jobs: "workspace",
   visibility_drafts: "workspace",
   visibility_publishing: "workspace",
   visibility_publish_ways: "workspace",

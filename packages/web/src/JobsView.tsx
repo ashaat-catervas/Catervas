@@ -15,7 +15,8 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import { VisibilityTimers } from "./Visibility";
+import { useVisibilityJobIds, VisibilityTimers } from "./Visibility";
+import { VisibilitySymbol } from "./placeSymbols";
 import { WHITEBOARD_TONE } from "./itemIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentView, GroupView, JobAccessNeed, JobDetail, JobRunEntry, JobSummary } from "@catervas/daemon";
@@ -79,6 +80,15 @@ const RESULT_TONE: Record<string, string> = {
 /** Whom to ask in chat to set a job up: "the workspace's agent", or the agent itself. */
 function askWho(owner: JobsOwner): string {
   return owner.kind === "group" ? "the workspace's agent" : owner.name;
+}
+
+/** The mark of a job that belongs to Visibility (owner, 8 December 2026). */
+function VisibilityTag() {
+  return (
+    <span className="ml-2 inline-flex items-center gap-1 rounded bg-hover px-1.5 py-0.5 align-middle text-[11px] font-medium text-ink-2" title="This job belongs to Visibility, under Apps">
+      <VisibilitySymbol size={12} /> Visibility
+    </span>
+  );
 }
 
 /** A workspace's Jobs tab: the list of its jobs, or one job open. */
@@ -145,6 +155,8 @@ function useOwnerJobs(owner: JobsOwner): { jobs: JobSummary[] | null; problem: s
 
 function JobList({ owner, agents }: { owner: JobsOwner; agents: AgentView[] }) {
   const { jobs, problem } = useOwnerJobs(owner);
+  const { offers } = useCatervas();
+  const visibilityJobs = useVisibilityJobIds(owner.kind === "group" && offers.visibility ? owner.id : null, jobs?.length ?? 0);
   const agentOf = (id: string | undefined) => agents.find((agent) => agent.id === id);
   const switchJob = (job: JobSummary, on: boolean) => void store.switchJobById(job.id, on);
   return (
@@ -200,6 +212,7 @@ function JobList({ owner, agents }: { owner: JobsOwner; agents: AgentView[] }) {
                         <button className="text-left hover:underline" onClick={() => showJob(owner, job.id)}>
                           {job.name}
                         </button>
+                        {visibilityJobs.has(job.id) && <VisibilityTag />}
                         {!job.ready && <span className="ml-2 text-[12px] font-normal text-fail-ink">Needs fixing before it can run</span>}
                       </td>
                       <td className="px-3 py-2">
@@ -233,7 +246,10 @@ function JobList({ owner, agents }: { owner: JobsOwner; agents: AgentView[] }) {
                   <Switch on={job.on} label={`${job.name}, ${job.on ? "switched on" : "switched off"}`} onChange={(on) => switchJob(job, on)} />
                 </div>
                 <button className="min-h-11 min-w-0 flex-1 text-left text-[13px]" onClick={() => showJob(owner, job.id)}>
-                  <span className="block font-medium">{job.name}</span>
+                  <span className="block font-medium">
+                    {job.name}
+                    {visibilityJobs.has(job.id) && <VisibilityTag />}
+                  </span>
                   <span className="block text-ink-2">
                     {wakesWords(job.schedule, job.card, job.pullRequestComment, job.email)} · {job.agent?.name ?? "No agent chosen"}
                   </span>
