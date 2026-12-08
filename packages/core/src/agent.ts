@@ -381,6 +381,13 @@ export const GroupSpec = z.preprocess(fromOlderGroup, z.object({
 }));
 export type GroupSpec = z.infer<typeof GroupSpec>;
 
+/**
+ * The ready-made spaces a new workspace can start as (owner, 8 December 2026): Software product, Financial
+ * management, Content generation and Marketing. What each holds is in the daemon's ready-made-spaces.ts.
+ */
+export const READY_MADE_SPACE_IDS = ["software", "finance", "content", "marketing"] as const;
+export type ReadyMadeSpaceId = (typeof READY_MADE_SPACE_IDS)[number];
+
 export const CreateGroupInput = z.object({
   name: GroupName,
   /** Also give the new workspace a page called "Welcome", which says what a workspace holds and how to begin. */
@@ -395,6 +402,11 @@ export const CreateGroupInput = z.object({
    * workspace. Left out, it is the program of the person's most recent agent, or Claude Code when they have none.
    */
   agentHarness: z.string().min(1).max(100).optional(),
+  /**
+   * Start the workspace set up for one kind of work: its board columns, starter pages, and for its first agent an
+   * ecosystem and a job saved switched off (card kcard_f85a081cd1). Left out, the workspace starts empty.
+   */
+  space: z.enum(READY_MADE_SPACE_IDS).optional(),
 });
 export type CreateGroupInput = z.infer<typeof CreateGroupInput>;
 

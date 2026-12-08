@@ -23,6 +23,8 @@ import type {
 import { GoalPanel } from "./GoalPanel";
 import { ConnectorAccess, FirstDayHomeNote } from "./ConnectorAccess";
 import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
+import { WorkspaceSpace } from "./WorkspaceSpace";
+import type { ReadyMadeSpaceId } from "@catervas/core";
 import { Panel, PanelEmpty, RecentList, SharedAccess, StateBar, usePeek } from "./Dashboard";
 import { AgentListRow } from "./Home";
 import { HomeHero } from "./HomePrompt";
@@ -1063,6 +1065,7 @@ export function CloudWorkspaceAccess({ group, members, owner }: { group: GroupVi
 function NewGroup({ first }: { first: boolean }) {
   const [name, setName] = useState("");
   const [program, setProgram] = useWorkspaceProgram();
+  const [space, setSpace] = useState<ReadyMadeSpaceId | null>(null);
   const { offers, me } = useCatervas();
   if (!mayMakeWorkspaces(me)) return null;
   return (
@@ -1081,7 +1084,10 @@ function NewGroup({ first }: { first: boolean }) {
           event.preventDefault();
           if (name.trim() === "") return;
           const { withAgent, program: chosen } = programFor(program);
-          if (await store.createGroup(name.trim(), withAgent, chosen)) setName("");
+          if (await store.createGroup(name.trim(), withAgent, chosen, space)) {
+            setName("");
+            setSpace(null);
+          }
         }}
       >
         <label htmlFor="group-new-name" className="sr-only">
@@ -1097,6 +1103,7 @@ function NewGroup({ first }: { first: boolean }) {
           onChange={(event) => setName(event.target.value)}
           className={`${FIELD} w-48 max-w-full`}
         />
+        <WorkspaceSpace value={space} onChange={setSpace} />
         <WorkspaceProgram value={program} onChange={setProgram} />
         <Button type="submit" variant={lead(name.trim() !== "")} disabled={name.trim() === ""}>
           Make workspace

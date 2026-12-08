@@ -14,6 +14,7 @@ import {
   type Choice,
   newlyDone,
   offerSuggestion,
+  spaceOf,
   stepsFor,
   type Step,
   type StepAction,
@@ -80,7 +81,7 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
       // The page stays open while the workspace is made, for the GitHub part that follows on it.
       store.askFirstUse(true);
       const { withAgent, program } = programFor(workspaceProgram);
-      if (!(await store.createGroup(name.trim(), withAgent, program))) return;
+      if (!(await store.createGroup(name.trim(), withAgent, program, spaceOf(kind)))) return;
       const groupId = store.snapshot().selectedGroupId;
       if (!groupId) return;
       // The question counts as answered as soon as the workspace exists, so that a reload during the GitHub part, as a
@@ -501,7 +502,7 @@ function StepButton({ action, label }: { action: StepAction; label: string }) {
             // The person comes back to the checklist, where the next step is waiting.
             if (name.trim())
               void run(() =>
-                store.createGroup(name.trim(), programFor(workspaceProgram).withAgent, programFor(workspaceProgram).program).then((made) => {
+                store.createGroup(name.trim(), programFor(workspaceProgram).withAgent, programFor(workspaceProgram).program, action.space).then((made) => {
                   // The new workspace's Home holds the checklist, so the next step is in sight.
                   const groupId = store.snapshot().selectedGroupId;
                   if (made && groupId) store.showGroup(groupId, "overview");

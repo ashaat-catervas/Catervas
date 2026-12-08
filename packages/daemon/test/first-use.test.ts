@@ -33,7 +33,7 @@ describe("the first-use question and its checklist", () => {
   });
 
   it("keeps the person's own words until they change or remove them", async () => {
-    expect((await change({ use: "research", words: "  help me with my thesis  " })).words).toBe("help me with my thesis");
+    expect((await change({ use: "content", words: "  help me with my thesis  " })).words).toBe("help me with my thesis");
     expect((await view()).words).toBe("help me with my thesis");
     expect((await change({ words: "summaries for my thesis" })).words).toBe("summaries for my thesis");
     expect((await change({ words: "   " })).words).toBeNull();
@@ -42,7 +42,7 @@ describe("the first-use question and its checklist", () => {
   });
 
   it("keeps the first time a step was seen done, and starts again for a new answer", async () => {
-    await change({ use: "business", asked: true });
+    await change({ use: "finance", asked: true });
     const first = await change({ ticked: ["workspace"] });
     const firstTime = first.ticks.workspace!;
     expect(firstTime).toBeGreaterThan(0);
@@ -78,8 +78,11 @@ describe("an answer kept from the earlier question", () => {
   }
 
   it("counts as the kind of project that took its place", () => {
-    expect(kept("writing").use).toBe("research");
-    expect(kept("tools").use).toBe("business");
+    expect(kept("writing").use).toBe("content");
+    expect(kept("tools").use).toBe("finance");
+    // The kinds of 6 December 2026 that the ready-made spaces replaced (card kcard_f85a081cd1).
+    expect(kept("business").use).toBe("finance");
+    expect(kept("research").use).toBe("content");
     expect(kept("schedule").use).toBe("marketing");
     expect(kept("explore").use).toBe("other");
     expect(kept("software").use).toBe("software");

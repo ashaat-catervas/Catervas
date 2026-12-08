@@ -57,6 +57,7 @@ export {
   type SkillCatalogEntry,
 } from "./catalog.js";
 export { ECOSYSTEMS, chosenEcosystem, ecosystemHeading, type Ecosystem, type EcosystemOffer } from "./ecosystems.js";
+export { READY_MADE_SPACES, layOutSpace, readyMadeSpace, type ReadyMadeSpace } from "./ready-made-spaces.js";
 export { Store, type HarnessAccount } from "./store.js";
 export {
   LoggedUsage,

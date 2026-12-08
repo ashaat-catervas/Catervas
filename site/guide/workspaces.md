@@ -14,7 +14,7 @@ To change the agent program of a workspace, add a new agent on the program that 
 
 ## Making a workspace
 
-The workspace switcher is at the top left, and it shows the name of the workspace on screen. Open the switcher and choose **New workspace**. Give the workspace a name and press **Make**.
+The workspace switcher is at the top left, and it shows the name of the workspace on screen. Open the switcher and choose **New workspace**. Give the workspace a name and press **Make**. Under the name, **Start as** chooses a ready-made space or an empty workspace. The section "Ready-made spaces" below describes the spaces.
 
 A name can be up to 64 characters long. It can hold letters and digits of any language, spaces, and the marks `. _ - & ' ( ) ,`. So names such as "R&D" or "Sales (EU)" are allowed. A name must begin with a letter or a digit. If Catervas refuses a name, it says why at the top of the page.
 
@@ -28,7 +28,24 @@ A new workspace comes with two things, so that you can begin at once:
 
 - **A page called Welcome**, which says what the workspace holds and how to begin. It is an ordinary page. You can change it or delete it as you like.
 
-In the cloud Catervas, a new workspace comes with the same two things. Its agent is always Claude Code, which is the one agent program that the cloud runs. The agent runs in a computer of its own in the cloud.
+In the cloud Catervas, a new workspace comes with the same two things. Its agent runs Goose unless you choose another program that the cloud offers. The agent runs in a computer of its own in the cloud.
+
+### Ready-made spaces
+
+A ready-made space starts a workspace set up for one kind of work, so that it is not empty. There are four spaces:
+
+| Space | Board columns | Starter pages | Ready-made set of its agent | Job |
+| --- | --- | --- | --- | --- |
+| **Software product** | To do, Doing, In review, Done | Product brief, Release notes | Software development | Weekly progress summary, Fridays at 16:00 |
+| **Financial management** | To do, Doing, Waiting on someone, Done | Money overview, Month-end checklist | Accounting | Monday money check, Mondays at 09:00 |
+| **Content generation** | To do, Doing, Editing, Ready to publish, Done | Content brief, Style guide | Writing | Weekly content ideas, Mondays at 09:00 |
+| **Marketing** | To do, Doing, Waiting for approval, Done | Marketing brief, Brand voice | Marketing | Weekly content plan, Mondays at 09:00 |
+
+Fill in the starter pages with the agent first, because the agent reads them before it works. The workspace's agent gets the connectors and skills of one ready-made set from the **Library** that work without a sign-in. You can add the rest of the set from the **Library**.
+
+The job is switched off. It does nothing until you switch it on in **Schedule**. You can change its time and its words first. A workspace with no agent gets the columns and the pages, but no ready-made set and no job.
+
+In the cloud Catervas, a ready-made space gives the board columns and the starter pages only.
 
 Open the workspace's **Shared access** tab to connect GitHub, add connectors and add skills for everything inside it.
 

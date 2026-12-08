@@ -1,6 +1,6 @@
 import { LOOSE_SPACE, workspaceOnScreen } from "./space";
 import { useSyncExternalStore } from "react";
-import { EVERYTHING_OFFERED, type ActivityPage, type AccessChange, type AccessView, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type CardWorkState, type ConnectorConfig, type DesignChange, type HostOffers, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
+import { EVERYTHING_OFFERED, type ActivityPage, type AccessChange, type AccessView, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type CardWorkState, type ConnectorConfig, type DesignChange, type HostOffers, type ReadyMadeSpaceId, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
 import { itemsOf, type FolderSummary, type Makeable, type WorkspaceItemSummary } from "./workspaceItems";
 import { movedWords, placeOf } from "./pageTree";
 import { deletedWords, restoredWords } from "./pageVersions";
@@ -3880,7 +3880,7 @@ class Store {
    * picks the agent's program and the agent is made just after. `program` is the agent program the person chose for
    * that agent in the form, such as "codex"; left out, the service uses the most recent agent's.
    */
-  async createGroup(name: string, withAgent = true, program?: string): Promise<boolean> {
+  async createGroup(name: string, withAgent = true, program?: string, space: ReadyMadeSpaceId | null = null): Promise<boolean> {
     // Making the agent takes a few seconds, and a second press meanwhile would be refused because the workspace's
     // name is already taken, so it is let go.
     if (this.makingGroup) return false;
@@ -3889,7 +3889,13 @@ class Store {
     this.makingGroup = true;
     if (firstAgent) this.set({ working: "Making the workspace and its agent…" });
     const group = await this.attempt(() =>
-      call<GroupView>("POST", "/api/groups", { name, ...(starter && { welcomePage: true, firstAgent }), ...(firstAgent && program !== undefined && { agentHarness: program }) }),
+      call<GroupView>("POST", "/api/groups", {
+        name,
+        ...(starter && { welcomePage: true, firstAgent }),
+        ...(firstAgent && program !== undefined && { agentHarness: program }),
+        // A ready-made space: its columns and pages, and on a person's computer its agent's ecosystem and job.
+        ...(space !== null && { space }),
+      }),
     ).finally(() => {
       this.makingGroup = false;
       if (firstAgent) this.set({ working: null });

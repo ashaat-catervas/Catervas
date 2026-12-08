@@ -26,16 +26,24 @@ import type { Secrets } from "./vault.js";
 /**
  * The kinds of project offered on first use, in the order they are shown. Until 6 December 2026 the question asked
  * what kind of work the person wanted help with first; since then it asks for the first project's name and then its
- * kind, because each project gets a workspace of its own (owner, in chat).
+ * kind, because each project gets a workspace of its own (owner, in chat). Since 8 December 2026 the first four are
+ * the ready-made spaces the owner chose (card kcard_f85a081cd1), and the workspace starts as that space.
  */
-export const FIRST_USES = ["software", "client", "marketing", "business", "research", "other"] as const;
+export const FIRST_USES = ["software", "finance", "content", "marketing", "client", "other"] as const;
 export type FirstUseChoice = (typeof FIRST_USES)[number];
 
 /**
- * The kind each answer of the earlier question now counts as. Each one leads to the same steps as before, under the
- * same names, so a checklist already under way keeps its ticks.
+ * The kind each earlier answer now counts as: the answers of the question of 19 November 2026, and "business" and
+ * "research" of the question of 6 December 2026. Step names are kept, so a checklist already under way keeps its ticks.
  */
-const EARLIER: Record<string, FirstUseChoice> = { writing: "research", tools: "business", schedule: "marketing", explore: "other" };
+const EARLIER: Record<string, FirstUseChoice> = {
+  writing: "content",
+  tools: "finance",
+  schedule: "marketing",
+  explore: "other",
+  business: "finance",
+  research: "content",
+};
 
 function useOf(saved: string | null | undefined): FirstUseChoice | null {
   if (!saved) return null;

@@ -262,6 +262,19 @@ describe("a new workspace on the cloud host", () => {
     expect(JSON.stringify(page)).toContain(`Acme ${made_}-agent`);
   });
 
+  // Card kcard_f85a081cd1: a ready-made space gives the board its columns and the workspace its starter pages.
+  it("comes with a ready-made space's columns and starter pages, after its Welcome page", async () => {
+    const made = await call("ada", "POST", "/api/groups", { name: `Spaced ${++made_}`, firstAgent: true, welcomePage: true, space: "marketing" });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const pages = (made.body.items as { name: string; kind: string; parentId: string | null; position: number }[])
+      .filter((item) => item.kind === "page" && item.parentId === null)
+      .sort((a, b) => a.position - b.position)
+      .map((item) => item.name);
+    expect(pages).toEqual(["Welcome", "Knowledge base", "Marketing brief", "Brand voice"]);
+    const board = (await call("ada", "GET", `/api/groups/${made.body.id}/kanban`)).body as { columns: { name: string }[] };
+    expect(board.columns.map((column) => column.name)).toEqual(["To do", "Doing", "Waiting for approval", "Done"]);
+  });
+
   it("comes with a knowledge base its agents write in, and a Decisions page Catervas fills from answers", async () => {
     const made = await call("ada", "POST", "/api/groups", { name: `Knowing ${++made_}`, welcomePage: true });
     expect(made.status, JSON.stringify(made.body)).toBe(201);

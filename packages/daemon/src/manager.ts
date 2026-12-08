@@ -112,11 +112,12 @@ import { WHITEBOARD_CONNECTOR, type WhiteboardCaller, type WhiteboardHost } from
 import type { LoopBook } from "./loop-book.js";
 import { JOB_QUESTION, JOB_RUN_EFFORT, JOBS_CONNECTOR, JobRunner, type JobLimits, type SessionChoices } from "./job-runs.js";
 import { Notices, chatAgentOf, turnNews, type NoticeCaller, type NoticeLimits } from "./notices.js";
-import { JobBook, type JobAccessNeed, type JobOwner } from "./job-book.js";
+import { JobBook, parseJobSave, type JobAccessNeed, type JobOwner } from "./job-book.js";
 import { syncSkills, type Library } from "./library.js";
 import { CATALOG } from "./catalog.js";
 import { ConnectorGate, type GateAnswer, type GateQuestion } from "./connector-gate.js";
-import { chosenEcosystem, ecosystemHeading, type Ecosystem } from "./ecosystems.js";
+import { chosenEcosystem, ECOSYSTEMS, ecosystemHeading, type Ecosystem } from "./ecosystems.js";
+import { layOutSpace, readyMadeSpace, type ReadyMadeSpace } from "./ready-made-spaces.js";
 import { briefing, briefingIn, withBriefing, withoutBriefing } from "./briefing.js";
 import { workspaceNote } from "./workspace-context.js";
 import { generateName, newId } from "./names.js";
@@ -1469,20 +1470,39 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     const chosen = input.firstAgent && input.agentHarness !== undefined ? this.workspaceAgentPlan(input.agentHarness, ownerId) : null;
     if (chosen) await this.usable(chosen.harness, chosen.runtime);
     const group = this.workspaces.createGroup(input, ownerId);
-    let agentName: string | null = null;
+    const space = input.space === undefined ? null : readyMadeSpace(input.space);
+    // The columns go in before anything opens the board, which would give it the first columns instead.
+    if (space) this.kanban.startColumns(group.id, space.columns);
+    let agent: AgentView | null = null;
     if (input.firstAgent) {
       try {
-        agentName = (await this.createWorkspaceAgent(group.id, group.name, ownerId, input.agentHarness)).name;
+        agent = await this.createWorkspaceAgent(group.id, group.name, ownerId, input.agentHarness, space);
       } catch (error) {
         console.error(`Could not make the first agent of the workspace "${group.name}": ${(error as Error).message}`);
       }
     }
     if (input.welcomePage) {
-      this.items.createPage(group.id, WELCOME_PAGE_NAME, null, welcomePageMarkdown(group.name, agentName), null, WELCOME_PAGE_EMOJI);
+      this.items.createPage(group.id, WELCOME_PAGE_NAME, null, welcomePageMarkdown(group.name, agent?.name ?? null), null, WELCOME_PAGE_EMOJI);
       // And its knowledge base, which the Welcome page explains and its agents add to.
       createKnowledgeBase(this.items, group.id, group.name);
     }
+    if (space) {
+      layOutSpace(this.items, this.kanban, group.id, space);
+      // Its jobs need an agent to run them, and are saved switched off, as every new workspace job is.
+      if (agent) this.giveSpaceJobs(group.id, agent.id, space);
+    }
     return this.views.group(group.id);
+  }
+
+  /** Save a ready-made space's jobs, switched off, run by the workspace's first agent. One that is refused is only logged. */
+  private giveSpaceJobs(groupId: string, agentId: string, space: ReadyMadeSpace): void {
+    for (const job of space.jobs) {
+      try {
+        this.jobBook.create({ groupId }, parseJobSave({ ...job, runner: agentId }), { on: false });
+      } catch (error) {
+        console.error(`Could not save the job "${job.name}" of the ready-made space "${space.title}": ${(error as Error).message}`);
+      }
+    }
   }
 
   /**
@@ -1503,7 +1523,13 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     };
   }
 
-  private async createWorkspaceAgent(groupId: string, workspaceName: string, ownerId: string, harnessId?: string): Promise<AgentView> {
+  private async createWorkspaceAgent(
+    groupId: string,
+    workspaceName: string,
+    ownerId: string,
+    harnessId?: string,
+    space: ReadyMadeSpace | null = null,
+  ): Promise<AgentView> {
     const plan = this.workspaceAgentPlan(harnessId, ownerId);
     const name = workspaceAgentName(workspaceName, new Set(this.store.listAgents().map((record) => record.spec.name)));
     const input: CreateAgentInput = {
@@ -1511,10 +1537,21 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       harness: { id: plan.harness },
       runtime: { type: plan.runtime, packages: [] },
       groupId,
-      start: true,
+      // A ready-made space's ecosystem is given while the agent is stopped, so that it starts once, with it.
+      start: space === null,
     };
     if (plan.accountId !== null) input.harnessAccountId = plan.accountId;
-    return this.create(input, { ownerId });
+    const made = await this.create(input, { ownerId });
+    if (space === null) return made;
+    try {
+      const ecosystem = ECOSYSTEMS.find((each) => each.id === space.ecosystem)!;
+      await this.addEcosystem(made.id, ecosystem.id, { connectors: ecosystem.connectors.core, skills: ecosystem.skills.core });
+    } catch (error) {
+      // The agent works without it, and the person can give it from the Ecosystems tab.
+      console.error(`Could not give ${made.name} the ecosystem "${space.ecosystem}": ${(error as Error).message}`);
+    }
+    await this.start(made.id);
+    return this.get(made.id);
   }
 
   reorderGroups(input: ReorderGroupsInput): GroupView[] {

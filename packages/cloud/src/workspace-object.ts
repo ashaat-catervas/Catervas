@@ -47,6 +47,7 @@ import { ObjectSecrets, vaultKeyBytes } from "./vault.js";
 import { cloudVisibility, usesVisibility, VISIBILITY_TICK_MS } from "./visibility-cloud.js";
 import { WELCOME_PAGE_EMOJI, WELCOME_PAGE_NAME, welcomePageMarkdown } from "../../daemon/src/welcome-page.js";
 import { createKnowledgeBase } from "../../daemon/src/knowledge-base.js";
+import { layOutSpace, readyMadeSpace, type ReadyMadeSpaceId } from "../../daemon/src/ready-made-spaces.js";
 import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
 
 /** What the cloud host's Worker and objects are given by Cloudflare, under these names. */
@@ -540,6 +541,18 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     this.workspace.items.createPage(spec.id, WELCOME_PAGE_NAME, null, welcomePageMarkdown(spec.name, agentName), null, WELCOME_PAGE_EMOJI);
     // And its knowledge base, which the Welcome page explains and its agents add to, as on a person's own computer.
     createKnowledgeBase(this.workspace.items, spec.id, spec.name);
+    this.workspace.changed();
+    await this.settle();
+    return this.workspace.view();
+  }
+
+  /**
+   * Give the new workspace a ready-made space's board columns and starter pages, as Catervas on a person's computer
+   * does (card kcard_f85a081cd1). The ecosystem and the job of a space are not given in the cloud yet.
+   */
+  async layOutSpace(spaceId: ReadyMadeSpaceId): Promise<GroupView> {
+    const spec = this.workspace.spec();
+    layOutSpace(this.workspace.items, this.workspace.kanban, spec.id, readyMadeSpace(spaceId));
     this.workspace.changed();
     await this.settle();
     return this.workspace.view();
