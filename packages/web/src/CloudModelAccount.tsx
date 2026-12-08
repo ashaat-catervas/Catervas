@@ -195,6 +195,7 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
 
   async function cancel() {
     setStarting("cancel");
+    setDeviceProblem(null);
     await store.cloudChatGptCancel(agent.id);
     setStarting(null);
     setSent(false);

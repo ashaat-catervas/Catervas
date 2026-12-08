@@ -2662,8 +2662,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
     if (router) return { uses: "openrouter", person: { id: router.personId, name: router.name }, signedIn: true, email: null, waitingForSignIn: false, subscriptionsOffered };
     const kept = this.get<ChatGptSignIn>(K.chatgptSignIn);
     const underWay = kept ? { page: kept.page } : null;
+    // A code past its time is not shown: an asleep agent keeps the record until someone asks how it stands.
     const code = this.get<ChatGptDevice>(K.chatgptDevice);
-    const device = code ? { userCode: code.userCode, verificationUrl: code.verificationUrl, expiresAt: code.expiresAt } : null;
+    const device = code && code.expiresAt > Date.now() ? { userCode: code.userCode, verificationUrl: code.verificationUrl, expiresAt: code.expiresAt } : null;
     const chat = this.chatgpt();
     if (chat) return { uses: "chatgpt", person: { id: chat.personId, name: chat.name }, signedIn: true, email: null, waitingForSignIn: false, subscriptionsOffered, chatgptSignIn: underWay, chatgptDevice: device };
     if (underWay || device) return { uses: "workspace-key", person: null, signedIn: null, email: null, waitingForSignIn: false, subscriptionsOffered, chatgptSignIn: underWay, chatgptDevice: device };
@@ -2905,29 +2906,34 @@ export class AgentObject extends DurableObject<CloudEnv> {
         return { status: "failed" as const, error: "The agent's computer stopped before the sign-in finished. Start it again." };
       }
       const answer = (await (await this.box.call("/chatgpt-device")).json().catch(() => ({}))) as { status?: string; error?: string };
-      if (answer.status === "done") {
-        await this.serial(async () => {
+      // The answer is acted on once, inside the queue, and only for the code it was asked about. Several callers ask
+      // (each open panel every few seconds, and the half-minute look), and a cancel or a new code can come between the
+      // question and the answer: the box then answers "none" for a code that was ended on purpose.
+      return this.serial(async () => {
+        const now = this.get<ChatGptDevice>(K.chatgptDevice);
+        if (!now || now.userCode !== kept.userCode) return { status: "none" as const };
+        if (answer.status === "done") {
           this.kv(K.chatgptDevice, null);
           this.kv<ModelAccount>(K.modelAccount, { uses: "chatgpt", personId: kept.person.id, name: kept.person.name, since: Date.now() });
-        });
-        // As after the browser sign-in: the agent sleeps and wakes again on Goose's new sign-in, kept in its home folder.
-        this.ctx.waitUntil(
-          this.serial(async () => {
-            await this.sleep("signed in to a ChatGPT plan");
-            await this.wake("signed in to a ChatGPT plan");
-            await this.tellWorkspace();
-          }).catch((error) => this.note("error", { message: `The agent did not start again on the ChatGPT plan: ${(error as Error).message}` })),
-        );
-        return { status: "done" as const };
-      }
-      if (answer.status === "failed" || answer.status === "none" || Date.now() > kept.expiresAt) {
-        this.kv(K.chatgptDevice, null);
-        const why = answer.status === "none" ? "The agent's computer lost the code, because it restarted." : (answer.error ?? "The code expired.");
-        this.note("error", { message: `The ChatGPT sign-in with a code did not finish: ${why}` });
-        await this.tellWorkspace();
-        return { status: "failed" as const, error: `${why} Start the sign-in again.` };
-      }
-      return { status: "waiting" as const };
+          // As after the browser sign-in: the agent sleeps and wakes again on Goose's new sign-in, kept in its home folder.
+          this.ctx.waitUntil(
+            this.serial(async () => {
+              await this.sleep("signed in to a ChatGPT plan");
+              await this.wake("signed in to a ChatGPT plan");
+              await this.tellWorkspace();
+            }).catch((error) => this.note("error", { message: `The agent did not start again on the ChatGPT plan: ${(error as Error).message}` })),
+          );
+          return { status: "done" as const };
+        }
+        if (answer.status === "failed" || answer.status === "none" || Date.now() > kept.expiresAt) {
+          this.kv(K.chatgptDevice, null);
+          const why = answer.status === "none" ? "The agent's computer lost the code, because it restarted." : (answer.error ?? "The code expired.");
+          this.note("error", { message: `The ChatGPT sign-in with a code did not finish: ${why}` });
+          await this.tellWorkspace();
+          return { status: "failed" as const, error: `${why} Start the sign-in again.` };
+        }
+        return { status: "waiting" as const };
+      });
     });
   }
 
