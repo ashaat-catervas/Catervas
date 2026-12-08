@@ -68,7 +68,7 @@ To use your OpenRouter account:
 
 Catervas keeps the OpenRouter key encrypted, outside the agent's computer, and adds it to each call that the agent makes to OpenRouter.
 
-To use your ChatGPT plan, first switch on device code sign-in in ChatGPT's settings, under **Security**. Then:
+To use your ChatGPT plan, first switch on device code sign-in in ChatGPT: open **Settings**, then **Security**. You do this only once. On a ChatGPT Business or Enterprise plan, an admin of the ChatGPT workspace switches it on in the workspace's permissions. If this setting is off, OpenAI's page says that the sign-in is not allowed. Then:
 
 1. Press **Sign in with ChatGPT**. Catervas wakes the agent, which takes a few seconds, and shows a short code.
 2. Press **Copy the code and open OpenAI**. Catervas copies the code and opens OpenAI's page in a new tab.
