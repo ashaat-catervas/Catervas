@@ -22,6 +22,8 @@ const places: [Place, string][] = [
   [{ page: "groups", groupId: "grp_1", tab: "board" }, "/workspaces/grp_1/board"],
   [{ page: "groups", groupId: "grp_1", tab: "jobs" }, "/workspaces/grp_1/jobs"],
   [{ page: "groups", groupId: "grp_1", tab: "files" }, "/workspaces/grp_1/files"],
+  [{ page: "groups", groupId: "grp_1", tab: "design-system" }, "/workspaces/grp_1/design-system"],
+  [{ page: "groups", groupId: "grp_1", tab: "design-system", designSystem: "dsy_1" }, "/workspaces/grp_1/design-system/dsy_1"],
   [{ page: "item", groupId: "grp_1", itemId: "page_1" }, "/workspaces/grp_1/items/page_1"],
   [{ page: "deleted", groupId: "grp_1" }, "/workspaces/grp_1/deleted"],
   [{ page: "board", boardId: "brd_1" }, "/whiteboards/brd_1"],

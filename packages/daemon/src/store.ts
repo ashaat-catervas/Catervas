@@ -1388,7 +1388,83 @@ const MIGRATIONS: string[] = [
      person_name TEXT NOT NULL,
      on_at INTEGER NOT NULL
    );`,
+  // A library of design systems (owner, 7 December 2026, card kcard_9687894a43): a workspace holds several design
+  // systems, each with its own twelve sections. The rows of each live in tables keyed by the design system. What a
+  // workspace kept in the tables of the step above becomes its first design system, with an id made from the
+  // workspace's, so that the step makes no second copy when it runs again; those tables are then left empty.
+  `CREATE TABLE IF NOT EXISTS design_systems (
+     id TEXT PRIMARY KEY,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     name TEXT NOT NULL,
+     position REAL NOT NULL,
+     created_at INTEGER NOT NULL,
+     created_by TEXT
+   );
+   CREATE INDEX IF NOT EXISTS design_systems_group ON design_systems(group_id, position);
+   CREATE TABLE IF NOT EXISTS design_systems_sections (
+     system_id TEXT NOT NULL REFERENCES design_systems(id) ON DELETE CASCADE,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     section TEXT NOT NULL,
+     notes TEXT NOT NULL DEFAULT '',
+     data TEXT NOT NULL DEFAULT '{}',
+     changed_at INTEGER NOT NULL,
+     changed_by TEXT,
+     PRIMARY KEY (system_id, section)
+   );
+   CREATE TABLE IF NOT EXISTS design_systems_entries (
+     id TEXT PRIMARY KEY,
+     system_id TEXT NOT NULL REFERENCES design_systems(id) ON DELETE CASCADE,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     section TEXT NOT NULL,
+     name TEXT NOT NULL,
+     position REAL NOT NULL,
+     data TEXT NOT NULL,
+     changed_at INTEGER NOT NULL,
+     changed_by TEXT
+   );
+   CREATE INDEX IF NOT EXISTS design_systems_entries_system ON design_systems_entries(system_id, section, position);
+   CREATE INDEX IF NOT EXISTS design_systems_entries_group ON design_systems_entries(group_id);
+   CREATE TABLE IF NOT EXISTS design_systems_comments (
+     id TEXT PRIMARY KEY,
+     system_id TEXT NOT NULL REFERENCES design_systems(id) ON DELETE CASCADE,
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     target TEXT NOT NULL,
+     parent_id TEXT,
+     kind TEXT NOT NULL,
+     text TEXT NOT NULL,
+     x REAL,
+     y REAL,
+     author TEXT NOT NULL,
+     by_agent INTEGER NOT NULL,
+     state TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     closed_at INTEGER,
+     closed_by TEXT,
+     card_id TEXT
+   );
+   CREATE INDEX IF NOT EXISTS design_systems_comments_system ON design_systems_comments(system_id, created_at);
+   CREATE INDEX IF NOT EXISTS design_systems_comments_group ON design_systems_comments(group_id);
+   INSERT OR IGNORE INTO design_systems (id, group_id, name, position, created_at, created_by)
+     SELECT 'dsy_' || kept.group_id, kept.group_id,
+            COALESCE(NULLIF(TRIM((SELECT json_extract(s.data, '$.name') FROM design_system_sections s WHERE s.group_id = kept.group_id AND s.section = 'overview')), ''), 'Design system'),
+            1, MIN(kept.at), NULL
+       FROM (SELECT group_id, changed_at AS at FROM design_system_sections
+             UNION ALL SELECT group_id, changed_at FROM design_system_entries
+             UNION ALL SELECT group_id, created_at FROM design_system_comments) AS kept
+      GROUP BY kept.group_id;
+   INSERT OR IGNORE INTO design_systems_sections (system_id, group_id, section, notes, data, changed_at, changed_by)
+     SELECT 'dsy_' || group_id, group_id, section, notes, data, changed_at, changed_by FROM design_system_sections;
+   INSERT OR IGNORE INTO design_systems_entries (id, system_id, group_id, section, name, position, data, changed_at, changed_by)
+     SELECT id, 'dsy_' || group_id, group_id, section, name, position, data, changed_at, changed_by FROM design_system_entries;
+   INSERT OR IGNORE INTO design_systems_comments (id, system_id, group_id, target, parent_id, kind, text, x, y, author, by_agent, state, created_at, closed_at, closed_by, card_id)
+     SELECT id, 'dsy_' || group_id, group_id, target, parent_id, kind, text, x, y, author, by_agent, state, created_at, closed_at, closed_by, card_id FROM design_system_comments;
+   DELETE FROM design_system_comments;
+   DELETE FROM design_system_entries;
+   DELETE FROM design_system_sections;`,
 ];
+
+/** The number of the step that turned each workspace's one design system into the first of a library, for its test. */
+export const DESIGN_LIBRARY_STEP = MIGRATIONS.findIndex((step) => step.includes("CREATE TABLE IF NOT EXISTS design_systems ("));
 
 /** The number of the step of the database's layout that made the table of when conversations were last used, for its test. */
 export const SESSION_ACTIVITY_STEP = MIGRATIONS.findIndex((step) => step.includes("CREATE TABLE IF NOT EXISTS session_activity ("));
@@ -2296,6 +2372,10 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   design_system_sections: "workspace",
   design_system_entries: "workspace",
   design_system_comments: "workspace",
+  design_systems: "workspace",
+  design_systems_sections: "workspace",
+  design_systems_entries: "workspace",
+  design_systems_comments: "workspace",
   kanban_sub_cards: "workspace",
   page_blocks: "workspace",
   page_deleted: "workspace",

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { Check, Code2, Copy, Download, LayoutTemplate, Maximize2, MessageSquare, MessageSquarePlus, Pencil, Plus, Send, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, Check, Code2, Copy, Download, LayoutTemplate, Maximize2, MessageSquare, MessageSquarePlus, Pencil, Plus, Send, Trash2, Upload, X } from "lucide-react";
 import type { GroupView } from "@catervas/daemon";
 import { Button, ConfirmButton } from "./ui";
 import { Markdown } from "./Markdown";
 import { DesignSystemSymbol } from "./placeSymbols";
+import { DesignSystemLibrary } from "./DesignSystemLibrary";
+import { store, useCatervas } from "./store";
 import { CommentThreads, pinNumbers } from "./DesignSystemComments";
 import { AnimationPoster, CanvasEditor, CanvasView, canvasOf, PlayControl, PreviewFrame, stageClass, type Canvas, type PreviewTheme } from "./DesignSystemPreview";
 import {
@@ -26,8 +28,9 @@ import {
 
 /*
  * The Design System, an app under Apps (owner, 7 December 2026; design on the page "Design System app (design)").
- * One design system for each workspace: the look and the voice of its project in twelve sections, which the person
- * and the workspace's agents both fill. Components, animations and mockups run live in closed frames
+ * A workspace holds a library of design systems (card kcard_9687894a43): the app opens on their cards
+ * (DesignSystemLibrary.tsx), and a card opens one design system here, the look and the voice of a project in twelve
+ * sections, which the person and the workspace's agents both fill. Components, animations and mockups run live in closed frames
  * (DesignSystemPreview.tsx). The person drags components onto a canvas, reorders items by dragging, drops files into
  * Assets, comments on any item or spot, and sends a suggestion to the agent (DesignSystemComments.tsx). The screen
  * asks Catervas every few seconds whether anything changed, so an agent's work shows as it happens.
@@ -44,8 +47,42 @@ export function openDesignSystemAt(section: DesignSection): void {
   sectionToOpen = section;
 }
 
+/** The app: the library of design systems, or the one the person opened, which the address also names. */
 export function DesignSystemApp({ group }: { group: GroupView }) {
-  const base = `/api/groups/${encodeURIComponent(group.id)}/design-system`;
+  const systemId = useCatervas().openDesignSystem;
+  const [notice, setNotice] = useState<string | null>(null);
+  if (systemId === null) {
+    return (
+      <DesignSystemLibrary
+        group={group}
+        notice={notice}
+        onOpen={(id) => {
+          setNotice(null);
+          store.openDesignSystem(id);
+        }}
+      />
+    );
+  }
+  return (
+    <OneDesignSystem
+      key={systemId}
+      group={group}
+      systemId={systemId}
+      onBack={(words, gone) => {
+        setNotice(words);
+        store.openDesignSystem(null, gone);
+      }}
+    />
+  );
+}
+
+/**
+ * One design system of the library, with its sections. `onBack` returns to the library: `gone` is true after a delete
+ * or when the design system is no longer there, with a notice in the second case.
+ */
+function OneDesignSystem({ group, systemId, onBack }: { group: GroupView; systemId: string; onBack: (notice: string | null, gone: boolean) => void }) {
+  const library = `/api/groups/${encodeURIComponent(group.id)}/design-systems`;
+  const base = `${library}/${encodeURIComponent(systemId)}`;
   const [view, setView] = useState<DesignSystemView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [section, setSection] = useState<DesignSection>(() => {
@@ -59,13 +96,21 @@ export function DesignSystemApp({ group }: { group: GroupView }) {
   const [laying, setLaying] = useState<{ id: string | null } | null>(null);
   const [allComments, setAllComments] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const stamp = useRef<number | null>(null);
+  // The latest onBack, so that a new function from the parent does not read the design system again.
+  const back = useRef(onBack);
+  back.current = onBack;
 
   const load = useCallback(async () => {
     try {
-      const next = await call<DesignSystemView>("GET", base);
-      stamp.current = next.stamp;
-      setView(next);
+      const response = await fetch(base);
+      const data = await response.json().catch(() => undefined);
+      // A design system deleted from another screen, or by an old link, returns the person to the library.
+      if (response.status === 404) return back.current(data?.error ?? "That design system is no longer in this workspace.", true);
+      if (!response.ok) throw new Error(data?.error ?? "Something went wrong.");
+      stamp.current = (data as DesignSystemView).stamp;
+      setView(data as DesignSystemView);
     } catch (error) {
       setProblem((error as Error).message);
     }
@@ -82,7 +127,7 @@ export function DesignSystemApp({ group }: { group: GroupView }) {
     let timer: ReturnType<typeof setTimeout>;
     const look = async () => {
       try {
-        const { stamp: now } = await call<{ stamp: number }>("GET", `${base}/stamp`);
+        const { stamp: now } = await call<{ stamp: number }>("GET", `${library}/stamp`);
         if (stamp.current !== null && now !== stamp.current) await load();
       } catch {
         // Asked again next time.
@@ -91,9 +136,18 @@ export function DesignSystemApp({ group }: { group: GroupView }) {
     };
     timer = setTimeout(() => void look(), 3_000);
     return () => clearTimeout(timer);
-  }, [base, load]);
+  }, [library, load]);
 
-  if (!view) return <p className="text-[13px] text-ink-3">{problem ?? "Opening the Design System…"}</p>;
+  if (!view) return <p className="text-[13px] text-ink-3">{problem ?? "Opening the design system…"}</p>;
+
+  const remove = async () => {
+    try {
+      await call("DELETE", base);
+      onBack(null, true);
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  };
 
   const nothingYet = SECTIONS.every((each) => isEmpty(view, each.id));
   const openCount = view.comments.filter((comment) => comment.parentId === null && comment.state === "open").length;
@@ -105,11 +159,43 @@ export function DesignSystemApp({ group }: { group: GroupView }) {
     <div className="mx-auto max-w-7xl text-[13px]">
       {/* The design's own fonts, so that the type samples show in them. They come from inside the page only. */}
       <style>{fontFaces(view.css)}</style>
+      <div className="mb-2 flex min-h-8 flex-wrap items-center justify-between gap-2">
+        <button type="button" onClick={() => onBack(null, false)} className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[12px] text-ink-2 hover:bg-hover hover:text-ink">
+          <ArrowLeft size={14} aria-hidden />
+          All design systems
+        </button>
+        <ConfirmButton dense variant="quiet" aria-label={`Delete ${view.system.name}`} title="Delete" question={`Delete ${view.system.name} with everything in it?`} confirmLabel="Delete" onConfirm={() => void remove()}>
+          <Trash2 size={14} aria-hidden />
+          Delete
+        </ConfirmButton>
+      </div>
       <header className="mb-4 flex flex-wrap items-center gap-3">
         <DesignSystemSymbol size={32} />
         <div className="min-w-0 flex-1">
-          <h2 className="font-display text-[20px] leading-7 font-semibold">Design System</h2>
-          <p className="text-ink-2">The look and the voice of {group.name}. You and the workspace's agent both read and change it.</p>
+          {renaming ? (
+            <NameForm
+              name={view.system.name}
+              onCancel={() => setRenaming(false)}
+              onSave={async (name) => {
+                try {
+                  await call("PUT", base, { name });
+                  setRenaming(false);
+                  setProblem(null);
+                  await load();
+                } catch (error) {
+                  setProblem((error as Error).message);
+                }
+              }}
+            />
+          ) : (
+            <h2 className="flex items-center gap-1 font-display text-[20px] leading-7 font-semibold">
+              <span className="min-w-0 truncate">{view.system.name}</span>
+              <button type="button" aria-label={`Rename ${view.system.name}`} title="Rename" onClick={() => setRenaming(true)} className="flex size-8 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-hover hover:text-ink">
+                <Pencil size={14} aria-hidden />
+              </button>
+            </h2>
+          )}
+          <p className="text-ink-2">You and the workspace's agent both read and change it.</p>
         </div>
         <ThemeToggle theme={theme} onTheme={setTheme} />
         <Button variant="plain" icon={<MessageSquare size={14} aria-hidden />} onClick={() => setAllComments(true)}>
@@ -169,6 +255,41 @@ export function DesignSystemApp({ group }: { group: GroupView }) {
       )}
       {asking && view.agent && <AskSheet view={view} base={base} onClose={() => setAsking(false)} onProblem={setProblem} />}
     </div>
+  );
+}
+
+/** The design system's name, changed in place. */
+function NameForm({ name, onSave, onCancel }: { name: string; onSave: (name: string) => Promise<void>; onCancel: () => void }) {
+  const [draft, setDraft] = useState(name);
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="flex flex-wrap items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setBusy(true);
+        void onSave(draft.trim()).finally(() => setBusy(false));
+      }}
+    >
+      <label className="sr-only" htmlFor="ds-name">
+        Name of the design system
+      </label>
+      <input
+        id="ds-name"
+        autoFocus
+        className="field h-8 max-w-sm flex-1 font-display text-[16px] font-semibold"
+        value={draft}
+        maxLength={80}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => event.key === "Escape" && onCancel()}
+      />
+      <Button type="submit" variant="primary" disabled={busy || draft.trim() === ""} aria-busy={busy}>
+        Save
+      </Button>
+      <Button type="button" variant="plain" onClick={onCancel}>
+        Cancel
+      </Button>
+    </form>
   );
 }
 
@@ -623,7 +744,7 @@ function ContrastChip({ label, ratio }: { label: string; ratio: number }) {
 }
 
 /** A component, animation or mockup as a card with its live preview. An animation shows still until Play. */
-function CodeCard({ view, groupId, theme, entry, onOpen }: Shared & { entry: DesignEntry; onOpen: () => void }) {
+function CodeCard({ view, base, theme, entry, onOpen }: Shared & { entry: DesignEntry; onOpen: () => void }) {
   const [run, setRun] = useState(0);
   const canvas = canvasOf(entry);
   const comments = openCommentsOn(view, entry.id).length;
@@ -636,11 +757,11 @@ function CodeCard({ view, groupId, theme, entry, onOpen }: Shared & { entry: Des
         {animation && run === 0 ? (
           <AnimationPoster entry={entry} onPlay={() => setRun(1)} />
         ) : canvas ? (
-          <CanvasView groupId={groupId} view={view} canvas={canvas} theme={theme} />
+          <CanvasView base={base} view={view} canvas={canvas} theme={theme} />
         ) : entry.section === "mockups" ? (
-          <PreviewFrame groupId={groupId} entry={entry} theme={theme} width={width} height={height} fit maxHeight={192} interactive={false} />
+          <PreviewFrame base={base} entry={entry} theme={theme} width={width} height={height} fit maxHeight={192} interactive={false} />
         ) : (
-          <PreviewFrame groupId={groupId} entry={entry} theme={theme} run={run} width={480} fit maxHeight={192} minHeight={60} interactive={false} />
+          <PreviewFrame base={base} entry={entry} theme={theme} run={run} width={480} fit maxHeight={192} minHeight={60} interactive={false} />
         )}
         {animation && run > 0 && (
           <span className="absolute top-2 right-2">
@@ -1077,7 +1198,7 @@ function SheetHeader({ children, onClose }: { children: ReactNode; onClose: () =
 }
 
 /** A component, animation or mockup at full size: its look and width, comments on spots, its notes and its code. */
-function Viewer({ view, base, groupId, theme: startTheme, entry, onClose, onEdit, onLay, onChanged, onProblem }: Shared & { entry: DesignEntry; onClose: () => void; onEdit: () => void; onLay: () => void }) {
+function Viewer({ view, base, theme: startTheme, entry, onClose, onEdit, onLay, onChanged, onProblem }: Shared & { entry: DesignEntry; onClose: () => void; onEdit: () => void; onLay: () => void }) {
   const [theme, setTheme] = useState<PreviewTheme>(startTheme);
   const [device, setDevice] = useState<DeviceWidth>("fit");
   const [run, setRun] = useState(entry.section === "animations" ? 0 : 1);
@@ -1172,9 +1293,9 @@ function Viewer({ view, base, groupId, theme: startTheme, entry, onClose, onEdit
                   <AnimationPoster entry={entry} onPlay={() => setRun(1)} />
                 </div>
               ) : canvas ? (
-                <CanvasView groupId={groupId} view={view} canvas={canvas} theme={theme} interactive={!commenting} />
+                <CanvasView base={base} view={view} canvas={canvas} theme={theme} interactive={!commenting} />
               ) : (
-                <PreviewFrame groupId={groupId} entry={entry} theme={theme} run={run} width={width} height={fixedHeight ?? "content"} minHeight={160} onProblem={showProblem} interactive={!commenting} />
+                <PreviewFrame base={base} entry={entry} theme={theme} run={run} width={width} height={fixedHeight ?? "content"} minHeight={160} onProblem={showProblem} interactive={!commenting} />
               )}
             </div>
             {/* The layer of pins sits above the frame. While commenting, it takes the click to place a new pin. */}
@@ -1602,7 +1723,7 @@ function FieldInput({ field, value, onChange }: { field: FieldSpec; value: strin
 }
 
 /** A mockup laid out from components on a canvas: a new one, or the layout of one already there. */
-function CanvasSheet({ view, base, groupId, theme, id, onClose, onSaved, onChanged, onProblem }: Shared & { id: string | null; onClose: () => void; onSaved: (entry: DesignEntry) => void }) {
+function CanvasSheet({ view, base, theme, id, onClose, onSaved, onChanged, onProblem }: Shared & { id: string | null; onClose: () => void; onSaved: (entry: DesignEntry) => void }) {
   const entry = id ? view.entries.find((each) => each.id === id) : undefined;
   const [name, setName] = useState(entry?.name ?? "");
   const [busy, setBusy] = useState(false);
@@ -1639,7 +1760,7 @@ function CanvasSheet({ view, base, groupId, theme, id, onClose, onSaved, onChang
         </p>
       )}
       <CanvasEditor
-        groupId={groupId}
+        base={base}
         view={view}
         start={start}
         theme={theme}

@@ -2,17 +2,32 @@
 
 The Design System keeps the look and the voice of a project in one place: its colours, text styles, spacing, corners, shadows, lines, components, animations, whole screens, the way it talks to its users, and its logos and pictures. You and the workspace's agent both read and change it. Each workspace has its own Design System, so the design of one client never shows in another client's workspace.
 
+A workspace can hold several design systems, such as one for a website and one for a phone app. Each design system has its own colours, components and screens, and nothing in one shows in another.
+
 The agent can make a live example of a component, an animation or a whole screen. You see it work in the Design System, in the light and the dark look, at the width of a phone, a tablet or a computer. You can comment on any part of it and send a suggestion to the agent.
 
 ## Opening the Design System
 
 Press **Apps** on the dark bar, then **Design System**. For its first two weeks in your browser, it has a small **New** label there. You can drag **Design System** onto the dark bar to keep it there, as with any other place.
 
-You can also ask the workspace's agent, for example "Create the design system for this project". When the agent finishes, it answers with an **Open the Design System** link, which opens it in the same tab.
+You can also ask the workspace's agent, for example "Create the design system for this project". When the agent finishes, it answers with a link to the design system, which opens it in the same tab.
+
+## Your design systems
+
+The Design System opens on a card for each design system. A card shows the first colours, the name, the summary from the Overview, what the design system holds and when it last changed. A small speech bubble with a number shows open comments.
+
+- To open a design system, press its card. Press **All design systems** to come back to the cards.
+- To make a new design system, press **New design system**. It is empty, and it has a name such as "Design system 2" until you change it.
+- To change the name, open the design system and press the pencil beside its name. The name in the Overview is the same name.
+- To delete a design system with everything in it, open it, press **Delete** at the top, then press **Delete** again.
+
+Each design system has its own address, so you can keep a link to it or send the link to someone in the workspace.
+
+When the workspace has more than one design system, tell the agent which one to use, for example "Use the Phone app design system". You can also ask it to make a new one, for example "Make a new design system called Window posters".
 
 ## Starting a design system
 
-The first time, the Design System is empty and shows **Start the design system**.
+A new design system is empty and shows **Start the design system**.
 
 - To have the agent make it, keep or change the request in the box, then press **Send to** and the agent's name. The agent gets the request as a card on the board. Its changes show in the Design System while it works.
 - To make it yourself, press **fill it in yourself**. The Overview opens for you to fill.
@@ -23,7 +38,7 @@ The list on the left shows the twelve sections. A green dot means that a section
 
 | Section | What it holds |
 |---|---|
-| Overview | The project's name, what it is, who it is for, a few words for its personality, and its principles. |
+| Overview | The design system's name, what it is, who it is for, a few words for its personality, and its principles. |
 | Colours | Each colour in the light and the dark look, with when to use it. When a colour names the colour it sits on, the card shows the contrast and whether text in it is easy to read. |
 | Typography | Each text style, shown as a sample: font, size, weight, line height and letter spacing. |
 | Spacing | The steps of space, drawn as bars. |
@@ -88,10 +103,10 @@ A numbered pin marks the spot, and the same number shows beside the comment. To 
 
 To have the agent make a suggested change, press **Send to** and the agent's name on the suggestion. The agent gets it as a card on the board. When it makes the change, it replies to the suggestion and marks it done.
 
-Press **Comments** at the top to see every open comment of the Design System in one list.
+Press **Comments** at the top to see every open comment of the design system in one list.
 
 ## Asking the agent for changes
 
-Press **Ask** and the agent's name at the top. Write what you want, or pick one of the examples, such as "Make a mockup of the main screen on a phone", then press **Send to** and the agent's name.
+Open the design system, then press **Ask** and the agent's name at the top. The agent's card names the design system, so it changes that one. Write what you want, or pick one of the examples, such as "Make a mockup of the main screen on a phone", then press **Send to** and the agent's name.
 
 The agent reads the Design System before it makes anything people see, and follows it.

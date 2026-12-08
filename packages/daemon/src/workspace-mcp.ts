@@ -782,19 +782,20 @@ const DESIGN_SYSTEM_TOOLS = [
   {
     name: "read_design_system",
     description:
-      "Read the workspace's Design System, from Apps: the look and the voice of its project in twelve sections (overview, colours, typography, spacing, radius, shadows, strokes, components, animations, mockups, voice, assets). It is not slides or a creative, which are called designs. Without section it gives every section in short, every value as a CSS variable in \"css\", the sections still empty, and the open comments of people. With section it gives that section in full, the code of components, animations and mockups included; with item, one item. Read it before you design or build a website, an app, a screen or anything else people see, and follow it; when it is empty, fill it first with write_design_system. Give the person the Markdown link in \"open\" when you talk about it.",
+      "Read a design system from the workspace's Design System, under Apps: the look and the voice of a project in twelve sections (overview, colours, typography, spacing, radius, shadows, strokes, components, animations, mockups, voice, assets). It is not slides or a creative, which are called designs. A workspace can hold several design systems; name one with system, by its id or name. Left out, it reads the first, and the answer lists the others in designSystems. Without section it gives every section in short, every value as a CSS variable in \"css\", the sections still empty, and the open comments of people. With section it gives that section in full, the code of components, animations and mockups included; with item, one item. Read it before you design or build a website, an app, a screen or anything else people see, and follow it; when it is empty, fill it first with write_design_system. Give the person the Markdown link in \"open\" when you talk about it.",
     inputSchema: {
       type: "object",
       properties: {
         section: { type: "string", enum: ["overview", "colours", "typography", "spacing", "radius", "shadows", "strokes", "components", "animations", "mockups", "voice", "assets"], description: "One section to read in full. Left out, all of them in short." },
         item: { type: "string", description: "One item to read in full, by its name or id." },
+        system: { type: "string", description: "Which design system, by its id (such as dsy_1a2b3c4d5e) or its name. Left out, the first." },
       },
     },
   },
   {
     name: "write_design_system",
     description: [
-      "Fill or change one section of the workspace's Design System, its project's look and voice. People see each change at once in the Design System under Apps. Call it once for each section. When the person asks you to create the design system, fill all twelve: components with their states, at least one animation, a mockup of a main screen, and the logo as an SVG asset. An item is added, or changed when its section already has one of that name; give only the fields that change. The fields of each section are in the description of items and fields.",
+      "Fill or change one section of a design system in the workspace's Design System, a project's look and voice. People see each change at once in the Design System under Apps. Call it once for each section. A workspace can hold several design systems: give system, its id or name, when it has more than one. With none yet, the first call makes one. To make a new design system, give system a new name and create true; its name is also the overview's name. When the person asks you to create the design system, fill all twelve: components with their states, at least one animation, a mockup of a main screen, and the logo as an SVG asset. An item is added, or changed when its section already has one of that name; give only the fields that change. The fields of each section are in the description of items and fields.",
       "Components, animations and mockups are HTML, CSS and a script that run in a closed frame. It loads nothing from the internet, so use no outside files, fonts or pictures. Use the design's values as CSS variables: var(--ds-color-NAME), var(--ds-space-NAME), var(--ds-radius-NAME), var(--ds-shadow-NAME), var(--ds-stroke-NAME), var(--ds-asset-NAME), and the class ds-text-NAME, where NAME is the item's name in small letters with dashes. Show an asset as a picture with <img src=\"asset:NAME\">. The frame's <html> has data-theme light or dark. Show a component's states side by side in one html. An animation plays when the person presses Play, so start it when the frame loads, and loop it when that helps to see it.",
       "When you finish, give the person the Markdown link in the answer's \"open\".",
     ].join("\n"),
@@ -806,7 +807,7 @@ const DESIGN_SYSTEM_TOOLS = [
         fields: {
           type: "object",
           description:
-            "For overview and voice only. overview: name, summary, audience, personality (a list of words), principles (a list). voice, how the product talks to its users: density (1 for few words and more symbols, up to 5 for explaining everything fully), tone, reading_level, symbols (when to use symbols or emoji), use (a list of words to use), avoid (a list), examples (a list of {poor, good, why}).",
+            "For overview and voice only. overview: name (the design system's own name, as the library shows it; give it only to rename the design system), summary, audience, personality (a list of words), principles (a list). voice, how the product talks to its users: density (1 for few words and more symbols, up to 5 for explaining everything fully), tone, reading_level, symbols (when to use symbols or emoji), use (a list of words to use), avoid (a list), examples (a list of {poor, good, why}).",
         },
         items: {
           type: "array",
@@ -822,6 +823,8 @@ const DESIGN_SYSTEM_TOOLS = [
           items: { type: "object", properties: { name: { type: "string" }, rename: { type: "string", description: "A new name for an item that has one already." } }, required: ["name"] },
         },
         remove: { type: "array", items: { type: "string" }, description: "Names of items of this section to delete." },
+        system: { type: "string", description: "Which design system, by its id or its name. Needed when the workspace has more than one." },
+        create: { type: "boolean", description: "True to make a new, empty design system named in system, when none has that name." },
       },
       required: ["section"],
     },
@@ -829,7 +832,7 @@ const DESIGN_SYSTEM_TOOLS = [
   {
     name: "comment_on_design_system",
     description:
-      "Write a comment in the workspace's Design System, on an item or a section, or reply to a person's comment or suggestion. After you made the change a suggestion asks for, reply with reply_to and close true, which marks it done. read_design_system lists the open comments with their ids.",
+      "Write a comment in a design system of the workspace's Design System, on an item or a section, or reply to a person's comment or suggestion. After you made the change a suggestion asks for, reply with reply_to and close true, which marks it done. read_design_system lists the open comments with their ids.",
     inputSchema: {
       type: "object",
       properties: {
@@ -838,6 +841,7 @@ const DESIGN_SYSTEM_TOOLS = [
         close: { type: "boolean", description: "True to mark the comment in reply_to as done." },
         item: { type: "string", description: "For a new comment: the item it is about, by name or id." },
         section: { type: "string", description: "For a new comment: the section it is about, or the item's section when names repeat." },
+        system: { type: "string", description: "For a new comment: which design system, by its id or name, when the workspace has more than one." },
       },
     },
   },
@@ -848,7 +852,7 @@ export const DESIGN_SYSTEM_TOOL_NAMES: ReadonlySet<string> = new Set(DESIGN_SYST
 
 /** What the workspace connector needs of the Design System. */
 export interface WorkspaceDesignSystem {
-  forAgent(groupId: string, args: { section?: unknown; item?: unknown }): unknown;
+  forAgent(groupId: string, args: { system?: unknown; section?: unknown; item?: unknown }): unknown;
   writeForAgent(groupId: string, agentName: string, args: Record<string, unknown>): unknown;
   commentForAgent(groupId: string, agentName: string, args: Record<string, unknown>): unknown;
 }
@@ -1639,7 +1643,7 @@ export async function registerWorkspaceMcp(
                   : visibility && VISIBILITY_TOOL_NAMES.has(name)
                     ? await visibility.agentTool(caller, name, args)
             : designSystem && name === "read_design_system"
-              ? designSystem.forAgent(caller.groupId, { section: args.section, item: args.item })
+              ? designSystem.forAgent(caller.groupId, { system: args.system, section: args.section, item: args.item })
               : designSystem && name === "write_design_system"
                 ? designSystem.writeForAgent(caller.groupId, caller.agentName, args)
                 : designSystem && name === "comment_on_design_system"

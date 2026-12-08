@@ -20,9 +20,12 @@ export interface Canvas {
 
 export const canvasOf = (entry: DesignEntry): Canvas | null => (entry.data.canvas && typeof entry.data.canvas === "object" ? (entry.data.canvas as Canvas) : null);
 
-/** Where the frame of an entry is served. The entry's last change is in the address, so a change shows at once. */
-export function frameAddress(groupId: string, entry: DesignEntry, theme: PreviewTheme, run = 0): string {
-  return `/api/groups/${encodeURIComponent(groupId)}/design-system/frame/${encodeURIComponent(entry.id)}?theme=${theme}&v=${entry.changedAt}${run > 0 ? `&run=${run}` : ""}`;
+/**
+ * Where the frame of an entry is served, under the address of its own design system (`base`), so that it shows that
+ * design system's values. The entry's last change is in the address, so a change shows at once.
+ */
+export function frameAddress(base: string, entry: DesignEntry, theme: PreviewTheme, run = 0): string {
+  return `${base}/frame/${encodeURIComponent(entry.id)}?theme=${theme}&v=${entry.changedAt}${run > 0 ? `&run=${run}` : ""}`;
 }
 
 /** The look of the stage behind a preview, so a component is seen on the page colour it is made for. */
@@ -33,7 +36,7 @@ export const stageClass = (theme: PreviewTheme) => (theme === "dark" ? "bg-[#141
  * `width`, the frame is that wide, and scaled down to fit the space it has when `fit` is set.
  */
 export function PreviewFrame({
-  groupId,
+  base,
   entry,
   theme,
   run = 0,
@@ -47,7 +50,7 @@ export function PreviewFrame({
   onHeight,
   className = "",
 }: {
-  groupId: string;
+  base: string;
   entry: DesignEntry;
   theme: PreviewTheme;
   /** Changes to load the frame again, as Replay does. */
@@ -105,7 +108,7 @@ export function PreviewFrame({
         ref={frame}
         key={`${entry.id}-${theme}-${run}`}
         title={`Preview of ${entry.name}`}
-        src={frameAddress(groupId, entry, theme, run)}
+        src={frameAddress(base, entry, theme, run)}
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"
         loading="lazy"
@@ -124,7 +127,7 @@ export function PreviewFrame({
 }
 
 /** A mockup laid out from components on a canvas: each component in its own frame, at its place, scaled to fit. */
-export function CanvasView({ groupId, view, canvas, theme, interactive = false }: { groupId: string; view: DesignSystemView; canvas: Canvas; theme: PreviewTheme; interactive?: boolean }) {
+export function CanvasView({ base, view, canvas, theme, interactive = false }: { base: string; view: DesignSystemView; canvas: Canvas; theme: PreviewTheme; interactive?: boolean }) {
   const holder = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState<number>(canvas.width);
   useLayoutEffect(() => {
@@ -145,7 +148,7 @@ export function CanvasView({ groupId, view, canvas, theme, interactive = false }
           if (!entry) return null;
           return (
             <div key={`${placed.entry}-${index}`} className="absolute" style={{ left: placed.x, top: placed.y, width: placed.w, height: placed.h }}>
-              <PreviewFrame groupId={groupId} entry={entry} theme={theme} height={placed.h} interactive={interactive} />
+              <PreviewFrame base={base} entry={entry} theme={theme} height={placed.h} interactive={interactive} />
             </div>
           );
         })}
@@ -183,7 +186,7 @@ export const COMPONENT_DRAG = "application/x-catervas-design-component";
  * move the chosen one, with Shift for bigger steps, and Delete takes it off. Add places a component without dragging.
  */
 export function CanvasEditor({
-  groupId,
+  base,
   view,
   start,
   theme,
@@ -192,7 +195,7 @@ export function CanvasEditor({
   onCancel,
   title,
 }: {
-  groupId: string;
+  base: string;
   view: DesignSystemView;
   start: Canvas;
   theme: PreviewTheme;
@@ -372,7 +375,7 @@ export function CanvasEditor({
                   style={{ left: placed.x, top: placed.y, width: placed.w, height: placed.h }}
                 >
                   <PreviewFrame
-                    groupId={groupId}
+                    base={base}
                     entry={entry}
                     theme={theme}
                     height={placed.h}

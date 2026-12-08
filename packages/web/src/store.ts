@@ -160,6 +160,8 @@ export interface State {
   workspaceTab: WorkspaceTab;
   /** The job open on a workspace's Jobs tab: its id, "new" for a job being made in a chat, "new-steps" for one made step by step, or null for the list. */
   openJobId: string | null;
+  /** The design system open in a workspace's Design System, by its id, or null for the library of every design system. */
+  openDesignSystem: string | null;
   /** The job open on the Jobs tab of an agent in no workspace, in the same way, or null for its list. */
   openAgentJob: { agentId: string; jobId: string } | null;
   /** Each workspace's board of cards ("Board"), by the workspace's id, once it has been opened. */
@@ -381,6 +383,7 @@ class Store {
     space: readSpace(),
     workspaceTab: "overview",
     openJobId: null,
+    openDesignSystem: null,
     openAgentJob: null,
     kanban: {},
     spendingChanges: {},
@@ -532,6 +535,7 @@ class Store {
     } else if (place.page === "groups") {
       this.set(leaving);
       this.showGroup(place.groupId, back.workspaceTab as WorkspaceTab);
+      if (back.openDesignSystem) this.set({ openDesignSystem: back.openDesignSystem });
     } else {
       const { askingFirstUse: _asking, ...rest } = back;
       this.set({ ...leaving, ...(rest as Partial<State>) });
@@ -2554,7 +2558,7 @@ class Store {
 
   /** Open a workspace's page (a group, in the code), on one workspace if it is named, and on its overview. */
   showGroup(groupId: string | null, tab: WorkspaceTab = "overview"): void {
-    this.set({ page: "groups", settingsPanel: null, workspaceTab: tab, openJobId: null, ...(groupId !== null && { selectedGroupId: groupId }) });
+    this.set({ page: "groups", settingsPanel: null, workspaceTab: tab, openJobId: null, openDesignSystem: null, ...(groupId !== null && { selectedGroupId: groupId }) });
     if ((tab === "board" || tab === "list") && groupId !== null) void this.loadKanban(groupId);
   }
 
@@ -2613,8 +2617,19 @@ class Store {
 
   /** Show another tab of the workspace page that is open. */
   setWorkspaceTab(tab: WorkspaceTab): void {
-    this.set({ workspaceTab: tab, openJobId: null });
+    this.set({ workspaceTab: tab, openJobId: null, openDesignSystem: null });
     if ((tab === "board" || tab === "list") && this.state.selectedGroupId !== null) void this.loadKanban(this.state.selectedGroupId);
+  }
+
+  /**
+   * Open one design system of the workspace's Design System, or the library of them all with null. With `replace`, as
+   * after a delete or a link to a design system that is gone, the address is replaced instead of adding a step, so
+   * that Back never returns to a design system that is no longer there.
+   */
+  openDesignSystem(systemId: string | null, replace = false): void {
+    if (this.state.openDesignSystem === systemId) return;
+    if (replace) this.byItselfDo(() => this.set({ openDesignSystem: systemId }));
+    else this.set({ openDesignSystem: systemId });
   }
 
   /** A workspace's mailbox changed: the Email place reads what it shows again. */
@@ -4285,6 +4300,7 @@ const MOVES: (keyof State)[] = [
   "agentTab",
   "selectedGroupId",
   "workspaceTab",
+  "openDesignSystem",
   "selectedItem",
   "selectedBoardId",
   "globalSection",
