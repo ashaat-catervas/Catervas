@@ -43,6 +43,14 @@ describe("fixes from Google's numbers", () => {
     expect(fixes[1]!.score).toBeGreaterThan(fixes[0]!.score);
     expect(fixes[1]!.title).toBe("Get /menu?x=1 into Google's results");
   });
+
+  it("asks to repair or redirect a page that answers not found, with the same id as before", () => {
+    const at = { lastCrawl: null, link: null, checkedAt: 1 };
+    const [fix] = googleFixes(SITE, [], [{ page: "https://harbourbakery.com/tools/old", verdict: "NEUTRAL", coverage: "Not found (404)", ...at }]);
+    expect(fix!.title).toBe(`Repair or redirect /tools/old, which answers "not found"`);
+    expect(fix!.why).toContain("redirect its address to the closest page that exists");
+    expect(fix!.id).toBe(fixId("indexing", SITE, "https://harbourbakery.com/tools/old"));
+  });
 });
 
 describe("fixes from AI answers", () => {

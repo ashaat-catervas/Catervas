@@ -136,13 +136,17 @@ export function googleFixes(siteUrl: string, nearFirstPage: ReportRow[], problem
   for (const problem of problems) {
     // NEUTRAL covers pages left out on purpose, such as a page that asks not to be indexed, so those come lower.
     const failed = problem.verdict === "FAIL" || problem.verdict === "PARTIAL";
+    // A page that answers "not found" cannot go into Google's results as it is: it is either broken or removed, so
+    // the fix says to repair it or send its visitors to a page that exists. Its id stays the same, so a choice stays.
+    const missing = /not found|404/i.test(problem.coverage);
+    const said = `Google's URL Inspection says: "${problem.coverage || problem.verdict}".`;
     fixes.push({
       id: fixId("indexing", siteUrl, problem.page),
       kind: "indexing",
       siteUrl,
       subject: problem.page,
-      title: `Get ${pathOf(problem.page)} into Google's results`,
-      why: `Google's URL Inspection says: "${problem.coverage || problem.verdict}".`,
+      title: missing ? `Repair or redirect ${pathOf(problem.page)}, which answers "not found"` : `Get ${pathOf(problem.page)} into Google's results`,
+      why: missing ? `${said} If the page was removed on purpose, redirect its address to the closest page that exists, or reject this fix.` : said,
       evidence: { page: problem.page, coverage: problem.coverage, link: problem.link },
       score: failed ? 80 : 45,
     });
