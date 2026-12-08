@@ -857,6 +857,10 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     table.get<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/device", async (call) =>
       unwrap(await (await agentIn(call.params.id, "manage-connections")).chatGptDeviceStatus()),
     );
+    // Cancel a ChatGPT sign-in under way, in either way, so that the person can choose another (owner, 7 December 2026).
+    table.delete<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).cancelChatGptSignIn()),
+    );
     table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/return", async (call) =>
       unwrap(await (await agentIn(call.params.id, "manage-connections")).returnChatGptSignIn((call.body as { address?: unknown } | undefined)?.address)),
     );

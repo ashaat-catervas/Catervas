@@ -9,4 +9,11 @@ describe("the ChatGPT sign-in with a device code", () => {
     expect(CHATGPT_DEVICE_WORDS.switchOn).toContain("device code sign-in");
     expect(CHATGPT_DEVICE_WORDS.switchOn).toContain("Security");
   });
+
+  // Owner, 7 December 2026: no sign-in may ask the person to copy something back into Catervas.
+  it("copies the code and opens OpenAI in one click, and says the page notices the approval by itself", () => {
+    expect(CHATGPT_DEVICE_WORDS.copyAndOpen).toBe("Copy the code and open OpenAI");
+    expect(CHATGPT_DEVICE_WORDS.copied).toContain("Paste it on OpenAI's page");
+    expect(CHATGPT_DEVICE_WORDS.waiting("Gus")).toContain("notices by itself");
+  });
 });

@@ -2220,6 +2220,12 @@ class Store {
     }
   }
 
+  /** In the cloud: cancel a ChatGPT sign-in under way, in either way, so that another can be chosen. */
+  async cloudChatGptCancel(agentId: string): Promise<boolean> {
+    const answer = await this.attempt(() => call("DELETE", `/api/agents/${agentId}/harness/chatgpt`));
+    return answer !== undefined;
+  }
+
   /** In the cloud: pass on the address ChatGPT sent the browser to (localhost:1455) to the agent's container. */
   async returnChatGptSignIn(agentId: string, address: string): Promise<boolean> {
     const answer = await this.attempt(() => call("POST", `/api/agents/${agentId}/harness/chatgpt/return`, { address }));
