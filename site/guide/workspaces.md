@@ -21,9 +21,9 @@ The workspace switcher is at the top left, and it shows the name of the workspac
 3. **What it is for**: Software product, Financial management, Content generation, Marketing, Client work or Something else. The first four start the workspace as a ready-made space. Client work and Something else start an empty workspace. The section "Ready-made spaces" below describes the spaces.
 4. **Its agent**: the agent program of the workspace's agent, or **No agent for now**.
 
-Press **Make workspace**. If the name is already in use, the card says so and the button stays off. Press **Cancel** or Escape to close the card.
+Press **Make workspace**. If Catervas refuses the name, the card says why. On your own computer, two workspaces cannot have the same name. Press **Cancel** or Escape to close the card.
 
-A name can be up to 64 characters long. It can hold letters and digits of any language, spaces, and the marks `. _ - & ' ( ) ,`. So names such as "R&D" or "Sales (EU)" are allowed. A name must begin with a letter or a digit. If Catervas refuses a name, the card says why.
+A name can be up to 64 characters long. It can hold letters and digits of any language, spaces, and the marks `. _ - & ' ( ) ,`. So names such as "R&D" or "Sales (EU)" are allowed. A name must begin with a letter or a digit.
 
 A new workspace comes with two things, so that you can begin at once:
 

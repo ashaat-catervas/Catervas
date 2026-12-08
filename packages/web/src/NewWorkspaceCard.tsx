@@ -37,9 +37,8 @@ export function NewWorkspaceCard({ onClose }: { onClose: () => void }) {
   // Only where Catervas makes a new workspace's agent itself.
   const offersAgent = offers.workspaceStarter && offers.agents;
   const programs = workspacePrograms(harnesses);
-  // While the card makes the workspace, the new workspace itself already appears in the list, so it is not counted.
-  const taken = !busy && groups.some((group) => group.name === name.trim());
-  const ready = name.trim() !== "" && !taken && !busy;
+  // A name already in use is left to Catervas to refuse: a person's own computer refuses it, and the cloud allows it.
+  const ready = name.trim() !== "" && !busy;
 
   const make = async () => {
     if (!ready) return;
@@ -55,6 +54,7 @@ export function NewWorkspaceCard({ onClose }: { onClose: () => void }) {
     }
     // The page's notice lies under the card's veil, so the card says what went wrong itself.
     setProblem(store.snapshot().problem ?? "The workspace could not be made. Try again.");
+    store.dismissProblem();
   };
 
   // Tab stays inside the card while it is open, and Escape closes it.
@@ -88,7 +88,7 @@ export function NewWorkspaceCard({ onClose }: { onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="pop-in relative flex max-h-[min(720px,calc(100dvh-2rem))] w-full max-w-[560px] flex-col rounded-xl border border-line bg-panel shadow-[var(--shadow-pop)] max-sm:max-h-[92dvh] max-sm:rounded-b-none"
+        className="pop-in relative flex max-h-[min(880px,calc(100dvh-2rem))] w-full max-w-[560px] flex-col rounded-xl border border-line bg-panel shadow-[var(--shadow-pop)] max-sm:max-h-[92dvh] max-sm:rounded-b-none"
       >
         <header className="flex items-center gap-3 border-b border-line px-5 py-4">
           <WorkspaceMark name={name.trim() || "W"} logo={null} colour={colour} size={32} />
@@ -120,11 +120,13 @@ export function NewWorkspaceCard({ onClose }: { onClose: () => void }) {
                 spellCheck={false}
                 placeholder="For example Acme website"
                 aria-label="Name of the new workspace"
-                aria-invalid={taken}
-                onChange={(event) => setName(event.target.value)}
+                aria-invalid={problem !== null}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setProblem(null);
+                }}
                 className={`${FIELD} h-9 w-full`}
               />
-              {taken && <p className="mt-1.5 text-[12px] text-fail-ink">A workspace already has this name.</p>}
             </Part>
 
             <Part label="Colour" hint="Two workspaces can have the same colour.">
@@ -205,7 +207,7 @@ export function NewWorkspaceCard({ onClose }: { onClose: () => void }) {
 
           <footer className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3.5">
             {problem ? (
-              <p role="alert" className="min-w-0 flex-1 text-[12px] text-fail-ink [overflow-wrap:anywhere]">
+              <p role="alert" className="min-w-0 flex-1 basis-60 text-[12px] text-fail-ink [overflow-wrap:anywhere]">
                 {problem}
               </p>
             ) : (
