@@ -5,9 +5,8 @@ import { Cato, FIELD } from "./ui";
 import { NO_AGENT, defaultWorkspaceProgram, workspacePrograms } from "./workspaceProgram";
 
 /**
- * The choice of agent program for a new workspace's agent, beside the workspace's name (owner, 27 November 2026). A
- * workspace holds one agent that the person talks to, and its program cannot be changed afterwards, so it is asked
- * here. `value` is a program's id, or `NO_AGENT`; the most recent agent's program is offered first.
+ * The choice of agent program for a new workspace's agent, beside the workspace's name (owner, 27 November 2026). An
+ * agent's program cannot be changed afterwards, so it is asked here. `value` is a program's id, or `NO_AGENT`; the most recent agent's program is offered first.
  */
 export function useWorkspaceProgram(): [string, (value: string) => void] {
   const { agents, harnesses } = useCatervas();

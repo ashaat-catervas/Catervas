@@ -239,45 +239,19 @@ describe("a workspace's object", () => {
     expect(await read()).toEqual({ tick: null, alarm: null });
   });
 
-  it("lets one agent the person talks to be made, beside any number that only run jobs, and keeps the copy of an older workspace's agents", async () => {
-    const { stub, spec } = await setUp();
-    // Asked before an agent is made: the first agent to talk to may be made, and is noted as being made.
-    expect(await stub.claimAgent("ag_ann", "Ann", false)).toEqual({ value: null });
-    // A second one asked for at the same moment, before Ann has told the workspace about herself, is refused.
-    const second = await stub.claimAgent("ag_bea", "Bea", false);
-    expect(second).toMatchObject({ refused: { status: 409, message: expect.stringContaining(`"${spec.name}" already has its agent, Ann.`) } });
-    // An agent that only runs jobs may always be added.
-    expect(await stub.claimAgent("ag_rex", "Rex", true)).toEqual({ value: null });
-    // Once Ann tells the workspace how she stands, she counts as its agent the same way.
-    await stub.agentChanged("ag_ann", mirror("ag_ann", "Ann"));
+  it("keeps several agents the person talks to, and sends the goal to the oldest one left", async () => {
+    // A workspace may hold several agents that the person talks to (owner, 7 December 2026). Their objects telling the
+    // workspace how they stand is never refused, and the oldest is the one the goal goes to.
+    const { stub } = await setUp();
+    await stub.agentChanged("ag_one", mirror("ag_one", "One"));
+    await stub.agentChanged("ag_two", mirror("ag_two", "Two"));
     await stub.agentChanged("ag_rex", mirror("ag_rex", "Rex", { jobsOnly: true }));
-    expect(await stub.claimAgent("ag_bea", "Bea", false)).toMatchObject({ refused: { status: 409 } });
-    // Ann herself may be asked about again, as when she stops only running jobs: she is not counted against herself.
-    expect(await stub.claimAgent("ag_ann", "Ann", false)).toEqual({ value: null });
-    await stub.agentChanged("ag_ann", mirror("ag_ann", "Ann"));
-    // Rex may not start talking while Ann is here.
-    expect(await stub.claimAgent("ag_rex", "Rex", false)).toMatchObject({ refused: { status: 409 } });
-    // Once Ann only runs jobs, Rex may start talking. He counts as the workspace's agent from that moment, before
-    // his object has told the workspace he no longer only runs jobs, so Ann cannot start talking again meanwhile.
-    await stub.agentChanged("ag_ann", mirror("ag_ann", "Ann", { jobsOnly: true }));
-    expect(await stub.claimAgent("ag_rex", "Rex", false)).toEqual({ value: null });
-    expect(await stub.claimAgent("ag_ann", "Ann", false)).toMatchObject({ refused: { status: 409, message: expect.stringContaining("already has its agent, Rex.") } });
-    await stub.agentChanged("ag_rex", mirror("ag_rex", "Rex"));
-    // A claim for an agent that was not made after all is let go of, and the claims of agents that have told the
-    // workspace how they stand are let go of too, so nothing is left noted.
-    expect(await stub.claimAgent("ag_job", "Job", true)).toEqual({ value: null });
-    await stub.releaseAgentClaim("ag_job");
-    expect(await runInDurableObject(stub, (_instance, state) => Object.keys(state.storage.kv.get<Record<string, unknown>>("catervas.agent-claims") ?? {}))).toEqual([]);
-
-    // A workspace made before the rule may hold two agents the person talks to. Their objects telling the
-    // workspace how they stand is never refused: both are kept, and the oldest is the one the goal goes to.
-    const older = await setUp();
-    await older.stub.agentChanged("ag_one", mirror("ag_one", "One"));
-    await older.stub.agentChanged("ag_two", mirror("ag_two", "Two"));
-    expect((await older.stub.view()).members).toEqual(["ag_one", "ag_two"]);
-    expect((await older.stub.goalView()).agent).toEqual({ id: "ag_one", name: "One" });
-    // But no third may be added.
-    expect(await older.stub.claimAgent("ag_three", "Three", false)).toMatchObject({ refused: { status: 409 } });
+    expect((await stub.view()).members).toEqual(["ag_one", "ag_two", "ag_rex"]);
+    expect((await stub.goalView()).agent).toEqual({ id: "ag_one", name: "One" });
+    // Once the oldest is deleted, the next agent the person talks to has the goal.
+    await stub.agentChanged("ag_one", null);
+    expect((await stub.view()).members).toEqual(["ag_two", "ag_rex"]);
+    expect((await stub.goalView()).agent).toEqual({ id: "ag_two", name: "Two" });
   });
 
   it("sends each open dashboard what changes, and closes the connection of a person no longer in the workspace", async () => {

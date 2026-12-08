@@ -950,8 +950,9 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
   /**
    * Whether this giver may give a card to this agent. The person always may.
    * An agent may take a card itself, or give it to a person or to nobody, but
-   * never to another agent: a workspace holds one agent that the person talks
-   * to, and agents do not hand each other work. A change from an outside
+   * never to another agent: the agents of a workspace work independently and
+   * do not hand each other work (owner, 7 December 2026). They reach each
+   * other only through comments on cards. A change from an outside
    * service, which is no agent of the workspace, is never held back.
    */
   private mayHandOut(groupId: string, assignee: string | null, by: string | null): void {

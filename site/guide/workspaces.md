@@ -1,14 +1,16 @@
 # Workspaces
 
-A **workspace** keeps the work for one project in a place of its own. It holds the project's GitHub account, its connectors with their sign-ins, its skills, its files and its history. Nothing crosses from one workspace to another. Each workspace has one agent that you talk to, and the agent uses everything that the workspace holds. You sign in once, on the workspace, and then its agent is signed in.
+A **workspace** keeps the work for one project in a place of its own. It holds the project's GitHub account, its connectors with their sign-ins, its skills, its files and its history. Nothing crosses from one workspace to another. The agents of a workspace use everything that the workspace holds. You sign in once, on the workspace, and then its agents are signed in.
 
-## One agent you talk to in each workspace
+## Several agents in one workspace
 
-A workspace holds at most one agent that you talk to. Beside that agent, the workspace can hold any number of agents that only run jobs. The section "An agent that only runs jobs" below describes them. Those agents have no chat of their own, so a workspace never has more than one agent to talk to. In Catervas in the cloud, a workspace can hold at most 10 agents of both kinds together.
+A workspace can hold several agents that you talk to. For example, you can add a Goose agent beside a Claude Code agent and talk to each one in its own chat. A workspace can also hold agents that only run jobs. The section "An agent that only runs jobs" below describes them. In Catervas in the cloud, a workspace can hold at most 10 agents of both kinds together.
 
-If you try to add a second agent that you talk to, Catervas refuses and says which agent the workspace already has. You can make the new agent one that only runs jobs instead, or make it in another workspace.
+The agents of a workspace share its pages, board, knowledge base, whiteboards and files. Each agent can read, change, make and delete any of these items. Each agent also keeps its own skills, connectors, conversations and folder. The skills and connectors that you give to the whole workspace go to every agent in it.
 
-A workspace that you made earlier can already hold several agents that you talk to. These agents continue to run as before. Until only one of them is left, you cannot add another agent that you talk to there. Also, you cannot switch an agent there that only runs jobs back to one that you talk to. To have only one, delete the agents that you do not need. Or switch them to agents that only run jobs.
+The agents work independently. Catervas does not make them a team, and they do not send messages to each other. One agent can only reach another agent through a comment on a board card that is given to that agent. Only you give a card to an agent.
+
+To change the agent program of a workspace, add a new agent on the program that you want. Then delete the old agent. You can talk to the new agent the whole time.
 
 ## Making a workspace
 
@@ -18,7 +20,7 @@ A name can be up to 64 characters long. It can hold letters and digits of any la
 
 A new workspace comes with two things, so that you can begin at once:
 
-- **Its own agent**, named after the workspace with "-agent" at the end, such as "Acme-agent". This agent is the workspace's one agent that you talk to. Beside the workspace's name, **Its agent** asks which agent program the agent must use, such as Claude Code or Codex. It asks because you cannot change the program after Catervas makes the agent. At first it chooses the program of the agent that you made most recently, or Goose if you have none. Choose **No agent for now** to make the workspace empty and add its agent later.
+- **Its own agent**, named after the workspace with "-agent" at the end, such as "Acme-agent". You can add more agents later. Beside the workspace's name, **Its agent** asks which agent program the agent must use, such as Claude Code or Codex. It asks because you cannot change the program after Catervas makes the agent. At first it chooses the program of the agent that you made most recently, or Goose if you have none. Choose **No agent for now** to make the workspace empty and add its agent later.
 
   The agent runs in the same place (this computer or a container) as your most recent agent on the same program. It also uses the same saved sign-in as that agent. If you have no agent on that program, the new agent runs on this computer, and you sign it in yourself. Catervas leaves out marks that an agent's name cannot hold, such as `&` or brackets. So "R&D" gets "RD-agent". When the name is taken, Catervas adds a number, as in "Acme-agent-2".
 
@@ -165,13 +167,13 @@ While it works, the agent reports how the goal stands. You read its report on th
 | Done | The goal is reached. The report says what the agent made, where it is and how to try it |
 | Blocked | The agent cannot go on without you, and the report says what it needs |
 
-To change the goal, press the pencil button beside it. If you change the goal's text, the goal goes back to not started. Then hand it to the agent again when you are ready. Some workspaces that you made earlier still hold more than one agent that you talk to. In such a workspace, the goal goes to the agent that Catervas made first.
+To change the goal, press the pencil button beside it. If you change the goal's text, the goal goes back to not started. Then hand it to the agent again when you are ready. When a workspace holds more than one agent that you talk to, the goal goes to the oldest of them.
 
 ## Putting agents in a workspace
 
-You choose an agent's workspace when you make the agent, and this choice never changes after that. To make an agent in a workspace, press the **+** on the workspace's row in the sidebar. You can also choose the workspace in the **New agent** menu before you pick the agent program. When the workspace has the agent that you talk to, any other agent there must be one that only runs jobs.
+You choose an agent's workspace when you make the agent, and this choice never changes after that. To make an agent in a workspace, press the **+** on the workspace's row in the sidebar. You can also choose the workspace in the **New agent** menu before you pick the agent program.
 
-You cannot move an existing agent into a workspace, take it out of one or move it to another. If an agent is in the wrong place, delete it and make it again. **Duplicate** makes the copy in the same workspace as the original. So Catervas refuses a copy of the agent that you talk to while that agent is still there. A copy of an agent that only runs jobs becomes another agent that only runs jobs.
+You cannot move an existing agent into a workspace, take it out of one or move it to another. If an agent is in the wrong place, delete it and make it again. **Duplicate** makes the copy in the same workspace as the original. A copy of an agent that only runs jobs becomes another agent that only runs jobs.
 
 ## What an agent in a workspace uses
 
@@ -391,7 +393,7 @@ You can make an agent that does nothing but run its jobs. Tick **Runs jobs only*
 
 The agent has no chat of its own. While a run goes, the run's conversation shows in the conversations menu above its chat. So you can approve or deny what the agent asks. The conversation leaves the list when the run ends.
 
-The agent's past runs are on its **Schedule** tab, under each job's **Earlier runs**. To chat with the agent again, switch **Only run jobs** off. Catervas allows that only while the workspace has no other agent that you talk to.
+The agent's past runs are on its **Schedule** tab, under each job's **Earlier runs**. To chat with the agent again, switch **Only run jobs** off in its settings, or press **Chat with** on its chat page.
 
 A good use is an agent with paid connectors that only one job needs. An example is a "skills researcher" that searches the web once a week. Give the connectors to the job under **Only for this job**, and their cost stays with that job.
 

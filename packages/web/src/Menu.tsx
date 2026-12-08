@@ -19,8 +19,7 @@ import { AGENT_TAB_LABELS, agentTabsFor, wantAgentTab, type AgentTab } from "./a
 import { menuMove, rememberOpener } from "./menuKeys";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentView } from "@catervas/daemon";
-import { store, useCatervas } from "./store";
-import { oneAgentRefusal } from "./goal";
+import { store } from "./store";
 import { ConnectorsSymbol, ScheduleSymbol, SkillsSymbol } from "./placeSymbols";
 
 /** Where a menu opened from a button sits: just below it, kept inside the window. */
@@ -228,8 +227,6 @@ function AgentMenuItems({ agent, close, withOpen }: { agent: AgentView; close: (
   const changing = isChanging(agent);
   // An agent that sleeps is put to sleep and woken, not stopped and started, and has no restart.
   const words = wakeButtons(agent);
-  // A copy is made as an agent the person talks to, and a workspace holds one of those.
-  const copyRefused = agent.jobsOnly ? null : oneAgentRefusal(agent.group?.id ?? null, useCatervas().agents);
   const act = (action: () => void) => () => {
     close();
     action();
@@ -292,7 +289,7 @@ function AgentMenuItems({ agent, close, withOpen }: { agent: AgentView; close: (
       <MenuItem icon={<Settings2 size={14} />} onSelect={act(() => store.openSettings(agent.id, "general"))}>
         Settings
       </MenuItem>
-      <MenuItem icon={<Copy size={14} />} disabled={copyRefused !== null} title={copyRefused ?? undefined} onSelect={act(() => void store.duplicate(agent.id))}>
+      <MenuItem icon={<Copy size={14} />} onSelect={act(() => void store.duplicate(agent.id))}>
         Duplicate
       </MenuItem>
       <MenuSeparator />

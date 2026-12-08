@@ -330,7 +330,7 @@ export type AgentSpec = z.infer<typeof AgentSpec>;
 /**
  * A workspace saved by an older version kept its goal inside "team", beside
  * the agent that managed the others. The goal moves to "goal"; the rest is
- * left out, because a workspace now holds one agent.
+ * left out, because agents of a workspace no longer form a team.
  */
 function fromOlderGroup(value: unknown): unknown {
   if (typeof value !== "object" || value === null || "goal" in value || !("team" in value)) return value;
