@@ -182,6 +182,36 @@ describe("the Design System's tools", () => {
     expect((await raw("GET", `${base()}/frame/${fast.id}`)).status).toBe(404);
   });
 
+  it("name each movement in saved code whose time or easing is not a speed or an easing of the design system", async () => {
+    const answer = await tool("write_design_system", {
+      section: "components",
+      items: [
+        {
+          name: "Moving card",
+          html: "<div class='m' style='transition: opacity 0.3s ease-in'>Hi</div><span style=\"animation: spin 1s linear infinite\"></span>",
+          css: ".m { transition: transform var(--ds-motion-fast) var(--ds-ease-out), box-shadow 120ms cubic-bezier(0.2,0,0,1); } .n { transition: none; animation-duration: 0s; }",
+        },
+      ],
+    });
+    expect(answer.data!.motionOutside).toEqual([
+      "Moving card: transition: opacity 0.3s ease-in (outside: 0.3s, ease-in)",
+      "Moving card: animation: spin 1s linear infinite (outside: 1s, linear)",
+    ]);
+    expect(answer.data!.nextStep).toMatch(/^The movements in motionOutside use a time or an easing that is not a speed/);
+    const fixed = await tool("write_design_system", { section: "components", items: [{ name: "Moving card", html: "<div class='m'>Hi</div>" }] });
+    expect(fixed.data).not.toHaveProperty("motionOutside");
+  });
+
+  it("still ask for an animation to show when a design system holds only speeds and easings, and ask for speeds on a read too", async () => {
+    const made = await tool("write_design_system", { system: "Motion only", create: true, section: "animations", items: [{ name: "Fast", kind: "speed", value: "100ms" }] });
+    expect(made.data!.emptySections).toContain("Animations");
+    await tool("write_design_system", { system: "Motion only", section: "components", items: [{ name: "Box", html: "<div>Box</div>" }] });
+    const read = await tool("read_design_system", { system: "Motion only" });
+    expect(read.data!.nextStep).toContain('kind "easing"');
+    const all = await client.call<DesignLibraryView>("GET", library());
+    await raw("DELETE", `${library()}/${all.systems.find((each) => each.name === "Motion only")!.id}`);
+  });
+
   it("remove items by name", async () => {
     await tool("write_design_system", { section: "spacing", items: [{ name: "Small", value: "4px" }, { name: "Large", value: "24px" }] });
     const answer = await tool("write_design_system", { section: "spacing", remove: ["Large"] });

@@ -1171,8 +1171,7 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
       ...(empty.length > 0 && { emptySections: empty }),
       openComments: openComments.map((comment) => ({ id: comment.id, kind: comment.kind, on: this.whereIs(groupId, systemId, comment.target), by: comment.author, text: comment.text })),
       ...others,
-      nextStep:
-        "Follow this design in anything people see. To design a website, an app or a screen, first make it here as a mockup with write_design_system (section mockups), so that the person sees it in the Design System, then give them the link in open. Build it in files only after that, or when the person asks.",
+      nextStep: `${speedsMissing(view) ? `${SPEEDS_STEP} ` : ""}Follow this design in anything people see. To design a website, an app or a screen, first make it here as a mockup with write_design_system (section mockups), so that the person sees it in the Design System, then give them the link in open. Build it in files only after that, or when the person asks.`,
     };
   }
 
@@ -1185,6 +1184,7 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
     const saved: string[] = [];
     const removed: string[] = [];
     const problems: string[] = [];
+    const savedIds: string[] = [];
     if (args.notes !== undefined || args.fields !== undefined) {
       let fields = args.fields === undefined ? undefined : fieldsFromAgent(args.fields);
       // The Overview's name is the design system's own name. A name that another design system has is left out, and
@@ -1217,6 +1217,7 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
           try {
             const entry = this.saveEntry(groupId, systemId, section, { id, name, rename, data: dataFromAgent(section, rest, groupId, systemId, this) }, by);
             saved.push(entry.name);
+            savedIds.push(entry.id);
           } catch (error) {
             problems.push((error as Error).message);
           }
@@ -1240,6 +1241,8 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
     const empty = emptySections(view);
     const link = openLink(groupId, systemId, view.system.name);
     const speeds = speedsMissing(view);
+    // Movements in the code just saved whose time or easing is not a speed or an easing of this design system.
+    const outside = view.entries.filter((entry) => savedIds.includes(entry.id) && isCodeEntry(entry)).flatMap((entry) => motionOutside(entry, view.entries).map((line) => `${entry.name}: ${line}`));
     return compact({
       system: view.system,
       created: created ? `A new design system "${view.system.name}" was made for this.` : undefined,
@@ -1247,12 +1250,14 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
       saved,
       removed,
       problems,
+      motionOutside: outside,
       emptySections: empty,
       open: link,
-      nextStep:
+      nextStep: `${outside.length > 0 ? `${MOTION_OUTSIDE_STEP} ` : ""}${
         empty.length > 0
           ? `When the person asked you to create the design system, fill each section in emptySections too: ${empty.join(", ")}. Make Animations and Mockups as code, and give Assets the logo as SVG.${speeds ? ` ${SPEEDS_STEP}` : ""} Give each call system "${systemId}". Then give the person the Markdown link in open, so that they can see the design system in their dashboard.`
-          : `${speeds ? `${SPEEDS_STEP} ` : ""}When you finish, give the person the Markdown link in open, so that they can see the design system in their dashboard.`,
+          : `${speeds ? `${SPEEDS_STEP} ` : ""}When you finish, give the person the Markdown link in open, so that they can see the design system in their dashboard.`
+      }`,
     });
   }
 
@@ -1325,8 +1330,45 @@ function speedsMissing(view: DesignSystemView): boolean {
 /** The sections of a design system that hold nothing yet, in their titles. */
 function emptySections(view: DesignSystemView): string[] {
   return DESIGN_SECTIONS.filter((section) =>
-    FORM_SECTIONS.includes(section) ? Object.keys(view.sections[section].data).length === 0 && view.sections[section].notes === "" : !view.entries.some((entry) => entry.section === section),
+    FORM_SECTIONS.includes(section)
+      ? Object.keys(view.sections[section].data).length === 0 && view.sections[section].notes === ""
+      : // Speeds and easings alone do not fill Animations: it still needs an animation to show.
+        !view.entries.some((entry) => entry.section === section && (section !== "animations" || isCodeEntry(entry))),
   ).map((section) => SECTION_TITLES[section]);
+}
+
+const MOTION_OUTSIDE_STEP =
+  "The movements in motionOutside use a time or an easing that is not a speed or an easing of this design system. Change them to var(--ds-motion-NAME) and var(--ds-ease-NAME), or add the value to Animations as a speed or an easing first and use its variable, then write the item again.";
+const EASE_WORDS = new Set(["ease", "ease-in", "ease-out", "ease-in-out", "linear", "step-start", "step-end"]);
+
+/**
+ * The transitions and animations in an item's code whose time or easing is not a speed or an easing of the design
+ * system, written as "transition: transform .1s (outside: .1s)". A var() names a value, so it is left alone, and so is 0s.
+ */
+export function motionOutside(entry: DesignEntry, entries: DesignEntry[]): string[] {
+  const speeds = new Set(entries.filter((each) => motionKindOf(each) === "speed").map((each) => String(each.data.value).trim().toLowerCase()));
+  const easings = new Set(entries.filter((each) => motionKindOf(each) === "easing").map((each) => String(each.data.value).replace(/\s+/g, "").toLowerCase()));
+  const html = typeof entry.data.html === "string" ? entry.data.html : "";
+  const code = [
+    typeof entry.data.css === "string" ? entry.data.css : "",
+    ...[...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((match) => match[1]),
+    ...[...html.matchAll(/style\s*=\s*(["'])([\s\S]*?)\1/gi)].map((match) => match[2]),
+  ]
+    .join(";\n")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  const found: string[] = [];
+  for (const match of code.matchAll(/(?<![\w-])(transition|animation)(-duration|-delay|-timing-function)?\s*:\s*([^;{}]+)/gi)) {
+    const value = match[3]!.trim();
+    if (value === "none") continue;
+    const rest = value.replace(/var\(\s*--[\w-]+\s*(?:,[^)]*)?\)/g, " ");
+    const times = (rest.match(/(?<![\w.-])\d*\.?\d+m?s\b/g) ?? []).filter((time) => !/^0?\.?0*m?s$/.test(time) && !speeds.has(time.toLowerCase()));
+    const curves = [...(rest.match(/(?:cubic-bezier|steps|linear)\([^)]*\)/gi) ?? []), ...rest.split(/[\s,]+/).filter((word) => EASE_WORDS.has(word.toLowerCase()))].filter(
+      (curve) => !easings.has(curve.replace(/\s+/g, "").toLowerCase()),
+    );
+    const off = [...times, ...curves];
+    if (off.length > 0) found.push(`${match[1]}${match[2] ?? ""}: ${value} (outside: ${off.join(", ")})`);
+  }
+  return [...new Set(found)].slice(0, 20);
 }
 
 /**
