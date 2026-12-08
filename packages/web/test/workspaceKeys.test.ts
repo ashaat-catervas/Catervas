@@ -15,9 +15,9 @@ describe("a workspace's spending against its monthly limit", () => {
 
   it("says in words how much is used, and why the agents stop at the limit", () => {
     expect(spendingWords(month({ usedUsd: 12.5 }))).toBe("$12.50 of $50.00 used this month.");
-    expect(spendingWords(month({ usedUsd: 45 }))).toMatch(/four fifths .* Owners have been told/);
+    expect(spendingWords(month({ usedUsd: 45 }))).toMatch(/four fifths .* Owners were told/);
     expect(spendingWords(month({ usedUsd: 50, reached: true }))).toMatch(/limit is reached, so agents in this workspace cannot use the model until an Owner raises the limit or the month ends/);
-    expect(spendingWords(month({ limitUsd: null, usedUsd: 3 }))).toBe("No monthly limit is set. $3.00 has been used this month.");
+    expect(spendingWords(month({ limitUsd: null, usedUsd: 3 }))).toBe("$3.00 used this month. No monthly limit.");
   });
 
   it("draws the share used, never more than the whole, and none where there is no limit", () => {

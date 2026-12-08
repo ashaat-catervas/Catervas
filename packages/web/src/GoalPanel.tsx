@@ -1,4 +1,4 @@
-import { Target } from "lucide-react";
+import { Pencil, Target } from "lucide-react";
 import { useEffect, useState } from "react";
 import { GOAL_LIMIT } from "@catervas/core";
 import type { GoalView, GroupView } from "@catervas/daemon";
@@ -62,7 +62,7 @@ function Goal({ group, goal, notYours }: { group: GroupView; goal: GoalView; not
   };
   const noAgent = (
     <p className="text-[12px] text-ink-3">
-      A goal is handed to this workspace&rsquo;s agent, the one you talk to, and it has none yet. Make one with New agent, at the top of this page.
+      A goal goes to the workspace&rsquo;s agent, and it has none yet. Make one with New agent.
     </p>
   );
 
@@ -88,7 +88,7 @@ function Goal({ group, goal, notYours }: { group: GroupView; goal: GoalView; not
           rows={4}
           maxLength={GOAL_LIMIT}
           value={draft}
-          placeholder="Say what should exist when the work is done, and where it should be put."
+          placeholder="What exists when the work is done, and where it is kept…"
           className={`${FIELD} !h-auto min-h-24 w-full resize-y py-2`}
           onChange={(event) => setDraft(event.target.value)}
         />
@@ -115,8 +115,7 @@ function Goal({ group, goal, notYours }: { group: GroupView; goal: GoalView; not
       <div className="space-y-2 px-4 py-3.5">
         <div className="flex flex-wrap items-center gap-3">
           <p className="min-w-0 flex-1 text-[13px] text-pretty text-ink-2">
-            No goal yet. Say what {agent ? agent.name : "this workspace's agent"} should achieve, and Catervas hands it over. The agent works on it and
-            reports back here.
+            No goal yet. {agent ? agent.name : "The workspace's agent"} works on the goal and reports back here.
           </p>
           {notYours ? <span className="text-[12px] text-ink-3">{notYours}</span> : <Button onClick={begin}>Set a goal</Button>}
         </div>
@@ -141,8 +140,8 @@ function Goal({ group, goal, notYours }: { group: GroupView; goal: GoalView; not
           {notYours ? (
             <span className="text-[12px] text-ink-3">{notYours}</span>
           ) : (
-            <Button variant="quiet" dense onClick={begin}>
-              Edit
+            <Button variant="quiet" iconOnly aria-label="Edit" title="Edit the goal" onClick={begin}>
+              <Pencil size={14} aria-hidden />
             </Button>
           )}
         </span>
@@ -163,7 +162,7 @@ function Goal({ group, goal, notYours }: { group: GroupView; goal: GoalView; not
         </div>
       )}
       {agent && goal.state === "working" && goal.summary === "" && (
-        <p className="text-[12px] text-ink-3">{agent.name} is working on it, and its report will appear here.</p>
+        <p className="text-[12px] text-ink-3">{agent.name} works on it. Its report will show here.</p>
       )}
       {!agent && noAgent}
     </div>

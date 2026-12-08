@@ -203,7 +203,7 @@ export function AnswerCard({
                 </>
               )}
               {ask?.kind === "action" && (
-                <Button variant="primary" disabled={busy} onClick={() => void send({ text: note }, "Marked as done. The agent has been told.")}>
+                <Button variant="primary" disabled={busy} onClick={() => void send({ text: note }, "Marked as done. The agent was told.")}>
                   {ask.button ?? "Done"}
                 </Button>
               )}

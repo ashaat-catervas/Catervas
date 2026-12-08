@@ -11,9 +11,8 @@ import { Button, ConfirmButton, FIELD } from "./ui";
 /** The words of the two invitation forms, kept together so that the tests can read them. */
 export const INVITE_WORDS = {
   cloudTitle: "Invite a new person to Catervas Cloud",
-  cloudNote:
-    "Catervas sends no email. Tell them the address of this dashboard. They sign in with this email address within seven days, answer the first question and make a workspace of their own. Then any Owner can add them to a workspace.",
-  knownOnly: "Only people who already signed in to Catervas Cloud can be added here. They join at once.",
+  cloudNote: "Catervas sends no email. Send them this dashboard's address. They have seven days to sign in with this email address.",
+  knownOnly: "Only people who already signed in to Catervas Cloud. They join at once.",
 };
 
 /** A day such as "5 December", in the reader's own language. */
@@ -111,7 +110,7 @@ export function MembersView({
                       question={
                         you
                           ? `You will no longer see ${group.name}.`
-                          : `Their messages keep their name; their cards go back to nobody.`
+                          : "Their messages keep their name. Their cards go back to nobody."
                       }
                       onConfirm={() => void store.removeMember(group.id, member.personId)}
                     >
@@ -134,12 +133,9 @@ export function MembersView({
                 <div className="min-w-0">
                   <p className="truncate text-[14px]">{invitation.email}</p>
                   <p className="text-[12px] text-ink-3">
-                    Added as {invitation.role === "owner" ? "an Owner" : "a Member"} on{" "}
-                    {dayOf(invitation.createdAt)}
+                    {invitation.role === "owner" ? "Owner" : "Member"}, added {dayOf(invitation.createdAt)}
                     {invitation.expiresAt !== undefined &&
-                      (ended
-                        ? `. It ended on ${dayOf(invitation.expiresAt)}: add them again to let them in.`
-                        : `. It ends on ${dayOf(invitation.expiresAt)} if they have not signed in by then.`)}
+                      (ended ? `. Ended ${dayOf(invitation.expiresAt)}: add them again to let them in.` : `. Ends ${dayOf(invitation.expiresAt)}.`)}
                   </p>
                 </div>
               </div>
@@ -218,7 +214,7 @@ function Invite({ group, startsAlone = false }: { group: GroupView; startsAlone?
           id="invite-email"
           type="email"
           autoComplete="off"
-          placeholder="Email address, such as omar@example.com"
+          placeholder="Email address"
           value={email}
           onChange={(event) => setEmail(event.target.value)}
           className={`${FIELD} min-w-0 flex-[1_1_16rem]`}
@@ -237,7 +233,7 @@ function Invite({ group, startsAlone = false }: { group: GroupView; startsAlone?
       <p className="border-t border-line px-4 py-2.5 text-[12px] text-ink-3">
         {startsAlone
           ? INVITE_WORDS.knownOnly
-          : "Catervas sends no email. Tell them the address of this dashboard; they join when they first sign in with this email address."}
+          : "Catervas sends no email. Send them this dashboard's address. They join when they first sign in with this email address."}
       </p>
     </Panel>
   );
@@ -281,13 +277,13 @@ function CloudInvite({ now }: { now: number }) {
           id="cloud-invite-email"
           type="email"
           autoComplete="off"
-          placeholder="Email address, such as omar@example.com"
+          placeholder="Email address"
           value={email}
           onChange={(event) => setEmail(event.target.value)}
           className={`${FIELD} min-w-0 flex-[1_1_16rem]`}
         />
         <Button type="submit" variant={ready ? "primary" : "plain"} disabled={!ready || busy}>
-          Invite to Catervas Cloud
+          Invite
         </Button>
       </form>
       {list && list.length > 0 && (

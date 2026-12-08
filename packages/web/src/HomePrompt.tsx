@@ -228,7 +228,7 @@ export function HomePrompt({ agents }: { agents: AgentView[] }) {
                   type="button"
                   className="shrink-0 rounded-md p-0.5 text-ink-3 hover:text-ink"
                   aria-label={`Remove ${file.name}`}
-                  title="Remove it, so it is not sent"
+                  title="Remove"
                   disabled={sending !== null}
                   onClick={() => {
                     setAttached((current) => current.filter((each) => each.key !== file.key));

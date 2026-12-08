@@ -52,11 +52,11 @@ You choose which places sit on the dark bar. To keep a place there, drag it from
 Open the workspace's **More** menu (the **…** beside its name in the sidebar, or at the top of its page) and choose **Settings**. The Settings tab opens. You can also add this tab to the row of tabs with the **+** button.
 
 - **Name**: type the new name and press **Save**. The sidebar, the switcher and the workspace's agent use the new name from then on. **Rename** in the same menu does the same.
-- **Colour**: Catervas gives every workspace one of eight colours when it makes the workspace: Teal, Violet, Moss, Plum, Indigo, Ochre, Slate or Clay, in that order. So two workspaces only share a colour when you have more than eight. Press another colour to change it.
+- **Colour**: Catervas gives every workspace one of eight colours when it makes the workspace: Teal, Violet, Moss, Plum, Indigo, Ochre, Slate or Clay, in that order. So two workspaces only share a colour when you have more than eight. The colours show as small squares. Point at a square to see its name, and press it to change the colour.
 
   The colour fills the workspace's tile, with its first letter in white. It also shows as a thin band across the top of the workspace's page. It also colours the tuft on the head of its agents' Cato. So you can tell at a glance which project a conversation, a card or a question belongs to. The workspace's name always shows beside its colour, so you can tell workspaces apart without the colours.
 
-- **Logo**: press **Choose a picture…** and pick a PNG, JPEG, WebP, GIF or SVG picture. Catervas keeps a small square copy of it, 128 pixels on each side. The whole picture fits inside this copy, so a square picture fills it best. The logo then takes the place of the workspace's first letter. It shows in the sidebar, the switcher, the search and at the top of its pages. **Remove the logo** brings the letter back.
+- **Logo**: press **Choose a picture…** and pick a PNG, JPEG, WebP, GIF or SVG picture. Catervas keeps a small square copy of it, 128 pixels on each side. The whole picture fits inside this copy, so a square picture fills it best. The logo then takes the place of the workspace's first letter. It shows in the sidebar, the switcher, the search and at the top of its pages. The bin button beside **Choose a picture…** removes the logo and brings the letter back.
 
 ## What the workspace's agents spent this month
 
@@ -96,7 +96,7 @@ When an address names something that is gone, Catervas opens Home instead. Examp
 
 ## The Agents page
 
-The sidebar beside the dark bar lists the workspace's agents, under **Agents**. You can put the **Agents** card on the workspace's **Home** with **Customise**. This card has **See all**, which lists every agent in the workspace. Each row shows these items:
+The sidebar beside the dark bar lists the workspace's agents, under **Agents**. You can put the **Agents** card on the workspace's **Home** with the **Customise** button (the sliders symbol). This card has **See all**, which lists every agent in the workspace. Each row shows these items:
 
 - the agent's name, and what it does now
 - its agent program
@@ -140,7 +140,7 @@ Home shows three cards:
   **Sheets and slides** on the dark bar lists only the spreadsheets, slides and creatives. **Pages** on the dark bar opens a screen of every page. "Finding a page" in [Pages and spreadsheets](/guide/pages-and-spreadsheets) describes this screen.
 - **Coming up on the schedule** lists the workspace's jobs, soonest wake-up first, with how each last run went. Press one to open it on the **Schedule** tab. The section "Schedule" below describes this tab.
 
-**Customise**, above the cards, removes a card from Home or adds one. Press a card's name to remove it, and find it again under **Add a card**. Four more cards are available there:
+The **Customise** button (the sliders symbol), above the cards, removes a card from Home or adds one. Press a card's name to remove it, and find it again under **Add a card**. Four more cards are available there:
 
 - **Agents** lists every agent in the workspace with what it does now, and **See all** opens the full list of agents. A workspace can have more than four agents. Then a thin bar above the list shows how many agents are in each state: waiting for you, working, ready or stopped.
 - **Recent chats** shows the newest conversations with the workspace's agents. Press one to open it.
@@ -165,7 +165,7 @@ While it works, the agent reports how the goal stands. You read its report on th
 | Done | The goal is reached. The report says what the agent made, where it is and how to try it |
 | Blocked | The agent cannot go on without you, and the report says what it needs |
 
-If you change the goal's text, the goal goes back to not started. Then hand it to the agent again when you are ready. Some workspaces that you made earlier still hold more than one agent that you talk to. In such a workspace, the goal goes to the agent that Catervas made first.
+To change the goal, press the pencil button beside it. If you change the goal's text, the goal goes back to not started. Then hand it to the agent again when you are ready. Some workspaces that you made earlier still hold more than one agent that you talk to. In such a workspace, the goal goes to the agent that Catervas made first.
 
 ## Putting agents in a workspace
 

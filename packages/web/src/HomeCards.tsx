@@ -117,13 +117,14 @@ export function CustomiseCards({ offered, hidden, onChange }: { offered: HomeCar
       <button
         ref={opener}
         type="button"
-        className={buttonClass({ variant: "quiet", dense: true })}
+        className={buttonClass({ variant: "quiet", dense: true, iconOnly: true })}
         aria-haspopup="menu"
         aria-expanded={at !== null}
+        aria-label="Customise"
+        title="Customise the cards on Home"
         onClick={() => (at ? close(false) : setAt(anchorBelow(opener.current, 240)))}
       >
         <SlidersHorizontal size={14} aria-hidden />
-        Customise
       </button>
       {at && (
         <FloatingMenu at={at} label="Cards on Home" width={240} onClose={close} opener={opener}>
@@ -197,10 +198,7 @@ export function WaitingCard({ members, groupId = null, limit = 3 }: { members: A
       }
     >
       {total === 0 ? (
-        <PanelEmpty>
-          Nothing is waiting on you. When an agent here has a question for you or needs your yes before it acts, it appears
-          here and under Waiting on you, where you answer it.
-        </PanelEmpty>
+        <PanelEmpty>Nothing is waiting on you.</PanelEmpty>
       ) : (
         <ul className="divide-y divide-line">
           {shown.map(({ agent, permission }) => (
@@ -308,10 +306,7 @@ export function PinnedCard({ group }: { group: GroupView }) {
       }
     >
       {shown.length === 0 && !adding && (
-        <PanelEmpty>
-          Keep what you open often here. Choose Pin to Home in a page&rsquo;s &ldquo;⋯&rdquo; menu, or pin a link to any
-          website.
-        </PanelEmpty>
+        <PanelEmpty>Nothing pinned yet. Choose Pin to Home in a page&rsquo;s &ldquo;⋯&rdquo; menu.</PanelEmpty>
       )}
       {shown.length > 0 && (
         <ul>
@@ -361,7 +356,7 @@ export function PinnedCard({ group }: { group: GroupView }) {
           }}
         >
           <input autoFocus value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Web address, such as catervas.com" aria-label="Web address" className="field h-9" />
-          <input value={label} maxLength={60} onChange={(event) => setLabel(event.target.value)} placeholder="Its name (you can leave this empty)" aria-label="Name of the link" className="field h-9" />
+          <input value={label} maxLength={60} onChange={(event) => setLabel(event.target.value)} placeholder="Name (optional)" aria-label="Name of the link" className="field h-9" />
           <div className="flex gap-2">
             <Button type="submit" variant="primary" dense disabled={!good}>
               Pin it

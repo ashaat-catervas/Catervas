@@ -83,8 +83,7 @@ export function ConnectorAccess({
   if (view.connectors.length === 0) {
     return (
       <p className="max-w-prose text-[13px] text-ink-3">
-        {forWorkspace ? "The workspace has no connectors yet." : `${holderName} has no connectors yet.`} Once one is added, you
-        choose here what {forWorkspace ? "its agents" : "it"} may do with each kind of tool.
+        {forWorkspace ? "The workspace has no connectors yet." : `${holderName} has no connectors yet.`}
       </p>
     );
   }
