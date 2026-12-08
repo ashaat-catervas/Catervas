@@ -96,7 +96,7 @@ Click the picture of a mockup to open it alone in a new browser tab. You can als
 
 The tab shows the whole screen at the size of the tab, with nothing of Catervas around it. Scroll through it and use its buttons and links as a visitor does. It keeps the design system's current colours and text styles, in the look you chose: **Light** or **Dark**.
 
-The mockup still runs inside the same closed frame. A link to another site or another address therefore shows an empty page, and the mockup cannot reach Catervas, your sign-ins or the internet.
+The mockup still runs inside the same closed frame, so it cannot reach Catervas or your sign-ins. The tab shows the mockup as it was when the tab opened: reload the tab to see later changes. In Catervas on your own computer, a link to another site or another address shows an empty page.
 
 ## Laying out a screen from components
 

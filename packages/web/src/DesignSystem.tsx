@@ -831,7 +831,8 @@ function CodeCard({ view, base, groupId, theme, entry, onOpen }: Shared & { entr
       <div className={`relative flex h-48 items-center overflow-hidden ${stageClass(theme)}`}>
         {/* A click on a mockup opens it alone in a new tab, at full size, to go through it as a visitor does. */}
         {tab && (
-          <a href={tab} target="_blank" rel="noopener noreferrer" draggable={false} className="absolute inset-0 z-10" title={`Open ${entry.name} in a new tab`} aria-label={`Open ${entry.name} in a new tab`} />
+          // The keyboard and screen readers use the new-tab button below instead, so they meet one link, not two.
+          <a href={tab} target="_blank" rel="noopener noreferrer" draggable={false} tabIndex={-1} aria-hidden className="absolute inset-0 z-10" title={`Open ${entry.name} in a new tab`} />
         )}
         {animation && run === 0 ? (
           <AnimationPoster entry={entry} onPlay={() => setRun(1)} />
