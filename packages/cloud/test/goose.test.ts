@@ -111,6 +111,7 @@ describe("Goose in the cloud", () => {
     expect((await call("POST", `/api/agents/${made.body.id}/start`)).status).toBeLessThan(300);
     const started = boxOf(made.body.id).starts.at(-1)!.env;
     expect(started.GOOSE_PROVIDER).toBe("openrouter");
+    expect(started.GOOSE_MODEL).toBe("anthropic/claude-sonnet-5.5");
     expect(started.OPENROUTER_API_KEY).toBe(standInFor("openrouter-key"));
     expect(started.ANTHROPIC_API_KEY).toBeUndefined();
     expect(JSON.stringify(started)).not.toContain("sk-or-v1-stand-in-openrouter-key");
@@ -153,6 +154,7 @@ describe("Goose in the cloud", () => {
     expect(box.disk.home.has(".goose/config/chatgpt_codex/tokens.json")).toBe(true);
     const started = box.starts.at(-1)!.env;
     expect(started.GOOSE_PROVIDER).toBe("chatgpt_codex");
+    expect(started.GOOSE_MODEL).toBe("gpt-5.5");
     expect(started.ANTHROPIC_API_KEY).toBeUndefined();
   });
 
@@ -194,6 +196,7 @@ describe("Goose in the cloud", () => {
     expect(view.modelAccount.chatgptDevice ?? null).toBeNull();
     expect(box.disk.home.has(".goose/config/chatgpt_codex/tokens.json")).toBe(true);
     expect(box.starts.at(-1)!.env.GOOSE_PROVIDER).toBe("chatgpt_codex");
+    expect(box.starts.at(-1)!.env.GOOSE_MODEL).toBe("gpt-5.5");
   });
 
   it("says plainly when Goose stopped waiting for the address", async () => {

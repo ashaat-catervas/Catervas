@@ -57,7 +57,10 @@ const MANIFESTS: HarnessManifestInput[] = [
     // The service follows the sign-in, so Goose's own choice of service (91 of them) is not shown.
     hideOptions: ["provider"],
     keyEnv: "OPENROUTER_API_KEY",
-    keyExtraEnv: { GOOSE_PROVIDER: "openrouter" },
+    // Goose 1.62.0 refuses to open a conversation without GOOSE_MODEL when the service comes from GOOSE_PROVIDER, and
+    // its sign-ins save none, so each sign-in names Goose's own default model for its service. A model chosen in
+    // the chat is still given to each conversation as it opens.
+    keyExtraEnv: { GOOSE_PROVIDER: "openrouter", GOOSE_MODEL: "anthropic/claude-sonnet-5.5" },
     keyHelp: "Or paste a key from openrouter.ai/keys.",
     signIns: [
       {
@@ -70,7 +73,7 @@ const MANIFESTS: HarnessManifestInput[] = [
         request: { method: "_goose/unstable/providers/config/authenticate", params: { providerId: "chatgpt_codex" } },
         pageOrigin: "https://auth.openai.com",
         signedInFile: "{{profile}}/.goose/config/chatgpt_codex/tokens.json",
-        env: { GOOSE_PROVIDER: "chatgpt_codex" },
+        env: { GOOSE_PROVIDER: "chatgpt_codex", GOOSE_MODEL: "gpt-5.5" },
         port: 1455,
       },
       {
