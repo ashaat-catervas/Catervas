@@ -5,7 +5,7 @@
 While you have no workspace, the dashboard opens on **Set up your first project**. Every project gets its own workspace and its own agent, so give each product or client a project of its own. The page has three parts:
 
 1. **What is the project called?** Type the name of one product or one client, such as "Acme Studio". The workspace takes this name, and you can rename it later.
-2. **What kind of project is it?** Choose one of six kinds: **Software product**, **Client work**, **Marketing and content**, **Your own business**, **Research and writing** or **Something else**.
+2. **What kind of project is it?** Choose one of six kinds: **Software product**, **Financial management**, **Content generation**, **Marketing**, **Client work** or **Something else**. The first four are [ready-made spaces](/guide/workspaces#ready-made-spaces): the workspace starts with board columns, starter pages and a job for that kind of work.
 3. **Connect**, with GitHub's logo. After you press **Make the workspace**, this part signs the new workspace in to GitHub on the same page. GitHub is where code is kept. The workspace's agents then work as your GitHub account.
 
 For **Something else**, you can describe the project in a few words. Catervas keeps those words to remember what the project is for.
@@ -19,7 +19,7 @@ The small agent figure beside **Make the workspace** is a list that chooses the 
 
 The kind you chose gives you a short checklist on your workspace's Home, under the message box, called **First steps**. The checklist takes you to a first finished piece of work and shows you the main places. Every checklist starts with three steps: make the workspace, add an agent to it and sign the agent in. Then the checklist shows you **Waiting on you**, a place on the dark bar on the left. In this place, agents ask for your yes before they act.
 
-The last steps depend on the kind of project. For **Client work**, the agent writes a brief for the client into a page. For **Software product**, you connect GitHub and ask for one small change. For **Marketing and content**, you ask for a content plan every week. Each step has a button that takes you to the place where you do it, or does the step where it is, such as **Connect** with GitHub's logo. The step ticks itself when the work is really done. A **First steps** row at the foot of the list beside the dark bar shows your progress from any page.
+The last steps depend on the kind of project. For **Client work**, the agent writes a brief for the client into a page. For **Software product**, you connect GitHub and ask for one small change. For **Financial management**, you connect the service that keeps your books, such as QuickBooks or Harvest, and give the agent a first task with it. For **Content generation**, the agent writes a first draft into a page. For **Marketing**, you switch on the weekly content plan in **Schedule**. Each step has a button that takes you to the place where you do it, or does the step where it is, such as **Connect** with GitHub's logo. The step ticks itself when the work is really done. A **First steps** row at the foot of the list beside the dark bar shows your progress from any page.
 
 The **×** at the top right of the checklist hides it from Home. The **First steps** row stays at the foot of the list beside the dark bar and says **Show**. Press it to show the checklist again. **Choose another**, on the checklist, changes the kind of project.
 
