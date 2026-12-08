@@ -3,7 +3,7 @@ import { HistoryTrim } from "./history-trim.js";
 import type { CardMoves } from "./kanban-moves.js";
 import { WorkspaceMail } from "./email-sources.js";
 import { DomainMail, type DomainMailOptions } from "./domain-mail.js";
-import { EmailJobs } from "./email-jobs.js";
+import { EmailJobs, emailWakeProblem } from "./email-jobs.js";
 import type { EmailWake } from "@catervas/core";
 import type { WorkspaceExports } from "./workspace-exports.js";
 import { VISIBILITY_SIGN_IN, type Visibility } from "./visibility.js";
@@ -655,23 +655,10 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
    * the Outlook mailbox must be connected, or the job would never wake.
    */
   emailWakeProblem(groupId: string, wake: EmailWake, runnerId: string | null): string | null {
-    if (!wake.address) {
-      return this.mail.connected(groupId)
-        ? null
-        : "Connect the workspace's Outlook mailbox on the Email place first, or choose an address of the workspace's own domains.";
-    }
-    const aliases = this.store.mailAliases(groupId);
-    const alias = aliases.find((each) => each.address === wake.address);
-    if (!alias) {
-      return aliases.length === 0
-        ? `${wake.address} is not an address of the workspace's own domains. An Owner adds domains and addresses on the Email place.`
-        : `${wake.address} is not an address of the workspace's own domains. Name one of these: ${aliases.map((each) => each.address).join(", ")}.`;
-    }
-    if (runnerId !== null && alias.readers !== null && !alias.readers.includes(runnerId)) {
-      const name = this.store.getAgent(runnerId)?.spec.name ?? "The agent that runs the job";
-      return `${name} may not read ${wake.address}. An Owner chooses which agents read each address, on the Email place.`;
-    }
-    return null;
+    return emailWakeProblem(this.store, groupId, wake, runnerId, {
+      outlookConnected: (id) => this.mail.connected(id),
+      agentName: (agentId) => this.store.getAgent(agentId)?.spec.name ?? null,
+    });
   }
 
   /**

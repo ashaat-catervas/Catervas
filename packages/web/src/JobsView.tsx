@@ -730,7 +730,8 @@ function WakesUp({
 }) {
   const choice = dayChoice(draft.days);
   const [own, setOwn] = useState(choice === "chosen");
-  const board = useCatervas().kanban[groupId ?? ""];
+  const { kanban, offers } = useCatervas();
+  const board = kanban[groupId ?? ""];
   // The board's columns, for a job that wakes when a card lands in one of them (card kcard_716c18fa97).
   useEffect(() => {
     if (groupId && !board) void store.loadKanban(groupId);
@@ -746,6 +747,12 @@ function WakesUp({
     if (!groupId || !inWorkspace || addresses !== null) return;
     void store.domainAddresses(groupId).then(setAddresses);
   }, [groupId, inWorkspace, addresses]);
+  // Whether the Outlook mailbox can be watched here: Catervas Cloud watches only the own domains (card kcard_41b154077c).
+  const [outlook, setOutlook] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!groupId || !inWorkspace || outlook !== null) return;
+    void store.outlookOffered(groupId).then(setOutlook);
+  }, [groupId, inWorkspace, outlook]);
   const email = draft.email ?? { address: null, folder: "inbox", from: [], subject: [], perHour: 20 };
   const setEmail = (change: Partial<typeof email>) => onChange({ ...draft, email: { ...email, ...change } });
   return (
@@ -762,25 +769,30 @@ function WakesUp({
             <input type="radio" name="wakes" checked={onCard} onChange={() => onChange({ ...draft, cardColumn: columns[0] ?? "To do", pullRequestComment: null, email: null })} />
             When a card lands in a column
           </label>
-          {/* A comment on a pull request wakes a job since 6 December 2026, on a person's own computer (card kcard_716c18fa97). */}
-          <label className="flex items-center gap-1.5">
-            <input
-              type="radio"
-              name="wakes"
-              checked={onComment}
-              onChange={() => onChange({ ...draft, cardColumn: null, pullRequestComment: { repository: null, perHour: 20 }, email: null })}
-            />
-            When someone comments on a pull request
-          </label>
-          <label className="flex items-center gap-1.5">
-            <input
-              type="radio"
-              name="wakes"
-              checked={onEmail}
-              onChange={() => onChange({ ...draft, cardColumn: null, pullRequestComment: null, email: { address: addresses?.[0] ?? null, folder: "inbox", from: [], subject: [], perHour: 20 } })}
-            />
-            When an email arrives
-          </label>
+          {/* A comment on a pull request wakes a job since 6 December 2026, only where Catervas signs in to GitHub: the
+              cloud's workspaces have no GitHub account yet, so it offers neither the choice nor the watch (card kcard_41b154077c). */}
+          {(offers.github || onComment) && (
+            <label className="flex items-center gap-1.5">
+              <input
+                type="radio"
+                name="wakes"
+                checked={onComment}
+                onChange={() => onChange({ ...draft, cardColumn: null, pullRequestComment: { repository: null, perHour: 20 }, email: null })}
+              />
+              When someone comments on a pull request
+            </label>
+          )}
+          {(offers.email || onEmail) && (
+            <label className="flex items-center gap-1.5">
+              <input
+                type="radio"
+                name="wakes"
+                checked={onEmail}
+                onChange={() => onChange({ ...draft, cardColumn: null, pullRequestComment: null, email: { address: addresses?.[0] ?? null, folder: "inbox", from: [], subject: [], perHour: 20 } })}
+              />
+              When an email arrives
+            </label>
+          )}
         </div>
       )}
       {onEmail ? (
@@ -796,7 +808,7 @@ function WakesUp({
                 {address}
               </option>
             ))}
-            <option value="">The Outlook mailbox</option>
+            {(outlook !== false || !email.address) && <option value="">The Outlook mailbox</option>}
           </select>
           {!email.address && (
             <input
@@ -824,7 +836,9 @@ function WakesUp({
           <p className="text-[12px] text-ink-3">
             {email.address
               ? "The job starts the moment an email arrives at this address. The agent that runs it must be one of those allowed to read the address, on the Email place."
-              : "Catervas looks at the Outlook mailbox once a minute."}{" "}
+              : outlook === false
+                ? "Choose an address of the workspace's own domains. An Owner adds them on the Email place."
+                : "Catervas looks at the Outlook mailbox once a minute."}{" "}
             Leave senders or words empty to let every email through. Each email starts one run, at most {email.perHour} in an hour. A run started by an email asks you before it sends an email.
           </p>
         </div>

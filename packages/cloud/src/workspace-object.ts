@@ -45,6 +45,7 @@ import { registerDomainMailRoutes } from "../../daemon/src/domain-mail-routes.js
 import type { Wakeups } from "../../daemon/src/wakeups.js";
 import { ObjectSecrets, vaultKeyBytes } from "./vault.js";
 import { cloudVisibility, usesVisibility, VISIBILITY_TICK_MS } from "./visibility-cloud.js";
+import { EMAIL_JOB_CHECK_MS } from "../../daemon/src/email-jobs.js";
 import { WELCOME_PAGE_EMOJI, WELCOME_PAGE_NAME, welcomePageMarkdown } from "../../daemon/src/welcome-page.js";
 import { createKnowledgeBase } from "../../daemon/src/knowledge-base.js";
 import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
@@ -331,6 +332,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   private domainMailMade: Promise<DomainMail> | null = null;
   /** The alarm's wake-up that looks whether a Visibility reading, report or question is due. */
   private readonly visibilityWakeups: Wakeups;
+  /** The alarm's wake-up that looks again, once a minute, while emails wait for a run of a job that watches them. */
+  private readonly emailJobWakeups: Wakeups;
 
   constructor(ctx: DurableObjectState, env: CloudEnv) {
     super(ctx, env);
@@ -409,6 +412,12 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     }));
     this.visibilityWakeups = this.wakeups.wakeupsFor("visibility", () => this.visibilityTick(), Date.now);
     this.visibilityWakeups.start();
+    this.emailJobWakeups = this.wakeups.wakeupsFor("email-jobs", () => void this.lookForEmailJobs(), Date.now);
+    this.emailJobWakeups.start();
+    // When a run ends, the next email that waits for the job starts its run, as the minute look does on a computer.
+    this.workspace.jobs.on("jobs", () => {
+      if (this.holdsWorkspace() && this.workspace.emailJobs.waiting()) void this.lookForEmailJobs();
+    });
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     // An object woken for any reason carries on with what its notices and jobs were doing.
     if (this.workspace.specOrNull()) this.workspace.boot();
@@ -668,6 +677,7 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       // Emptied already by an earlier forget, in this same run of the object.
     }
     this.visibilityWakeups.close();
+    this.emailJobWakeups.close();
     this.workspace.close();
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, "This workspace was deleted.");
     if (spec) await this.workspace.bytes.removeGroup(spec.id);
@@ -1260,6 +1270,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         mostRowBytes: 1_800_000,
       });
       mail.on("changed", (groupId) => this.tell({ type: "email", groupId }));
+      // New mail starts the jobs that watch its address (card kcard_41b154077c).
+      mail.on("arrived", () => void this.lookForEmailJobs());
       return mail;
     })();
     this.domainMailMade.catch(() => {
@@ -1276,8 +1288,25 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     const spec = this.workspace.specOrNull();
     if (!spec || !this.workspace.store.mailReceivers(spec.id).some((each) => each.accountId === accountId)) return false;
     const taken = await (await this.domainMail()).pushed(spec.id, accountId, authorization);
+    // The runs the email starts begin before the answer, so the object is not put away before them.
+    if (taken) await this.lookForEmailJobs();
     await this.settle();
     return taken;
+  }
+
+  /**
+   * Look at the jobs that wake for each email: start a run for an email that waits, and while emails still wait, as
+   * when a run is going or the hour's limit holds them back, look again in a minute by the alarm (card kcard_41b154077c).
+   */
+  private lookForEmailJobs(): Promise<void> {
+    if (!this.holdsWorkspace()) return Promise.resolve();
+    const look = this.workspace.emailJobs.check().then(() => {
+      if (!this.holdsWorkspace()) return;
+      if (!this.workspace.emailJobs.waiting()) this.emailJobWakeups.clear("look");
+      else if (!this.emailJobWakeups.has("look")) this.emailJobWakeups.set("look", Date.now() + EMAIL_JOB_CHECK_MS);
+    });
+    this.ctx.waitUntil(look);
+    return look;
   }
 
   /** Wake the workspace now and then while it uses Visibility, to look whether something is due. */
