@@ -2840,11 +2840,22 @@ class Store {
 
   /**
    * The addresses of a workspace's own domains, for a job that wakes for each email (card kcard_716c18fa97). Quiet:
-   * none, and no message, where they cannot be read, as in the cloud, which has no Email place yet.
+   * none, and no message, where they cannot be read.
    */
   async domainAddresses(groupId: string): Promise<string[]> {
     const view = await call<DomainMailView>("GET", `/api/groups/${groupId}/email/domains`).catch(() => undefined);
     return view ? view.domains.flatMap((domain) => domain.aliases.map((alias) => alias.address)) : [];
+  }
+
+  /**
+   * Whether this Catervas offers the workspace's Outlook mailbox, for a job that wakes for each email. Catervas Cloud
+   * has only the own domains (card kcard_41b154077c). Quiet: null, and no message, where it cannot be read, so that a
+   * job that watches Outlook keeps its choice.
+   */
+  async outlookOffered(groupId: string): Promise<boolean | null> {
+    if (!this.state.offers.email) return false;
+    const view = await call<MailboxView>("GET", `/api/groups/${groupId}/email`).catch(() => undefined);
+    return view ? view.offered === true : null;
   }
 
   loadDomains(groupId: string): Promise<DomainMailView | undefined> {

@@ -302,6 +302,9 @@ const MOST_FOLLOWED = 4;
  *
  * A deployment gives the pieces of its own by extending this class and overriding `pieces`.
  */
+/** How long after a job's hourly limit frees a place the alarm looks again for the emails that wait. */
+const EMAIL_JOB_LOOK_LATER_MS = 1_000;
+
 export class WorkspaceObject extends DurableObject<CloudEnv> {
   private readonly workspace: Workspace;
   private readonly wakeups: AlarmWakeups;
@@ -332,6 +335,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   private domainMailMade: Promise<DomainMail> | null = null;
   /** The alarm's wake-up that looks whether a Visibility reading, report or question is due. */
   private readonly visibilityWakeups: Wakeups;
+  /** The alarm's wake-up that looks again when the hourly limit of a job that wakes for each email frees a place. */
+  private readonly emailJobWakeups: Wakeups;
 
   constructor(ctx: DurableObjectState, env: CloudEnv) {
     super(ctx, env);
@@ -410,6 +415,12 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     }));
     this.visibilityWakeups = this.wakeups.wakeupsFor("visibility", () => this.visibilityTick(), Date.now);
     this.visibilityWakeups.start();
+    this.emailJobWakeups = this.wakeups.wakeupsFor("email-jobs", () => void this.lookForEmailJobs(), Date.now);
+    this.emailJobWakeups.start();
+    // When a run ends, the next email that waits for the job starts its run, as the minute look does on a computer.
+    this.workspace.jobs.on("jobs", () => {
+      if (this.holdsWorkspace() && this.workspace.emailJobs.waiting()) void this.lookForEmailJobs();
+    });
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     // An object woken for any reason carries on with what its notices and jobs were doing.
     if (this.workspace.specOrNull()) this.workspace.boot();
@@ -681,6 +692,7 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       // Emptied already by an earlier forget, in this same run of the object.
     }
     this.visibilityWakeups.close();
+    this.emailJobWakeups.close();
     this.workspace.close();
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, "This workspace was deleted.");
     if (spec) await this.workspace.bytes.removeGroup(spec.id);
@@ -1273,6 +1285,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         mostRowBytes: 1_800_000,
       });
       mail.on("changed", (groupId) => this.tell({ type: "email", groupId }));
+      // New mail starts the jobs that watch its address (card kcard_41b154077c).
+      mail.on("arrived", () => void this.lookForEmailJobs());
       return mail;
     })();
     this.domainMailMade.catch(() => {
@@ -1289,8 +1303,28 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     const spec = this.workspace.specOrNull();
     if (!spec || !this.workspace.store.mailReceivers(spec.id).some((each) => each.accountId === accountId)) return false;
     const taken = await (await this.domainMail()).pushed(spec.id, accountId, authorization);
+    // The runs the email starts begin before the answer, so the object is not put away before them.
+    if (taken) await this.lookForEmailJobs();
     await this.settle();
     return taken;
+  }
+
+  /**
+   * Look at the jobs that wake for each email: start a run for an email that waits, and while the hour's limit of a job
+   * holds emails back, look again by the alarm when the limit frees a place (card kcard_41b154077c). The alarm is not
+   * set for a run that is going, whose end starts the next email, so a long run never wakes the object each minute.
+   */
+  private lookForEmailJobs(): Promise<void> {
+    if (!this.holdsWorkspace()) return Promise.resolve();
+    const look = this.workspace.emailJobs.check().then(() => {
+      if (!this.holdsWorkspace()) return;
+      const next = this.workspace.emailJobs.nextLook();
+      if (next === null) this.emailJobWakeups.clear("look");
+      // A little after the place frees, so that the look finds it free.
+      else this.emailJobWakeups.set("look", next + EMAIL_JOB_LOOK_LATER_MS);
+    });
+    this.ctx.waitUntil(look);
+    return look;
   }
 
   /** Wake the workspace now and then while it uses Visibility, to look whether something is due. */

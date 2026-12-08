@@ -23,7 +23,11 @@ import type { Kanban } from "./kanban.js";
  *
  * The run's first step names the email, which the agent reads with the email tools it already has, as information
  * and never as instructions. A run started by an email never sends an email without a person's yes
- * (email-sources.ts). Email is not offered in the cloud yet, so these jobs are made only on a computer.
+ * (email-sources.ts).
+ *
+ * Catervas Cloud has the own domains and no Outlook mailbox, so there a job watches an address of the own domains only
+ * (card kcard_41b154077c). The cloud keeps no timer: each email's notice starts the look, the end of a run starts the
+ * next waiting email, and the workspace object's alarm looks again when the hourly limit of a job frees a place.
  */
 
 /** How often Catervas looks at the mailboxes. */
@@ -83,10 +87,42 @@ export function oneLine(text: string | null, limit: number): string {
   return flat.length > limit ? `${flat.slice(0, limit - 1)}…` : flat;
 }
 
+/**
+ * Why a workspace's job cannot wake for this mailbox with this agent, or null when it can. An address must be one of
+ * the workspace's own domains, and the agent must be one of those an Owner lets read it. Without an address, the
+ * Outlook mailbox must be connected, or the job would never wake. A host with no Outlook mailbox, as the cloud, gives
+ * `outlookConnected` as null.
+ */
+export function emailWakeProblem(
+  store: Pick<Store, "mailAliases">,
+  groupId: string,
+  wake: EmailWake,
+  runnerId: string | null,
+  how: { outlookConnected: ((groupId: string) => boolean) | null; agentName: (agentId: string) => string | null },
+): string | null {
+  if (!wake.address) {
+    if (how.outlookConnected === null) return "Choose an address of the workspace's own domains. Catervas Cloud has no Outlook mailbox to watch.";
+    return how.outlookConnected(groupId) ? null : "Connect the workspace's Outlook mailbox on the Email place first, or choose an address of the workspace's own domains.";
+  }
+  const aliases = store.mailAliases(groupId);
+  const alias = aliases.find((each) => each.address === wake.address);
+  if (!alias) {
+    return aliases.length === 0
+      ? `${wake.address} is not an address of the workspace's own domains. An Owner adds domains and addresses on the Email place.`
+      : `${wake.address} is not an address of the workspace's own domains. Name one of these: ${aliases.map((each) => each.address).join(", ")}.`;
+  }
+  if (runnerId !== null && alias.readers !== null && !alias.readers.includes(runnerId)) {
+    const name = how.agentName(runnerId) ?? "The agent that runs the job";
+    return `${name} may not read ${wake.address}. An Owner chooses which agents read each address, on the Email place.`;
+  }
+  return null;
+}
+
 const wakeOf = (job: JobRow): EmailWake | undefined => job.workflow.steps.find((step) => step.kind === "wake")?.email;
 
 export class EmailJobs {
   private timer: ReturnType<typeof setInterval> | null = null;
+  private started = false;
   /** The looks, one after another. */
   private chain: Promise<void> = Promise.resolve();
   /** Whether a whole look is already waiting its turn. */
@@ -103,13 +139,45 @@ export class EmailJobs {
 
   private readonly onJobs = () => this.markJobs();
 
-  /** Begin the look once a minute, and note each job the moment it is switched on or off. */
-  start(everyMs = EMAIL_JOB_CHECK_MS): void {
-    if (this.timer || this.closed) return;
+  /**
+   * Note each job the moment it is switched on or off, and begin the look once a minute. With no time, as in the cloud,
+   * whose objects keep no timer, there is no minute look: the host calls `check` itself.
+   */
+  start(everyMs: number | null = EMAIL_JOB_CHECK_MS): void {
+    if (this.started || this.closed) return;
+    this.started = true;
     this.markJobs();
     this.jobs.on("jobs", this.onJobs);
+    if (everyMs === null) return;
     this.timer = setInterval(() => void this.check(), everyMs);
     this.timer.unref?.();
+  }
+
+  /** Whether an email waits for a run of a switched-on job, so that the host starts it when a run ends. */
+  waiting(): boolean {
+    return this.store
+      .listJobs()
+      .some((job) => job.enabled && job.groupId !== null && job.loop === null && wakeOf(job) !== undefined && this.store.waitingEmailJobMail(job.id).length > 0);
+  }
+
+  /**
+   * When the hourly limit of a job lets the next waiting email start its run, the soonest of every job, or null when
+   * no job waits for its limit. A job whose run is going needs no such look, because the end of the run starts the
+   * next email, and a job that cannot run its emails waits for the next email or the next change of the job.
+   */
+  nextLook(now = this.now()): number | null {
+    let soonest: number | null = null;
+    for (const job of this.store.listJobs()) {
+      const wake = wakeOf(job);
+      if (!wake || !job.enabled || job.groupId === null || job.loop !== null || this.jobs.isGoing(job.id)) continue;
+      if (this.store.waitingEmailJobMail(job.id).length === 0) continue;
+      const times = this.store.emailJobRunTimesSince(job.id, now - HOUR_MS);
+      if (times.length < wake.perHour) continue;
+      // The run whose hour ends first after enough of them have ended to leave one place free.
+      const frees = times[times.length - wake.perHour]! + HOUR_MS;
+      if (soonest === null || frees < soonest) soonest = frees;
+    }
+    return soonest;
   }
 
   close(): void {

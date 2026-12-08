@@ -1045,6 +1045,13 @@ export class WorkspaceData {
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM email_job_mail WHERE job_id = ? AND state = 'started' AND seen_at >= ?`).get(jobId, since) as { n: number }).n;
   }
 
+  /** When the runs that a job's emails started since a moment began, oldest first, to learn when its hourly limit frees a place. */
+  emailJobRunTimesSince(jobId: string, since: number): number[] {
+    return (this.db.prepare(`SELECT seen_at FROM email_job_mail WHERE job_id = ? AND state = 'started' AND seen_at >= ? ORDER BY seen_at`).all(jobId, since) as { seen_at: number }[]).map(
+      (row) => row.seen_at,
+    );
+  }
+
   /** An email's run began. `at` counts towards the job's hourly limit. */
   startEmailJobMail(jobId: string, messageId: string, runId: string, at: number): void {
     this.db.prepare(`UPDATE email_job_mail SET state = 'started', run_id = ?, seen_at = ? WHERE job_id = ? AND message_id = ?`).run(runId, at, jobId, messageId);

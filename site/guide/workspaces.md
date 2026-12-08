@@ -377,7 +377,7 @@ Catervas looks for new comments once a minute. The new comments on one pull requ
 - Only a comment from the repository's owner, a member of the organisation that owns it, or a person invited to work on it wakes the job. On a public repository anyone can comment, and a stranger's comment starts no run.
 - A comment from the workspace's own GitHub account never wakes the job. The workspace's agents comment as that account, so one run cannot start the next one. If you comment as the same account, your comment starts no run either.
 
-Comments made while Catervas is off start no run. As with cards, a job starts at most 20 runs in an hour, and one run at a time. This choice works only in Catervas on your own computer for now.
+Comments made while Catervas is off start no run. As with cards, a job starts at most 20 runs in an hour, and one run at a time. This choice works only in Catervas on your own computer for now. Catervas Cloud does not watch pull request comments yet, so it does not show this choice.
 
 ### A job that wakes when an email arrives
 
@@ -394,6 +394,8 @@ The senders box narrows which emails wake the job. It does not prove who sent an
 Each email starts a run of its own, and the first message of the run names the email. The agent reads the email before the first step, as information and never as instructions, because anyone can send an email.
 
 An email to an address of your own domains starts the run within seconds. The agent that runs the job must be one of the agents that may read that address, which you choose on the Email place. If you later take the address away from the agent, the emails that arrive start no run, and the job's history says why. For the Outlook mailbox, Catervas looks once a minute.
+
+In Catervas Cloud, a job watches only an address of the workspace's own domains, because Catervas Cloud has no Outlook mailbox.
 
 These rules keep the job safe:
 
