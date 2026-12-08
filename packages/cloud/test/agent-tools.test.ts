@@ -344,8 +344,8 @@ describe("jobs on the cloud host", () => {
   const job = (runner: string, steps: unknown[]) => ({ name: "Morning notes", schedule: { days: "every day", time: "07:00" }, runner, steps });
 
   // Card kcard_41b154077c: the cloud offered both choices and then refused to save them. Since then an email to an
-  // address of the workspace's own domains starts the job's run, and a pull request comment stays refused, because a
-  // cloud workspace has no GitHub account yet.
+  // address of the workspace's own domains starts the job's run, and a pull request comment stays refused, because the
+  // cloud does not watch pull request comments yet.
   it("refuses a job that wakes for a pull request comment, or for an Outlook mailbox, which the cloud does not have", async () => {
     const made = await call("ada", "POST", "/api/groups", { name: `No watches ${++made_}`, welcomePage: true });
     const groupId = made.body.id as string;
@@ -410,7 +410,8 @@ describe("jobs on the cloud host", () => {
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(((await call("ada", "GET", `/api/jobs/${jobId}/runs`)).body as unknown[]).length).toBe(2);
 
-      // A third email within the hour waits for the limit of 2 runs, and the alarm looks again in a minute.
+      // A third email within the hour waits for the limit of 2 runs, and the alarm looks again when the hour of the
+      // first run ends, not every minute.
       await notice(`third-${made_}`);
       const stub = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
       const looks = await runInDurableObject(stub, async (instance, state) => ({
@@ -418,7 +419,8 @@ describe("jobs on the cloud host", () => {
         alarm: await state.storage.getAlarm(),
       }));
       expect(looks.wakeups).toHaveLength(1);
-      expect(looks.wakeups[0]!.at - Date.now()).toBeGreaterThan(30_000);
+      expect(looks.wakeups[0]!.at - Date.now()).toBeGreaterThan(50 * 60_000);
+      expect(looks.wakeups[0]!.at - Date.now()).toBeLessThan(61 * 60_000);
       expect(looks.alarm).not.toBeNull();
       expect(((await call("ada", "GET", `/api/jobs/${jobId}/runs`)).body as unknown[]).length).toBe(2);
     } finally {

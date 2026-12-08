@@ -26,8 +26,8 @@ import type { Kanban } from "./kanban.js";
  * (email-sources.ts).
  *
  * Catervas Cloud has the own domains and no Outlook mailbox, so there a job watches an address of the own domains only
- * (card kcard_41b154077c). The cloud keeps no timer: each email's notice starts the look, and the workspace object's
- * alarm looks again once a minute while emails wait for a run, as the minute look does on a computer.
+ * (card kcard_41b154077c). The cloud keeps no timer: each email's notice starts the look, the end of a run starts the
+ * next waiting email, and the workspace object's alarm looks again when the hourly limit of a job frees a place.
  */
 
 /** How often Catervas looks at the mailboxes. */
@@ -153,11 +153,31 @@ export class EmailJobs {
     this.timer.unref?.();
   }
 
-  /** Whether an email waits for a run of a switched-on job, so that the host looks again soon. */
+  /** Whether an email waits for a run of a switched-on job, so that the host starts it when a run ends. */
   waiting(): boolean {
     return this.store
       .listJobs()
       .some((job) => job.enabled && job.groupId !== null && job.loop === null && wakeOf(job) !== undefined && this.store.waitingEmailJobMail(job.id).length > 0);
+  }
+
+  /**
+   * When the hourly limit of a job lets the next waiting email start its run, the soonest of every job, or null when
+   * no job waits for its limit. A job whose run is going needs no such look, because the end of the run starts the
+   * next email, and a job that cannot run its emails waits for the next email or the next change of the job.
+   */
+  nextLook(now = this.now()): number | null {
+    let soonest: number | null = null;
+    for (const job of this.store.listJobs()) {
+      const wake = wakeOf(job);
+      if (!wake || !job.enabled || job.groupId === null || job.loop !== null || this.jobs.isGoing(job.id)) continue;
+      if (this.store.waitingEmailJobMail(job.id).length === 0) continue;
+      const times = this.store.emailJobRunTimesSince(job.id, now - HOUR_MS);
+      if (times.length < wake.perHour) continue;
+      // The run whose hour ends first after enough of them have ended to leave one place free.
+      const frees = times[times.length - wake.perHour]! + HOUR_MS;
+      if (soonest === null || frees < soonest) soonest = frees;
+    }
+    return soonest;
   }
 
   close(): void {

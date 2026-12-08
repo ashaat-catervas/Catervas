@@ -45,7 +45,6 @@ import { registerDomainMailRoutes } from "../../daemon/src/domain-mail-routes.js
 import type { Wakeups } from "../../daemon/src/wakeups.js";
 import { ObjectSecrets, vaultKeyBytes } from "./vault.js";
 import { cloudVisibility, usesVisibility, VISIBILITY_TICK_MS } from "./visibility-cloud.js";
-import { EMAIL_JOB_CHECK_MS } from "../../daemon/src/email-jobs.js";
 import { WELCOME_PAGE_EMOJI, WELCOME_PAGE_NAME, welcomePageMarkdown } from "../../daemon/src/welcome-page.js";
 import { createKnowledgeBase } from "../../daemon/src/knowledge-base.js";
 import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
@@ -302,6 +301,9 @@ const MOST_FOLLOWED = 4;
  *
  * A deployment gives the pieces of its own by extending this class and overriding `pieces`.
  */
+/** How long after a job's hourly limit frees a place the alarm looks again for the emails that wait. */
+const EMAIL_JOB_LOOK_LATER_MS = 1_000;
+
 export class WorkspaceObject extends DurableObject<CloudEnv> {
   private readonly workspace: Workspace;
   private readonly wakeups: AlarmWakeups;
@@ -332,7 +334,7 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   private domainMailMade: Promise<DomainMail> | null = null;
   /** The alarm's wake-up that looks whether a Visibility reading, report or question is due. */
   private readonly visibilityWakeups: Wakeups;
-  /** The alarm's wake-up that looks again, once a minute, while emails wait for a run of a job that watches them. */
+  /** The alarm's wake-up that looks again when the hourly limit of a job that wakes for each email frees a place. */
   private readonly emailJobWakeups: Wakeups;
 
   constructor(ctx: DurableObjectState, env: CloudEnv) {
@@ -1295,15 +1297,18 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   }
 
   /**
-   * Look at the jobs that wake for each email: start a run for an email that waits, and while emails still wait, as
-   * when a run is going or the hour's limit holds them back, look again in a minute by the alarm (card kcard_41b154077c).
+   * Look at the jobs that wake for each email: start a run for an email that waits, and while the hour's limit of a job
+   * holds emails back, look again by the alarm when the limit frees a place (card kcard_41b154077c). The alarm is not
+   * set for a run that is going, whose end starts the next email, so a long run never wakes the object each minute.
    */
   private lookForEmailJobs(): Promise<void> {
     if (!this.holdsWorkspace()) return Promise.resolve();
     const look = this.workspace.emailJobs.check().then(() => {
       if (!this.holdsWorkspace()) return;
-      if (!this.workspace.emailJobs.waiting()) this.emailJobWakeups.clear("look");
-      else if (!this.emailJobWakeups.has("look")) this.emailJobWakeups.set("look", Date.now() + EMAIL_JOB_CHECK_MS);
+      const next = this.workspace.emailJobs.nextLook();
+      if (next === null) this.emailJobWakeups.clear("look");
+      // A little after the place frees, so that the look finds it free.
+      else this.emailJobWakeups.set("look", next + EMAIL_JOB_LOOK_LATER_MS);
     });
     this.ctx.waitUntil(look);
     return look;

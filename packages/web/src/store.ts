@@ -2848,13 +2848,14 @@ class Store {
   }
 
   /**
-   * Whether this Catervas offers the workspace's Outlook mailbox, for a job that wakes for each email. Quiet: false, and
-   * no message, where it cannot be read. Catervas Cloud has only the own domains (card kcard_41b154077c).
+   * Whether this Catervas offers the workspace's Outlook mailbox, for a job that wakes for each email. Catervas Cloud
+   * has only the own domains (card kcard_41b154077c). Quiet: null, and no message, where it cannot be read, so that a
+   * job that watches Outlook keeps its choice.
    */
-  async outlookOffered(groupId: string): Promise<boolean> {
+  async outlookOffered(groupId: string): Promise<boolean | null> {
     if (!this.state.offers.email) return false;
     const view = await call<MailboxView>("GET", `/api/groups/${groupId}/email`).catch(() => undefined);
-    return view?.offered === true;
+    return view ? view.offered === true : null;
   }
 
   loadDomains(groupId: string): Promise<DomainMailView | undefined> {

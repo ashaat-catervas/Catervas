@@ -750,9 +750,13 @@ function WakesUp({
   // Whether the Outlook mailbox can be watched here: Catervas Cloud watches only the own domains (card kcard_41b154077c).
   const [outlook, setOutlook] = useState<boolean | null>(null);
   useEffect(() => {
-    if (!groupId || !inWorkspace || outlook !== null) return;
-    void store.outlookOffered(groupId).then(setOutlook);
-  }, [groupId, inWorkspace, outlook]);
+    if (!groupId || !inWorkspace) return;
+    let live = true;
+    void store.outlookOffered(groupId).then((offered) => live && setOutlook(offered));
+    return () => {
+      live = false;
+    };
+  }, [groupId, inWorkspace]);
   const email = draft.email ?? { address: null, folder: "inbox", from: [], subject: [], perHour: 20 };
   const setEmail = (change: Partial<typeof email>) => onChange({ ...draft, email: { ...email, ...change } });
   return (
@@ -769,8 +773,8 @@ function WakesUp({
             <input type="radio" name="wakes" checked={onCard} onChange={() => onChange({ ...draft, cardColumn: columns[0] ?? "To do", pullRequestComment: null, email: null })} />
             When a card lands in a column
           </label>
-          {/* A comment on a pull request wakes a job since 6 December 2026, only where Catervas signs in to GitHub: the
-              cloud's workspaces have no GitHub account yet, so it offers neither the choice nor the watch (card kcard_41b154077c). */}
+          {/* A comment on a pull request wakes a job since 6 December 2026, only where Catervas signs in to GitHub from
+              the computer: Catervas Cloud does not watch pull request comments yet, so it does not offer the choice (card kcard_41b154077c). */}
           {(offers.github || onComment) && (
             <label className="flex items-center gap-1.5">
               <input
