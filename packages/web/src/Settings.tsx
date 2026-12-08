@@ -1,5 +1,14 @@
 import { GitHubMark } from "./WorkspaceGitHub";
-import { ConnectorsSymbol, SkillsSymbol } from "./placeSymbols";
+import {
+  AgentProgramSymbol,
+  ConnectorsSymbol,
+  DetailsSymbol,
+  GeneralSymbol,
+  InstructionsSymbol,
+  ManageSymbol,
+  SafetySymbol,
+  SkillsSymbol,
+} from "./placeSymbols";
 import {
   Box,
   ChevronRight,
@@ -98,13 +107,13 @@ export const CLOUD_ACCESS_WORDS =
 
 /** Settings are split into these few sections, so only one short set of cards shows at a time. */
 const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode }[] = [
-  { id: "details", label: "Details", icon: <Info size={15} aria-hidden /> },
-  { id: "general", label: "General", icon: <Settings2 size={15} aria-hidden /> },
-  { id: "instructions", label: "Instructions", icon: <FileText size={15} aria-hidden /> },
+  { id: "details", label: "Details", icon: <DetailsSymbol size={17} /> },
+  { id: "general", label: "General", icon: <GeneralSymbol size={17} /> },
+  { id: "instructions", label: "Instructions", icon: <InstructionsSymbol size={17} /> },
   { id: "access", label: "Access", icon: <ConnectorsSymbol size={17} /> },
-  { id: "harness", label: "Agent program", icon: <SlidersHorizontal size={15} aria-hidden /> },
-  { id: "safety", label: "Safety", icon: <ShieldCheck size={15} aria-hidden /> },
-  { id: "manage", label: "Manage", icon: <Copy size={15} aria-hidden /> },
+  { id: "harness", label: "Agent program", icon: <AgentProgramSymbol size={17} /> },
+  { id: "safety", label: "Safety", icon: <SafetySymbol size={17} /> },
+  { id: "manage", label: "Manage", icon: <ManageSymbol size={17} /> },
 ];
 
 export function Settings({

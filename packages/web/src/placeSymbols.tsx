@@ -380,3 +380,160 @@ export function SkillsSymbol(props: SymbolProps) {
     />
   );
 }
+
+/*
+ * The sections of an agent's settings (owner, 7 December 2026: "only Access is coloured, the rest are grey"). Each
+ * section has a symbol in the style of the places, in a colour of its own, and no two sections next to each other
+ * share a hue. Access keeps the magenta plug of the connectors.
+ */
+
+/** Details: a blue circle with the letter i cut out. */
+export function DetailsSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={<circle cx="12" cy="12" r="10" />}
+      cut={
+        <>
+          <path d="M12 11.2v5.6" strokeWidth="2.4" />
+          <circle cx="12" cy="7.5" r="1.5" fill="#000" stroke="none" />
+        </>
+      }
+      body={
+        <>
+          <circle cx="12" cy="12" r="10" fill={COLOURS.blue} />
+        </>
+      }
+    />
+  );
+}
+
+const GEAR_TEETH = [0, 45, 90, 135, 180, 225, 270, 315].map((turn) => (
+  <rect key={turn} x="10.1" y="1.4" width="3.8" height="5" rx="1.1" transform={`rotate(${turn} 12 12)`} />
+));
+
+/** General: a lime gear with a pale hub and its axle hole cut out. */
+export function GeneralSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={
+        <>
+          <circle cx="12" cy="12" r="7.4" />
+          {GEAR_TEETH}
+        </>
+      }
+      cut={<circle cx="12" cy="12" r="2.3" fill="#000" stroke="none" />}
+      body={
+        <>
+          <g fill={COLOURS.lime}>
+            <circle cx="12" cy="12" r="7.4" />
+            {GEAR_TEETH}
+          </g>
+          <circle cx="12" cy="12" r="4.5" fill={COLOURS.limeLight} />
+        </>
+      }
+    />
+  );
+}
+
+/** Instructions: a violet clipboard with a pale clip and three lines of writing cut out. */
+export function InstructionsSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={
+        <>
+          <rect x="3.8" y="3.6" width="16.4" height="18.9" rx="2.6" />
+          <rect x="7.8" y="1.5" width="8.4" height="4.6" rx="1.5" />
+        </>
+      }
+      cut={<path d="M8 11.2h8M8 14.8h8M8 18.4h4.6" strokeWidth="1.9" />}
+      body={
+        <>
+          <rect x="3.8" y="3.6" width="16.4" height="18.9" rx="2.6" fill={COLOURS.violet} />
+          <rect x="7.8" y="1.5" width="8.4" height="4.6" rx="1.5" fill={COLOURS.violetLight} />
+        </>
+      }
+    />
+  );
+}
+
+/** Agent program: three pale orange sliders with solid orange knobs, a hole cut through each knob. */
+export function AgentProgramSymbol(props: SymbolProps) {
+  const tracks = [5, 12, 19];
+  const knobs: [number, number][] = [
+    [8, 5],
+    [16, 12],
+    [10, 19],
+  ];
+  return (
+    <CutSymbol
+      {...props}
+      keep={
+        <>
+          {tracks.map((y) => (
+            <rect key={y} x="2" y={y - 1.4} width="20" height="2.8" rx="1.4" />
+          ))}
+          {knobs.map(([x, y]) => (
+            <circle key={y} cx={x} cy={y} r="3.3" />
+          ))}
+        </>
+      }
+      cut={knobs.map(([x, y]) => (
+        <circle key={y} cx={x} cy={y} r="1.1" fill="#000" stroke="none" />
+      ))}
+      body={
+        <>
+          {tracks.map((y) => (
+            <rect key={y} x="2" y={y - 1.4} width="20" height="2.8" rx="1.4" fill={COLOURS.orangeLight} />
+          ))}
+          {knobs.map(([x, y]) => (
+            <circle key={y} cx={x} cy={y} r="3.3" fill={COLOURS.orange} />
+          ))}
+        </>
+      }
+    />
+  );
+}
+
+const SHIELD = "M12 1.6 20.6 4.9v6.3c0 5.4-3.6 9.7-8.6 11.2-5-1.5-8.6-5.8-8.6-11.2V4.9z";
+
+/** Safety: a green shield, its right half pale, with a tick cut out. */
+export function SafetySymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={<path d={SHIELD} />}
+      cut={<path d="M8 12.1l2.8 2.8 5.4-5.6" strokeWidth="2.3" />}
+      body={
+        <>
+          <path d={SHIELD} fill={COLOURS.green} />
+          <path d="M12 1.6 20.6 4.9v6.3c0 5.4-3.6 9.7-8.6 11.2z" fill={COLOURS.greenLight} />
+        </>
+      }
+    />
+  );
+}
+
+/** Manage: two indigo cards, one copied from the other, with a gap cut around the front card. */
+export function ManageSymbol(props: SymbolProps) {
+  return (
+    <CutSymbol
+      {...props}
+      keep={
+        <>
+          <rect x="2" y="2" width="13.4" height="13.4" rx="2.6" />
+          <rect x="8.6" y="8.6" width="13.4" height="13.4" rx="2.6" />
+        </>
+      }
+      cut={<rect x="8.6" y="8.6" width="13.4" height="13.4" rx="2.6" strokeWidth="2.4" />}
+      body={
+        <>
+          <rect x="2" y="2" width="13.4" height="13.4" rx="2.6" fill={COLOURS.indigoLight} />
+          <rect x="8.6" y="8.6" width="13.4" height="13.4" rx="2.6" fill={COLOURS.indigo} />
+        </>
+      }
+    />
+  );
+}
