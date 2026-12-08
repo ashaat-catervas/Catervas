@@ -149,6 +149,69 @@ describe("the Design System's tools", () => {
     expect((read.data!.items as { html: string }[])[0]!.html).toContain("<button");
   });
 
+  it("keep speeds and easings for small movements as CSS variables in Animations, and ask for them until there are some", async () => {
+    const before = await tool("write_design_system", { section: "spacing", items: [{ name: "Tiny", value: "2px" }] });
+    expect(before.data!.nextStep).toContain('kind "speed"');
+    const answer = await tool("write_design_system", {
+      section: "animations",
+      items: [
+        { name: "Fast", kind: "speed", value: "120ms", usage: "Hover and press" },
+        { name: "Slow", kind: "speed", duration: "0.4s" },
+        { name: "Ease out", kind: "easing", value: "cubic-bezier(0.2, 0, 0, 1)" },
+        { name: "Odd", kind: "speed", value: "quick" },
+        { name: "Bump", kind: "easing", value: "bounce" },
+      ],
+    });
+    expect(answer.data!.saved).toEqual(["Fast", "Slow", "Ease out"]);
+    expect(answer.data!.problems).toEqual([expect.stringMatching(/"Odd": a speed needs value/), expect.stringMatching(/"Bump": an easing needs value/)]);
+    expect(answer.data!.nextStep).not.toContain('kind "speed"');
+    const read = await tool("read_design_system", {});
+    expect(read.data!.css).toContain("--ds-motion-fast: 120ms;");
+    expect(read.data!.css).toContain("--ds-motion-slow: 0.4s;");
+    expect(read.data!.css).toContain("--ds-ease-out: cubic-bezier(0.2, 0, 0, 1);");
+    // An animation's own duration is free text and never becomes a variable.
+    expect(read.data!.css).not.toContain("200ms");
+    const items = (read.data!.sections as Record<string, { items: Record<string, unknown>[] }>).animations.items;
+    expect(items.find((item) => item.name === "Fast")).toMatchObject({ kind: "speed", value: "120ms", variable: "var(--ds-motion-fast)", usage: "Hover and press" });
+    expect(items.find((item) => item.name === "Ease out")).toMatchObject({ kind: "easing", variable: "var(--ds-ease-out)" });
+    expect(items.find((item) => item.name === "Fade in")).not.toHaveProperty("variable");
+    // A speed is a value, not code, so it has no preview in the closed frame.
+    const view = await client.call<DesignSystemView>("GET", base());
+    const fast = view.entries.find((entry) => entry.name === "Fast")!;
+    expect(fast.data).toEqual({ kind: "speed", value: "120ms", usage: "Hover and press" });
+    expect((await raw("GET", `${base()}/frame/${fast.id}`)).status).toBe(404);
+  });
+
+  it("name each movement in saved code whose time or easing is not a speed or an easing of the design system", async () => {
+    const answer = await tool("write_design_system", {
+      section: "components",
+      items: [
+        {
+          name: "Moving card",
+          html: "<div class='m' style='transition: opacity 0.3s ease-in'>Hi</div><span style=\"animation: spin 1s linear infinite\"></span>",
+          css: ".m { transition: transform var(--ds-motion-fast) var(--ds-ease-out), box-shadow 120ms cubic-bezier(0.2,0,0,1); } .n { transition: none; animation-duration: 0s; }",
+        },
+      ],
+    });
+    expect(answer.data!.motionOutside).toEqual([
+      "Moving card: transition: opacity 0.3s ease-in (outside: 0.3s, ease-in)",
+      "Moving card: animation: spin 1s linear infinite (outside: 1s, linear)",
+    ]);
+    expect(answer.data!.nextStep).toMatch(/^The movements in motionOutside use a time or an easing that is not a speed/);
+    const fixed = await tool("write_design_system", { section: "components", items: [{ name: "Moving card", html: "<div class='m'>Hi</div>" }] });
+    expect(fixed.data).not.toHaveProperty("motionOutside");
+  });
+
+  it("still ask for an animation to show when a design system holds only speeds and easings, and ask for speeds on a read too", async () => {
+    const made = await tool("write_design_system", { system: "Motion only", create: true, section: "animations", items: [{ name: "Fast", kind: "speed", value: "100ms" }] });
+    expect(made.data!.emptySections).toContain("Animations");
+    await tool("write_design_system", { system: "Motion only", section: "components", items: [{ name: "Box", html: "<div>Box</div>" }] });
+    const read = await tool("read_design_system", { system: "Motion only" });
+    expect(read.data!.nextStep).toContain('kind "easing"');
+    const all = await client.call<DesignLibraryView>("GET", library());
+    await raw("DELETE", `${library()}/${all.systems.find((each) => each.name === "Motion only")!.id}`);
+  });
+
   it("remove items by name", async () => {
     await tool("write_design_system", { section: "spacing", items: [{ name: "Small", value: "4px" }, { name: "Large", value: "24px" }] });
     const answer = await tool("write_design_system", { section: "spacing", remove: ["Large"] });
@@ -392,10 +455,20 @@ describe("the design's values as CSS", () => {
     const css = designCss([
       entry("typography", "Body", { family: "'Inter', sans-serif", size: "15px", weight: "400" }),
       entry("strokes", "Hairline", { width: "1px" }),
+      entry("animations", "Fast", { kind: "speed", value: "120ms" }),
+      entry("animations", "Motion slow", { kind: "speed", value: "400ms" }),
+      entry("animations", "Ease out", { kind: "easing", value: "ease-out" }),
+      entry("animations", "Standard", { kind: "easing", value: "cubic-bezier(0.2, 0, 0, 1)" }),
+      entry("animations", "Fade in", { html: "<p>Hi</p>", duration: "250ms", easing: "ease-in" }),
       entry("assets", "Inter", { kind: "font", family: "'Inter'", dataUrl: "data:font/woff2;base64,AAAA" }),
     ]);
     expect(css).toContain("@font-face { font-family: 'Inter'; src: url(\"data:font/woff2;base64,AAAA\");");
     expect(css).toContain(".ds-text-body { font-family: 'Inter', sans-serif; font-size: 15px; font-weight: 400; }");
     expect(css).toContain("--ds-stroke-hairline: 1px solid currentColor;");
+    expect(css).toContain("--ds-motion-fast: 120ms;");
+    expect(css).toContain("--ds-motion-slow: 400ms;");
+    expect(css).toContain("--ds-ease-out: ease-out;");
+    expect(css).toContain("--ds-ease-standard: cubic-bezier(0.2, 0, 0, 1);");
+    expect(css).not.toContain("250ms");
   });
 });

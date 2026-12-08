@@ -12,6 +12,11 @@ import {
   call,
   CODE_SECTIONS,
   contrast,
+  easingCurve,
+  isCodeEntry,
+  motionKindOf,
+  motionVariable,
+  type MotionKind,
   contrastGrade,
   DEVICE_WIDTHS,
   fontFaces,
@@ -92,7 +97,7 @@ function OneDesignSystem({ group, systemId, onBack }: { group: GroupView; system
   });
   const [theme, setTheme] = useState<PreviewTheme>("light");
   const [viewing, setViewing] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ section: DesignSection; id: string | null } | null>(null);
+  const [editing, setEditing] = useState<{ section: DesignSection; id: string | null; kind?: MotionKind } | null>(null);
   const [laying, setLaying] = useState<{ id: string | null } | null>(null);
   const [allComments, setAllComments] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -226,7 +231,7 @@ function OneDesignSystem({ group, systemId, onBack }: { group: GroupView; system
               section={section}
               onSection={setSection}
               onView={setViewing}
-              onEdit={(id) => setEditing({ section, id })}
+              onEdit={(id, kind) => setEditing({ section, id, kind })}
               onLay={(id) => setLaying({ id })}
               onEditForm={() => setEditing({ section, id: null })}
             />
@@ -234,7 +239,7 @@ function OneDesignSystem({ group, systemId, onBack }: { group: GroupView; system
         </div>
       )}
       {viewed && <Viewer {...shared} entry={viewed} onClose={() => setViewing(null)} onEdit={() => setEditing({ section: viewed.section, id: viewed.id })} onLay={() => setLaying({ id: viewed.id })} />}
-      {editing && <EditorSheet {...shared} section={editing.section} id={editing.id} onClose={() => setEditing(null)} onSaved={(entry) => (setEditing(null), entry && CODE_SECTIONS.includes(entry.section) && setViewing(entry.id))} />}
+      {editing && <EditorSheet {...shared} section={editing.section} id={editing.id} kind={editing.kind} onClose={() => setEditing(null)} onSaved={(entry) => (setEditing(null), entry && isCodeEntry(entry) && setViewing(entry.id))} />}
       {laying && <CanvasSheet {...shared} id={laying.id} onClose={() => setLaying(null)} onSaved={(entry) => (setLaying(null), setSection("mockups"), setViewing(entry.id))} />}
       {allComments && (
         <AllComments
@@ -247,7 +252,7 @@ function OneDesignSystem({ group, systemId, onBack }: { group: GroupView; system
               const entry = view.entries.find((each) => each.id === target);
               if (!entry) return;
               setSection(entry.section);
-              if (CODE_SECTIONS.includes(entry.section)) setViewing(entry.id);
+              if (isCodeEntry(entry)) setViewing(entry.id);
               else setEditing({ section: entry.section, id: entry.id });
             }
           }}
@@ -449,7 +454,7 @@ function SectionView(
     section: DesignSection;
     onSection: (section: DesignSection) => void;
     onView: (id: string) => void;
-    onEdit: (id: string | null) => void;
+    onEdit: (id: string | null, kind?: MotionKind) => void;
     onLay: (id: string | null) => void;
     onEditForm: () => void;
   },
@@ -457,6 +462,9 @@ function SectionView(
   const { view, section } = props;
   const info = sectionInfo(section);
   const entries = view.entries.filter((entry) => entry.section === section);
+  // Animations holds speeds and easings for small movements beside the animations of code (card kcard_2ba4a8ff5f).
+  const motion = entries.filter((entry) => motionKindOf(entry) !== null);
+  const code = entries.filter((entry) => isCodeEntry(entry));
   const form = section === "overview" || section === "voice";
   return (
     <>
@@ -476,6 +484,16 @@ function SectionView(
                 Lay out components
               </Button>
             )}
+            {section === "animations" && (
+              <>
+                <Button variant="plain" icon={<Plus size={14} aria-hidden />} onClick={() => props.onEdit(null, "speed")}>
+                  Add speed
+                </Button>
+                <Button variant="plain" icon={<Plus size={14} aria-hidden />} onClick={() => props.onEdit(null, "easing")}>
+                  Add easing
+                </Button>
+              </>
+            )}
             <Button variant="plain" icon={<Plus size={14} aria-hidden />} onClick={() => props.onEdit(null)}>
               Add {info.one}
             </Button>
@@ -494,8 +512,16 @@ function SectionView(
           {(entry) => <TokenCard view={view} entry={entry} onOpen={() => props.onEdit(entry.id)} />}
         </Reorderable>
       )}
-      {CODE_SECTIONS.includes(section) && entries.length > 0 && (
-        <Reorderable {...props} entries={entries} grid>
+      {section === "animations" && motion.length > 0 && (
+        <section aria-label="Speeds and easings" className="space-y-2">
+          <h4 className="text-[13px] font-medium text-ink-2">Speeds and easings for small movements</h4>
+          <Reorderable {...props} entries={motion} grid>
+            {(entry) => <TokenCard view={view} entry={entry} onOpen={() => props.onEdit(entry.id)} />}
+          </Reorderable>
+        </section>
+      )}
+      {CODE_SECTIONS.includes(section) && code.length > 0 && (
+        <Reorderable {...props} entries={code} grid>
           {(entry) => <CodeCard {...props} entry={entry} onOpen={() => props.onView(entry.id)} />}
         </Reorderable>
       )}
@@ -729,9 +755,56 @@ function TokenCard({ view, entry, onOpen }: { view: DesignSystemView; entry: Des
           </div>
         </>,
       );
+    case "animations": {
+      const kind = motionKindOf(entry);
+      if (!kind) return shell(<div className="p-3">{head}</div>);
+      const value = text(d.value);
+      const variable = `var(${motionVariable(kind, entry.slug)})`;
+      return shell(
+        <>
+          <MotionSample kind={kind} value={value} />
+          <div className="space-y-0.5 p-3">
+            {head}
+            <p className="font-mono text-[11px] text-ink-3">{value}</p>
+            {usageOf(entry) && <p className="text-[12px] text-ink-2">{usageOf(entry)}</p>}
+          </div>
+        </>,
+        <div className="flex flex-wrap gap-1 px-2 pb-2">
+          <Copyable value={variable} />
+        </div>,
+      );
+    }
     default:
       return shell(<div className="p-3">{head}</div>);
   }
+}
+
+/**
+ * A speed or an easing, drawn. A dot crosses a track at that speed or along that curve, but only while the pointer
+ * is over the card or the card has the focus, never by itself, and not at all when the computer asks for less motion.
+ */
+function MotionSample({ kind, value }: { kind: MotionKind; value: string }) {
+  const curve = kind === "easing" ? easingCurve(value) : null;
+  const style = kind === "speed" ? { transitionDuration: value, transitionTimingFunction: "ease-out" } : { transitionDuration: "800ms", transitionTimingFunction: value };
+  return (
+    <div className="relative flex h-28 flex-col justify-center bg-sunken px-4">
+      {curve && (
+        <svg aria-hidden viewBox="-4 -24 108 148" className="absolute right-3 top-2 h-24 w-16 text-ink-3" fill="none">
+          <path d="M0 100 L100 100 M0 100 L0 0" stroke="currentColor" strokeOpacity="0.3" strokeWidth="1" />
+          <path d={`M0 100 C${curve[0] * 100} ${100 - curve[1] * 100} ${curve[2] * 100} ${100 - curve[3] * 100} 100 0`} stroke="currentColor" strokeWidth="2.5" />
+        </svg>
+      )}
+      <div className={`flex flex-col gap-3 ${curve ? "mr-20" : ""}`}>
+        <span aria-hidden className="relative h-1 rounded-full bg-line">
+          <span
+            className="absolute -top-1.5 left-0 size-4 rounded-full bg-work transition-[left] group-hover:left-[calc(100%-1rem)] group-focus-within:left-[calc(100%-1rem)] motion-reduce:transition-none"
+            style={style}
+          />
+        </span>
+        <span className="text-[11px] text-ink-3">{kind === "speed" ? "Point at the card to see this speed" : "Point at the card to see this easing"}</span>
+      </div>
+    </div>
+  );
 }
 
 function ContrastChip({ label, ratio }: { label: string; ratio: number }) {
@@ -1514,6 +1587,18 @@ const ENTRY_FIELDS: Partial<Record<DesignSection, FieldSpec[]>> = {
   ],
 };
 
+/** The fields of a speed or an easing, the Animations items that are values for small movements. */
+const MOTION_FIELDS: Record<MotionKind, FieldSpec[]> = {
+  speed: [
+    { key: "value", label: "Duration", kind: "text", hint: "A time, such as 120ms or 0.2s" },
+    { key: "usage", label: "When to use it", kind: "area", hint: "Such as hover and press" },
+  ],
+  easing: [
+    { key: "value", label: "Easing", kind: "text", hint: "Such as ease-out or cubic-bezier(0.2, 0, 0, 1)" },
+    { key: "usage", label: "When to use it", kind: "area", hint: "Such as things that arrive" },
+  ],
+};
+
 const FORM_FIELDS: Partial<Record<DesignSection, FieldSpec[]>> = {
   overview: [
     { key: "name", label: "Project name", kind: "text" },
@@ -1533,10 +1618,11 @@ const FORM_FIELDS: Partial<Record<DesignSection, FieldSpec[]>> = {
 };
 
 /** Add or change an item, or the fields of the Overview or the communication style. */
-function EditorSheet({ view, base, section, id, onClose, onSaved, onChanged, onProblem }: Shared & { section: DesignSection; id: string | null; onClose: () => void; onSaved: (entry: DesignEntry | null) => void }) {
+function EditorSheet({ view, base, section, id, kind: newKind, onClose, onSaved, onChanged, onProblem }: Shared & { section: DesignSection; id: string | null; kind?: MotionKind; onClose: () => void; onSaved: (entry: DesignEntry | null) => void }) {
   const entry = id ? view.entries.find((each) => each.id === id) : undefined;
   const form = section === "overview" || section === "voice";
-  const fields = (form ? FORM_FIELDS[section] : ENTRY_FIELDS[section]) ?? [];
+  const kind = section === "animations" ? (entry ? motionKindOf(entry) : (newKind ?? null)) : null;
+  const fields = (form ? FORM_FIELDS[section] : kind ? MOTION_FIELDS[kind] : ENTRY_FIELDS[section]) ?? [];
   const startValues = useMemo(() => {
     const source = form ? view.sections[section].data : (entry?.data ?? {});
     return Object.fromEntries(fields.map((field) => {
@@ -1564,6 +1650,7 @@ function EditorSheet({ view, base, section, id, onClose, onSaved, onChanged, onP
       else if (field.kind === "code") out[field.key] = values[field.key] ?? "";
       else out[field.key] = value === "" ? null : value;
     }
+    if (kind) out.kind = kind;
     if (section === "voice") out.examples = examples.filter((each) => each.good.trim() !== "").map((each) => ({ poor: each.poor.trim(), good: each.good.trim(), why: each.why.trim() || null }));
     return out;
   };
@@ -1594,8 +1681,8 @@ function EditorSheet({ view, base, section, id, onClose, onSaved, onChanged, onP
       setProblem((error as Error).message);
     }
   };
-  const title = form ? `Edit ${info.title}` : entry ? entry.name : `Add ${info.one}`;
-  const wide = CODE_SECTIONS.includes(section) || section === "voice";
+  const title = form ? `Edit ${info.title}` : entry ? entry.name : `Add ${kind ?? info.one}`;
+  const wide = (CODE_SECTIONS.includes(section) && !kind) || section === "voice";
   return (
     <Layer label={title} wide={wide} onClose={onClose}>
       <SheetHeader onClose={onClose}>
@@ -1641,7 +1728,7 @@ function EditorSheet({ view, base, section, id, onClose, onSaved, onChanged, onP
               </Button>
             </fieldset>
           )}
-          {entry && !CODE_SECTIONS.includes(section) && (
+          {entry && !isCodeEntry(entry) && (
             <section className="border-t border-line pt-3" aria-label="Comments">
               <h4 className="mb-2 text-[12px] font-medium text-ink-3">Comments</h4>
               <CommentThreads view={view} base={base} target={entry.id} onChanged={onChanged} onProblem={setProblem} />

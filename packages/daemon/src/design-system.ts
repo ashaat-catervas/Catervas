@@ -135,6 +135,33 @@ const CANVAS = z.object({
     .max(80),
 });
 
+/** The kinds of an Animations item that are values, not code: speeds and easings for small movements. */
+export const MOTION_KINDS = ["speed", "easing"] as const;
+export type MotionKind = (typeof MOTION_KINDS)[number];
+const SPEED_SHAPE = /^\d{1,5}(\.\d{1,3})?m?s$/;
+const EASING_SHAPE = /^(ease|ease-in|ease-out|ease-in-out|linear|step-start|step-end|(cubic-bezier|steps|linear)\([^()]*\))$/;
+
+/** The kind of an Animations item that is a speed or an easing, or null for an animation of code. */
+export function motionKindOf(entry: { section: string; data: Record<string, unknown> }): MotionKind | null {
+  if (entry.section !== "animations") return null;
+  return entry.data.kind === "speed" || entry.data.kind === "easing" ? entry.data.kind : null;
+}
+
+/** Whether an entry is code that runs in the closed frame: a component, a mockup or an animation that is not a speed or an easing. */
+export function isCodeEntry(entry: { section: DesignSection; data: Record<string, unknown> }): boolean {
+  return CODE_SECTIONS.includes(entry.section) && motionKindOf(entry) === null;
+}
+
+/**
+ * The CSS variable of a speed or an easing: "fast" is --ds-motion-fast and "ease out" is --ds-ease-out, so a name that
+ * already starts with the word of its kind does not say it twice.
+ */
+export function motionVariable(kind: MotionKind, slug: string): string {
+  const word = kind === "speed" ? "motion" : "ease";
+  const rest = slug.startsWith(`${word}-`) ? slug.slice(word.length + 1) : kind === "speed" && slug.startsWith("speed-") ? slug.slice(6) : slug;
+  return `--ds-${word}-${rest}`;
+}
+
 /** What an entry of each section holds besides its name. */
 const ENTRY_DATA: Record<Exclude<DesignSection, "overview" | "voice">, z.ZodType<Record<string, unknown>>> = {
   colours: z.object({
@@ -172,6 +199,13 @@ const ENTRY_DATA: Record<Exclude<DesignSection, "overview" | "voice">, z.ZodType
     height: number(40, 4000),
   }),
   animations: z.object({
+    /**
+     * What the item is (card kcard_2ba4a8ff5f, 8 December 2026): an animation to show (the default, code that runs in
+     * the frame), or a speed or an easing for small movements, such as hover and press, kept as a CSS variable.
+     */
+    kind: z.enum(["animation", "speed", "easing"]).optional().nullable(),
+    /** A speed's time, such as 120ms, or an easing's timing function, such as cubic-bezier(0.2, 0, 0, 1). */
+    value: optionalCss(120),
     description: text(),
     usage: text(),
     html: z.string().max(CODE_MAX).default(""),
@@ -415,6 +449,12 @@ export function designCss(entries: DesignEntry[]): string {
       case "strokes":
         light.push(`--ds-stroke-${s}: ${data.width} ${data.style ?? "solid"} ${data.colour ?? "currentColor"};`);
         break;
+      case "animations": {
+        // Only speeds and easings become variables. An animation's own duration and easing are free text.
+        const kind = motionKindOf(entry);
+        if (kind && typeof data.value === "string") light.push(`${motionVariable(kind, s)}: ${data.value};`);
+        break;
+      }
       case "assets":
         if (data.kind === "font" && typeof data.dataUrl === "string" && data.family) {
           faces.push(`@font-face { font-family: ${data.family}; src: url("${data.dataUrl}"); font-display: swap; }`);
@@ -743,7 +783,8 @@ export class DesignSystem {
     const given = input.data && typeof input.data === "object" && !Array.isArray(input.data) ? (input.data as Record<string, unknown>) : {};
     const parsed = ENTRY_DATA[section as keyof typeof ENTRY_DATA].safeParse({ ...(was?.data ?? {}), ...given });
     if (!parsed.success) throw new CatervasError(400, `"${newName}": ${zodWords(parsed.error)}`);
-    const data = compact(parsed.data);
+    let data = compact(parsed.data);
+    if (section === "animations") data = motionData(newName, data);
     if (section === "mockups" && !data.html && !data.canvas) throw new CatervasError(400, `"${newName}": a mockup needs its HTML, or components placed on a canvas.`);
     if (section === "assets" && !data.svg && !data.dataUrl) throw new CatervasError(400, `"${newName}": an asset needs its SVG or its file.`);
     if (section === "assets" && data.kind === "font" && !data.family) throw new CatervasError(400, `"${newName}": a font needs the family name that styles use, such as "Inter".`);
@@ -972,7 +1013,7 @@ export class DesignSystem {
   frameHtml(groupId: string, systemId: string, entryId: string, theme: string | undefined): string {
     const entries = this.entries(groupId, systemId);
     const entry = entries.find((each) => each.id === entryId);
-    if (!entry || !CODE_SECTIONS.includes(entry.section)) throw new CatervasError(404, "That preview is no longer in the design system.");
+    if (!entry || !isCodeEntry(entry)) throw new CatervasError(404, "That preview is no longer in the design system.");
     const dark = theme === "dark";
     const html = withAssets(typeof entry.data.html === "string" ? entry.data.html : "", entries);
     const css = typeof entry.data.css === "string" ? entry.data.css : "";
@@ -1100,7 +1141,7 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
     }
     // Everything in short: the values of every token, the components by name, and what is still empty.
     const short = (entry: DesignEntry) => {
-      if (CODE_SECTIONS.includes(entry.section)) {
+      if (isCodeEntry(entry)) {
         return compact({ id: entry.id, name: entry.name, description: entry.data.description, canvas: entry.data.canvas ? "made of components on a canvas" : undefined });
       }
       if (entry.section === "assets") return compact({ id: entry.id, name: entry.name, kind: entry.data.kind, usage: entry.data.usage, variable: variableOf(entry) });
@@ -1130,8 +1171,7 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
       ...(empty.length > 0 && { emptySections: empty }),
       openComments: openComments.map((comment) => ({ id: comment.id, kind: comment.kind, on: this.whereIs(groupId, systemId, comment.target), by: comment.author, text: comment.text })),
       ...others,
-      nextStep:
-        "Follow this design in anything people see. To design a website, an app or a screen, first make it here as a mockup with write_design_system (section mockups), so that the person sees it in the Design System, then give them the link in open. Build it in files only after that, or when the person asks.",
+      nextStep: `${speedsMissing(view) ? `${SPEEDS_STEP} ` : ""}Follow this design in anything people see. To design a website, an app or a screen, first make it here as a mockup with write_design_system (section mockups), so that the person sees it in the Design System, then give them the link in open. Build it in files only after that, or when the person asks.`,
     };
   }
 
@@ -1144,6 +1184,7 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
     const saved: string[] = [];
     const removed: string[] = [];
     const problems: string[] = [];
+    const savedIds: string[] = [];
     if (args.notes !== undefined || args.fields !== undefined) {
       let fields = args.fields === undefined ? undefined : fieldsFromAgent(args.fields);
       // The Overview's name is the design system's own name. A name that another design system has is left out, and
@@ -1176,6 +1217,7 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
           try {
             const entry = this.saveEntry(groupId, systemId, section, { id, name, rename, data: dataFromAgent(section, rest, groupId, systemId, this) }, by);
             saved.push(entry.name);
+            savedIds.push(entry.id);
           } catch (error) {
             problems.push((error as Error).message);
           }
@@ -1198,6 +1240,9 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
     const view = this.view(groupId, systemId);
     const empty = emptySections(view);
     const link = openLink(groupId, systemId, view.system.name);
+    const speeds = speedsMissing(view);
+    // Movements in the code just saved whose time or easing is not a speed or an easing of this design system.
+    const outside = view.entries.filter((entry) => savedIds.includes(entry.id) && isCodeEntry(entry)).flatMap((entry) => motionOutside(entry, view.entries).map((line) => `${entry.name}: ${line}`));
     return compact({
       system: view.system,
       created: created ? `A new design system "${view.system.name}" was made for this.` : undefined,
@@ -1205,12 +1250,14 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
       saved,
       removed,
       problems,
+      motionOutside: outside,
       emptySections: empty,
       open: link,
-      nextStep:
+      nextStep: `${outside.length > 0 ? `${MOTION_OUTSIDE_STEP} ` : ""}${
         empty.length > 0
-          ? `When the person asked you to create the design system, fill each section in emptySections too: ${empty.join(", ")}. Make Animations and Mockups as code, and give Assets the logo as SVG. Give each call system "${systemId}". Then give the person the Markdown link in open, so that they can see the design system in their dashboard.`
-          : "When you finish, give the person the Markdown link in open, so that they can see the design system in their dashboard.",
+          ? `When the person asked you to create the design system, fill each section in emptySections too: ${empty.join(", ")}. Make Animations and Mockups as code, and give Assets the logo as SVG.${speeds ? ` ${SPEEDS_STEP}` : ""} Give each call system "${systemId}". Then give the person the Markdown link in open, so that they can see the design system in their dashboard.`
+          : `${speeds ? `${SPEEDS_STEP} ` : ""}When you finish, give the person the Markdown link in open, so that they can see the design system in their dashboard.`
+      }`,
     });
   }
 
@@ -1269,11 +1316,59 @@ function openLink(groupId: string, systemId: string, name: string): { address: s
   return { address, link: `[Open ${name.replace(/[[\]]/g, "")} in the Design System](${address})` };
 }
 
+/** What an agent hears while a design system has animations or components but no speeds or easings for small movements. */
+const SPEEDS_STEP =
+  'Animations also needs speeds and easings for small movements, such as hover and press: add items with kind "speed" (value such as 120ms) and kind "easing" (value such as cubic-bezier(0.2, 0, 0, 1)), and use them as var(--ds-motion-NAME) and var(--ds-ease-NAME) in every transition and animation.';
+
+/** Whether a design system that holds components or animations still has no speed or no easing. */
+function speedsMissing(view: DesignSystemView): boolean {
+  const kinds = new Set(view.entries.map((entry) => motionKindOf(entry)));
+  const hasCode = view.entries.some((entry) => entry.section === "components" || (entry.section === "animations" && motionKindOf(entry) === null));
+  return hasCode && (!kinds.has("speed") || !kinds.has("easing"));
+}
+
 /** The sections of a design system that hold nothing yet, in their titles. */
 function emptySections(view: DesignSystemView): string[] {
   return DESIGN_SECTIONS.filter((section) =>
-    FORM_SECTIONS.includes(section) ? Object.keys(view.sections[section].data).length === 0 && view.sections[section].notes === "" : !view.entries.some((entry) => entry.section === section),
+    FORM_SECTIONS.includes(section)
+      ? Object.keys(view.sections[section].data).length === 0 && view.sections[section].notes === ""
+      : // Speeds and easings alone do not fill Animations: it still needs an animation to show.
+        !view.entries.some((entry) => entry.section === section && (section !== "animations" || isCodeEntry(entry))),
   ).map((section) => SECTION_TITLES[section]);
+}
+
+const MOTION_OUTSIDE_STEP =
+  "The movements in motionOutside use a time or an easing that is not a speed or an easing of this design system. Change them to var(--ds-motion-NAME) and var(--ds-ease-NAME), or add the value to Animations as a speed or an easing first and use its variable, then write the item again.";
+const EASE_WORDS = new Set(["ease", "ease-in", "ease-out", "ease-in-out", "linear", "step-start", "step-end"]);
+
+/**
+ * The transitions and animations in an item's code whose time or easing is not a speed or an easing of the design
+ * system, written as "transition: transform .1s (outside: .1s)". A var() names a value, so it is left alone, and so is 0s.
+ */
+export function motionOutside(entry: DesignEntry, entries: DesignEntry[]): string[] {
+  const speeds = new Set(entries.filter((each) => motionKindOf(each) === "speed").map((each) => String(each.data.value).trim().toLowerCase()));
+  const easings = new Set(entries.filter((each) => motionKindOf(each) === "easing").map((each) => String(each.data.value).replace(/\s+/g, "").toLowerCase()));
+  const html = typeof entry.data.html === "string" ? entry.data.html : "";
+  const code = [
+    typeof entry.data.css === "string" ? entry.data.css : "",
+    ...[...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((match) => match[1]),
+    ...[...html.matchAll(/style\s*=\s*(["'])([\s\S]*?)\1/gi)].map((match) => match[2]),
+  ]
+    .join(";\n")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  const found: string[] = [];
+  for (const match of code.matchAll(/(?<![\w-])(transition|animation)(-duration|-delay|-timing-function)?\s*:\s*([^;{}]+)/gi)) {
+    const value = match[3]!.trim();
+    if (value === "none") continue;
+    const rest = value.replace(/var\(\s*--[\w-]+\s*(?:,[^)]*)?\)/g, " ");
+    const times = (rest.match(/(?<![\w.-])\d*\.?\d+m?s\b/g) ?? []).filter((time) => !/^0?\.?0*m?s$/.test(time) && !speeds.has(time.toLowerCase()));
+    const curves = [...(rest.match(/(?:cubic-bezier|steps|linear)\([^)]*\)/gi) ?? []), ...rest.split(/[\s,]+/).filter((word) => EASE_WORDS.has(word.toLowerCase()))].filter(
+      (curve) => !easings.has(curve.replace(/\s+/g, "").toLowerCase()),
+    );
+    const off = [...times, ...curves];
+    if (off.length > 0) found.push(`${match[1]}${match[2] ?? ""}: ${value} (outside: ${off.join(", ")})`);
+  }
+  return [...new Set(found)].slice(0, 20);
 }
 
 /**
@@ -1287,6 +1382,23 @@ export function withAssets(html: string, entries: DesignEntry[]): string {
     const address = typeof asset.data.svg === "string" && asset.data.svg.trim() !== "" ? svgAddress(asset.data.svg) : typeof asset.data.dataUrl === "string" ? asset.data.dataUrl : null;
     return address ? `src=${quote}${address}${quote}` : whole;
   });
+}
+
+/**
+ * An Animations item checked for its kind. A speed needs a time, such as 120ms or 0.2s, and an easing a CSS timing
+ * function. Either keeps only its value, usage and description, and an animation keeps no value.
+ */
+function motionData(name: string, data: Record<string, unknown>): Record<string, unknown> {
+  const kind = data.kind === "speed" || data.kind === "easing" ? data.kind : null;
+  if (kind === null) {
+    const { kind: _kind, value: _value, ...rest } = data;
+    return rest;
+  }
+  const value = typeof data.value === "string" ? data.value.trim() : "";
+  if (kind === "speed" && !SPEED_SHAPE.test(value)) throw new CatervasError(400, `"${name}": a speed needs value, a time such as 120ms or 0.2s.`);
+  if (kind === "easing" && !EASING_SHAPE.test(value.replace(/\s+/g, " ").replace(/\( /g, "(").replace(/ \)/g, ")")))
+    throw new CatervasError(400, `"${name}": an easing needs value, such as ease-out or cubic-bezier(0.2, 0, 0, 1).`);
+  return compact({ kind, value, usage: data.usage, description: data.description });
 }
 
 /** The CSS variable an agent uses for an entry, or nothing for code. */
@@ -1304,6 +1416,10 @@ function variableOf(entry: DesignEntry): string | undefined {
       return `var(--ds-shadow-${entry.slug})`;
     case "strokes":
       return `var(--ds-stroke-${entry.slug})`;
+    case "animations": {
+      const kind = motionKindOf(entry);
+      return kind ? `var(${motionVariable(kind, entry.slug)})` : undefined;
+    }
     case "assets":
       return entry.data.kind === "font" ? `font-family: ${String(entry.data.family)}` : `var(--ds-asset-${entry.slug})`;
     default:
@@ -1338,6 +1454,11 @@ function dataFromAgent(section: DesignSection, value: Record<string, unknown>, g
   if (section === "colours" && data.light === undefined && data.value !== undefined) {
     data.light = data.value;
     delete data.value;
+  }
+  // A speed or an easing written with the field names of an animation keeps its value all the same.
+  if (section === "animations" && (data.kind === "speed" || data.kind === "easing") && data.value === undefined) {
+    const value = data.kind === "speed" ? (data.duration ?? data.time) : data.easing;
+    if (value !== undefined) data.value = value;
   }
   if (section === "mockups" && data.canvas && typeof data.canvas === "object") {
     const canvas = data.canvas as { placed?: unknown };
