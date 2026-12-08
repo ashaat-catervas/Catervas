@@ -135,6 +135,20 @@ describe("email with the workspace's own domains", () => {
     expect(refused.status).toBe(404);
   });
 
+  it("names the step Cloudflare refused, and asks for a new sign-in when an older one may not create the program", async () => {
+    // A sign-in from before 8 December 2026 has "Workers Editor", which may not create a Worker.
+    cloudflare.workersRole = "edit";
+    const refused = await refusal("POST", `${base(group.id)}/domains`, { name: "agents.acme.com" });
+    cloudflare.workersRole = "admin";
+    expect(refused.status).toBe(403);
+    const said = await refused.text();
+    expect(said).toMatch(/^Cloudflare refused when Catervas tried to place the receiving program in the account: No access to the specified resource\./);
+    expect(said).toMatch(/sign in again.*"Workers Admin"/);
+    expect(cloudflare.scripts.size).toBe(0);
+    expect(cloudflare.routingOn.size).toBe(0);
+    expect((await view(group.id)).domains).toEqual([]);
+  });
+
   it("adds a subdomain: places the receiving program, switches on Email Routing, and shows the domain as ready", async () => {
     const after = await client.call<DomainMailView>("POST", `${base(group.id)}/domains`, { name: "Agents.Acme.com" });
     expect(after.domains).toEqual([expect.objectContaining({ name: "agents.acme.com", status: "ready", accountName: "Acme", aliases: [] })]);
@@ -251,9 +265,11 @@ describe("email with the workspace's own domains", () => {
     expect((await refusal("POST", `${base(group.id)}/domains/${(await view(group.id)).domains[0]!.id}/aliases`, { name: "sales" })).status).toBe(409);
   });
 
-  it("removes the last domain with its rules, and keeps the program idle when Cloudflare refuses to delete it", async () => {
+  it("removes the last domain with its rules, and keeps the program idle when an older sign-in may not delete it", async () => {
     const { url } = await client.call<{ url: string }>("POST", `${base(group.id)}/domains/sign-in`);
     await fetch((await fetch(url, { redirect: "manual" })).headers.get("location")!);
+    // A sign-in from before 8 December 2026, with "Workers Editor".
+    cloudflare.workersRole = "edit";
     const domainId = (await view(group.id)).domains[0]!.id;
     const after = await client.call<DomainMailView>("DELETE", `${base(group.id)}/domains/${domainId}`);
     expect(after.domains).toEqual([]);
@@ -265,11 +281,10 @@ describe("email with the workspace's own domains", () => {
     const again = await client.call<DomainMailView>("POST", `${base(group.id)}/domains`, { name: "acme.dev" });
     expect(again.domains.map((each) => each.name)).toEqual(["acme.dev"]);
     expect(cloudflare.calls.filter((call) => call.startsWith("PUT /accounts/")).length).toBe(uploads);
-    // With a sign-in that may delete Workers, the last domain takes the program with it.
-    cloudflare.mayDeleteScripts = true;
+    // With "Workers Admin", which Catervas asks for now, the last domain takes the program with it.
+    cloudflare.workersRole = "admin";
     await client.call("DELETE", `${base(group.id)}/domains/${again.domains[0]!.id}`);
     expect(cloudflare.scripts.size).toBe(0);
-    cloudflare.mayDeleteScripts = false;
   });
 
   it("never writes over a Worker of the same name that this workspace did not place", async () => {

@@ -23,7 +23,7 @@ Catervas then switches on Cloudflare's email service for the domain, and Cloudfl
 
 Warning: Use a subdomain, such as agents.acme.com, for a domain that already receives mail through Google Workspace, Microsoft 365 or another mail service. Cloudflare's email service replaces the mail records of the domain, and the old mailboxes stop receiving mail. Catervas refuses such a domain and names a subdomain instead.
 
-Catervas asks Cloudflare only for what this needs: to read the account's domains, to read their DNS records, to switch on the email service, to make one rule for each alias, and to place and update a small receiving program (a Worker) in the account. These permissions cover every domain and every Worker of the account that you choose. You can withdraw them at any time in Cloudflare, under your profile's connected applications. The sign-in goes through catervas.com, which keeps nothing.
+Catervas asks Cloudflare only for what this needs: to read the account's domains, to read their DNS records, to switch on the email service, to make one rule for each alias, and to place, update and delete a small receiving program (a Worker) in the account. These permissions cover every domain and every Worker of the account that you choose. You can withdraw them at any time in Cloudflare, under your profile's connected applications. The sign-in goes through catervas.com, which keeps nothing.
 
 ### Making aliases
 
@@ -56,7 +56,7 @@ Agents only read this mail. An agent sees only the aliases that you chose for it
 
 To remove an alias, open its domain and press the bin beside the alias. Mail to that address is refused from then on, and the mail kept of it is deleted.
 
-To remove a domain, open it and press **Remove domain**. Its aliases go, with their mail. When no domain of the workspace uses a Cloudflare account any more, the receiving program stays in that account, idle, because no rule hands it mail. Catervas cannot delete Workers, so it uses the same program again if you add a domain of that account later. To remove the program, delete the Worker named catervas-mail-… in Cloudflare. Cloudflare's email service stays on for the domain, because switching it off can change records that you rely on. Switch it off in Cloudflare if you want.
+To remove a domain, open it and press **Remove domain**. Its aliases go, with their mail. When no domain of the workspace uses a Cloudflare account any more, Catervas deletes the receiving program from that account. An older Cloudflare sign-in can lack the permission to delete Workers. With such a sign-in, the program stays in the account, idle, because no rule hands it mail. Catervas then uses the same program again if you add a domain of that account later. To remove the program, delete the Worker named catervas-mail-… in Cloudflare. Cloudflare's email service stays on for the domain, because switching it off can change records that you rely on. Switch it off in Cloudflare if you want.
 
 Caution: Remove the domains before you delete a workspace. Deleting the workspace does not reach Cloudflare, so its aliases keep receiving mail that nobody collects. If you deleted the workspace first, delete the Worker named catervas-mail-… and its Email Routing rules in Cloudflare.
 
@@ -148,3 +148,4 @@ Press **Mailbox** at the top of the Email place to choose what the workspace's a
 - **"Microsoft no longer accepts this workspace's Outlook sign-in"**: Microsoft ended the sign-in, for example because someone removed Catervas's access in the Microsoft account. Press **Sign in with Microsoft** again.
 - **"This sign-in may not send email"**: someone approved the sign-in without permission to send. Press **Mailbox**, then **Sign in again**, and approve sending.
 - **An agent says that it may not use the mailbox**: an Owner switched the agent off, or lets agents only read. Change this under **Mailbox**.
+- **"Cloudflare refused when Catervas tried to place the receiving program in the account"**: the Cloudflare sign-in does not allow Catervas to create the program. Older sign-ins have this problem. Press **Sign out of Cloudflare**, sign in again, and add the domain again.

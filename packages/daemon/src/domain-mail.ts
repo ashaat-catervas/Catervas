@@ -269,7 +269,7 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
     if (!zone) {
       throw new CatervasError(404, `${name} is not in the Cloudflare account you signed in to. Add it to that account first, or sign in to the account that holds it.`);
     }
-    const elsewhere = (await api.mailRecords(zone.id, name)).filter((record) => !CLOUDFLARE_MAIL_HOST.test(record.content));
+    const elsewhere = (await step("read the mail records of the domain", api.mailRecords(zone.id, name))).filter((record) => !CLOUDFLARE_MAIL_HOST.test(record.content));
     if (elsewhere.length > 0) {
       const hosts = [...new Set(elsewhere.map((record) => record.content))].slice(0, 3).join(", ");
       throw new CatervasError(
@@ -279,7 +279,7 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
       );
     }
     const receiver = await this.ensureReceiver(groupId, api, zone);
-    await api.enableRouting(zone.id, name);
+    await step("switch on Cloudflare's email service for the domain", api.enableRouting(zone.id, name));
     const domain: MailDomainRow = {
       id: `mdom_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
       groupId,
@@ -320,9 +320,9 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
   /**
    * Remove a domain: the rules Catervas made for its aliases, and the mail kept of them. Cloudflare's email service
    * stays on for the domain, as switching it off could change records the person relies on. When no domain of the
-   * workspace uses the account any more, Catervas tries to delete the receiving program. Its permission ("Workers
-   * Editor") does not allow that, so the program usually stays, idle, and Catervas keeps it to use again when a
-   * domain of that account is added; the person can delete it in Cloudflare.
+   * workspace uses the account any more, Catervas deletes the receiving program ("Workers Admin"). A sign-in made before
+   * 8 December 2026 has only "Workers Editor", which may not delete it: then the program stays, idle, and Catervas
+   * keeps it to use again when a domain of that account is added; the person can delete it in Cloudflare.
    */
   async removeDomain(groupId: string, domainId: string): Promise<DomainMailView> {
     const domain = this.domainOf(groupId, domainId);
@@ -489,13 +489,13 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
     if (kept && kept.version === RECEIVER_VERSION) return kept;
     const script = receiverScriptName(groupId);
     // A Worker of the same name that Catervas did not place is never written over.
-    if (!kept && (await api.hasScript(zone.accountId, script))) {
+    if (!kept && (await step("look for the receiving program", api.hasScript(zone.accountId, script), true))) {
       throw new CatervasError(
         409,
         `The Cloudflare account already has a Worker named ${script}, which this workspace did not place. Catervas does not write over it. Remove it in Cloudflare, or sign in to another account.`,
       );
     }
-    const subdomain = await api.workersSubdomain(zone.accountId);
+    const subdomain = await step("read the account's workers.dev address", api.workersSubdomain(zone.accountId), true);
     if (!subdomain) {
       throw new CatervasError(
         409,
@@ -507,8 +507,12 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
       key = randomBytes(32).toString("base64url");
       this.options.vault.set(keyKey(groupId, zone.accountId), key);
     }
-    await api.uploadScript(zone.accountId, script, receiverUpload(key, !kept, this.options.push?.(groupId, zone.accountId) ?? null));
-    await api.showScript(zone.accountId, script);
+    await step(
+      "place the receiving program in the account",
+      api.uploadScript(zone.accountId, script, receiverUpload(key, !kept, this.options.push?.(groupId, zone.accountId) ?? null)),
+      true,
+    );
+    await step("put the receiving program on workers.dev", api.showScript(zone.accountId, script), true);
     const receiver: MailReceiverRow = {
       groupId,
       accountId: zone.accountId,
@@ -775,6 +779,29 @@ function readSafely(raw: Uint8Array): ParsedMail {
     return parseMail(raw.byteLength > MOST_READ ? raw.subarray(0, MOST_READ) : raw);
   } catch {
     return { messageId: null, from: null, to: [], cc: [], replyTo: null, subject: "(Catervas could not read this email)", date: null, text: "Catervas could not read this email. Its raw form is kept.", attachments: [] };
+  }
+}
+
+/**
+ * Name the step of adding a domain in Cloudflare's refusal, so that the person, and whoever looks into it, knows which
+ * call Cloudflare refused. Without it, the owner's first try in production (8 December 2026) said only "Cloudflare
+ * refused: No access to the specified resource." and read as a refusal of the subdomain. A refusal of permission while
+ * placing the receiving program usually means a sign-in from before that day, which has "Workers Editor" and not
+ * "Workers Admin": the person is told to sign in again.
+ */
+async function step<T>(what: string, call: Promise<T>, receiverStep = false): Promise<T> {
+  try {
+    return await call;
+  } catch (error) {
+    const cloudflareStatus = (error as { cloudflareStatus?: number }).cloudflareStatus;
+    if (cloudflareStatus === undefined || !(error instanceof Error)) throw error;
+    const said = error.message.replace(/^Cloudflare refused: /, "");
+    const again =
+      receiverStep && (cloudflareStatus === 401 || cloudflareStatus === 403)
+        ? ' Sign out of Cloudflare and sign in again, so that Catervas gets the permission "Workers Admin", which it needs to place this program.'
+        : "";
+    const status = (error as { status?: number }).status ?? 502;
+    throw Object.assign(new CatervasError(status, `Cloudflare refused when Catervas tried to ${what}: ${said}${again}`), { cloudflareStatus });
   }
 }
 

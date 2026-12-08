@@ -134,8 +134,12 @@ export class FakeCloudflare {
   rules = new Map<string, { zone: string; address: string; script: string }>();
   scripts = new Map<string, { metadata: any; source: string; shown: boolean }>();
   workersSubdomain: string | null = "acme-team";
-  /** Whether the sign-in may delete a Worker: not with "Workers Editor", which Catervas asks for. */
-  mayDeleteScripts = false;
+  /**
+   * The Workers permission of the sign-in. "admin" ("Workers Admin", which Catervas asks for since 8 December 2026)
+   * creates and deletes Workers. "edit" ("Workers Editor", asked for before) changes a Worker that exists, but may
+   * neither create nor delete one.
+   */
+  workersRole: "admin" | "edit" = "admin";
   readonly calls: string[] = [];
   private nextRule = 1;
 
@@ -185,6 +189,8 @@ export class FakeCloudflare {
         return {};
       }
       if (parts.length === 5 && method === "PUT") {
+        // Cloudflare's answer to "Workers Editor" creating a Worker, in production on 8 December 2026.
+        if (!this.scripts.has(name) && this.workersRole !== "admin") refuse(403, "No access to the specified resource.");
         const form = raw!;
         const metadata = JSON.parse(await (form.get("metadata") as Blob).text());
         const source = await (form.get("receiver.js") as Blob).text();
@@ -192,8 +198,8 @@ export class FakeCloudflare {
         return {};
       }
       if (parts.length === 5 && method === "DELETE") {
-        // "Workers Editor", the permission Catervas asks for, may not delete a Worker.
-        if (!this.mayDeleteScripts) refuse(403, "Authentication error");
+        // "Workers Editor" may not delete a Worker.
+        if (this.workersRole !== "admin") refuse(403, "Authentication error");
         this.scripts.delete(name);
         return null;
       }
