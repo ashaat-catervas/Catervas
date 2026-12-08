@@ -22,9 +22,7 @@ import type {
 } from "@catervas/daemon";
 import { GoalPanel } from "./GoalPanel";
 import { ConnectorAccess, FirstDayHomeNote } from "./ConnectorAccess";
-import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
-import { WorkspaceSpace } from "./WorkspaceSpace";
-import type { ReadyMadeSpaceId } from "@catervas/core";
+import { NewWorkspaceCard } from "./NewWorkspaceCard";
 import { Panel, PanelEmpty, RecentList, SharedAccess, StateBar, usePeek } from "./Dashboard";
 import { AgentListRow } from "./Home";
 import { HomeHero } from "./HomePrompt";
@@ -1063,9 +1061,8 @@ export function CloudWorkspaceAccess({ group, members, owner }: { group: GroupVi
 }
 
 function NewGroup({ first }: { first: boolean }) {
-  const [name, setName] = useState("");
-  const [program, setProgram] = useWorkspaceProgram();
-  const [space, setSpace] = useState<ReadyMadeSpaceId | null>(null);
+  // The same card as "New workspace" in the workspace switcher, so that a workspace is made one way only.
+  const [making, setMaking] = useState(false);
   const { offers, me } = useCatervas();
   if (!mayMakeWorkspaces(me)) return null;
   return (
@@ -1078,37 +1075,10 @@ function NewGroup({ first }: { first: boolean }) {
           : "Connect GitHub and connectors once, for everything inside it."
       }
     >
-      <form
-        className="flex flex-wrap gap-2"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (name.trim() === "") return;
-          const { withAgent, program: chosen } = programFor(program);
-          if (await store.createGroup(name.trim(), withAgent, chosen, space)) {
-            setName("");
-            setSpace(null);
-          }
-        }}
-      >
-        <label htmlFor="group-new-name" className="sr-only">
-          Name of the new workspace
-        </label>
-        <input
-          id="group-new-name"
-          value={name}
-          maxLength={64}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="Name the workspace…"
-          onChange={(event) => setName(event.target.value)}
-          className={`${FIELD} w-48 max-w-full`}
-        />
-        <WorkspaceSpace value={space} onChange={setSpace} />
-        <WorkspaceProgram value={program} onChange={setProgram} />
-        <Button type="submit" variant={lead(name.trim() !== "")} disabled={name.trim() === ""}>
-          Make workspace
-        </Button>
-      </form>
+      <Button variant={first ? "primary" : "plain"} icon={<Plus size={14} aria-hidden />} onClick={() => setMaking(true)}>
+        New workspace
+      </Button>
+      {making && <NewWorkspaceCard onClose={() => setMaking(false)} />}
     </Section>
   );
 }

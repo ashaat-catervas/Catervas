@@ -3891,7 +3891,13 @@ class Store {
    * picks the agent's program and the agent is made just after. `program` is the agent program the person chose for
    * that agent in the form, such as "codex"; left out, the service uses the most recent agent's.
    */
-  async createGroup(name: string, withAgent = true, program?: string, space: ReadyMadeSpaceId | null = null): Promise<boolean> {
+  async createGroup(
+    name: string,
+    withAgent = true,
+    program?: string,
+    space: ReadyMadeSpaceId | null = null,
+    colour?: WorkspaceColour,
+  ): Promise<boolean> {
     // Making the agent takes a few seconds, and a second press meanwhile would be refused because the workspace's
     // name is already taken, so it is let go.
     if (this.makingGroup) return false;
@@ -3906,6 +3912,8 @@ class Store {
         ...(firstAgent && program !== undefined && { agentHarness: program }),
         // A ready-made space: its columns and pages, and on a person's computer its agent's ecosystem and job.
         ...(space !== null && { space }),
+        // The colour the person chose on the New workspace card; left out, Catervas hands out the next one.
+        ...(colour !== undefined && { colour }),
       }),
     ).finally(() => {
       this.makingGroup = false;
