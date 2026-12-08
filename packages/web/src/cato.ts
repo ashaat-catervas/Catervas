@@ -4,8 +4,9 @@
  * Cato is the small square of the logo with two eyes. Two colours tell a person
  * about an agent at a glance:
  *
- * - Cato's body takes the colour of the agent program behind the agent: orange
- *   for Claude Code, white for Codex, stone for Hermes, deep red for OpenClaw.
+ * - Cato's body takes the colour of the agent program behind the agent: blue
+ *   for Goose, orange for Claude Code, white for Codex, stone for Hermes, deep
+ *   red for OpenClaw.
  *   A program Catervas has no colour for gets a quiet grey.
  * - The tuft on Cato's head takes the colour of the agent's workspace, so a
  *   person sees at a glance which project an agent works for. An agent in no
@@ -18,13 +19,14 @@
 
 /** The agent programs that have a colour of their own, by the harness id Catervas knows them by. */
 const PROGRAMS: Record<string, CatoProgram> = {
+  goose: "goose",
   "claude-code": "claude",
   codex: "codex",
   hermes: "hermes",
   openclaw: "openclaw",
 };
 
-export type CatoProgram = "claude" | "codex" | "hermes" | "openclaw" | "other";
+export type CatoProgram = "goose" | "claude" | "codex" | "hermes" | "openclaw" | "other";
 
 /** The colours an agent in no workspace can have as its own, in the order they are handed out. */
 export const AGENT_COLOURS = ["mint", "sky", "lilac", "moss", "plum"] as const;
