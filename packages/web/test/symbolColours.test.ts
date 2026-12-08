@@ -39,7 +39,7 @@ const KIND_SYMBOLS: Record<string, string[]> = {
  * it is coloured or listed here with its reason.
  */
 const NEUTRAL: { file: string; symbol: string; uses: number; why: string }[] = [
-  { file: "Settings.tsx", symbol: "FileText", uses: 2, why: "an agent's instruction files, not workspace pages" },
+  { file: "Settings.tsx", symbol: "FileText", uses: 1, why: "an agent's instruction files, not workspace pages" },
   { file: "VisibilityFixes.tsx", symbol: "FileText", uses: 1, why: "on a main button, where the button's own text colour must stay" },
   { file: "Email.tsx", symbol: "Folder", uses: 2, why: "folders of a mailbox, not workspace folders" },
   { file: "Checkpoints.tsx", symbol: "Folder", uses: 1, why: "the files a checkpoint changed, not a workspace folder" },
