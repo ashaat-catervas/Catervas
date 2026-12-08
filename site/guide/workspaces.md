@@ -14,13 +14,20 @@ To change the agent program of a workspace, add a new agent on the program that 
 
 ## Making a workspace
 
-The workspace switcher is at the top left, and it shows the name of the workspace on screen. Open the switcher and choose **New workspace**. Give the workspace a name and press **Make**. Under the name, **Start as** chooses a ready-made space or an empty workspace. The section "Ready-made spaces" below describes the spaces.
+The workspace switcher is at the top left, and it shows the name of the workspace on screen. Open the switcher and choose **New workspace**. A card opens over the page, and it asks four things:
 
-A name can be up to 64 characters long. It can hold letters and digits of any language, spaces, and the marks `. _ - & ' ( ) ,`. So names such as "R&D" or "Sales (EU)" are allowed. A name must begin with a letter or a digit. If Catervas refuses a name, it says why at the top of the page.
+1. **Name**: the name of the workspace.
+2. **Colour**: the colour of the workspace's tile and of its agents' tufts. The card first offers the colour that the fewest workspaces have. Two workspaces can have the same colour. You can change the colour later in the workspace's Settings tab.
+3. **What it is for**: Software product, Financial management, Content generation, Marketing, Client work or Something else. The first four start the workspace as a ready-made space. Client work and Something else start an empty workspace. The section "Ready-made spaces" below describes the spaces.
+4. **Its agent**: the agent program of the workspace's agent, or **No agent for now**.
+
+Press **Make workspace**. If the name is already in use, the card says so and the button stays off. Press **Cancel** or Escape to close the card.
+
+A name can be up to 64 characters long. It can hold letters and digits of any language, spaces, and the marks `. _ - & ' ( ) ,`. So names such as "R&D" or "Sales (EU)" are allowed. A name must begin with a letter or a digit. If Catervas refuses a name, the card says why.
 
 A new workspace comes with two things, so that you can begin at once:
 
-- **Its own agent**, named after the workspace with "-agent" at the end, such as "Acme-agent". You can add more agents later. Beside the workspace's name, **Its agent** asks which agent program the agent must use, such as Claude Code or Codex. It asks because you cannot change the program after Catervas makes the agent. At first it chooses the program of the agent that you made most recently, or Goose if you have none. Choose **No agent for now** to make the workspace empty and add its agent later.
+- **Its own agent**, named after the workspace with "-agent" at the end, such as "Acme-agent". You can add more agents later. On the card, **Its agent** asks which agent program the agent must use, such as Claude Code or Codex. It asks because you cannot change the program after Catervas makes the agent. At first it chooses the program of the agent that you made most recently, or Goose if you have none. Choose **No agent for now** to make the workspace empty and add its agent later.
 
   The agent runs in the same place (this computer or a container) as your most recent agent on the same program. It also uses the same saved sign-in as that agent. If you have no agent on that program, the new agent runs on this computer, and you sign it in yourself. Catervas leaves out marks that an agent's name cannot hold, such as `&` or brackets. So "R&D" gets "RD-agent". When the name is taken, Catervas adds a number, as in "Acme-agent-2".
 

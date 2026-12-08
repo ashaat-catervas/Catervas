@@ -57,7 +57,7 @@ export function WorkspaceNameSection({ group }: { group: GroupView }) {
 }
 
 /** The name of each workspace colour, as a person would say it. */
-const COLOUR_NAMES: Record<WorkspaceColour, string> = {
+export const COLOUR_NAMES: Record<WorkspaceColour, string> = {
   teal: "Teal",
   violet: "Violet",
   moss: "Moss",

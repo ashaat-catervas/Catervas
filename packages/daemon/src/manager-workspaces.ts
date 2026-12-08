@@ -431,8 +431,9 @@ export class WorkspaceManager {
       ownerId,
       name: input.name,
       logo: null,
-      // The colour the fewest other workspaces have, so that two only share one once all eight are in use.
-      colour: nextWorkspaceColour(this.store.listGroups().map((group) => workspaceColourOf(group.spec))),
+      // The colour the person chose, or else the one the fewest other workspaces have, so that two only share one
+      // once all eight are in use.
+      colour: input.colour ?? nextWorkspaceColour(this.store.listGroups().map((group) => workspaceColourOf(group.spec))),
       connectors: [],
       skills: [],
       github: null,

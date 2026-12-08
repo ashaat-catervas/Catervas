@@ -407,6 +407,11 @@ export const CreateGroupInput = z.object({
    * ecosystem and a job saved switched off (card kcard_f85a081cd1). Left out, the workspace starts empty.
    */
   space: z.enum(READY_MADE_SPACE_IDS).optional(),
+  /**
+   * The colour the person chose for the workspace's tile and its agents' Cato tufts. Two workspaces may share a colour.
+   * Left out, the workspace gets the colour the fewest other workspaces have.
+   */
+  colour: WorkspaceColour.optional(),
 });
 export type CreateGroupInput = z.infer<typeof CreateGroupInput>;
 

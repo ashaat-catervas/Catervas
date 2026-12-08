@@ -32,6 +32,19 @@ describe("a workspace's colour", () => {
     expect((await newGroup("Project ten")).colour).toBe("moss");
   });
 
+  it("can be chosen when the workspace is made, also one that another workspace already has", async () => {
+    const first = await newGroup("Acme website");
+    expect(first.colour).toBe("teal");
+    const second = await client.call<GroupView>("POST", "/api/groups", { name: "Acme shop", colour: "teal" });
+    expect(second.colour).toBe("teal");
+    const third = await client.call<GroupView>("POST", "/api/groups", { name: "Acme blog", colour: "clay" });
+    expect(third.colour).toBe("clay");
+    // A workspace made without a choice still gets the colour the fewest have.
+    expect((await newGroup("Acme shop two")).colour).toBe("violet");
+    await expect(client.call("POST", "/api/groups", { name: "Acme yellow", colour: "yellow" })).rejects.toMatchObject({ status: 400 });
+    expect((await groups()).some((each) => each.name === "Acme yellow")).toBe(false);
+  });
+
   it("is kept through a rename, can be changed, and refuses a colour that is not one of the eight", async () => {
     const space = await newGroup("Acme website");
     expect(space.colour).toBe("teal");

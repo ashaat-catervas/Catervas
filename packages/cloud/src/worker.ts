@@ -583,8 +583,8 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       id: newId("grp"),
       ownerId: person.id,
       name: input.name,
-      // The colour the fewest of the person's other workspaces have, as on a person's computer.
-      colour: nextWorkspaceColour((await accounts.workspacesFor(person.id)).map((entry) => workspaceColourOf(entry.spec))),
+      // The colour the person chose, or else the one the fewest of their other workspaces have, as on a person's computer.
+      colour: input.colour ?? nextWorkspaceColour((await accounts.workspacesFor(person.id)).map((entry) => workspaceColourOf(entry.spec))),
       connectors: [],
       skills: [],
       github: null,

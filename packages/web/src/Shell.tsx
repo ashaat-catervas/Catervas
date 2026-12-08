@@ -1,5 +1,4 @@
-import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
-import { WorkspaceSpace } from "./WorkspaceSpace";
+import { NewWorkspaceCard } from "./NewWorkspaceCard";
 import {
   Check,
   ChevronDown,
@@ -13,7 +12,7 @@ import {
   Settings as SettingsIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import type { HostOffers, ReadyMadeSpaceId } from "@catervas/core";
+import type { HostOffers } from "@catervas/core";
 import type { AgentView, GroupView } from "@catervas/daemon";
 import { ComingSoonTag, NewTag } from "./comingSoon";
 import { FloatingMenu, MENU_ITEM, MenuItem, MenuSeparator, anchorBelow, useContextMenu } from "./Menu";
@@ -584,10 +583,8 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
   const opener = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ top: number; left: number } | null>(null);
   const [find, setFind] = useState("");
-  const [making, setMaking] = useState<string | null>(null);
-  const [program, setProgram] = useWorkspaceProgram();
-  // The ready-made space the new workspace starts as, or null for an empty one.
-  const [startAs, setStartAs] = useState<ReadyMadeSpaceId | null>(null);
+  // Whether the New workspace card is open. It lies over the page, outside the menu, which closes when it opens.
+  const [making, setMaking] = useState(false);
   const loose = looseAgents(agents, groups);
   const group = groups.find((each) => each.id === space);
   const name = group ? group.name : space === LOOSE_SPACE ? "Agents in no workspace" : "Catervas";
@@ -599,8 +596,6 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
   const close = (refocus: boolean) => {
     setAt(null);
     setFind("");
-    setMaking(null);
-    setStartAs(null);
     if (refocus) opener.current?.focus();
   };
   const matches = (text: string) => text.toLowerCase().includes(find.trim().toLowerCase());
@@ -699,38 +694,29 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
           )}
           {shownGroups.length === 0 && shownLoose.length === 0 && <p className="px-2.5 py-2 text-[13px] text-ink-3">Nothing has that name.</p>}
           {mayMakeWorkspaces(me) && <MenuSeparator />}
-          {!mayMakeWorkspaces(me) ? null : making === null ? (
-            <button role="menuitem" tabIndex={-1} className={MENU_ITEM} onClick={() => setMaking("")}>
+          {mayMakeWorkspaces(me) && (
+            <button
+              role="menuitem"
+              tabIndex={-1}
+              className={MENU_ITEM}
+              onClick={() => {
+                close(false);
+                setMaking(true);
+              }}
+            >
               <Plus size={15} aria-hidden className="text-ink-3" />
               New workspace
             </button>
-          ) : (
-            <form
-              className="flex flex-wrap gap-1.5 p-1.5"
-              onSubmit={async (event) => {
-                event.preventDefault();
-                if (making.trim() === "") return;
-                const { withAgent, program: chosen } = programFor(program);
-                if (await store.createGroup(making.trim(), withAgent, chosen, startAs)) close(false);
-              }}
-            >
-              <input
-                autoFocus
-                value={making}
-                maxLength={64}
-                onChange={(event) => setMaking(event.target.value)}
-                placeholder="Name the workspace…"
-                aria-label="Name of the new workspace"
-                className="field h-9 min-w-0 flex-1"
-              />
-              <button type="submit" className="h-9 rounded-md bg-primary px-3 text-[13px] font-medium text-primary-ink disabled:opacity-50" disabled={making.trim() === ""}>
-                Make
-              </button>
-              <WorkspaceSpace value={startAs} onChange={setStartAs} className="w-full" />
-              <WorkspaceProgram value={program} onChange={setProgram} className="w-full" />
-            </form>
           )}
         </FloatingMenu>
+      )}
+      {making && (
+        <NewWorkspaceCard
+          onClose={() => {
+            setMaking(false);
+            opener.current?.focus();
+          }}
+        />
       )}
     </>
   );

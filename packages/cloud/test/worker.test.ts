@@ -141,6 +141,9 @@ describe("the Worker", () => {
     expect(first.body.colour).toBe(expected);
     const second = await call("cy", "POST", "/api/groups", { name: "Cy colour two" });
     expect(second.body.colour).not.toBe(first.body.colour);
+    // A colour chosen on the New workspace card is kept, even one another workspace already has.
+    const chosen = await call("cy", "POST", "/api/groups", { name: "Cy colour three", colour: first.body.colour });
+    expect(chosen).toMatchObject({ status: 201, body: { colour: first.body.colour } });
   });
 
   it("refuses a call from nobody, and knows who a signed-in caller is", async () => {
