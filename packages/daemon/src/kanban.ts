@@ -507,6 +507,21 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
 
   /* ---------- Columns ---------- */
 
+  /**
+   * Give a board that was never opened these columns in place of the first ones, as a ready-made space does
+   * (ready-made-spaces.ts). A board that already has columns keeps them.
+   */
+  startColumns(groupId: string, names: readonly string[]): void {
+    if (this.store.listKanbanColumns(groupId).length > 0) return;
+    this.store.insertKanbanColumns(
+      groupId,
+      names.map((name) => ({ id: newId("kcol"), name: columnName(name) })),
+      null,
+      DEFAULT_OWNER,
+    );
+    this.changed(groupId);
+  }
+
   addColumn(groupId: string, name: string, by: string | null): KanbanBoard {
     const columns = this.columns(groupId);
     if (columns.length >= KANBAN_LIMITS.columns) {
