@@ -15,7 +15,7 @@ import type { SessionRecord } from "../../daemon/src/store.js";
 import { Store } from "../../daemon/src/store.js";
 import { turnNews } from "../../daemon/src/notices.js";
 import { isFinishStep, JOBS_CONNECTOR } from "../../daemon/src/job-runs.js";
-import { WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
+import { VISIBILITY_TOOL_NAMES, WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
 import { WHITEBOARD_CONNECTOR } from "../../daemon/src/whiteboard-mcp.js";
 import { BOX_KEY_ENV, CloudflareBox, nextSize, SIZES, type AgentBox, type BoxSize } from "./agent-box.js";
 import { AgentSaves, type SaveKind } from "./agent-files.js";
@@ -593,12 +593,12 @@ export function standInEnv(): Record<string, string> {
 
 /**
  * Whether a tool's own name, as the harness gives it, is read_goal or report_goal of the workspace connection, as
- * `isGoalToolName` on the daemon says: Claude Code writes "mcp__catervas-workspace__report_goal". save_visibility_draft
- * counts too, as `isSaveDraftToolName` on the daemon: it only keeps, as a page, a draft a person asked for in Visibility.
+ * `isGoalToolName` on the daemon says: Claude Code writes "mcp__catervas-workspace__report_goal". Visibility's tools
+ * count too, as `isSaveDraftToolName` on the daemon (owner, 7 December 2026).
  */
 function isGoalTool(name: string | undefined): boolean {
   const match = typeof name === "string" ? /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name) : null;
-  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "read_goal" || match[2] === "report_goal" || match[2] === "save_visibility_draft");
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "read_goal" || match[2] === "report_goal" || VISIBILITY_TOOL_NAMES.has(match[2]!));
 }
 
 /** A fingerprint of a tool's name and exactly what it was given. */

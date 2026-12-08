@@ -106,7 +106,7 @@ import { WorkspaceItems, type DeletedPage, type FolderSummary, type WorkspaceIte
 import { Kanban, type KanbanCardView, type KanbanComment } from "./kanban.js";
 import type { GoogleApp } from "./google.js";
 import type { MicrosoftApp } from "./microsoft.js";
-import { DESIGN_SYSTEM_TOOL_NAMES, overviewSources, WORKSPACE_CONNECTOR, type WorkspaceCaller } from "./workspace-mcp.js";
+import { DESIGN_SYSTEM_TOOL_NAMES, overviewSources, VISIBILITY_TOOL_NAMES, WORKSPACE_CONNECTOR, type WorkspaceCaller } from "./workspace-mcp.js";
 import { DiskProjectFolder } from "./project-folder.js";
 import { WHITEBOARD_CONNECTOR, type WhiteboardCaller, type WhiteboardHost } from "./whiteboard-mcp.js";
 import type { LoopBook } from "./loop-book.js";
@@ -254,14 +254,16 @@ export function isDesignSystemToolName(name: string | undefined): boolean {
 }
 
 /**
- * Whether a tool's own name is save_visibility_draft of the workspace connection, which asks nobody: it only keeps,
- * as a page of the workspace, a draft that a person asked for on a fix in Visibility, and the person then reads it
- * and chooses. Asking first would put a second question on Waiting on you for work the person just asked for.
+ * Whether a tool's own name is one of Visibility's tools of the workspace connection, which ask nobody (owner,
+ * 7 December 2026): in ask mode and in full access alike, the agent may change Visibility's brand, questions, models
+ * and times, ask the AI assistants, mark fixes, write drafts and set up daily or weekly Visibility jobs. Publishing a
+ * post asks nobody either, because the tool itself refuses unless a person switched on publishing without approval.
+ * The monthly limit and the connections have no tool at all.
  */
 export function isSaveDraftToolName(name: string | undefined): boolean {
   if (typeof name !== "string") return false;
   const match = /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name);
-  return match !== null && match[1] === WORKSPACE_CONNECTOR && match[2] === "save_visibility_draft";
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && VISIBILITY_TOOL_NAMES.has(match[2]!);
 }
 
 /**
@@ -4896,7 +4898,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   /**
    * A harness that is set to ask does so before it uses one of Catervas's own
    * tools that change nothing outside Catervas, such as report_goal, give_file,
-   * ask_in_chat and save_visibility_draft. Catervas answers yes itself, as it does for a job's
+   * ask_in_chat and Visibility's tools. Catervas answers yes itself, as it does for a job's
    * finish_step, or each would wait on Waiting on you for the person. A harness
    * that does not give a tool's own name gets no such answer, and the person is
    * asked, which is the safe side to err on.

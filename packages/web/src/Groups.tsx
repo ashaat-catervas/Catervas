@@ -690,7 +690,7 @@ function Workspace({
         {tab === "pages" && items !== null && <PagesDashboard group={group} items={items} />}
         {tab === "files" && items !== null && <FilesDashboard group={group} items={items} />}
         {tab === "whiteboards" && <WhiteboardsDashboard group={group} />}
-        {tab === "visibility" && offers.visibility && <VisibilityApp group={group} people={groupPeople} />}
+        {tab === "visibility" && offers.visibility && <VisibilityApp group={group} people={groupPeople} members={members} />}
         {tab === "design-system" && offers.designSystem && <DesignSystemApp group={group} />}
         {tab === "items" && items !== null && <ItemList group={group} items={items} />}
         {tab === "members" && (
