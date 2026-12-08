@@ -11,11 +11,16 @@
  * selected sidebar row stay neutral, so that colour only ever carries meaning.
  * Schibsted Grotesk sets headings (since 2026-12-01, in place of Space Grotesk),
  * Geist the reading text, Geist Mono code.
+ *
+ * Since 2026-12-08 the type and the corners follow the workspace's Design System, the one
+ * catervas.com follows since 2026-12-07: headings are semibold (600) and tighter, buttons
+ * have 10-pixel corners, cards 20, code blocks 12, and the dark theme uses the Design
+ * System's dark greys (Night page, Mist and Fog panels). Links stay Ink with a line under them.
  */
 
 :root {
   --catervas-ink: #14161a;
-  --catervas-paper: #f7f4ee;
+  --catervas-paper: #f3f3f1;
   --catervas-stone: #e3e3e0;
   --catervas-slate: #575b63;
   --catervas-yellow: #ffc23d;
@@ -30,6 +35,8 @@
   --catervas-text: #14161a;
   --catervas-text-2: #3a3e45;
   --catervas-text-3: #575b63;
+  /* Quiet: the grey second half of a two-tone heading, only at 20 pixels and larger. */
+  --catervas-quiet: #8a8f98;
   --catervas-line: rgba(20, 22, 26, 0.08);
   --catervas-line-2: #e3e3e0;
   --catervas-line-strong: #7a7e86;
@@ -42,7 +49,7 @@
   --catervas-focus: #2450c8;
   --catervas-primary: #14161a;
   --catervas-primary-hover: #2c3038;
-  --catervas-primary-text: #f7f4ee;
+  --catervas-primary-text: #f3f3f1;
   --catervas-inverse-bg: #14161a;
   --catervas-inverse-surface: #1c1f24;
   --catervas-inverse-text: #f7f4ee;
@@ -104,15 +111,16 @@
 
 /* The dark theme, the dashboard's own. */
 .dark {
-  --catervas-bg: #14161a;
-  --catervas-surface: #1c1f24;
-  --catervas-raised: #24282e;
-  --catervas-sunken: #1c1f24;
+  --catervas-bg: #0e0f12;
+  --catervas-surface: #17191d;
+  --catervas-raised: #1f2227;
+  --catervas-sunken: #17191d;
   --catervas-text: #f7f4ee;
   --catervas-text-2: #c4c1ba;
-  --catervas-text-3: #9a9ea6;
+  --catervas-text-3: #a7abb3;
+  --catervas-quiet: #7d828b;
   --catervas-line: rgba(247, 244, 238, 0.08);
-  --catervas-line-2: #363b43;
+  --catervas-line-2: #2a2e34;
   --catervas-line-strong: #757b84;
   --catervas-link: #f7f4ee;
   --catervas-link-hover: #c4c1ba;
@@ -136,7 +144,7 @@
   --catervas-run: #2ecf9a;
 
   --vp-code-bg: rgba(247, 244, 238, 0.07);
-  --vp-nav-bg-color: rgba(20, 22, 26, 0.88);
+  --vp-nav-bg-color: rgba(14, 15, 18, 0.88);
 }
 
 /* The keyboard ring is Link blue everywhere, as in the dashboard. */
@@ -157,19 +165,40 @@ body {
 }
 
 /*
- * Headings are set in Schibsted Grotesk, tight, as in the brand kit. Its letters sit
- * closer together than Space Grotesk's did, so each heading is set 0.01em looser than
- * before, here and in the landing page's headings below.
+ * Headings follow the Design System's type: Schibsted Grotesk, semibold, set tight. A guide page's
+ * title is Heading 1 at a reading page's size (32 to 40 pixels, not the 52 of a website section),
+ * a section is Heading 2, and a small heading is Heading 3 in Geist.
  */
 .vp-doc h1,
-.vp-doc h2,
-.vp-doc h3 {
+.vp-doc h2 {
   font-family: var(--catervas-font-display);
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-weight: 600;
 }
 .vp-doc h1 {
-  letter-spacing: -0.02em;
+  font-size: clamp(32px, 4vw, 40px);
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+.vp-doc h2 {
+  font-size: clamp(22px, 2vw, 28px);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+.vp-doc h3 {
+  font-family: var(--vp-font-family-base);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+/* Reading text is the Design System's Body: 16 pixels on a line of 1.6. */
+.vp-doc p,
+.vp-doc li {
+  line-height: 1.6;
+}
+/* Code blocks are panels, with the Design System's 12-pixel corners. */
+.vp-doc div[class*="language-"] {
+  border-radius: 12px;
 }
 
 /* Links in running text are Ink with a line under them, so the line, not a colour, says that they are links. */
@@ -199,7 +228,7 @@ body {
 .VPNavBarMenuLink,
 .VPNavBarMenuGroup .text {
   font-size: 14px !important;
-  font-weight: 500 !important;
+  font-weight: 550 !important;
 }
 .VPNavBarTitle .logo {
   height: 22px;
@@ -345,8 +374,8 @@ body {
 }
 
 .VPButton {
-  border-radius: 8px !important;
-  font-weight: 500 !important;
+  border-radius: 10px !important;
+  font-weight: 550 !important;
   transition: background-color 0.2s var(--catervas-ease), border-color 0.2s var(--catervas-ease);
 }
 
