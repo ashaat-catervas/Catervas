@@ -15,7 +15,7 @@ import type { SessionRecord } from "../../daemon/src/store.js";
 import { Store } from "../../daemon/src/store.js";
 import { turnNews } from "../../daemon/src/notices.js";
 import { isFinishStep, JOBS_CONNECTOR } from "../../daemon/src/job-runs.js";
-import { VISIBILITY_TOOL_NAMES, WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
+import { DESIGN_SYSTEM_TOOL_NAMES, VISIBILITY_TOOL_NAMES, WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
 import { WHITEBOARD_CONNECTOR } from "../../daemon/src/whiteboard-mcp.js";
 import { BOX_KEY_ENV, CloudflareBox, nextSize, SIZES, type AgentBox, type BoxSize } from "./agent-box.js";
 import { AgentSaves, type SaveKind } from "./agent-files.js";
@@ -604,11 +604,12 @@ export function standInEnv(): Record<string, string> {
 /**
  * Whether a tool's own name, as the harness gives it, is read_goal or report_goal of the workspace connection, as
  * `isGoalToolName` on the daemon says: Claude Code writes "mcp__catervas-workspace__report_goal". Visibility's tools
- * count too, as `isSaveDraftToolName` on the daemon (owner, 7 December 2026).
+ * count too, as `isSaveDraftToolName` on the daemon (owner, 7 December 2026), and so do the Design System's, as
+ * `isDesignSystemToolName` on the daemon: they only read and change the design the person sees in the app.
  */
 function isGoalTool(name: string | undefined): boolean {
   const match = typeof name === "string" ? /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name) : null;
-  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "read_goal" || match[2] === "report_goal" || VISIBILITY_TOOL_NAMES.has(match[2]!));
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "read_goal" || match[2] === "report_goal" || VISIBILITY_TOOL_NAMES.has(match[2]!) || DESIGN_SYSTEM_TOOL_NAMES.has(match[2]!));
 }
 
 /** A fingerprint of a tool's name and exactly what it was given. */
@@ -3279,7 +3280,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       // own computer: the connector's instructions repeat it in fewer words, and each tool's description says the rest.
       ...(this.get<string | null>(K.groupId)
         ? [
-            ["## Catervas's own tools for the person's work", "", ...workspaceToolGuide()].join("\n"),
+            ["## Catervas's own tools for the person's work", "", ...workspaceToolGuide({ designSystem: true })].join("\n"),
             ["## What the workspace knows", "", ...WORKSPACE_KNOWLEDGE_GUIDE].join("\n"),
           ]
         : []),

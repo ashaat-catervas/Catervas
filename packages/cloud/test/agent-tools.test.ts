@@ -137,6 +137,8 @@ describe("Catervas's own tools for a cloud agent", () => {
     expect(briefed).toContain("a job, with create_job");
     expect(briefed).toContain('A knowledge page is one whose first line starts with "Use when:"');
     expect(briefed).not.toContain("list_emails");
+    // Every agent designs from the workspace's Design System by default, in the cloud too (card kcard_aa0d84a057).
+    expect(briefed).toContain("Design System under Apps with read_design_system");
     // The reply must end before the next message goes, as the harness takes one at a time.
     await until(async () => {
       const all = (await call("ada", "GET", `/api/agents/${agentId}/events?session=${session}&limit=2000`)).body as { event: Record<string, unknown> }[];

@@ -42,6 +42,9 @@ import { VISIBILITY_SIGN_IN, type Visibility } from "../../daemon/src/visibility
 import { registerVisibilityRoutes } from "../../daemon/src/visibility-routes.js";
 import { DomainMail } from "../../daemon/src/domain-mail.js";
 import { registerDomainMailRoutes } from "../../daemon/src/domain-mail-routes.js";
+import { DesignSystem } from "../../daemon/src/design-system.js";
+import { registerDesignSystemRoutes } from "../../daemon/src/design-system-routes.js";
+import { chatAgentOf } from "../../daemon/src/notices.js";
 import type { Wakeups } from "../../daemon/src/wakeups.js";
 import { ObjectSecrets, vaultKeyBytes } from "./vault.js";
 import { cloudVisibility, usesVisibility, VISIBILITY_TICK_MS } from "./visibility-cloud.js";
@@ -329,6 +332,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   private secretsMade: ObjectSecrets | null = null;
   /** The workspace's own sign-ins to services through Catervas's sign-in relay, made once the vault opens. */
   private signInMade: ConnectorSignIn | null = null;
+  /** The Design System app: the workspace's library of design systems, which people and agents read and change. */
+  private readonly designSystem: DesignSystem;
   /** Visibility, the workspace's SEO and AEO app, made the first time it is asked for. */
   private visibilityMade: Promise<Visibility> | null = null;
   /** The mail of the workspace's own domains, made the first time it is asked for, once the vault opens. */
@@ -378,6 +383,12 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       keepAlive: (work) => ctx.waitUntil(work),
     });
     this.routes = workspaceRoutes(this.workspace);
+    // The Design System app (design-system.ts), in the workspace's own database. A suggestion goes to the workspace's
+    // agent you talk to, as a card given to it.
+    this.designSystem = new DesignSystem(this.workspace.store, this.workspace.kanban, (groupId) => {
+      const agent = chatAgentOf(pieces.agents.members(groupId));
+      return agent ? { id: agent.id, name: agent.name } : null;
+    });
     // Visibility's routes, the same as a person's own computer serves (visibility-routes.ts).
     registerVisibilityRoutes(this.routes, {
       visibility: async (id) => {
@@ -385,6 +396,20 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         const visibility = await this.visibility();
         this.wakeForVisibility();
         return visibility;
+      },
+      whoAsks: (request) => {
+        const id = request.person?.id;
+        if (!id) throw new CatervasError(401, "Not signed in.");
+        const known = (ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? []).find((person) => person.id === id);
+        return { id, name: known?.name ?? "Owner" };
+      },
+    });
+    // The Design System's routes, the same as a person's own computer serves (design-system-routes.ts), with the same
+    // closed frame and its own protective headers for each mockup (card kcard_aa0d84a057).
+    registerDesignSystemRoutes(this.routes, {
+      designSystem: (id) => {
+        this.workspace.mustBe(id);
+        return this.designSystem;
       },
       whoAsks: (request) => {
         const id = request.person?.id;
@@ -1535,7 +1560,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
           }),
       };
       // read_visibility and save_visibility_draft, where the deployment can open the vault that Visibility needs.
-    }, this.workspace.notices, await this.visibility().catch(() => undefined), undefined, await this.domainMail().catch(() => undefined));
+      // The Design System's tools need no vault, so every workspace has them.
+    }, this.workspace.notices, await this.visibility().catch(() => undefined), undefined, await this.domainMail().catch(() => undefined), this.designSystem);
     await registerWhiteboardMcp(table, this.whiteboardHost(), (agentId) => {
       const found = mirror(agentId);
       return { agentId, agentName: found.name, groupId: groupId(), fullAccess: found.approvals === "auto-all", ask: (question, kind) => this.askOwner(agentId, question, kind) };

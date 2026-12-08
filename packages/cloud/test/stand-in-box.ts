@@ -653,6 +653,10 @@ export class StandInRunner {
       // kept, so that it can pick the step up if it sleeps while asking.
       this.box.disk.home.set(".standin/asked.json", JSON.stringify({ sessionId, step: text }));
       reason = await this.doStep(sessionId, text, say);
+    } else if (words[0] === "designsystem") {
+      // "designsystem <colour>": add a colour named Brand to the workspace's design system, with write_design_system.
+      const done = await this.useTool(sessionId, "workspace", "write_design_system", { section: "colours", items: [{ name: "Brand", light: words[1], usage: "Buttons" }] });
+      say(done ?? "was not allowed");
     } else if (words[0] === "give" || words[0] === "picture") {
       // "give <path>" and "picture <path>": hand a file of the project folder to the person, or add it as a picture.
       const done = await this.useTool(sessionId, "workspace", words[0] === "give" ? "give_file" : "add_picture", { path: words[1] });
