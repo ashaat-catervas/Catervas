@@ -69,7 +69,7 @@ afterAll(async () => {
 describe("the workspace agent's Visibility tools", () => {
   it("offers every Visibility tool, and Catervas lets each run without asking the person", async () => {
     const offered = ((await mcp.rpc("tools/list")).tools as { name: string }[]).map((tool) => tool.name);
-    for (const name of ["read_visibility", "change_visibility_settings", "ask_ai_assistants", "read_visibility_answers", "choose_visibility_fix", "start_visibility_draft", "save_visibility_draft", "publish_visibility_draft", "create_visibility_job"]) {
+    for (const name of ["read_visibility", "change_visibility_settings", "ask_ai_assistants", "read_visibility_answers", "choose_visibility_fix", "start_visibility_draft", "save_visibility_draft", "publish_visibility_draft", "create_visibility_job", "add_visibility_fix", "give_job_to_visibility"]) {
       expect(offered).toContain(name);
       expect(VISIBILITY_TOOL_NAMES.has(name)).toBe(true);
       expect(isSaveDraftToolName(`mcp__${WORKSPACE_CONNECTOR}__${name}`)).toBe(true);
@@ -163,6 +163,64 @@ describe("the workspace agent's Visibility tools", () => {
     expect((await mcp.call("publish_visibility_draft", { draft: "vdraft_none000001" })).error).toBeTruthy();
     const off = await client.call<DraftsView>("PUT", `/api/groups/${group.id}/visibility/publishing/auto`, { on: false });
     expect(off.autoPublish).toEqual({ on: false, by: null, at: null });
+  });
+
+  it("owns the jobs it makes, takes an older job, and lists them for the person and the agent", async () => {
+    const steps = [{ key: "look", kind: "task", title: "Look", instructions: "Read read_visibility." }];
+    const made = await mcp.call("create_visibility_job", { name: "Visibility's own job", every: "weekdays", time: "09:00", steps });
+    const older = await mcp.call("create_job", { name: "Daily SEO from before", schedule: { days: "every day", time: "08:00" }, steps });
+    const other = await mcp.call("create_job", { name: "Daily release", schedule: { days: "every day", time: "23:00" }, steps });
+    let view = await client.call<{ jobIds: string[] }>("GET", `/api/groups/${group.id}/visibility`);
+    expect(view.jobIds).toContain(made.id);
+    expect(view.jobIds).not.toContain(older.id);
+    // An older job is given to Visibility by name, unchanged; a job that does not exist is refused.
+    const given = await mcp.call("give_job_to_visibility", { job: "Daily SEO from before" });
+    expect(given).toMatchObject({ id: older.id, name: "Daily SEO from before" });
+    expect((await mcp.call("give_job_to_visibility", { job: "No such job" })).error).toContain("no job");
+    view = await client.call<{ jobIds: string[] }>("GET", `/api/groups/${group.id}/visibility`);
+    expect(view.jobIds).toEqual(expect.arrayContaining([made.id, older.id]));
+    expect(view.jobIds).not.toContain(other.id);
+    const read = await mcp.call("read_visibility");
+    expect(read.jobs.map((job: { name: string }) => job.name)).toEqual(expect.arrayContaining(["Visibility's own job", "Daily SEO from before"]));
+    expect(read.jobs.map((job: { name: string }) => job.name)).not.toContain("Daily release");
+    // Giving it twice changes nothing, and a deleted job leaves Visibility's list.
+    await mcp.call("give_job_to_visibility", { job: older.id });
+    await client.call("DELETE", `/api/jobs/${older.id}`);
+    view = await client.call<{ jobIds: string[] }>("GET", `/api/groups/${group.id}/visibility`);
+    expect(view.jobIds).not.toContain(older.id);
+    expect(view.jobIds.filter((id) => id === made.id)).toHaveLength(1);
+  });
+
+  it("adds its own fixes and link chances, so that every draft and note is written in Visibility", async () => {
+    const manager = client.daemon.manager;
+    // Without a site, a change to the site has nowhere to go.
+    expect((await mcp.call("add_visibility_fix", { kind: "page", page: "/faq", fix: "Answer the install question", why: "Buyers ask it." })).error).toContain("no site");
+    (manager as unknown as { store: { setVisibilitySites(groupId: string, sites: { siteUrl: string; permission: string }[], at: number): void } }).store.setVisibilitySites(group.id, [{ siteUrl: "sc-domain:harbour.example", permission: "siteOwner" }], 0);
+    const page = await mcp.call("add_visibility_fix", { kind: "page", page: "/faq", fix: "Answer 'Does it run on my computer?' near the top", why: "The llms.txt says it, but the page does not." });
+    expect(page).toMatchObject({ kind: "agent-change", state: "new", next: expect.stringContaining('"change"') });
+    // The same fix again is kept once; another site's page is not a change to this site.
+    expect((await mcp.call("add_visibility_fix", { kind: "page", page: "https://harbour.example/faq", fix: "Answer 'Does it run on my computer?' near the top", why: "Again." })).fix).toBe(page.fix);
+    expect((await mcp.call("add_visibility_fix", { kind: "page", page: "https://elsewhere.example/faq", fix: "Something", why: "Something else." })).error).toContain("not a page of the workspace's site");
+    const link = await mcp.call("add_visibility_fix", { kind: "link", page: "https://lists.example/agent-tools#top", fix: "Ask lists.example to list the product", why: "Its list of agent tools names two competitors and not us." });
+    expect(link).toMatchObject({ kind: "link-chance", next: expect.stringContaining('"note"') });
+    expect((await mcp.call("add_visibility_fix", { kind: "link", page: "https://harbour.example/blog", fix: "Our own page", why: "Not another site." })).error).toContain("another site");
+    // The agent reads both, the change among the fixes and the chance among the link chances.
+    const read = await mcp.call("read_visibility");
+    expect(read.fixes.find((fix: { id: string }) => fix.id === page.fix)).toMatchObject({ kind: "agent-change", evidence: { page: "https://harbour.example/faq", addedBy: "Baker" } });
+    expect(read.linkChances).toEqual([expect.objectContaining({ id: link.fix, page: "https://lists.example/agent-tools" })]);
+    // A change draft and a note can be started for them, and are written in Visibility.
+    const change = await mcp.call("start_visibility_draft", { fix: page.fix, kind: "change" });
+    expect(change.draft).toMatch(/^vdraft_/);
+    expect((await mcp.call("start_visibility_draft", { fix: page.fix, kind: "blog" })).error).toBeTruthy();
+    const note = await mcp.call("start_visibility_draft", { fix: link.fix, kind: "note" });
+    expect(note.draft).toMatch(/^vdraft_/);
+    const saved = await mcp.call("save_visibility_draft", { draft: note.draft, title: "Agent tools list", markdown: "To: editor@lists.example\n\nHello, your list of agent tools is useful to people who compare them. Catervas gives each project its own agent, and it may fit the list beside the two tools you already name." });
+    expect(saved.error).toBeUndefined();
+    const fixes = manager.visibility.fixes(group.id);
+    expect(fixes.find((fix) => fix.id === link.fix)?.state).toBe("drafted");
+    // Rejected, the agent's fix stays rejected at the next read.
+    await mcp.call("choose_visibility_fix", { fix: page.fix, state: "rejected" });
+    expect(manager.visibility.fixes(group.id).find((fix) => fix.id === page.fix)?.state).toBe("rejected");
   });
 
   it("refuses an agent's own secret on the switch: only a person allows publishing", async () => {

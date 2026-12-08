@@ -10,7 +10,7 @@ import {
 import type { SqlDatabase, SqlValue } from "./sql.js";
 import type { ExportRecord, ExportSettings } from "./workspace-exports.js";
 import type { DesignCommentRow, DesignEntryRow, DesignSectionRow, DesignSystemRow } from "./design-system.js";
-import type { KeptFix } from "./visibility-fixes.js";
+import type { AgentFix, KeptFix } from "./visibility-fixes.js";
 import type { VisibilityDraftRecord } from "./visibility-drafts.js";
 import type { WordPressPerson } from "./visibility-wordpress.js";
 import type { SearchDimension, SearchRow, VisibilityBrand, VisibilityInspection, VisibilityRecord, VisibilitySite } from "./visibility.js";
@@ -2357,6 +2357,39 @@ export class WorkspaceData {
 
   deleteVisibilityFix(groupId: string, id: string): void {
     this.db.prepare(`DELETE FROM visibility_fixes WHERE group_id = ? AND id = ?`).run(groupId, id);
+  }
+
+  /** The fixes the agent added itself (add_visibility_fix), oldest first. */
+  visibilityAgentFixes(groupId: string): AgentFix[] {
+    const rows = this.db.prepare(`SELECT * FROM visibility_agent_fixes WHERE group_id = ? ORDER BY added_at, id`).all(groupId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      id: row.id as string,
+      kind: row.kind as AgentFix["kind"],
+      siteUrl: (row.site_url as string | null) ?? null,
+      subject: row.subject as string,
+      title: row.title as string,
+      why: row.why as string,
+      addedBy: row.added_by as string,
+      addedAt: row.added_at as number,
+    }));
+  }
+
+  /** Keep a fix the agent added; the same fix added again keeps its first words and time. */
+  addVisibilityAgentFix(groupId: string, fix: AgentFix): void {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO visibility_agent_fixes (group_id, id, kind, site_url, subject, title, why, added_by, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(groupId, fix.id, fix.kind, fix.siteUrl, fix.subject, fix.title, fix.why, fix.addedBy, fix.addedAt);
+  }
+
+  /** The ids of the jobs that belong to Visibility, oldest first. A deleted job's row goes with it. */
+  visibilityJobIds(groupId: string): string[] {
+    const rows = this.db.prepare(`SELECT job_id FROM visibility_jobs WHERE group_id = ? ORDER BY added_at, job_id`).all(groupId) as { job_id: string }[];
+    return rows.map((row) => row.job_id);
+  }
+
+  /** Give a job of the workspace to Visibility. Giving it again changes nothing. */
+  addVisibilityJob(groupId: string, jobId: string, at: number): void {
+    this.db.prepare(`INSERT OR IGNORE INTO visibility_jobs (job_id, group_id, added_at) VALUES (?, ?, ?)`).run(jobId, groupId, at);
   }
 
   /** Visibility's drafts of a workspace, newest asked first. */

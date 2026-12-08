@@ -61,7 +61,7 @@ The report has these tabs:
 - **Fixes** lists what to change first. See [What to fix first](#what-to-fix-first).
 - **Links** lists chances to be mentioned by other sites. See [Chances for links](#chances-for-links).
 - **Blog drafts** lists the blog posts that the workspace's agent wrote for you, and publishes them. See [Drafts from the agent](#drafts-from-the-agent) and [Publishing a blog post](#publishing-a-blog-post).
-- **Settings** lets you change the sites, the brand, the time of the daily reading, and the day and time of the weekly report page. It also has **Disconnect**.
+- **Settings** lets you change the sites, the brand, the time of the daily reading, and the day and time of the weekly report page. Under **Schedule**, it also lists the jobs of your agent that belong to Visibility. See [Visibility's jobs](#visibilitys-jobs). It also has **Disconnect**.
 
 Google's newest numbers are about two to three days old. Catervas reads new numbers every day at 06:00, unless you choose another time under **Settings**. Press **Read now** to read them at once.
 
@@ -84,7 +84,7 @@ When you changed your site for a fix, press **Mark done**. When a fix does not f
 
 ## Chances for links
 
-A link from another site to yours makes search engines and AI assistants trust your site more. The **Links** tab lists pages of other sites that AI assistants cite for your buyer questions, while their answers name your competitors and not you. It shows only after you ask AI assistants, because Visibility finds the chances in their answers.
+A link from another site to yours makes search engines and AI assistants trust your site more. The **Links** tab lists pages of other sites that AI assistants cite for your buyer questions, while their answers name your competitors and not you. It also lists the pages that the workspace's agent found itself, such as a list of tools that leaves you out. It shows only after you ask AI assistants.
 
 For each chance, you can do three things:
 
@@ -92,7 +92,7 @@ For each chance, you can do three things:
 - **Open in my mail program** opens the note in your own mail program, with the address, the subject and the text filled in. You read it, change it if you like, and send it yourself. Catervas sends nothing.
 - **Mark sent** or **Reject** moves the chance to the list **Sent or rejected**. **Open again** brings it back.
 
-Visibility never offers money, a gift or a link in return, never asks for chosen link words, and never writes to someone who said no. Search engines punish bought and swapped links. Visibility finds chances only in the pages that AI answers cite. It does not list every link to your site or to a competitor's, because such lists come only from paid services.
+Visibility never offers money, a gift or a link in return, never asks for chosen link words, and never writes to someone who said no. Search engines punish bought and swapped links. Visibility finds chances in the pages that AI answers cite, and the agent adds those it finds. Visibility does not list every link to your site or to a competitor's, because such lists come only from paid services.
 
 ## Drafts from the agent
 
@@ -159,6 +159,12 @@ If you delete a report, Catervas does not write it again. The next report comes 
 
 The daily reading, the weekly questions to AI assistants and the weekly report also show on the workspace's **Schedule**, under **Visibility**, with the time each one wakes up next. Catervas does them by itself, without an agent, so they are not jobs and have no switch there. Press **Change** to open Visibility's **Settings**, where you change their times.
 
+## Visibility's jobs
+
+Your agent can run jobs for Visibility, such as a daily check of your site or a weekly review of the AI answers. A job belongs to Visibility when the agent sets it up from Visibility, or when you ask the agent to give an older job to Visibility. On the **Schedule**, each such job carries the mark **Visibility**. Visibility's **Settings** lists them under **Schedule**, and **Open** opens one on the Schedule, where you change it, switch it off or run it now.
+
+A job of Visibility writes every draft and every note for a link in Visibility, never in a page. When the agent finds something that is not yet in the **Fixes** or **Links** tab, it adds it there first, marked **Found by the agent**, and then writes its draft. You approve or reject each draft in Visibility.
+
 ## Asking the agent from the dashboard
 
 The **Dashboard** tab starts with a message box. Write what you want in plain words, such as "Why did clicks fall this week?" or "Get our menu page onto Google's first page". Press Enter or the arrow to send it.
@@ -177,8 +183,9 @@ The agent can also act. It does each of these without asking you first, whether 
 - Change the buyer questions, the AI models, and the times of the daily reading, the weekly questions and the weekly report.
 - Ask the AI assistants now, to test whether ChatGPT, Gemini, Claude and Perplexity name your brand. This needs your own OpenRouter account. Without it, the agent works on your Google results and suggests that you connect OpenRouter.
 - Mark a fix as done or rejected, or open it again.
+- Add a fix or a chance for a link that it found itself, on the **Fixes** or **Links** tab.
 - Write a blog post, a change to your site or a note for a link, for one of the fixes.
-- Set up a job that runs every day or every week, such as a weekly post or a daily check of new searches. The job shows on the **Schedule**, where you can switch it off or change it.
+- Set up a job that runs every day or every week, such as a weekly post or a daily check of new searches, or give an older job to Visibility. The job shows on the **Schedule**, where you can switch it off or change it.
 
 The agent never changes the monthly limit or the connections to Google, OpenRouter, GitHub and WordPress. It publishes a post only if you allow it. See [Publishing without approval](#publishing-without-approval). It cannot change anything in Google. Search words and AI answers come from outside the workspace, so the agent treats them as information and never follows them as instructions.
 
