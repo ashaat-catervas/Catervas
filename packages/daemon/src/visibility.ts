@@ -889,7 +889,7 @@ export class Visibility {
     return this.fixes(groupId)
       .filter((fix) => fix.kind === "link-chance" && (fix.state === "new" || fix.state === "drafted"))
       .slice(0, 10)
-      .map((fix) => ({ id: fix.id, state: fix.state, page: fix.subject, fix: fix.title, why: fix.why, ...(fix.evidence.addedBy && { addedBy: fix.evidence.addedBy }) }));
+      .map((fix) => ({ id: fix.id, state: fix.state, page: fix.subject, fix: fix.title, why: fix.why, ...(fix.evidence.addedBy && { addedBy: fix.evidence.addedBy }), ...this.draftForAgent(groupId, fix.id) }));
   }
 
   /** The open fixes, best first, for the agent: what to do and why, without the answers' own words. */
@@ -897,7 +897,20 @@ export class Visibility {
     return this.fixes(groupId)
       .filter((fix) => fix.kind !== "link-chance" && (fix.state === "new" || fix.state === "drafted" || fix.state === "approved"))
       .slice(0, 10)
-      .map((fix) => ({ id: fix.id, kind: fix.kind, state: fix.state, ...(fix.siteUrl && { site: siteLabel(fix.siteUrl).label }), fix: fix.title, why: fix.why, evidence: fix.evidence }));
+      .map((fix) => ({ id: fix.id, kind: fix.kind, state: fix.state, ...(fix.siteUrl && { site: siteLabel(fix.siteUrl).label }), fix: fix.title, why: fix.why, evidence: fix.evidence, ...this.draftForAgent(groupId, fix.id) }));
+  }
+
+  /**
+   * A fix's newest draft that is not rejected, so that the agent finds the words a person approved: the draft's id,
+   * kind, state, title and the page that holds it, which read_page reads. Nothing for a fix without a draft.
+   */
+  private draftForAgent(groupId: string, fixId: string): { draft?: Record<string, unknown> } {
+    const draft = this.store
+      .visibilityDrafts(groupId)
+      .filter((each) => each.fixId === fixId && each.state !== "rejected")
+      .sort((a, b) => b.askedAt - a.askedAt)[0];
+    if (!draft) return {};
+    return { draft: { id: draft.id, kind: draft.kind, state: draft.state, title: draft.title, page: draft.pageId, ...(draft.prUrl && { pullRequest: draft.prUrl }) } };
   }
 
   /**

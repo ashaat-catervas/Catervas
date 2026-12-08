@@ -218,6 +218,23 @@ describe("the workspace agent's Visibility tools", () => {
     expect(saved.error).toBeUndefined();
     const fixes = manager.visibility.fixes(group.id);
     expect(fixes.find((fix) => fix.id === link.fix)?.state).toBe("drafted");
+    // The change is written and a person approves it; the agent then finds the approved words by the draft's page.
+    const written = await mcp.call("save_visibility_draft", {
+      draft: change.draft,
+      title: "Opening hours on the FAQ",
+      markdown: "Before: the FAQ gives no hours.\n\nAfter: the first answer on the FAQ says that the bakery opens every day from seven in the morning until four in the afternoon, Sundays included.",
+    });
+    expect(written.error).toBeUndefined();
+    await client.call("PUT", `/api/groups/${group.id}/visibility/drafts/${change.draft}/state`, { state: "approved" });
+    const after = await mcp.call("read_visibility");
+    const approved = after.fixes.find((fix: { id: string }) => fix.id === page.fix);
+    expect(approved).toMatchObject({ state: "approved", draft: { id: change.draft, kind: "change", state: "approved", title: "Opening hours on the FAQ", page: expect.stringMatching(/^page_/) } });
+    expect(after.linkChances[0]).toMatchObject({ draft: { id: note.draft, kind: "note", state: "draft", page: expect.stringMatching(/^page_/) } });
+    // A note marked sent waits no more, so it does not hold a place under the limit of waiting drafts.
+    const before = await client.call<DraftsView>("GET", `/api/groups/${group.id}/visibility/drafts`);
+    await client.call("PUT", `/api/groups/${group.id}/visibility/fixes/${link.fix}`, { state: "shipped" });
+    const sent = await client.call<DraftsView>("GET", `/api/groups/${group.id}/visibility/drafts`);
+    expect(sent.waitingNow).toBe(before.waitingNow - 1);
     // Rejected, the agent's fix stays rejected at the next read.
     await mcp.call("choose_visibility_fix", { fix: page.fix, state: "rejected" });
     expect(manager.visibility.fixes(group.id).find((fix) => fix.id === page.fix)?.state).toBe("rejected");
