@@ -591,30 +591,23 @@ describe("a job's own model, connectors and skills, and agents that only run job
     expect(made.body).toMatchObject({ jobsOnly: true, asleep: true });
   });
 
-  it("holds one agent the person talks to in a workspace, beside any number that only run jobs", async () => {
+  it("holds several agents the person talks to in a workspace, and keeps one to talk to after the first is deleted", async () => {
     const { groupId, agentId } = await workspace();
-    // A second agent to talk to is refused, in words that say why and what to do instead.
-    const second = await call("ada", "POST", "/api/agents", { name: "Bea", harness: { id: "claude-code" }, groupId });
-    expect(second.status).toBe(409);
-    expect(second.body.error).toMatch(/already has its agent, Ann\. A workspace holds one agent that you talk to/);
-    expect((await call("ada", "GET", "/api/agents")).body.map((each: { name: string }) => each.name)).not.toContain("Bea");
-    // Agents that only run jobs may be added beside it.
+    // A second agent to talk to is made beside Ann (owner, 7 December 2026), and it is not made one that only runs jobs.
+    const bea = await call("ada", "POST", "/api/agents", { name: "Bea", harness: { id: "claude-code" }, groupId });
+    expect(bea.status).toBe(201);
+    expect(bea.body.jobsOnly).toBe(false);
+    expect((await call("ada", "POST", `/api/agents/${bea.body.id}/sessions`)).status).toBe(201);
+    // Agents that only run jobs may still be added beside them, and may start talking at any time.
     const rex = await call("ada", "POST", "/api/agents", { name: "Rex", harness: { id: "claude-code" }, groupId, jobsOnly: true });
     expect(rex.status).toBe(201);
-    expect((await call("ada", "POST", "/api/agents", { name: "Rue", harness: { id: "claude-code" }, groupId, jobsOnly: true })).status).toBe(201);
-    // One of them cannot start talking while Ann is there.
-    const back = await call("ada", "PATCH", `/api/agents/${rex.body.id}`, { jobsOnly: false });
-    expect(back.status).toBe(409);
-    expect((await call("ada", "GET", `/api/agents/${rex.body.id}`)).body.jobsOnly).toBe(true);
-    // Once Ann only runs jobs herself, Rex can become the one the person talks to.
-    expect((await call("ada", "PATCH", `/api/agents/${agentId}`, { jobsOnly: true })).status).toBe(200);
     expect((await call("ada", "PATCH", `/api/agents/${rex.body.id}`, { jobsOnly: false })).body.jobsOnly).toBe(false);
-    // Another workspace has an agent of its own to talk to.
-    const other = (await call("ada", "POST", "/api/groups", { name: `Tools ${++made}` })).body.id as string;
-    expect((await call("ada", "POST", "/api/agents", { name: "Bea", harness: { id: "claude-code" }, groupId: other })).status).toBe(201);
-    // Once the workspace's agent is deleted, a new one to talk to can be made in its place.
-    expect((await call("ada", "DELETE", `/api/agents/${rex.body.id}`)).status).toBe(204);
-    expect((await call("ada", "POST", "/api/agents", { name: "Cal", harness: { id: "claude-code" }, groupId })).status).toBe(201);
+    // The fault of 7 December 2026: the first agent is deleted, and the one made after it can still be talked to.
+    expect((await call("ada", "DELETE", `/api/agents/${agentId}`)).status).toBe(204);
+    const left = (await call("ada", "GET", "/api/agents")).body.filter((each: { group: { id: string } | null }) => each.group?.id === groupId);
+    expect(left.map((each: { name: string }) => each.name).sort()).toEqual(["Bea", "Rex"]);
+    expect(left.every((each: { jobsOnly: boolean }) => !each.jobsOnly)).toBe(true);
+    expect((await call("ada", "POST", `/api/agents/${bea.body.id}/sessions`)).status).toBe(201);
   });
 
   it("lets the agent report on the workspace's goal without asking the person", async () => {

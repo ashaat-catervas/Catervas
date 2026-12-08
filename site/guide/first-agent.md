@@ -39,12 +39,12 @@ Press **Start an agent** next to the program that you want, such as Goose. Your 
 
 An agent made with a new workspace takes its name from the workspace, such as "My first workspace-agent". The new workspace starts with a page called **Welcome** that introduces the main places. When an agent program is installed, a workspace made on **Set up your first project** gets an agent on this computer at once. Catervas chooses Goose when it is installed. The checklist's step **Add an agent to it** then ticks itself.
 
-You cannot move an agent into a workspace later, and only agents in a workspace can use pages, the board and jobs. A workspace holds one agent that you talk to. Later, you can make another agent with one of these controls:
+You cannot move an agent into a workspace later, and only agents in a workspace can use pages, the board and jobs. A workspace can hold several agents. Later, you can make another agent with one of these controls:
 
 - the **+** on the workspace's row in the list beside the dark bar
 - **New agent** on a workspace's Home
 
-In a workspace that already has its agent, the new agent must be an agent that only runs jobs. [Workspaces](/guide/workspaces#one-agent-you-talk-to-in-each-workspace) explains this rule.
+[Workspaces](/guide/workspaces#several-agents-in-one-workspace) explains what the agents of one workspace share.
 
 If the program that you want is not in the list, it is not installed or Catervas cannot find it. Run `catervas doctor` to see why.
 

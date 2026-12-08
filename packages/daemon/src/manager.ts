@@ -110,7 +110,6 @@ import { DiskProjectFolder } from "./project-folder.js";
 import { WHITEBOARD_CONNECTOR, type WhiteboardCaller, type WhiteboardHost } from "./whiteboard-mcp.js";
 import type { LoopBook } from "./loop-book.js";
 import { JOB_QUESTION, JOB_RUN_EFFORT, JOBS_CONNECTOR, JobRunner, type JobLimits, type SessionChoices } from "./job-runs.js";
-import { refuseSecondAgent } from "./one-agent.js";
 import { Notices, chatAgentOf, turnNews, type NoticeCaller, type NoticeLimits } from "./notices.js";
 import { JobBook, type JobAccessNeed, type JobOwner } from "./job-book.js";
 import { syncSkills, type Library } from "./library.js";
@@ -1062,13 +1061,6 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     if (input.name !== undefined && taken.has(input.name)) {
       throw new CatervasError(409, `An agent named "${input.name}" already exists.`);
     }
-    // Asked before anything is made, and again just before the agent is saved, since making it waits on other work.
-    const oneAgent = () => {
-      if (input.groupId === undefined) return;
-      const group = this.workspaces.groupSpec(input.groupId);
-      refuseSecondAgent(group.name, this.workspaces.members(group.id), input.jobsOnly === true);
-    };
-    oneAgent();
     const spec: AgentSpec = {
       id: newId("ag"),
       // Whoever makes it owns it. An agent in no workspace is seen only by its owner.
@@ -1095,7 +1087,6 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       access: {},
     };
     const runtime = this.runtime(spec);
-    oneAgent();
     this.store.insertAgent(spec, "provisioning");
     if (spec.group) {
       this.emit("groups", this.views.groups());
@@ -3362,11 +3353,6 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     }
     if (input.limits !== undefined && record.spec.runtime.type !== "docker") {
       throw new CatervasError(400, "Limits can only be set for an agent that runs in a container.");
-    }
-    // An agent that only ran jobs and is to have a chat again counts as the workspace's agent.
-    if (input.jobsOnly === false && record.spec.jobsOnly && record.spec.group) {
-      const group = this.workspaces.groupSpec(record.spec.group.groupId);
-      refuseSecondAgent(group.name, this.workspaces.members(group.id), false, id);
     }
     const runtime = { ...record.spec.runtime };
     if (input.limits?.cpus !== undefined) {

@@ -688,7 +688,7 @@ describe("an agent's object", () => {
     // Since 2026-11-22 the agent's instructions file is listed, so its Details show it (test/ecosystems.test.ts).
     expect((await call("ada", "GET", `/api/agents/${id}/files`)).body).toEqual([expect.objectContaining({ id: "instructions" })]);
 
-    // The workspace already has its agent to talk to, so the other one only runs jobs.
+    // A second agent in the same workspace, here one that only runs jobs.
     const other = await call("ada", "POST", "/api/agents", { name: "Ben", harness: { id: "claude-code" }, groupId, jobsOnly: true });
     expect(other.status).toBe(201);
     const clash = await call("ada", "PATCH", `/api/agents/${other.body.id}`, { name: "Annie" });

@@ -180,7 +180,10 @@ describe("telling an agent it runs under Catervas", () => {
 
     const note = await systemPrompt(lead.id);
     expect(note).toContain("## Work Catervas hands you");
-    expect(note).toContain('You are the agent of the workspace "builders".');
+    expect(note).toContain('You are an agent of the workspace "builders".');
+    // Several agents may share a workspace; they reach each other only through comments on cards.
+    expect(note).toContain("It can hold other agents beside you.");
+    expect(note).toContain("write a comment on a board card that is given to it.");
     expect(note).toContain("Read it with read_goal");
     expect(note).toContain("Only the person gives cards");
     expect(note).toContain("You cannot send messages to other agents, and they cannot see your conversations.");

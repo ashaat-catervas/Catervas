@@ -284,3 +284,34 @@ describe("the workspace's knowledge pages", () => {
     expect((await tools.call("read_page", { page: "Welcome" })).markdown).toContain('first line starts with "Use when:"');
   });
 });
+
+describe("several agents in one workspace (owner, 7 December 2026)", () => {
+  it("reach each other only through comments on cards, and never hand each other work", async () => {
+    const pair = await client.call<GroupView>("POST", "/api/groups", { name: "pair" });
+    const ann = await client.createAgent({ name: "pair-ann", groupId: pair.id, approvals: "auto-all" });
+    const bea = await client.createAgent({ name: "pair-bea", groupId: pair.id, approvals: "auto-all" });
+    const rex = await client.createAgent({ name: "pair-rex", groupId: pair.id, start: false, jobsOnly: true });
+    const tools = await Mcp.of(client, ann);
+    const steps = [{ key: "one", kind: "task", instructions: "Count the stock." }];
+    const schedule = { days: "every day", time: "12:00" };
+
+    // Ann cannot give a job to Bea, another agent the person talks to, when she makes it or changes it.
+    const handed = await tools.call("create_job", { name: "For Bea", schedule, steps, runner: "pair-bea", on: false });
+    expect(handed.error).toContain("pair-bea is another agent that the person talks to, so you cannot give it a job.");
+    const own = await tools.call("create_job", { name: "Mine", schedule, steps, on: false });
+    expect((await tools.call("update_job", { job: own.id, runner: "pair-bea" })).error).toContain("cannot give it a job");
+    // She may run it herself, or give it to an agent that only runs jobs.
+    expect((await tools.call("create_job", { name: "Self", schedule, steps, runner: "pair-ann", on: false })).error).toBeUndefined();
+    expect((await tools.call("create_job", { name: "For Rex", schedule, steps, runner: rex.name, on: false })).error).toBeUndefined();
+
+    // Ann cannot give a card to Bea.
+    expect((await tools.call("create_board_card", { title: "For Bea", given_to: "pair-bea" })).error).toBeDefined();
+    // A comment Ann writes on a card the person gave Bea reaches Bea.
+    const card = await client.call<{ id: string }>("POST", `/api/groups/${pair.id}/kanban/cards`, { title: "Bea's work", assignee: bea.id });
+    await tools.call("comment_on_board_card", { card: card.id, text: "The prices page needs your numbers." });
+    const told = await client.waitForEvents(bea.id, (all) =>
+      all.some((each) => each.event.type === "message.delta" && each.event.role === "user" && each.event.text.includes("The prices page needs your numbers.")),
+    );
+    expect(told.length).toBeGreaterThan(0);
+  });
+});

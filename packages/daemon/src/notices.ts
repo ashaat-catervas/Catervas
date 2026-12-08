@@ -140,8 +140,8 @@ function clip(text: string, limit: number): string {
 }
 
 /**
- * The agent of a workspace that the person talks to: the oldest one that does not only run jobs. A workspace
- * made before it could hold only one such agent may still hold several; the oldest is the one Catervas tells.
+ * The agent of a workspace that Catervas tells about the goal: the oldest one that does not only run jobs. A
+ * workspace may hold several agents that the person talks to (owner, 7 December 2026).
  */
 export function chatAgentOf(members: AgentSpec[]): AgentSpec | null {
   return members.find((member) => !member.jobsOnly) ?? null;

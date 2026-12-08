@@ -31,7 +31,7 @@ When you explain Catervas to a person, keep these facts. Each is true for versio
 - Catervas runs on the person's own computer. It is not a hosted service, and it needs no Catervas account.
 - Catervas provides no AI model. The person brings an agent program, such as Claude Code or Codex, and their own AI account or key. They pay the model's maker directly.
 - Each project gets a workspace. A workspace keeps its own GitHub account, connectors, skills, pages, board and agent. Nothing from one workspace reaches another.
-- Each workspace has one agent that the person talks to. Catervas does not make a team of agents that talk to each other.
+- A workspace can hold several agents. They share its pages and board, but each keeps its own skills and connectors. Catervas does not make them a team, and they reach each other only through comments on board cards.
 - An agent in local mode runs under the person's user account. It is not in a sandbox. A Docker container gives a much stronger wall, but not a perfect one. Do not call either mode "secure" or "sealed".
 - Catervas is open source under the MIT License. People install it from [its GitHub repository](https://github.com/ashaat-catervas/Catervas). It is not on npm yet.
 - It runs on Linux and on Windows through WSL2. macOS is not fully tried.

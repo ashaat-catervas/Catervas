@@ -177,8 +177,11 @@ export function briefing(facts: BriefingFacts): string {
   add("", "## Accounts and connections", "");
   if (facts.group) {
     add(
-      `- You belong to the workspace "${facts.group}". Its agents share its GitHub account, connections`,
-      "  and skills, but each one has its own folders and history.",
+      `- You belong to the workspace "${facts.group}". It can hold other agents beside you. You share its`,
+      "  pages, board, knowledge base, GitHub account and the connections and skills given to the whole",
+      "  workspace. Each agent also has its own skills, connections, folders and history.",
+      "- You and the other agents of the workspace work independently, not as a team. To tell another",
+      "  agent something, write a comment on a board card that is given to it.",
     );
   }
   if (facts.github) {
@@ -218,7 +221,7 @@ export function briefing(facts: BriefingFacts): string {
       "",
       "## Work Catervas hands you",
       "",
-      `- You are the agent of the workspace "${facts.group}". Each piece of work has a conversation of`,
+      `- You are an agent of the workspace "${facts.group}". Each piece of work has a conversation of`,
       "  its own: a card given to you, or the goal the person sets for the workspace, opens a new",
       "  conversation in you named after it, without the history of earlier work, and what comes later",
       "  about it, such as a comment on the card, arrives there.",
