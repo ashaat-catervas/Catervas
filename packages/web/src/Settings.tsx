@@ -54,7 +54,6 @@ import { ConnectorAccess } from "./ConnectorAccess";
 import { store, useCatervas, type SettingsSection, type State, type Toolchain } from "./store";
 import { sleepsWhenIdle } from "./wake";
 import { optionsWords } from "./cloudWords";
-import { oneAgentRefusal } from "./goal";
 import { Button, buttonClass, ConfirmButton, FIELD, ROW, rowTone, useHarnessName } from "./ui";
 
 /**
@@ -159,13 +158,8 @@ export function Settings({
   });
   const harnessName = useHarnessName();
   const [confirming, setConfirming] = useState(() => store.snapshot().settingsPanel?.confirmDelete === true);
-  const { removing: removingNow, agents: allAgents } = useCatervas();
+  const { removing: removingNow } = useCatervas();
   const removing = removingNow[agent.id] === true;
-  // A workspace holds one agent that the person talks to. While another agent of its workspace is that one, this
-  // agent cannot stop only running jobs. A copy is made as an agent the person talks to, so where the workspace
-  // already has one, the copy would be a second one.
-  const chatRefused = agent.jobsOnly ? oneAgentRefusal(agent.group?.id ?? null, allAgents, { except: agent.id }) : null;
-  const copyRefused = agent.jobsOnly ? null : oneAgentRefusal(agent.group?.id ?? null, allAgents);
   useEffect(() => setName(agent.name), [agent.id, agent.name]);
   // Opened from "Delete…" in a menu, the question is already showing; otherwise it waits to be asked.
   useEffect(() => setConfirming(store.snapshot().settingsPanel?.confirmDelete === true), [agent.id]);
@@ -498,12 +492,10 @@ export function Settings({
             <input
               type="checkbox"
               checked={agent.jobsOnly}
-              disabled={chatRefused !== null}
               onChange={(event) => void store.update(agent.id, { jobsOnly: event.target.checked })}
             />
             Only run jobs
           </label>
-          {chatRefused && <p className="mt-1.5 text-[12px] text-ink-2">{chatRefused} So {agent.name} stays an agent that only runs jobs.</p>}
           <p className="mt-1.5 text-[12px] text-ink-2">
             You approve or deny what it asks in the run's conversation. Past runs are on its Schedule tab.
           </p>
@@ -580,10 +572,9 @@ export function Settings({
           icon={<Copy size={15} aria-hidden />}
           hint="Same settings, fresh history, empty project folder."
         >
-          <Button disabled={copyRefused !== null} onClick={() => void store.duplicate(agent.id)}>
+          <Button onClick={() => void store.duplicate(agent.id)}>
             Duplicate {agent.name}
           </Button>
-          {copyRefused && <p className="mt-1.5 text-[12px] text-ink-2">{copyRefused} A copy would be a second one, so it cannot be made here.</p>}
         </Section>
 
         <div className="pt-6">

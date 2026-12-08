@@ -18,7 +18,6 @@ import { BoardDoc, EMPTY_BOARD, MAX_ATTACHMENT_BYTES } from "@catervas/core";
 import { CatervasError } from "../../daemon/src/errors.js";
 import type { Usage, Verdict } from "../../daemon/src/sockets.js";
 import type { GoalView, TurnNews } from "../../daemon/src/notices.js";
-import { refuseSecondAgent } from "../../daemon/src/one-agent.js";
 import { Accounts, type PlaceKind } from "./accounts.js";
 import { agentsFromMirror, mirrorSpec, type AgentMirror, type AgentsDoor } from "./agents-door.js";
 import type { AgentObject, Answer, CloudAgentView } from "./agent-object.js";
@@ -252,10 +251,6 @@ const LIMIT_HOLD = "The workspace has used its spending limit for the month. An 
 const SPENDING_KEY = "catervas.spending";
 /** The notices each agent accepted. The name is the one these were kept under before workspaces held one agent. */
 const ACCEPTED_KEY = "catervas.team-accepted";
-/** The agents being made in this workspace that have not told it how they stand yet; see `claimAgent`. */
-const CLAIMS_KEY = "catervas.agent-claims";
-/** How long a claim to make an agent holds without the agent telling the workspace about itself. */
-const CLAIM_MS = 60_000;
 const NOTICES_KEY = "catervas.notices";
 /** The choices each agent program of this workspace last listed, by the program's id; see `harnessChoices`. */
 const CHOICES_KEY = "catervas.harness-choices";
@@ -282,13 +277,6 @@ export function mailPushPath(groupId: string, accountId: string): string {
 }
 /** Catervas's own tools for agents, by the last part of their address at `http://catervas.internal`. */
 export const AGENT_TOOLS = ["workspace", "whiteboard", "jobs"] as const;
-
-/** An agent being made, kept until it has told the workspace how it stands. */
-interface AgentClaim {
-  name: string;
-  jobsOnly: boolean;
-  at: number;
-}
 
 /** What an open dashboard's connection keeps with it, through the object being put away: whose it is, and the agents whose chat it follows. */
 interface StreamAttachment {
@@ -604,44 +592,6 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   }
 
   /**
-   * May one more agent be made in this workspace, or may this agent stop only running jobs? A workspace holds one
-   * agent that the person talks to, beside any number that only run jobs (`refuseSecondAgent`). The Worker asks
-   * before it makes an agent, and an agent's object before it stops only running jobs. When the answer is yes, the
-   * agent is noted as being made, so that a second agent asked for at the same moment is counted against it, until
-   * the agent tells the workspace how it stands or a minute has passed. Only making an agent, or letting one that
-   * only runs jobs talk again, is asked about. An agent's object telling the workspace how it stands
-   * (`agentChanged`) is never refused, so the agents of a workspace made before the rule all keep working.
-   */
-  async claimAgent(agentId: string, name: string, jobsOnly: boolean): Promise<Answer<null>> {
-    try {
-      const spec = this.workspace.spec();
-      const now = Date.now();
-      const mirrors = this.mirrors();
-      const claims = Object.fromEntries(Object.entries(this.claims()).filter(([, claim]) => now - claim.at < CLAIM_MS));
-      // An agent noted as about to stop only running jobs counts as one the person talks to already.
-      const members = [
-        ...Object.values(mirrors).map((mirror) => mirrorSpec({ ...mirror, jobsOnly: mirror.jobsOnly === true && claims[mirror.id]?.jobsOnly !== false }, spec)),
-        ...Object.entries(claims)
-          .filter(([id]) => !(id in mirrors))
-          .map(([id, claim]) => mirrorSpec({ id, name: claim.name, jobsOnly: claim.jobsOnly } as AgentMirror, spec)),
-      ];
-      refuseSecondAgent(spec.name, members, jobsOnly, agentId);
-      this.ctx.storage.kv.put(CLAIMS_KEY, { ...claims, [agentId]: { name, jobsOnly, at: now } });
-      return { value: null };
-    } catch (error) {
-      return { refused: { status: error instanceof CatervasError ? error.status : 500, message: (error as Error).message } };
-    }
-  }
-
-  /** The agent noted as being made was not made after all. */
-  async releaseAgentClaim(agentId: string): Promise<void> {
-    const claims = { ...this.claims() };
-    if (!(agentId in claims)) return;
-    delete claims[agentId];
-    this.ctx.storage.kv.put(CLAIMS_KEY, claims);
-  }
-
-  /**
    * The people of the workspace changed. Open dashboards of anyone no longer in it are closed at once. A person
    * removed has their cards given back to nobody, each with a comment, as on Node.
    */
@@ -741,8 +691,6 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       this.ctx.storage.kv.delete(ANSWERED_KEY + agentId);
     } else if (view) this.ctx.storage.kv.put(VIEW_KEY + agentId, view);
     if (mirror !== null && answered) this.ctx.storage.kv.put(ANSWERED_KEY + agentId, answered);
-    // The agent has told the workspace about itself as it was claimed, so it no longer needs to be noted.
-    if (mirror === null || this.claims()[agentId]?.jobsOnly === (mirror.jobsOnly === true)) await this.releaseAgentClaim(agentId);
     // The notices' own rows name the agent, so the workspace's database keeps a row for each agent too:
     // its id and name only. Everything else of the agent is kept in its own object.
     const there = this.workspace.store.getAgent(agentId);
@@ -1670,10 +1618,6 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       reached: state.limit !== null && state.used >= state.limit,
       priced: Object.keys(this.prices).length > 0,
     };
-  }
-
-  private claims(): Record<string, AgentClaim> {
-    return this.ctx.storage.kv.get<Record<string, AgentClaim>>(CLAIMS_KEY) ?? {};
   }
 
   private allNotices(): Notice[] {

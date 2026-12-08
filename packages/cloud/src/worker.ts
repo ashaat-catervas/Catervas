@@ -547,16 +547,8 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
           // An agent that only runs jobs sleeps until one of its jobs wakes it, as every agent here does between messages.
           jobsOnly: input.jobsOnly ?? false,
         });
-        // A workspace holds one agent that the person talks to, beside any number that only run jobs. Its object
-        // decides, because only it knows which of its agents only run jobs, and notes the agent as being made.
-        unwrap(await workspace.claimAgent(spec.id, spec.name, spec.jobsOnly));
-        let view: CloudAgentView;
-        try {
-          view = await agents.get(agents.idFromName(spec.id)).create(spec, await workspace.spec());
-        } catch (error) {
-          await workspace.releaseAgentClaim(spec.id).catch(() => undefined);
-          throw error;
-        }
+        // A workspace may hold several agents that the person talks to (owner, 7 December 2026), so nothing is refused here.
+        const view = await agents.get(agents.idFromName(spec.id)).create(spec, await workspace.spec());
         await accounts.addAgent(groupId, spec.id, spec.name);
         return view;
       }

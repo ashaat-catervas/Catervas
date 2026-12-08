@@ -1,5 +1,4 @@
 import type { WorkspaceColour } from "@catervas/core";
-import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
 import { newAgentChoices } from "./cloudWords";
 import {
   ArrowDown,
@@ -45,7 +44,6 @@ import {
 import { LOOSE_SPACE, store, useCatervas, type State } from "./store";
 import { openPlace, PhonePlaces, placeOf, type Place } from "./Shell";
 import { addAgentRefusal } from "./people";
-import { oneAgentRefusal } from "./goal";
 import { WorkspaceDeleteQuestion } from "./WorkspaceDelete";
 import { FOLDER_TONE, MAKE_TONE, WHITEBOARD_TONE } from "./itemIcon";
 import { BoardSymbol, ScheduleSymbol } from "./placeSymbols";
@@ -1114,13 +1112,6 @@ export function NewAgent({
   const [where, setWhere] = useState<Where | null>(null);
   /** Whether the agent being made only runs jobs. */
   const [jobsOnly, setJobsOnly] = useState(false);
-  // A workspace holds one agent that the person talks to (owner, 26 November 2026). Where the chosen workspace
-  // already has it, the agent made there only runs jobs; another agent to talk to goes in another workspace.
-  const oneAgent = oneAgentRefusal(groupId, agents, group ? {} : { workspace: chosen?.name });
-  const makesJobsOnly = jobsOnly || oneAgent !== null;
-  /** The name of a new workspace to make, for an agent to talk to that this workspace has no room for. */
-  const [elsewhere, setElsewhere] = useState<string | null>(null);
-  const [program, setProgram] = useWorkspaceProgram();
   const opener = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   /** Whether a workspace's menu opens towards the left of its button, because there is no room on the right. */
@@ -1131,14 +1122,13 @@ export function NewAgent({
     setAsking(null);
     setWhere(null);
     setJobsOnly(false);
-    setElsewhere(null);
     setMaking(firstStep);
     setWorkspaceName("");
     if (refocus) opener.current?.focus();
   };
   const create = (harnessId: string, place: Where, importContext: boolean) => {
     close(false);
-    void store.createAgent(harnessId, place, importContext, groupId, undefined, makesJobsOnly);
+    void store.createAgent(harnessId, place, importContext, groupId, undefined, jobsOnly);
   };
 
   useDismiss(open, close, [menu, opener]);
@@ -1211,8 +1201,7 @@ export function NewAgent({
               {offers.agents && <button role="menuitem" className={CHOICE} onClick={() => setMaking("agent")}>
                 <Cato program="brand" size={16} className="mt-0.5 shrink-0" />
                 <span>
-                  <span className="block font-medium">{oneAgent ? "New agent that only runs jobs" : "New agent"}</span>
-                  {oneAgent && <span className="block text-[12px] text-ink-3">This workspace already has the agent you talk to.</span>}
+                  <span className="block font-medium">New agent</span>
                 </span>
               </button>}
               <button role="menuitem" className={CHOICE} onClick={() => setMaking("page")}>
@@ -1315,48 +1304,8 @@ export function NewAgent({
                   or Hermes, then try again.
                 </p>
               )}
-              {!refusedHere && oneAgent && (
-                <div role="note" className="mx-1 mt-1 mb-1.5 space-y-1 rounded-md border border-line px-2.5 py-2 text-[12px] text-pretty text-ink-2">
-                  <p>{oneAgent}</p>
-                  <p>
-                    {!group && groups.length > 1
-                      ? "For another agent to talk to, choose another workspace below."
-                      : "For another agent to talk to, make it in a new workspace."}
-                  </p>
-                  {(group || groups.length <= 1) &&
-                    (elsewhere === null ? (
-                      <button className="text-[12px] font-medium text-ink underline underline-offset-2" onClick={() => setElsewhere("")}>
-                        Make a new workspace
-                      </button>
-                    ) : (
-                      <form
-                        className="flex flex-wrap gap-1.5 pt-1"
-                        onSubmit={async (event) => {
-                          event.preventDefault();
-                          // The new workspace opens with its own agent, on the program chosen here.
-                          const { withAgent, program: chosen } = programFor(program);
-                          if (elsewhere.trim() !== "" && (await store.createGroup(elsewhere.trim(), withAgent, chosen))) close(false);
-                        }}
-                      >
-                        <input
-                          autoFocus
-                          value={elsewhere}
-                          maxLength={64}
-                          placeholder="Name the workspace…"
-                          aria-label="Name of the new workspace"
-                          className={`${FIELD} min-w-0 flex-1`}
-                          onChange={(event) => setElsewhere(event.target.value)}
-                        />
-                        <Button type="submit" variant="primary" dense disabled={elsewhere.trim() === ""}>
-                          Make
-                        </Button>
-                        <WorkspaceProgram value={program} onChange={setProgram} className="w-full" />
-                      </form>
-                    ))}
-                </div>
-              )}
               {!refusedHere && usable.length > 0 && (
-                <p className="px-3 pt-1.5 pb-1 text-[12px] text-ink-3">{oneAgent ? "Choose an agent program for an agent that only runs jobs" : "Choose an agent program"}</p>
+                <p className="px-3 pt-1.5 pb-1 text-[12px] text-ink-3">Choose an agent program</p>
               )}
               {!refusedHere && usable.map((harness) => (
                 <button
@@ -1368,7 +1317,7 @@ export function NewAgent({
                   <span className="font-medium">{harness.name}</span>
                 </button>
               ))}
-              {!refusedHere && !oneAgent && usable.length > 0 && (
+              {!refusedHere && usable.length > 0 && (
                 <label className="mx-1 my-1 flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-[12px] text-ink-2 hover:bg-hover">
                   <input type="checkbox" className="mt-0.5" checked={jobsOnly} onChange={(event) => setJobsOnly(event.target.checked)} />
                   <span>

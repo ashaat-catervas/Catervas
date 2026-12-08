@@ -18,7 +18,7 @@ Each workspace has a colour of its own. The colour shows on the workspace's tile
 
 An **agent** is one AI helper that works for you. An agent is an agent program with everything that belongs to it. That is its settings, sign-ins, connectors, skills, conversations and the folder it works in. Two agents are always separate, also when they use the same agent program.
 
-Each workspace has one agent that you talk to. A workspace can also have agents that only run its jobs. Read more in [Your first agent](/guide/first-agent).
+A workspace can have several agents that you talk to, and agents that only run its jobs. Read more in [Your first agent](/guide/first-agent).
 
 ### Agent program
 
@@ -89,7 +89,7 @@ Read more in [Where agents run](/guide/where-agents-run).
 
 - You have one Catervas on your computer, with one dashboard.
 - The dashboard holds your workspaces, one for each project.
-- Each workspace has one agent that you talk to, and its own GitHub account, connectors, skills, pages and board.
+- Each workspace has its own agents, GitHub account, connectors, skills, pages and board.
 - You give the agent work in a chat, on a card, as a job, as a loop or as a goal.
 - When the agent needs you, the question goes to Waiting on you.
 - The agent uses an agent program, and the agent program uses your own AI account or key.

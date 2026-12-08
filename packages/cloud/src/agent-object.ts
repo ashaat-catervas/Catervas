@@ -1776,31 +1776,18 @@ export class AgentObject extends DurableObject<CloudEnv> {
       if (input.name !== undefined && input.name !== record.spec.name && (await this.workspace()?.agentNameTaken(record.spec.id, input.name))) {
         throw new CatervasError(409, `An agent named "${input.name}" is already in this workspace.`);
       }
-      // An agent that only ran jobs and is to have a chat again counts as the workspace's one agent the person talks
-      // to, so its workspace's object is asked first, as when an agent is made.
-      const claimed = input.jobsOnly === false && record.spec.jobsOnly;
-      if (claimed) {
-        const answer = await this.workspace()?.claimAgent(record.spec.id, input.name ?? record.spec.name, false);
-        if (answer && "refused" in answer) throw new CatervasError(answer.refused.status, answer.refused.message);
-      }
-      try {
-        this.store.updateSpec({
-          ...record.spec,
-          ...(input.name !== undefined && { name: input.name }),
-          ...(input.settings !== undefined && { settings: input.settings }),
-          ...(input.approvals !== undefined && { approvals: input.approvals }),
-          ...(input.jobsOnly !== undefined && { jobsOnly: input.jobsOnly }),
-          // A template saved exactly as Catervas's own is kept as Catervas's, so it follows later changes to it.
-          ...(input.prTemplate !== undefined && { prTemplate: input.prTemplate === DEFAULT_PR_TEMPLATE ? null : input.prTemplate }),
-        });
-        // An agent that now only runs jobs is put to sleep, unless one of its runs is going; the run does it when it ends.
-        if (input.jobsOnly === true && !record.spec.jobsOnly && this.box?.running === true && !(await this.workspace()?.runGoing(record.spec.id).catch(() => false))) {
-          await this.sleep("only runs jobs");
-        }
-      } catch (error) {
-        // The agent did not stop only running jobs after all, so it is no longer noted as the workspace's agent.
-        if (claimed) await this.workspace()?.releaseAgentClaim(record.spec.id).catch(() => undefined);
-        throw error;
+      this.store.updateSpec({
+        ...record.spec,
+        ...(input.name !== undefined && { name: input.name }),
+        ...(input.settings !== undefined && { settings: input.settings }),
+        ...(input.approvals !== undefined && { approvals: input.approvals }),
+        ...(input.jobsOnly !== undefined && { jobsOnly: input.jobsOnly }),
+        // A template saved exactly as Catervas's own is kept as Catervas's, so it follows later changes to it.
+        ...(input.prTemplate !== undefined && { prTemplate: input.prTemplate === DEFAULT_PR_TEMPLATE ? null : input.prTemplate }),
+      });
+      // An agent that now only runs jobs is put to sleep, unless one of its runs is going; the run does it when it ends.
+      if (input.jobsOnly === true && !record.spec.jobsOnly && this.box?.running === true && !(await this.workspace()?.runGoing(record.spec.id).catch(() => false))) {
+        await this.sleep("only runs jobs");
       }
       await this.tellWorkspace();
       return this.view();

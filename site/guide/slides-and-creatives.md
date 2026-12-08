@@ -48,7 +48,7 @@ To edit by hand, you need a wide screen. On a phone, you can look at the slides,
 
 Select a piece and press **Ask** with the agent's name, in the small bar above the piece. Type the change that you want, such as "make this shorter", and send it. To ask about a whole slide, select nothing and use **Ask … about this slide** in the details.
 
-The request goes to that agent as an ordinary message, which says exactly which piece you mean. Some workspaces made earlier still hold more than one agent that you talk to. In such a workspace, you choose which agent to ask. If the agent is in the middle of another reply, your request waits its turn. Catervas still delivers the request if you leave the page. **Open the conversation** shows what the agent said.
+The request goes to that agent as an ordinary message, which says exactly which piece you mean. When the workspace holds more than one agent that you talk to, you choose which agent to ask. If the agent is in the middle of another reply, your request waits its turn. Catervas still delivers the request if you leave the page. **Open the conversation** shows what the agent said.
 
 This request works only while the agent runs. If the agent is stopped, Catervas tells you to start it first.
 

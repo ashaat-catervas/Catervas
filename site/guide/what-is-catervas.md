@@ -48,7 +48,7 @@ Catervas provides no AI model. It does not include, resell or charge for model u
 
 Catervas is not a hosted service. It runs on your computer, and only that computer can open the dashboard. You do not need a Catervas account. A version of Catervas in the cloud is in testing with invited people only, and nobody can sign up for it yet.
 
-Catervas does not make a team of agents. Each workspace has one agent that you talk to. A workspace can also have agents that only run its jobs.
+Catervas does not make a team of agents. A workspace can hold several agents, but each works on its own. They reach each other only through comments on board cards.
 
 Warning: Do not treat an agent in local mode as sealed. It runs under your user account. Catervas does not give it the sign-ins of other agents, but a program that sets out to read your other files can read them. For a much stronger wall, run the agent in a Docker container. [Where agents run](/guide/where-agents-run) explains the two modes.
 
