@@ -96,6 +96,12 @@ export const GOOSE_IN_BOX: CloudHarness = {
 
 /** The model names Goose needs for the deployment's short ones, which Claude Code understands by themselves. */
 const GOOSE_MODELS: Record<string, string> = { haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5" };
+/**
+ * The model Goose starts on for each service. Goose 1.62.0 refuses to open a conversation without GOOSE_MODEL when
+ * the service comes from GOOSE_PROVIDER, and its sign-ins do not save one. The ChatGPT and OpenRouter names are
+ * Goose's own defaults for those services; a model a person chose is still given to each conversation as it opens.
+ */
+export const GOOSE_DEFAULT_MODELS = { chatgpt_codex: "gpt-5.5", openrouter: "anthropic/claude-sonnet-5.5", anthropic: "claude-sonnet-5-5" } as const;
 
 /** Where an agent's OpenRouter key is kept in its vault, and the address the proxy puts it in for. */
 const OPENROUTER_SECRET = "openrouter-key";
@@ -2700,16 +2706,19 @@ export class AgentObject extends DurableObject<CloudEnv> {
       // Goose on a person's ChatGPT plan, signed in inside the container: no model key at all.
       delete env.ANTHROPIC_API_KEY;
       env.GOOSE_PROVIDER = "chatgpt_codex";
+      env.GOOSE_MODEL = GOOSE_DEFAULT_MODELS.chatgpt_codex;
     } else if (spec.harness.id === GOOSE_IN_BOX.id && this.openRouter()) {
       // Goose on a person's OpenRouter account: a stand-in key, which the proxy swaps for the one in the vault.
       delete env.ANTHROPIC_API_KEY;
       env.GOOSE_PROVIDER = "openrouter";
       env.OPENROUTER_API_KEY = standInFor(OPENROUTER_SECRET);
+      env.GOOSE_MODEL = GOOSE_DEFAULT_MODELS.openrouter;
     } else if (spec.harness.id === GOOSE_IN_BOX.id && "ANTHROPIC_API_KEY" in env) {
       // Goose on the workspace's model key: Anthropic, whose calls the proxy takes and puts the key in, with the
-      // deployment's model. Goose needs a model's full name, not the short one Claude Code understands.
+      // deployment's model, or Goose's default where the deployment names none. Goose needs a model's full name, not
+      // the short one Claude Code understands.
       env.GOOSE_PROVIDER = "anthropic";
-      if (chosen.AGENT_MODEL) env.GOOSE_MODEL = GOOSE_MODELS[chosen.AGENT_MODEL] ?? chosen.AGENT_MODEL;
+      env.GOOSE_MODEL = chosen.AGENT_MODEL ? (GOOSE_MODELS[chosen.AGENT_MODEL] ?? chosen.AGENT_MODEL) : GOOSE_DEFAULT_MODELS.anthropic;
     }
     return env;
   }
