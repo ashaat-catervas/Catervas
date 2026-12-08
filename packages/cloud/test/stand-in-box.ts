@@ -90,6 +90,10 @@ export class StandInBox implements AgentBox {
 
   async start(options: BoxStart): Promise<void> {
     if (this.running) return;
+    // The real goose-acp 1.62.0 refuses every conversation when GOOSE_PROVIDER is set and GOOSE_MODEL is not, with
+    // "Failed to resolve provider and model: Configuration value not found: GOOSE_MODEL" (production, 7 December
+    // 2026). The stand-in refuses such a start, so that no path of Catervas can leave the model out again.
+    if (options.env.GOOSE_PROVIDER && !options.env.GOOSE_MODEL) throw new Error("Configuration value not found: GOOSE_MODEL");
     this.starts.push(options);
     this.startKey = options.env[BOX_KEY_ENV] ?? "";
     this.size = options.size;
