@@ -58,7 +58,7 @@ export function ClientSymbol(props: SymbolProps) {
   );
 }
 
-/** Marketing and content: a pink megaphone with pale sound waves, the join of its mouthpiece cut out. */
+/** Marketing: a pink megaphone with pale sound waves, the join of its mouthpiece cut out. */
 export function MarketingSymbol(props: SymbolProps) {
   return (
     <CutSymbol
@@ -81,34 +81,29 @@ export function MarketingSymbol(props: SymbolProps) {
   );
 }
 
-/** Your own business: a green shop with a pale scalloped awning, its window and door cut out. */
-export function BusinessSymbol(props: SymbolProps) {
+/** Financial management: a green coin with a pale top, its rim and a money sign cut out. */
+export function FinanceSymbol(props: SymbolProps) {
   return (
     <CutSymbol
       {...props}
-      keep={
-        <>
-          <path d="M3.4 3h17.2l1.9 5.2a2.625 2.625 0 0 1-5.25 0 2.625 2.625 0 0 1-5.25 0 2.625 2.625 0 0 1-5.25 0 2.625 2.625 0 0 1-5.25 0z" />
-          <rect x="3.5" y="11.6" width="17" height="9.9" rx="1.6" />
-        </>
-      }
+      keep={<circle cx="12" cy="12" r="10" />}
       cut={
         <>
-          <rect x="6.2" y="14" width="4.6" height="3.6" rx="0.9" fill="#000" stroke="none" />
-          <rect x="13.2" y="14" width="4.4" height="8" rx="0.9" fill="#000" stroke="none" />
+          <circle cx="12" cy="12" r="7.4" strokeWidth="1.2" />
+          <path d="M14.3 9.5c-.5-.8-1.3-1.2-2.3-1.2-1.3 0-2.2.7-2.2 1.7 0 2.4 4.6 1.3 4.6 3.9 0 1-.9 1.8-2.4 1.8-1 0-1.9-.4-2.5-1.3M12 6.9v1.4M12 15.7v1.4" strokeWidth="1.6" />
         </>
       }
       body={
         <>
-          <rect x="1" y="1" width="22" height="10.9" fill={COLOURS.greenLight} />
-          <rect x="1" y="11.2" width="22" height="12" fill={COLOURS.green} />
+          <rect x="1" y="1" width="22" height="9" fill={COLOURS.greenLight} />
+          <rect x="1" y="10" width="22" height="13" fill={COLOURS.green} />
         </>
       }
     />
   );
 }
 
-/** Research and writing: an open violet book, its spine and lines of writing cut out. */
+/** Content generation: an open violet book, its spine and lines of writing cut out. */
 export function ResearchSymbol(props: SymbolProps) {
   const left = "M12 6.3C10 4.7 7.2 4.1 3.5 4.3a1 1 0 0 0-1 1v12.6a1 1 0 0 0 1 1c3.5-.1 6.3.5 8.5 2.1z";
   const right = "M12 6.3c2-1.6 4.8-2.2 8.5-2a1 1 0 0 1 1 1v12.6a1 1 0 0 1-1 1c-3.5-.1-6.3.5-8.5 2.1z";
@@ -151,9 +146,9 @@ export function OtherSymbol({ size = 20, className }: SymbolProps) {
 /** The symbol of each kind of project. */
 export const PROJECT_SYMBOLS: Record<FirstUseChoice, ComponentType<SymbolProps>> = {
   software: SoftwareSymbol,
-  client: ClientSymbol,
+  finance: FinanceSymbol,
+  content: ResearchSymbol,
   marketing: MarketingSymbol,
-  business: BusinessSymbol,
-  research: ResearchSymbol,
+  client: ClientSymbol,
   other: OtherSymbol,
 };

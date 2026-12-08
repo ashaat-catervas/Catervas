@@ -1,3 +1,4 @@
+import type { ReadyMadeSpaceId } from "@catervas/core";
 import type { AgentView, FirstUseChoice, FirstUseView, GroupView, JobStatus } from "@catervas/daemon";
 import { itemsOf } from "./workspaceItems";
 
@@ -24,28 +25,28 @@ export const CHOICES: Choice[] = [
     workspace: "My product",
   },
   {
+    id: "finance",
+    title: "Financial management",
+    line: "Invoices, bills, bookkeeping and reports.",
+    workspace: "Finances",
+  },
+  {
+    id: "content",
+    title: "Content generation",
+    line: "Articles, newsletters, guides and other writing.",
+    workspace: "Content",
+  },
+  {
+    id: "marketing",
+    title: "Marketing",
+    line: "Campaigns, social posts and adverts for one brand.",
+    workspace: "Marketing",
+  },
+  {
     id: "client",
     title: "Client work",
     line: "Work for one client, kept apart from your other clients.",
     workspace: "My client",
-  },
-  {
-    id: "marketing",
-    title: "Marketing and content",
-    line: "Posts, articles and campaigns for one brand.",
-    workspace: "Marketing",
-  },
-  {
-    id: "business",
-    title: "Your own business",
-    line: "Planning, admin and tools such as Notion or Stripe.",
-    workspace: "My business",
-  },
-  {
-    id: "research",
-    title: "Research and writing",
-    line: "Reports, proposals and plans.",
-    workspace: "Research",
   },
   {
     id: "other",
@@ -55,13 +56,18 @@ export const CHOICES: Choice[] = [
   },
 ];
 
+/** The ready-made space a kind of project starts as, or null for a kind that starts empty (card kcard_f85a081cd1). */
+export function spaceOf(id: FirstUseChoice | null): ReadyMadeSpaceId | null {
+  return id === "software" || id === "finance" || id === "content" || id === "marketing" ? id : null;
+}
+
 export function choiceOf(id: FirstUseChoice): Choice {
   return CHOICES.find((choice) => choice.id === id)!;
 }
 
 /** What pressing a step's button does. */
 export type StepAction =
-  | { kind: "make-workspace"; name: string }
+  | { kind: "make-workspace"; name: string; space: ReadyMadeSpaceId | null }
   | { kind: "add-agent"; groupId: string }
   | { kind: "sign-in"; agentId: string }
   | { kind: "chat"; agentId: string; suggestion: string | null }
@@ -139,7 +145,7 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
       title: "Name the project and make its workspace",
       explain: "A workspace holds one project's pages, board, accounts and agent.",
       done: group !== null,
-      button: { label: "Make it", action: { kind: "make-workspace", name: choice.workspace } },
+      button: { label: "Make it", action: { kind: "make-workspace", name: choice.workspace, space: spaceOf(use) } },
     },
   ];
   if (use === "software") {
@@ -217,16 +223,21 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
         ),
       );
       break;
-    case "research":
-      steps.push(...pageSteps("Ask it to write something into a page", "Write a one-page summary of the main points about … as a page in this workspace."));
+    case "content":
+      steps.push(
+        ...pageSteps(
+          "Ask it to write a first draft",
+          "Read the page Content brief, ask me what it does not say yet, then write a first draft of one piece as a page in this workspace.",
+        ),
+      );
       break;
-    case "business": {
+    case "finance": {
       const connected = members.find((each) => each.connectors.length > 0) ?? null;
       steps.push(
         {
           id: "connect",
-          title: "Connect one service your business uses",
-          explain: "A connector lets the agent use a service such as Notion or Stripe as you, in this workspace only.",
+          title: "Connect the service that keeps your books",
+          explain: "A connector lets the agent use a service such as QuickBooks or Harvest as you, in this workspace only.",
           done: connected !== null || (group?.connectors.length ?? 0) > 0,
           button: { label: "Choose a service", action: { kind: "library" } },
         },
@@ -243,12 +254,17 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
     }
     case "marketing": {
       steps.push(
+        // A workspace made as the Marketing space already holds the job "Weekly content plan", switched off, so the
+        // step counts once a job is switched on, and its button opens Schedule where that job is.
         {
           id: "job",
-          title: "Ask for a content plan every week",
+          title: "Switch on a weekly content plan",
           explain: "A job wakes the agent at the time you set, even when you are away.",
-          done: jobs.length > 0,
-          button: chat("Every Monday at 9, write a plan of three posts for this week as a page in this workspace."),
+          done: jobs.some((job) => job.enabled),
+          button:
+            jobs.length > 0 && group
+              ? { label: "Open Schedule", action: { kind: "workspace", groupId: group.id, tab: "jobs" } }
+              : chat("Every Monday at 9, write a plan of three posts for this week as a page in this workspace."),
         },
         {
           id: "run",

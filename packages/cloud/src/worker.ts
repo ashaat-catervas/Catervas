@@ -605,6 +605,8 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       }
     }
     if (input.welcomePage) view = await stubOf(spec.id).addWelcomePage(agentName);
+    // A ready-made space's columns and pages, after the Welcome page so that it stays first.
+    if (input.space) view = await stubOf(spec.id).layOutSpace(input.space);
     return reply.code(201).send(agentName ? await stubOf(spec.id).view() : view);
   });
   table.delete<{ Params: { id: string } }>("/api/groups/:id", async (call, reply) => {

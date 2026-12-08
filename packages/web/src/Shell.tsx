@@ -1,4 +1,5 @@
 import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
+import { WorkspaceSpace } from "./WorkspaceSpace";
 import {
   Check,
   ChevronDown,
@@ -12,7 +13,7 @@ import {
   Settings as SettingsIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import type { HostOffers } from "@catervas/core";
+import type { HostOffers, ReadyMadeSpaceId } from "@catervas/core";
 import type { AgentView, GroupView } from "@catervas/daemon";
 import { ComingSoonTag, NewTag } from "./comingSoon";
 import { FloatingMenu, MENU_ITEM, MenuItem, MenuSeparator, anchorBelow, useContextMenu } from "./Menu";
@@ -585,6 +586,8 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
   const [find, setFind] = useState("");
   const [making, setMaking] = useState<string | null>(null);
   const [program, setProgram] = useWorkspaceProgram();
+  // The ready-made space the new workspace starts as, or null for an empty one.
+  const [startAs, setStartAs] = useState<ReadyMadeSpaceId | null>(null);
   const loose = looseAgents(agents, groups);
   const group = groups.find((each) => each.id === space);
   const name = group ? group.name : space === LOOSE_SPACE ? "Agents in no workspace" : "Catervas";
@@ -597,6 +600,7 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
     setAt(null);
     setFind("");
     setMaking(null);
+    setStartAs(null);
     if (refocus) opener.current?.focus();
   };
   const matches = (text: string) => text.toLowerCase().includes(find.trim().toLowerCase());
@@ -707,7 +711,7 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
                 event.preventDefault();
                 if (making.trim() === "") return;
                 const { withAgent, program: chosen } = programFor(program);
-                if (await store.createGroup(making.trim(), withAgent, chosen)) close(false);
+                if (await store.createGroup(making.trim(), withAgent, chosen, startAs)) close(false);
               }}
             >
               <input
@@ -722,6 +726,7 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
               <button type="submit" className="h-9 rounded-md bg-primary px-3 text-[13px] font-medium text-primary-ink disabled:opacity-50" disabled={making.trim() === ""}>
                 Make
               </button>
+              <WorkspaceSpace value={startAs} onChange={setStartAs} className="w-full" />
               <WorkspaceProgram value={program} onChange={setProgram} className="w-full" />
             </form>
           )}
