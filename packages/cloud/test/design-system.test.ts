@@ -144,6 +144,23 @@ describe("the Design System in the cloud", () => {
     expect((await tool(agentId, groupId, "read_design_system", {})).css).toContain("--ds-color-brand: #1F6FEB;");
   });
 
+  // The largest picture or font the Design System takes is a 3,000,000-character data address in one row. A Durable
+  // Object's database takes a value of up to 8 MB, so the cloud keeps the same limit as a person's own computer.
+  it("keeps the largest picture a person may drop in, and frames it back", async () => {
+    const { groupId } = await workspace();
+    const systemId = (await call("ada", "POST", `/api/groups/${groupId}/design-systems`, { name: "Big" })).body.id as string;
+    const head = "data:image/png;base64,";
+    const dataUrl = head + "A".repeat(3_000_000 - head.length);
+    const saved = await call("bo", "POST", `/api/groups/${groupId}/design-systems/${systemId}/entries`, { section: "assets", name: "Hero", data: { kind: "picture", dataUrl } });
+    expect(saved.status).toBe(200);
+    const view = await call("bo", "GET", `/api/groups/${groupId}/design-systems/${systemId}`);
+    const hero = (view.body.entries as { name: string; data: { dataUrl?: string } }[]).find((entry) => entry.name === "Hero")!;
+    expect(hero.data.dataUrl).toHaveLength(3_000_000);
+    // One character more is refused in plain words, before anything is kept.
+    const over = await call("bo", "POST", `/api/groups/${groupId}/design-systems/${systemId}/entries`, { section: "assets", name: "Huge", data: { kind: "picture", dataUrl: `${dataUrl}A` } });
+    expect(over.status).toBe(400);
+  });
+
   it("sends a person's request to the workspace's agent as a card given to it", async () => {
     const { groupId } = await workspace();
     const made = await call("ada", "POST", `/api/groups/${groupId}/design-systems`, { name: "Acme app" });
