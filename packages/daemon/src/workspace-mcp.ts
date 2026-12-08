@@ -67,7 +67,7 @@ export function workspaceInstructions(offers: WorkspaceOffers): string {
     ...(offers.visibility
       ? [
           "- How the workspace's site shows in Google or AI assistants, from Visibility under Apps: read_visibility, then give the person its link.",
-          "- Improving that (SEO and AEO): change_visibility_settings, ask_ai_assistants, read_visibility_answers, choose_visibility_fix, start_visibility_draft, save_visibility_draft, publish_visibility_draft, and create_visibility_job for daily or weekly work.",
+          "- Improving it (SEO and AEO): Visibility's other tools, and create_visibility_job for daily or weekly work.",
         ]
       : []),
     ...(offers.designSystem
