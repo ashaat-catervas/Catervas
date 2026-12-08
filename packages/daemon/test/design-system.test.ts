@@ -77,6 +77,11 @@ describe("the Design System's tools", () => {
     expect(WORKSPACE_TEXT.instructions()).toContain("Before you design a site, app or screen: read_design_system");
   });
 
+  it("make no design system for a comment, when there is none yet", async () => {
+    const answer = await tool("comment_on_design_system", { section: "colours", text: "Hello" });
+    expect(answer.error).toMatch(/no design system yet, so there is nothing to comment on/);
+  });
+
   it("say that there is no design system yet, and give the link to the library, before anything is written", async () => {
     const { data } = await tool("read_design_system", {});
     expect(data!.designSystems).toEqual([]);
@@ -320,6 +325,14 @@ describe("the library of design systems", () => {
     expect((read.data!.designSystems as { name: string }[]).map((each) => each.name)).toEqual(["Launch", "Phone app", "Marketing site", "Watch app"]);
     const other = await tool("read_design_system", { system: second.id, section: "spacing" });
     expect(other.data!.items).toEqual([expect.objectContaining({ name: "Tiny", value: "2px" })]);
+  });
+
+  it("keeps the other Overview fields when an agent gives a name that another design system has", async () => {
+    const answer = await tool("write_design_system", { system: "Watch app", section: "overview", fields: { name: "Launch", summary: "The watch face." } });
+    expect(answer.data!.saved).toEqual(["Overview fields"]);
+    expect(answer.data!.problems).toEqual([expect.stringMatching(/kept its name "Watch app".*already has a design system called "Launch"/)]);
+    const read = await tool("read_design_system", { system: "Watch app", section: "overview" });
+    expect(read.data!.fields).toMatchObject({ name: "Watch app", summary: "The watch face." });
   });
 
   it("sends a request about one design system to the agent, naming it", async () => {

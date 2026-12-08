@@ -68,16 +68,19 @@ export function DesignSystemApp({ group }: { group: GroupView }) {
       key={systemId}
       group={group}
       systemId={systemId}
-      onBack={(words) => {
+      onBack={(words, gone) => {
         setNotice(words);
-        store.openDesignSystem(null);
+        store.openDesignSystem(null, gone);
       }}
     />
   );
 }
 
-/** One design system of the library, with its sections. `onBack` returns to the library, with a notice when it is gone. */
-function OneDesignSystem({ group, systemId, onBack }: { group: GroupView; systemId: string; onBack: (notice: string | null) => void }) {
+/**
+ * One design system of the library, with its sections. `onBack` returns to the library: `gone` is true after a delete
+ * or when the design system is no longer there, with a notice in the second case.
+ */
+function OneDesignSystem({ group, systemId, onBack }: { group: GroupView; systemId: string; onBack: (notice: string | null, gone: boolean) => void }) {
   const library = `/api/groups/${encodeURIComponent(group.id)}/design-systems`;
   const base = `${library}/${encodeURIComponent(systemId)}`;
   const [view, setView] = useState<DesignSystemView | null>(null);
@@ -104,7 +107,7 @@ function OneDesignSystem({ group, systemId, onBack }: { group: GroupView; system
       const response = await fetch(base);
       const data = await response.json().catch(() => undefined);
       // A design system deleted from another screen, or by an old link, returns the person to the library.
-      if (response.status === 404) return back.current(data?.error ?? "That design system is no longer in this workspace.");
+      if (response.status === 404) return back.current(data?.error ?? "That design system is no longer in this workspace.", true);
       if (!response.ok) throw new Error(data?.error ?? "Something went wrong.");
       stamp.current = (data as DesignSystemView).stamp;
       setView(data as DesignSystemView);
@@ -140,7 +143,7 @@ function OneDesignSystem({ group, systemId, onBack }: { group: GroupView; system
   const remove = async () => {
     try {
       await call("DELETE", base);
-      onBack(null);
+      onBack(null, true);
     } catch (error) {
       setProblem((error as Error).message);
     }
@@ -157,7 +160,7 @@ function OneDesignSystem({ group, systemId, onBack }: { group: GroupView; system
       {/* The design's own fonts, so that the type samples show in them. They come from inside the page only. */}
       <style>{fontFaces(view.css)}</style>
       <div className="mb-2 flex min-h-8 flex-wrap items-center justify-between gap-2">
-        <button type="button" onClick={() => onBack(null)} className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[12px] text-ink-2 hover:bg-hover hover:text-ink">
+        <button type="button" onClick={() => onBack(null, false)} className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[12px] text-ink-2 hover:bg-hover hover:text-ink">
           <ArrowLeft size={14} aria-hidden />
           All design systems
         </button>

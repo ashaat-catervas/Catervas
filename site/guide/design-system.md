@@ -38,7 +38,7 @@ The list on the left shows the twelve sections. A green dot means that a section
 
 | Section | What it holds |
 |---|---|
-| Overview | The project's name, what it is, who it is for, a few words for its personality, and its principles. |
+| Overview | The design system's name, what it is, who it is for, a few words for its personality, and its principles. |
 | Colours | Each colour in the light and the dark look, with when to use it. When a colour names the colour it sits on, the card shows the contrast and whether text in it is easy to read. |
 | Typography | Each text style, shown as a sample: font, size, weight, line height and letter spacing. |
 | Spacing | The steps of space, drawn as bars. |

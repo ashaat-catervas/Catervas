@@ -1016,7 +1016,7 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
    * name, with several, takes the first. Writing without a name, with several, is refused, so that nothing lands in
    * the wrong one. With none at all, a write makes the first.
    */
-  private systemForAgent(groupId: string, args: Record<string, unknown>, writing: boolean, by: DesignAuthor): { row: DesignSystemRow | null; created: boolean } {
+  private systemForAgent(groupId: string, args: Record<string, unknown>, writing: boolean, by: DesignAuthor, mayMake = writing): { row: DesignSystemRow | null; created: boolean } {
     const named = typeof args.system === "string" && args.system.trim() !== "" ? args.system.trim() : null;
     const rows = this.systemRows(groupId);
     if (named !== null) {
@@ -1032,6 +1032,7 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
       );
     }
     if (rows.length === 0) {
+      if (writing && !mayMake) throw new CatervasError(404, "This workspace has no design system yet, so there is nothing to comment on.");
       if (!writing) return { row: null, created: false };
       const made = this.createSystem(groupId, {}, by);
       return { row: this.systemRow(groupId, made.id), created: true };
@@ -1144,8 +1145,20 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
     const removed: string[] = [];
     const problems: string[] = [];
     if (args.notes !== undefined || args.fields !== undefined) {
+      let fields = args.fields === undefined ? undefined : fieldsFromAgent(args.fields);
+      // The Overview's name is the design system's own name. A name that another design system has is left out, and
+      // said, so that the other fields are still saved.
+      if (section === "overview" && fields && typeof fields === "object" && typeof (fields as Record<string, unknown>).name === "string") {
+        try {
+          this.checkName(groupId, (fields as Record<string, unknown>).name, systemId);
+        } catch (error) {
+          const { name: _refused, ...rest } = fields as Record<string, unknown>;
+          fields = rest;
+          problems.push(`The design system kept its name "${row!.name}": ${(error as Error).message}`);
+        }
+      }
       try {
-        this.saveSection(groupId, systemId, section, { notes: args.notes, data: args.fields === undefined ? undefined : fieldsFromAgent(args.fields) }, by);
+        this.saveSection(groupId, systemId, section, { notes: args.notes, data: fields }, by);
         saved.push(args.fields !== undefined ? `${SECTION_TITLES[section]} fields` : `${SECTION_TITLES[section]} notes`);
       } catch (error) {
         problems.push((error as Error).message);
@@ -1208,7 +1221,7 @@ body { font-family: ui-sans-serif, system-ui, sans-serif; background: transparen
     // A reply belongs to the design system of the comment it answers.
     const home = replyTo !== undefined ? this.store.designSystemOfComment(groupId, replyTo) : null;
     if (replyTo !== undefined && home === null) throw new CatervasError(404, "The comment you reply to is no longer there.");
-    const systemId = home ?? this.systemForAgent(groupId, args, true, by).row!.id;
+    const systemId = home ?? this.systemForAgent(groupId, { system: args.system }, true, by, false).row!.id;
     let made: DesignComment | null = null;
     if (typeof args.text === "string" && args.text.trim() !== "") {
       const target =

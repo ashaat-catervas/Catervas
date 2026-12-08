@@ -2615,9 +2615,15 @@ class Store {
     if ((tab === "board" || tab === "list") && this.state.selectedGroupId !== null) void this.loadKanban(this.state.selectedGroupId);
   }
 
-  /** Open one design system of the workspace's Design System, or the library of them all with null. */
-  openDesignSystem(systemId: string | null): void {
-    if (this.state.openDesignSystem !== systemId) this.set({ openDesignSystem: systemId });
+  /**
+   * Open one design system of the workspace's Design System, or the library of them all with null. With `replace`, as
+   * after a delete or a link to a design system that is gone, the address is replaced instead of adding a step, so
+   * that Back never returns to a design system that is no longer there.
+   */
+  openDesignSystem(systemId: string | null, replace = false): void {
+    if (this.state.openDesignSystem === systemId) return;
+    if (replace) this.byItselfDo(() => this.set({ openDesignSystem: systemId }));
+    else this.set({ openDesignSystem: systemId });
   }
 
   /** A workspace's mailbox changed: the Email place reads what it shows again. */
