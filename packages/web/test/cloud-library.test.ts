@@ -18,8 +18,10 @@ describe("adding one connector or skill to an agent in the cloud", () => {
     expect(connectorsToOffer(library, [], "nothing like it")).toEqual([]);
   });
 
-  it("says how each connector is used before it is added", () => {
-    expect(howItConnects(library[0]!, undefined)).toMatch(/sign in to it from the browser/);
+  it("says how each connector is used before it is added, except the usual sign-in from the browser", () => {
+    // Most connectors are signed in to from the browser after adding, which the line after adding says, so their
+    // cards say nothing (owner, 7 December 2026: fewer words).
+    expect(howItConnects(library[0]!, undefined)).toBeNull();
     expect(howItConnects(library[1]!, undefined)).toBe("It needs no key and no sign-in.");
     expect(howItConnects(library[2]!, undefined)).toMatch(/runs inside the agent's computer/);
     // A key kept where the agent could read it is said before the person pastes it.

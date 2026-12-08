@@ -139,7 +139,7 @@ export function AddOwnCloudConnector({ agent }: { agent: AgentView }) {
           void add();
         }}
       >
-        <p className="text-ink-2">For a service that is not in the list above. You need the address of its MCP server, or the command that starts its program.</p>
+        <p className="text-ink-2">You need the address of the service's MCP server, or the command that starts its program.</p>
         {said && (
           <p role="status" className="rounded-[6px] border border-line-mid px-3 py-2 text-ink-2">
             {said}
@@ -214,7 +214,7 @@ export function AddOwnCloudConnector({ agent }: { agent: AgentView }) {
                 ? "The agent calls it as it is, with no account."
                 : form.access === "key"
                   ? "Catervas keeps the key outside the agent's computer and adds it to each call, so the agent never sees it. Left empty, the header is Authorization, with the key as a bearer token."
-                  : "After adding it, you sign in to it from the browser. Catervas keeps the sign-in outside the agent's computer, so the agent never sees it."}
+                  : "Catervas keeps the sign-in outside the agent's computer, so the agent never sees it."}
             </p>
           </>
         ) : form.kind === "program" ? (
@@ -286,12 +286,12 @@ export function AddOwnCloudConnector({ agent }: { agent: AgentView }) {
                     value={each.value}
                     onChange={(event) => setting(index, { value: event.target.value })}
                   />
-                  <Button variant="quiet" aria-label={`Remove setting ${index + 1}`} onClick={() => change({ settings: form.settings.filter((_, at) => at !== index) })}>
+                  <Button variant="quiet" aria-label={`Remove setting ${index + 1}`} title={`Remove setting ${index + 1}`} onClick={() => change({ settings: form.settings.filter((_, at) => at !== index) })}>
                     <Trash2 size={14} aria-hidden />
                   </Button>
                 </div>
               ))}
-              <Button variant="plain" onClick={() => change({ settings: [...form.settings, { name: "", value: "" }] })}>
+              <Button variant="plain" icon={<Plus size={14} aria-hidden />} onClick={() => change({ settings: [...form.settings, { name: "", value: "" }] })}>
                 Add a setting
               </Button>
               <p className="text-[12px] text-ink-3">Settings are kept inside the agent's computer, where the agent could read them.</p>

@@ -103,7 +103,7 @@ The sidebar beside the dark bar lists the workspace's agents, under **Agents**. 
 - how many connectors and skills it can use
 - the ready-made sets that it has, such as Writing or Research
 
-If an agent has no sets, its row says so, with **Add one**. **Add one** opens the ready-made sets at the top of the **Library**. Press an agent to open its chat.
+If an agent has no sets, its row shows **Add a set**. **Add a set** opens the ready-made sets at the top of the **Library**. Press an agent to open its chat.
 
 ## The workspace's overview
 

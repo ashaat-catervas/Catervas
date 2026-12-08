@@ -2,7 +2,7 @@ import { choicesNotYet, conversationNote, plainRefusal, repeatsRefusal, subscrip
 
 /** The cloud's sentence for a message kept until a person signs the agent in to their Claude subscription again. */
 const KEPT_FOR_SIGN_IN = /Claude subscription, and that sign-in ends each time/;
-import { ArrowUp, Check, Plus, ChevronRight, CircleAlert, CornerDownRight, LoaderCircle, Mic, Pencil, Square, X, ArrowDown } from "lucide-react";
+import { ArrowUp, Check, Plus, ChevronRight, CircleAlert, KeyRound, CornerDownRight, LoaderCircle, Mic, Pencil, Square, X, ArrowDown } from "lucide-react";
 import { isJobQuestion, jobAnswerWords, jobQuestionParts } from "./jobAnswers";
 import { JobQuestion } from "./JobQuestion";
 import { ChatQuestions } from "./ChatQuestions";
@@ -136,6 +136,8 @@ export function Chat({
   const workspace = agent.group ? people[agent.group.id] : undefined;
   const shared = isShared(workspace);
   const youId = workspace?.you.personId ?? me?.personId ?? null;
+  // While the workspace has no model key, one notice above the message box says so, and the chat does not repeat it.
+  const keyNotice = useMissingKey(agent);
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   /** Whether the reader has scrolled up from the newest message, which shows the Newest button. */
@@ -266,7 +268,7 @@ export function Chat({
           <div role="log" aria-label={`Conversation with ${agent.name}`} className="stream mx-auto flex max-w-3xl flex-col gap-3 py-1">
             {transcript.items.length === 0 && !firstPartComing && <Empty agent={agent} />}
             {transcript.items.filter((item, at) => !(item.kind === "error" && repeatsRefusal(agent, item.message, lastReplyBefore(transcript.items, at)))).map((item) => (
-              <Item key={item.key} item={item} agent={agent} sessionId={sessionId} onOpenSettings={onOpenSettings} shared={shared} youId={youId} />
+              <Item key={item.key} item={item} agent={agent} sessionId={sessionId} onOpenSettings={onOpenSettings} shared={shared} youId={youId} keyMissing={keyNotice !== null} />
             ))}
             {transcript.busy && !waitingForAnswer && (
               <p className="flex items-center gap-2 text-[13px] text-ink-2" aria-live="polite">
@@ -296,7 +298,7 @@ export function Chat({
               Newest
             </Button>
           )}
-          <MissingKeyNotice agent={agent} onOpenSettings={onOpenSettings} />
+          <MissingKeyNotice agent={agent} notice={keyNotice} onOpenSettings={onOpenSettings} />
           <ConnectorNotices agent={agent} onOpenSettings={onOpenSettings} />
           {!(agent.jobsOnly && sessionId === null) && <Composer
             agent={agent}
@@ -331,15 +333,32 @@ export function Chat({
   );
 }
 
-/**
- * Says so above the message box when the agent's workspace has no model key, in the cloud, where each workspace
- * brings its own. Without it, a person who has just made an agent learns only from a refused reply that it cannot
- * answer, and not where the key goes.
- */
 /** Catervas's refusal of a model call for a workspace with no model key (packages/cloud/src/proxy.ts). */
 const NO_MODEL_KEY = /has no model key yet/;
 
-function MissingKeyNotice({ agent, onOpenSettings }: { agent: AgentView; onOpenSettings: (section: "access" | "harness") => void }) {
+/**
+ * Whether a reply is only that refusal, with nothing else in it. While the notice above the message box says it, such
+ * a reply is not shown, so that one screen does not say the same thing three times (QA, 7 December 2026).
+ */
+export function onlyNoKeyRefusal(text: string): boolean {
+  return /^This workspace has no model key yet\b[^\n]*$/.test(text.trim());
+}
+
+/**
+ * What a failed run's line keeps while the notice above the message box says why: its first sentence, such as
+ * `The run of the job "Daily" failed.` A line that is only the refusal keeps nothing, and null is returned.
+ */
+export function withoutNoKeyReason(message: string): string | null {
+  const first = /^(.*?" (?:failed|was stopped)\.)\s/.exec(message);
+  return first?.[1] ?? null;
+}
+
+/**
+ * The words above the message box when the agent's workspace has no model key, in the cloud, where each workspace
+ * brings its own. Without it, a person who has just made an agent learns only from a refused reply that it cannot
+ * answer, and not where the key goes. Null while there is nothing to say.
+ */
+function useMissingKey(agent: AgentView): ReturnType<typeof missingKeyNotice> {
   const { offers, keys, people } = useCatervas();
   const groupId = agent.group?.id;
   useEffect(() => {
@@ -350,11 +369,28 @@ function MissingKeyNotice({ agent, onOpenSettings }: { agent: AgentView; onOpenS
   // An agent on an account of its own (a Claude subscription, a ChatGPT plan or OpenRouter) needs no workspace key.
   const uses = agent.modelAccount?.uses;
   if (uses === "subscription" || uses === "chatgpt" || uses === "openrouter") return null;
-  const notice = missingKeyNotice(keys[groupId]?.key, agent.name, agent.group.name, mayManagePeople(people[groupId]), agent.harness.id === "goose");
-  if (!notice) return null;
+  return missingKeyNotice(keys[groupId]?.key, agent.name, agent.group.name, mayManagePeople(people[groupId]), agent.harness.id === "goose");
+}
+
+/** The one notice of a missing model key, with the way to fix it. */
+function MissingKeyNotice({
+  agent,
+  notice,
+  onOpenSettings,
+}: {
+  agent: AgentView;
+  notice: ReturnType<typeof missingKeyNotice>;
+  onOpenSettings: (section: "access" | "harness") => void;
+}) {
+  const groupId = agent.group?.id;
+  if (!notice || !groupId) return null;
   return (
     <div role="status" className="notice flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-[13px]">
-      <span className="min-w-0 flex-1">{notice.text}</span>
+      <KeyRound size={15} aria-hidden className="shrink-0" />
+      {/* The words keep their width: with two buttons, or on a phone, the buttons go to their own line. */}
+      <span className={`min-w-0 flex-1 ${notice.signIn ? "basis-[calc(100%-1.75rem)]" : "min-w-[14rem] max-sm:min-w-0 max-sm:basis-[calc(100%-1.75rem)]"}`}>
+        {notice.text}
+      </span>
       {notice.signIn && (
         <Button dense variant="primary" onClick={() => onOpenSettings("harness")}>
           Sign in with ChatGPT or OpenRouter
@@ -478,6 +514,7 @@ function Item({
   onOpenSettings,
   shared = false,
   youId = null,
+  keyMissing = false,
 }: {
   item: ChatItem;
   agent: AgentView;
@@ -489,6 +526,8 @@ function Item({
   youId?: string | null;
   /** Opens this agent's Settings, on the section that holds the fix. */
   onOpenSettings: (section: "access" | "harness") => void;
+  /** Whether the notice of a missing model key shows below, so that a refusal for it is not said again here. */
+  keyMissing?: boolean;
 }) {
   switch (item.kind) {
     case "user":
@@ -570,6 +609,7 @@ function Item({
         </div>
       );
     case "assistant":
+      if (keyMissing && onlyNoKeyRefusal(plainRefusal(agent, item.text))) return null;
       return <Markdown text={plainRefusal(agent, item.text)} />;
     case "thought":
       return (
@@ -614,6 +654,18 @@ function Item({
                 ? "Sign-in was needed here. The agent has been signed in since."
                 : `Something went wrong here (${plainRefusal(agent, item.message)}). The agent has replied since.`}
             </span>
+          </p>
+        );
+      }
+      // The notice below says that the workspace has no model key, with its button, so the line here keeps only
+      // what failed, such as a run of a job, and a line that is only the refusal is not shown.
+      if (keyMissing && NO_MODEL_KEY.test(item.message)) {
+        const failed = withoutNoKeyReason(plainRefusal(agent, item.message));
+        if (failed === null) return null;
+        return (
+          <p role="alert" className="flex items-start gap-2 rounded-md bg-fail-soft px-3 py-2 text-[13px] text-fail-ink">
+            <CircleAlert size={15} aria-hidden className="mt-0.5 shrink-0" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">{failed}</span>
           </p>
         );
       }
