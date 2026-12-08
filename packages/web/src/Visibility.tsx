@@ -1,3 +1,4 @@
+import { ServiceLogo } from "./Catalog";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Circle, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { VisibilitySymbol } from "./placeSymbols";
@@ -266,7 +267,7 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
               <NotSetUp words={view.ai.canAsk ? "Add the buyer questions that Visibility asks each week." : "Connect your own OpenRouter account to ask AI assistants about your site."} button={view.ai.canAsk ? "Add buyer questions" : "Connect OpenRouter"} onPress={() => setStep(view.ai!.canAsk ? "questions" : "ai")} />
             )
           ) : view.sites.length === 0 ? (
-            <NotSetUp words="Connect Google Search Console to see how Google finds your site." button={view.google.connected ? "Choose sites" : "Connect Google Search Console"} onPress={() => setStep(view.google.connected ? "sites" : "connect")} />
+            <NotSetUp logo="googlesearchconsole" words="Connect Google Search Console to see how Google finds your site." button={view.google.connected ? "Choose sites" : "Connect Google Search Console"} onPress={() => setStep(view.google.connected ? "sites" : "connect")} />
           ) : (
             <ReportTabs view={view} base={base} tab={tab} onProblem={setProblem} onStep={setStep} onTab={setTab} />
           )}
@@ -277,9 +278,10 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
 }
 
 /** A tab whose task is not done yet: what it needs, and the button that starts it. */
-function NotSetUp({ words, button, onPress }: { words: string; button: string; onPress: () => void }) {
+function NotSetUp({ words, button, onPress, logo }: { words: string; button: string; onPress: () => void; logo?: string }) {
   return (
     <div className="space-y-3 rounded-xl border border-line bg-panel p-6">
+      {logo && <ServiceLogo name={logo} size={40} />}
       <p className="text-ink-2">{words}</p>
       <Button variant="primary" onClick={onPress}>
         {button}
@@ -291,9 +293,10 @@ function NotSetUp({ words, button, onPress }: { words: string; button: string; o
 /** The first open: four tasks, each of which works alone. */
 function SetupList({ view, owner, groupName, onStep }: { view: View; owner: boolean; groupName: string; onStep: (step: Step) => void }) {
   const connected = view.google.connected && view.sites.length > 0;
-  const tasks: { title: string; words: string; done: boolean; button: ReactNode; optional?: boolean }[] = [
+  const tasks: { title: string; words: string; done: boolean; button: ReactNode; optional?: boolean; logo?: string }[] = [
     {
       title: "Connect Google Search Console",
+      logo: "googlesearchconsole",
       words: view.google.lapsed ? "Google ended the sign-in. Connect again to go on." : "Your clicks, searches and positions in Google",
       done: connected,
       button: owner ? (
@@ -338,6 +341,7 @@ function SetupList({ view, owner, groupName, onStep }: { view: View; owner: bool
         {tasks.map((task) => (
           <li key={task.title} className="flex items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3">
             {task.done ? <Check size={20} className="shrink-0 text-run" aria-label="Done" /> : <Circle size={20} className="shrink-0 text-ink-3" aria-label="Not done" />}
+            {task.logo && <ServiceLogo name={task.logo} size={32} />}
             <span className="min-w-0 flex-1">
               <span className="block font-medium text-ink">{task.title}</span>
               <span className="block text-ink-3">{task.words}</span>
@@ -402,7 +406,10 @@ function ConnectGoogle({
 
   return (
     <section className="mx-auto max-w-xl space-y-4 rounded-2xl border border-line bg-panel p-6">
-      <h2 className="text-[20px] font-semibold tracking-tight text-ink">Connect Google Search Console</h2>
+      <h2 className="flex items-center gap-3 text-[20px] font-semibold tracking-tight text-ink">
+        <ServiceLogo name="googlesearchconsole" size={40} />
+        Connect Google Search Console
+      </h2>
       <p className="text-ink-2">Visibility reads your clicks, searches and positions. It never changes anything in Google.</p>
       <p className="text-ink-3">The sign-in belongs to this workspace only.</p>
       {opened ? (

@@ -3,20 +3,27 @@ import { IN_APPS_AT_FIRST, movePlace, NEW_FOR_MS, newPlaces, railLayoutFrom } fr
 import { addedTabsFrom, ALL_TABS, MAIN_TABS, tabRow } from "../src/tabRow";
 
 describe("the New tag in the Apps menu", () => {
-  it("shows Visibility as new for two weeks from the first time this browser shows it", () => {
+  it("shows Visibility and the Design System as new for two weeks from the first time this browser shows each", () => {
     const first = newPlaces(null, 1000);
-    expect(first.shown).toEqual(["visibility"]);
-    expect(newPlaces(first.save, 1000 + NEW_FOR_MS - 1).shown).toEqual(["visibility"]);
+    expect(first.shown).toEqual(["visibility", "design-system"]);
+    expect(newPlaces(first.save, 1000 + NEW_FOR_MS - 1).shown).toEqual(["visibility", "design-system"]);
     expect(newPlaces(first.save, 1000 + NEW_FOR_MS).shown).toEqual([]);
     // The first time is kept, not moved on by later visits.
-    expect(JSON.parse(newPlaces(first.save, 5000).save)).toEqual({ visibility: 1000 });
-    expect(newPlaces("not json", 7).shown).toEqual(["visibility"]);
+    expect(JSON.parse(newPlaces(first.save, 5000).save)).toEqual({ visibility: 1000, "design-system": 1000 });
+    expect(newPlaces("not json", 7).shown).toEqual(["visibility", "design-system"]);
+  });
+
+  it("shows the Design System as new from when a browser that knew Visibility first shows it", () => {
+    const seen = JSON.stringify({ visibility: 1000 });
+    const later = newPlaces(seen, 1000 + NEW_FOR_MS);
+    expect(later.shown).toEqual(["design-system"]);
+    expect(JSON.parse(later.save)).toEqual({ visibility: 1000, "design-system": 1000 + NEW_FOR_MS });
   });
 });
 
 describe("the places on the dark rail and behind Apps", () => {
   it("keeps Board, Email, Schedule, Whiteboards and Visibility behind Apps in a new browser", () => {
-    expect(railLayoutFrom(null)).toEqual({ rail: ["pages", "files", "library"], apps: ["board", "email", "jobs", "whiteboards", "visibility"] });
+    expect(railLayoutFrom(null)).toEqual({ rail: ["pages", "files", "library"], apps: ["board", "email", "jobs", "whiteboards", "visibility", "design-system"] });
     expect(railLayoutFrom("not json").apps).toEqual(IN_APPS_AT_FIRST);
   });
 
@@ -24,13 +31,13 @@ describe("the places on the dark rail and behind Apps", () => {
     const saved = JSON.stringify({ rail: ["jobs", "pages"], apps: ["whiteboards", "board"] });
     // Visibility came on 5 December 2026, and Email came back the same day, after this layout was saved: each goes behind
     // Apps, after the lowest of the places before it.
-    expect(railLayoutFrom(saved)).toEqual({ rail: ["jobs", "pages", "files", "library"], apps: ["whiteboards", "board", "email", "visibility"] });
+    expect(railLayoutFrom(saved)).toEqual({ rail: ["jobs", "pages", "files", "library"], apps: ["whiteboards", "board", "email", "visibility", "design-system"] });
   });
 
   it("reads a layout saved while Calendar and Email were places without the Calendar, and keeps Email where it was", () => {
     // The Calendar left on 29 November 2026; Email came back on 5 December 2026.
     const saved = JSON.stringify({ rail: ["email", "pages"], apps: ["calendar", "board", "jobs"] });
-    expect(railLayoutFrom(saved)).toEqual({ rail: ["email", "pages", "files", "library"], apps: ["board", "jobs", "whiteboards", "visibility"] });
+    expect(railLayoutFrom(saved)).toEqual({ rail: ["email", "pages", "files", "library"], apps: ["board", "jobs", "whiteboards", "visibility", "design-system"] });
   });
 
   it("forgets places that no longer exist and counts a place on both sides only once, on the rail", () => {
@@ -45,9 +52,9 @@ describe("the places on the dark rail and behind Apps", () => {
     const start = railLayoutFrom(null);
     expect(movePlace(start, "jobs", "rail", "files").rail).toEqual(["pages", "jobs", "files", "library"]);
     expect(movePlace(start, "jobs", "rail").rail).toEqual(["pages", "files", "library", "jobs"]);
-    expect(movePlace(start, "jobs", "rail").apps).toEqual(["board", "email", "whiteboards", "visibility"]);
+    expect(movePlace(start, "jobs", "rail").apps).toEqual(["board", "email", "whiteboards", "visibility", "design-system"]);
     expect(movePlace(start, "pages", "apps").apps).toEqual([...IN_APPS_AT_FIRST, "pages"]);
-    expect(movePlace(start, "whiteboards", "apps", "board").apps).toEqual(["whiteboards", "board", "email", "jobs", "visibility"]);
+    expect(movePlace(start, "whiteboards", "apps", "board").apps).toEqual(["whiteboards", "board", "email", "jobs", "visibility", "design-system"]);
   });
 
   it("changes nothing when a place is dropped on itself", () => {

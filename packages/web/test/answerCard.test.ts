@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkedPages, whoHears } from "../src/AnswerCard";
+import { bothWords, boxHint, boxLabel, linkedPages, whoHears } from "../src/AnswerCard";
 
 describe("pages named in a question's details", () => {
   it("shows each name in bold, and lists each page once by its own name", () => {
@@ -24,5 +24,26 @@ describe("who hears the answer when the agent that asked has left", () => {
     );
     expect(whoHears({ ask: null, createdBy: "Ada", answerGoesTo: null })).toContain("nobody is told");
     expect(whoHears({ ask: null, createdBy: null, answerGoesTo: null })).toBeNull();
+  });
+});
+
+describe("the box for the person's own words (owner, 7 December 2026)", () => {
+  it("is offered on every kind of card, and says what it does on each", () => {
+    expect(boxLabel("choice")).toBe("Or write your own answer");
+    expect(boxLabel("yes-no")).toBe("Or write your own answer");
+    expect(boxLabel("action")).toBe("Or write a reply");
+    expect(boxLabel("text")).toBe("Your answer");
+    expect(boxLabel("none")).toBe("Reply");
+    expect(boxHint("yes-no")).toBe("Write your answer in your own words.");
+    expect(boxHint("text")).toBeUndefined();
+  });
+
+  it("says what each way to send does with the words once some are written", () => {
+    expect(bothWords({ kind: "yes-no", multiple: false, button: null })).toContain("sends only your words");
+    expect(bothWords({ kind: "choice", multiple: true, button: null })).toContain("or alone as your answer");
+    expect(bothWords({ kind: "action", multiple: false, button: "I made the app" })).toBe(
+      "“Send reply” sends only your words, and the card stays open. “I made the app” sends your words with it as a note.",
+    );
+    expect(bothWords({ kind: "text", multiple: false, button: null })).toBeNull();
   });
 });

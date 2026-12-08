@@ -580,8 +580,10 @@ export class WorkspaceMail extends EventEmitter<{ changed: [groupId: string] }> 
     let outcome: MailSendOutcome;
     let toAgent: string;
     if (!yes) {
-      outcome = { done: false, words: "You answered no, so the email was not sent. The draft stays in Drafts." };
-      toAgent = `${who} answered no, so the email was not sent: "${pending.question}" (card ${card.id}). The draft stays in Drafts. Do not send it another way.`;
+      // An answer in the person's own words, with no choice picked, is not a yes either.
+      const said = answer.choices.length === 0 ? "did not answer yes" : "answered no";
+      outcome = { done: false, words: `You ${said}, so the email was not sent. The draft stays in Drafts.` };
+      toAgent = `${who} ${said}, so the email was not sent: "${pending.question}" (card ${card.id}). The draft stays in Drafts. Do not send it another way.`;
     } else if (card.title !== pending.question) {
       outcome = { done: false, words: "The question was changed after it was asked, so Catervas did not send the email." };
       toAgent = `The question on card ${card.id} was changed after you asked it, so Catervas did not send the email. Ask again with send_email if it is still wanted.`;
