@@ -54,7 +54,9 @@ export function whoHears(card: Pick<KanbanCardView, "ask" | "createdBy" | "answe
  * One thing waiting on the person, as a card they answer where it is: the question, what the agent wrote with
  * it, and the way to answer that the question asks for. A box for their own words; a button for each choice, or
  * tick boxes when several may be picked; Yes and No; or a button to say a task is done. An ordinary card given
- * to them has a box for a reply and a button to mark it done. Every kind can carry a note.
+ * to them has a box for a reply and a button to mark it done. Every question also has a box for the person's own
+ * words (owner, 7 December 2026). Sent alone, they are the whole answer in place of the choices, or a reply that
+ * leaves an "action" card open. Sent with a choice or the button, they go with it as a note.
  */
 export function AnswerCard({
   card,
@@ -71,10 +73,10 @@ export function AnswerCard({
 }) {
   const ask = card.ask && card.ask.kind !== "none" ? card.ask : null;
   const [text, setText] = useState("");
-  const [noting, setNoting] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
+  const [replied, setReplied] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const field = `answer-${card.id}`;
   const group = useCatervas().groups.find((each) => each.id === groupId);
@@ -99,14 +101,16 @@ export function AnswerCard({
     setBusy(false);
     if (result) {
       setText("");
-      setSent(
-        card.answerGoesTo
-          ? `Your reply was sent to ${card.answerGoesTo.name}. The card stays here until you mark it done.`
-          : "Your reply is kept on the card.",
-      );
+      const until = ask?.kind === "action" ? `you press “${ask.button ?? "Done"}”` : "you mark it done";
+      setReplied(card.answerGoesTo ? `Your reply was sent to ${card.answerGoesTo.name}. The card stays here until ${until}.` : "Your reply is kept on the card.");
     }
   };
   const note = text.trim();
+  // Choice and yes-or-no questions take the person's own words as the whole answer too.
+  const ownAnswer = ask?.kind === "choice" || ask?.kind === "yes-no";
+  const multiple = ask?.kind === "choice" && ask.multiple;
+  // The answers pressed at once: one choice, yes or no, or a task's button.
+  const firstRow = ask?.kind === "yes-no" || ask?.kind === "action" || (ask?.kind === "choice" && !ask.multiple);
 
   return (
     <article className="panel px-4 py-3.5 text-[13px]" aria-labelledby={`${field}-title`}>
@@ -151,8 +155,10 @@ export function AnswerCard({
           className="mt-3 space-y-2"
           onSubmit={(event) => {
             event.preventDefault();
+            if (busy) return;
             if (ask?.kind === "text" && note !== "") void send({ text: note }, "Your answer was sent.");
-            if (ask?.kind === "choice" && ask.multiple && picked.length > 0) void send({ choices: picked, text: note }, "Your answer was sent.");
+            else if (ask?.kind === "choice" && ask.multiple && picked.length > 0) void send({ choices: picked, text: note }, "Your answer was sent.");
+            else if (ownAnswer && note !== "") void send({ text: note }, "Your own answer was sent.");
           }}
         >
           {ask?.kind === "choice" && ask.multiple && (
@@ -172,36 +178,10 @@ export function AnswerCard({
             </fieldset>
           )}
 
-          {(ask === null || ask.kind === "text" || noting) && (
-            <>
-              <label htmlFor={field} className="block text-[12px] text-ink-2">
-                {ask === null ? "Reply" : ask.kind === "text" ? "Your answer" : "A note to go with your answer"}
-              </label>
-              <textarea
-                id={field}
-                className="field min-h-20 w-full resize-y py-2 leading-relaxed"
-                value={text}
-                maxLength={10_000}
-                autoFocus={noting}
-                placeholder={ask === null ? "A reply, or a note to keep as you mark it done…" : undefined}
-                onChange={(event) => setText(event.target.value)}
-              />
-            </>
-          )}
-
-          {notice && <p className="text-[12px] text-ink-3">{notice}</p>}
-          <div className="flex flex-wrap items-center gap-2">
-            {ask?.kind === "text" && (
-              <Button variant="primary" type="submit" disabled={busy || note === ""}>
-                Send answer
-              </Button>
-            )}
-            {ask?.kind === "choice" &&
-              (ask.multiple ? (
-                <Button variant="primary" type="submit" disabled={busy || picked.length === 0}>
-                  Send answer
-                </Button>
-              ) : (
+          {/* Choices and a task's button come first; the box for the person's own words is the other way, under them. */}
+          {firstRow && (
+            <div className="flex flex-wrap items-center gap-2">
+              {ask?.kind === "choice" &&
                 ask.choices.map((choice) => (
                   <Button
                     key={choice}
@@ -211,21 +191,66 @@ export function AnswerCard({
                   >
                     {choice}
                   </Button>
-                ))
-              ))}
-            {ask?.kind === "yes-no" && (
-              <>
-                <Button variant="primary" disabled={busy} onClick={() => void send({ choices: ["Yes"], text: note }, "You answered yes.")}>
-                  Yes
+                ))}
+              {ask?.kind === "yes-no" && (
+                <>
+                  <Button variant="primary" disabled={busy} onClick={() => void send({ choices: ["Yes"], text: note }, "You answered yes.")}>
+                    Yes
+                  </Button>
+                  <Button disabled={busy} onClick={() => void send({ choices: ["No"], text: note }, "You answered no.")}>
+                    No
+                  </Button>
+                </>
+              )}
+              {ask?.kind === "action" && (
+                <Button variant="primary" disabled={busy} onClick={() => void send({ text: note }, "Marked as done. The agent was told.")}>
+                  {ask.button ?? "Done"}
                 </Button>
-                <Button disabled={busy} onClick={() => void send({ choices: ["No"], text: note }, "You answered no.")}>
-                  No
-                </Button>
-              </>
+              )}
+            </div>
+          )}
+
+          {replied && (
+            <p role="status" className="rounded-md bg-sunken px-3 py-2 text-ink-2">
+              {replied}
+            </p>
+          )}
+          <label htmlFor={field} className={`block text-[12px] text-ink-2 ${firstRow || multiple ? "pt-1" : ""}`}>
+            {boxLabel(ask?.kind ?? "none")}
+          </label>
+          <textarea
+            id={field}
+            rows={ask === null || ask.kind === "text" ? 3 : 2}
+            className={`field w-full resize-y py-2 leading-relaxed ${ask === null || ask.kind === "text" ? "min-h-20" : "min-h-12"}`}
+            value={text}
+            maxLength={10_000}
+            placeholder={boxHint(ask?.kind ?? "none")}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              // Ctrl+Enter or Cmd+Enter sends what is written, as the form's own send button does.
+              if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+          {ask !== null && note !== "" && <p className="text-[12px] text-ink-3">{bothWords(ask)}</p>}
+
+          {notice && <p className="text-[12px] text-ink-3">{notice}</p>}
+          <div className="flex flex-wrap items-center gap-2">
+            {(ask?.kind === "text" || multiple) && (
+              <Button variant="primary" type="submit" disabled={busy || (note === "" && !(multiple && picked.length > 0))}>
+                Send answer
+              </Button>
+            )}
+            {(ask?.kind === "yes-no" || (ask?.kind === "choice" && !ask.multiple)) && (
+              <Button type="submit" disabled={busy || note === ""}>
+                Send my answer
+              </Button>
             )}
             {ask?.kind === "action" && (
-              <Button variant="primary" disabled={busy} onClick={() => void send({ text: note }, "Marked as done. The agent was told.")}>
-                {ask.button ?? "Done"}
+              <Button disabled={busy || note === ""} onClick={() => void reply()}>
+                Send reply
               </Button>
             )}
             {ask === null && (
@@ -238,11 +263,6 @@ export function AnswerCard({
                 </Button>
               </>
             )}
-            {ask !== null && ask.kind !== "text" && !noting && (
-              <Button variant="quiet" onClick={() => setNoting(true)}>
-                Add a note
-              </Button>
-            )}
             <Button variant="quiet" className="ml-auto" onClick={() => store.openBoardCard(groupId, card.id)}>
               Open the card{card.commentCount > 0 ? ` (${card.commentCount} ${card.commentCount === 1 ? "comment" : "comments"})` : ""}
             </Button>
@@ -251,4 +271,33 @@ export function AnswerCard({
       )}
     </article>
   );
+}
+
+type AskKind = NonNullable<KanbanCardView["ask"]>["kind"];
+
+/** The words above the box for the person's own words, for each kind of question. */
+export function boxLabel(kind: AskKind): string {
+  if (kind === "none") return "Reply";
+  if (kind === "text") return "Your answer";
+  if (kind === "action") return "Or write a reply";
+  return "Or write your own answer";
+}
+
+/** The grey words inside the empty box, or none. */
+export function boxHint(kind: AskKind): string | undefined {
+  if (kind === "none") return "Write a reply for the agent, or a note as you mark it done.";
+  if (kind === "action") return "Write a reply for the agent, or a note as you press the button.";
+  if (kind === "choice" || kind === "yes-no") return "Write your answer in your own words.";
+  return undefined;
+}
+
+/**
+ * Once the person has written something on a question with choices or a button: what each way to send does with
+ * their words. None for a question that asks only for words.
+ */
+export function bothWords(ask: Pick<NonNullable<KanbanCardView["ask"]>, "kind" | "multiple" | "button">): string | null {
+  if (ask.kind === "action") return `“Send reply” sends only your words, and the card stays open. “${ask.button ?? "Done"}” sends your words with it as a note.`;
+  if (ask.kind === "choice" && ask.multiple) return "“Send answer” sends your words with the choices you ticked, or alone as your answer.";
+  if (ask.kind === "choice" || ask.kind === "yes-no") return "“Send my answer” sends only your words. If you press a choice instead, your words go with it as a note.";
+  return null;
 }

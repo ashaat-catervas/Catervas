@@ -8,14 +8,23 @@ const group = { id: "grp_1", name: "Acme" } as never;
 const none = { signedIn: false, login: null, at: null, repositories: [] };
 const signedIn = { signedIn: true, login: "ada-on-github", at: 1, repositories: ["acme/site"] };
 const plain = (html: string) => html.replaceAll("&#x27;", "'");
+// The words a person reads: GitHub's mark stands for the word "GitHub" and keeps it as its title, so the text reads whole.
+const words = (html: string) => html.replace(/<[^>]+>/g, "");
 const render = (owner: boolean, status: typeof none) => plain(renderToStaticMarkup(createElement(CloudWorkspaceGitHubPanel, { group, owner, status, onStatus: () => undefined })));
 
 describe("a workspace's GitHub panel in the cloud", () => {
   it("lets an Owner sign the workspace in with a code, and tells a Member that only an Owner can", () => {
     expect(render(true, none)).toContain("Sign in to GitHub");
-    expect(render(true, none)).toContain("has no GitHub account yet");
-    expect(render(false, none)).toContain(CLOUD_GITHUB_WORDS.ownerOnly);
+    expect(render(true, none)).toContain("Not signed in");
+    expect(words(render(false, none))).toContain(CLOUD_GITHUB_WORDS.ownerOnly);
     expect(render(false, none)).not.toContain("Sign in to GitHub");
+  });
+
+  it("shows GitHub's mark in place of the word, and keeps the word for screen readers and as a tooltip", () => {
+    const page = render(true, none);
+    expect(page).toContain('aria-label="Sign in to GitHub" title="Sign in to GitHub"');
+    expect(page).toContain('<span class="sr-only">GitHub: </span>');
+    expect(page).not.toMatch(/<h2[^>]*>GitHub<\/h2>/);
   });
 
   it("names the account and the repositories the agents may work on, which only an Owner changes", () => {
@@ -23,8 +32,8 @@ describe("a workspace's GitHub panel in the cloud", () => {
     expect(owner).toContain("ada-on-github");
     expect(owner).toContain(CLOUD_GITHUB_WORDS.someRepositories);
     expect(owner).toContain("acme/site");
-    expect(owner).toContain(CLOUD_GITHUB_WORDS.reading);
-    expect(render(false, signedIn)).not.toContain(CLOUD_GITHUB_WORDS.reading);
+    expect(words(owner)).toContain(CLOUD_GITHUB_WORDS.reading);
+    expect(words(render(false, signedIn))).not.toContain(CLOUD_GITHUB_WORDS.reading);
     expect(render(true, { ...signedIn, repositories: [] })).toContain(CLOUD_GITHUB_WORDS.allRepositories);
   });
 });
@@ -47,6 +56,7 @@ describe("the dropdown of the account's repositories", () => {
   it("says so when every repository is chosen, or GitHub lists none", () => {
     expect(picker([])).toContain(CLOUD_GITHUB_WORDS.allChosen);
     const none = plain(renderToStaticMarkup(createElement(RepositoryPicker, { choices: { repositories: [], moreOnGitHub: null }, offered: [], chosen: "", onChoose: () => undefined, onAdd: () => undefined })));
-    expect(none).toContain(CLOUD_GITHUB_WORDS.noneListed);
+    expect(words(none)).toContain(CLOUD_GITHUB_WORDS.noneListed);
+    expect(none).toContain('aria-label="GitHub"');
   });
 });

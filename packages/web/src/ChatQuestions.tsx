@@ -9,8 +9,8 @@ import { Button } from "./ui";
 
 /**
  * A card of questions the agent asked inside its chat with ask_in_chat (owner, 26 November 2026): choices to
- * pick one, choices to pick several, or yes and no, with a box for the person's own words where the question has
- * choices. One question with one answer goes with a single click; otherwise Send answers sends them together.
+ * pick one, choices to pick several, or yes and no, with a box under every question for the person's own words
+ * (yes-or-no questions too since 7 December 2026). One question with one answer goes with a single click; otherwise Send answers sends them together.
  * The answers reach the agent as the person's next message in this conversation. Waiting on you shows the same
  * card until it is answered, and an answer given in either place closes both.
  */
@@ -110,28 +110,24 @@ export function ChatQuestions({
                   );
                 })}
               </div>
-              {question.kind === "choice" && (
-                <>
-                  <label htmlFor={ownId} className="sr-only">
-                    Your own answer to {question.question}
-                  </label>
-                  <input
-                    id={ownId}
-                    value={draft.own}
-                    maxLength={2000}
-                    autoComplete="off"
-                    placeholder="Or write your own answer"
-                    className="field mt-2 w-full"
-                    onChange={(event) => set(index, { ...draft, own: event.target.value })}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.nativeEvent.isComposing && canSendAnswers(item.questions, drafts)) {
-                        event.preventDefault();
-                        void send(answersOf(drafts));
-                      }
-                    }}
-                  />
-                </>
-              )}
+              <label htmlFor={ownId} className="sr-only">
+                Your own answer to {question.question}
+              </label>
+              <input
+                id={ownId}
+                value={draft.own}
+                maxLength={2000}
+                autoComplete="off"
+                placeholder="Or write your own answer"
+                className="field mt-2 w-full"
+                onChange={(event) => set(index, { ...draft, own: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing && canSendAnswers(item.questions, drafts)) {
+                    event.preventDefault();
+                    void send(answersOf(drafts));
+                  }
+                }}
+              />
             </fieldset>
           );
         })}

@@ -11,7 +11,7 @@ describe("signing a cloud agent in", () => {
 
   it("tells the person what to do with the code, and what happened after", () => {
     const waiting = { id: "a", userCode: "ABCD-1234", verificationUri: "https://github.com/login/device", status: "waiting" as const };
-    expect(attemptWords(waiting)).toMatch(/type this code there and confirm/);
+    expect(attemptWords(waiting)).toMatch(/Type this code on GitHub and confirm it/);
     expect(attemptWords({ ...waiting, status: "done" })).toMatch(/^Signed in/);
     expect(attemptWords({ ...waiting, status: "failed", error: "The code ran out of time." })).toBe("The code ran out of time.");
   });
