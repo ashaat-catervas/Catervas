@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { call, type DesignEntry, type DesignSystemView } from "./designSystemApi";
 import { CanvasView, canvasOf, frameAddress, stageClass } from "./DesignSystemPreview";
-import type { MockupPlace } from "./mockupPage";
+import type { MockupPlace } from "./mockupAddress";
 
 /**
  * A mockup alone in its own browser tab, at the full size of the tab, so that the person goes through it as a visitor
- * does (mockupPage.ts). Nothing of the app is around it. The mockup runs in the same closed frame as in the app, with
+ * does (mockupAddress.ts). Nothing of the app is around it. The mockup runs in the same closed frame as in the app, with
  * the design system's current values; a mockup laid out from components shows each component in its own frame.
  */
 export function MockupPage({ place }: { place: MockupPlace }) {

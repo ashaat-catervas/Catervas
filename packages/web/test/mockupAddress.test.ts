@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { placeAt } from "../src/address";
-import { mockupPageAddress, mockupPageAt } from "../src/mockupPage";
+import { mockupPageAddress, mockupPageAt } from "../src/mockupAddress";
 
 // Card kcard_e6f2d04364: a mockup of the Design System opens alone in a tab of its own.
 describe("the address of a mockup's own tab", () => {

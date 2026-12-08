@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { ArrowLeft, Check, Code2, Copy, Download, ExternalLink, LayoutTemplate, Maximize2, MessageSquare, MessageSquarePlus, Pencil, Plus, Send, Trash2, Upload, X } from "lucide-react";
 import type { GroupView } from "@catervas/daemon";
 import { Button, buttonClass, ConfirmButton } from "./ui";
-import { mockupPageAddress } from "./mockupPage";
+import { mockupPageAddress } from "./mockupAddress";
 import { Markdown } from "./Markdown";
 import { DesignSystemSymbol } from "./placeSymbols";
 import { DesignSystemLibrary } from "./DesignSystemLibrary";
@@ -864,7 +864,7 @@ function CodeCard({ view, base, groupId, theme, entry, onOpen }: Shared & { entr
   );
 }
 
-/** The address of a mockup's own tab (mockupPage.ts), in the look the person sees it in. */
+/** The address of a mockup's own tab (mockupAddress.ts), in the look the person sees it in. */
 const mockupTab = (groupId: string, view: DesignSystemView, entry: DesignEntry, theme: PreviewTheme) =>
   mockupPageAddress({ groupId, systemId: view.system.id, entryId: entry.id, theme });
 
