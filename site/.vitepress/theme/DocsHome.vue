@@ -3,7 +3,9 @@
 // start, one card for each group of the sidebar, and a box for AI agents. The cards are neutral. Each carries one
 // symbol (DocsSymbol.vue) in the colours of the dashboard's place symbols, on a pale square of its own colour, so the
 // colours come from one set. Until 3 December 2026 each card had a workspace colour as a top line and a letter tile,
-// which the owner found did not match.
+// which the owner found did not match. Since 8 December 2026 the page follows the workspace's Design System, as
+// catervas.com does: a semibold headline, a Lead line, an Ink main button, mono eyebrow labels over two-tone
+// headings, and Mist cards with a hairline and 20-pixel corners.
 import { withBase } from "vitepress";
 import DocsSymbol from "./DocsSymbol.vue";
 
@@ -98,8 +100,8 @@ const sections = [
       </p>
       <h1 class="dh-title">Catervas docs</h1>
       <p class="dh-lede">
-        Learn how to give every project its own workspace and its own AI agent, on your own computer. These pages are for
-        people with no technical training, and for the AI agents that help them.
+        Give every project its own workspace and AI agent, on your own computer. These pages are for people with no technical
+        training, and for AI agents.
       </p>
       <div class="dh-actions">
         <a class="dh-btn dh-btn-primary" :href="withBase('/guide/quick-start')">Start in four steps</a>
@@ -108,7 +110,8 @@ const sections = [
     </header>
 
     <section class="dh-steps" aria-labelledby="dh-steps-title">
-      <h2 id="dh-steps-title" class="dh-section-title">Get started in four steps</h2>
+      <p class="dh-eyebrow">Quick start</p>
+      <h2 id="dh-steps-title" class="dh-section-title">Get started in four steps. <span>From install to first task.</span></h2>
       <ol class="dh-step-list">
         <li v-for="(step, index) in steps" :key="step.link">
           <a class="dh-step" :href="withBase(step.link)">
@@ -120,7 +123,8 @@ const sections = [
       </ol>
     </section>
 
-    <h2 class="dh-section-title dh-section-gap">Browse the docs</h2>
+    <p class="dh-eyebrow dh-section-gap">All pages</p>
+    <h2 class="dh-section-title">Browse the docs. <span>Grouped by what you want to do.</span></h2>
     <ul class="dh-grid">
       <li v-for="section in sections" :key="section.title" class="dh-card" :style="{ '--tint': section.tint }">
         <span class="dh-symbol"><DocsSymbol :name="section.symbol" :size="24" /></span>
@@ -159,10 +163,12 @@ const sections = [
 </template>
 
 <style scoped>
+/* Values from the Design System: Ink, Slate, Quiet, Mist (--vp-c-bg-soft) and Rule (--vp-c-divider); corners of
+   10 (button), 8 (small), 12 (panel), 20 (card) and 999 (chip); type Heading 1, 2 and 3, Lead, Small and Label. */
 .dh {
   max-width: 1080px;
   margin: 0 auto;
-  padding: 56px 24px 72px;
+  padding: 64px 24px 104px;
 }
 .dh-hero {
   max-width: 680px;
@@ -171,80 +177,104 @@ const sections = [
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 20px;
-  padding: 4px 10px;
+  margin: 0 0 24px;
+  padding: 4px 12px;
   border: 1px solid var(--vp-c-divider);
   border-radius: 999px;
-  font-size: 13px;
-  color: var(--vp-c-text-2);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--vp-c-text-3);
 }
 .dh-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #169b66;
+  background: var(--catervas-run);
 }
 .dh-title {
   margin: 0;
-  font-family: "Schibsted Grotesk Variable", var(--vp-font-family-base);
-  font-size: 44px;
+  font-family: var(--catervas-font-display);
+  font-size: clamp(32px, 4vw, 52px);
   line-height: 1.05;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-weight: 600;
+  letter-spacing: -0.04em;
   color: var(--vp-c-text-1);
 }
 .dh-lede {
+  max-width: 640px;
   margin: 16px 0 0;
-  font-size: 17px;
-  line-height: 1.6;
-  color: var(--vp-c-text-2);
+  font-size: clamp(18px, 1.5vw, 21px);
+  line-height: 1.5;
+  letter-spacing: -0.005em;
+  color: var(--vp-c-text-3);
 }
 .dh-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 28px;
+  gap: 8px;
+  margin-top: 32px;
 }
 .dh-btn {
   display: inline-flex;
   align-items: center;
-  height: 40px;
-  padding: 0 16px;
+  height: 44px;
+  padding: 0 18px;
   border: 1px solid var(--vp-c-divider);
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 500;
+  border-radius: 10px;
+  background: var(--vp-c-bg);
+  font-size: 15px;
+  font-weight: 550;
+  line-height: 1;
+  letter-spacing: -0.005em;
   color: var(--vp-c-text-1);
   text-decoration: none;
   transition: background-color 0.12s;
 }
 .dh-btn:hover {
-  background: var(--vp-c-default-soft);
+  background: var(--vp-c-bg-soft);
 }
 .dh-btn-primary {
   border-color: transparent;
-  background: var(--vp-c-text-1);
-  color: var(--vp-c-bg);
+  background: var(--catervas-primary);
+  color: var(--catervas-primary-text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 2px rgba(20, 22, 26, 0.2);
 }
 .dh-btn-primary:hover {
-  background: var(--vp-c-text-2);
+  background: var(--catervas-primary-hover);
 }
-.dh-section-title {
-  margin: 56px 0 16px;
-  padding: 0;
-  border: 0;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--vp-c-text-2);
+/* The eyebrow over a section: the Design System's Label, in Geist Mono capitals. */
+.dh-eyebrow {
+  margin: 64px 0 12px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-c-text-3);
 }
 .dh-section-gap {
-  margin-top: 48px;
+  margin-top: 64px;
+}
+/* A two-tone heading: the claim in Ink, the follow-on in Quiet. */
+.dh-section-title {
+  margin: 0 0 24px;
+  padding: 0;
+  border: 0;
+  font-family: var(--catervas-font-display);
+  font-size: clamp(22px, 2vw, 28px);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  color: var(--vp-c-text-1);
+}
+.dh-section-title span {
+  color: var(--catervas-quiet);
 }
 .dh-step-list {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 16px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -253,11 +283,12 @@ const sections = [
 .dh-step {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   height: 100%;
-  padding: 16px;
+  padding: 20px;
   border: 1px solid var(--vp-c-divider);
   border-radius: 12px;
+  background: var(--vp-c-bg-soft);
   color: inherit;
   text-decoration: none;
   transition: border-color 0.12s;
@@ -279,15 +310,16 @@ const sections = [
   font-weight: 600;
 }
 .dh-step-title {
-  font-size: 14px;
+  font-size: 17px;
   font-weight: 600;
   line-height: 1.35;
+  letter-spacing: -0.01em;
   color: var(--vp-c-text-1);
 }
 .dh-step-text {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.5;
-  color: var(--vp-c-text-2);
+  color: var(--vp-c-text-3);
 }
 .dh-grid {
   display: grid;
@@ -299,10 +331,10 @@ const sections = [
 }
 .dh-card,
 .dh-agents {
-  padding: 20px;
+  padding: 28px;
   border: 1px solid var(--vp-c-divider);
-  border-radius: 12px;
-  background: var(--vp-c-bg);
+  border-radius: 20px;
+  background: var(--vp-c-bg-soft);
 }
 .dh-symbol {
   display: inline-flex;
@@ -310,9 +342,9 @@ const sections = [
   justify-content: center;
   width: 40px;
   height: 40px;
-  margin-bottom: 14px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--tint) 16%, transparent);
+  margin-bottom: 16px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--tint) 16%, var(--vp-c-bg));
 }
 .dh-card-title {
   display: flex;
@@ -321,24 +353,26 @@ const sections = [
   margin: 0;
   padding: 0;
   border: 0;
-  font-size: 16px;
+  font-family: var(--catervas-font-display);
+  font-size: 22px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
   color: var(--vp-c-text-1);
 }
 .dh-card-text {
   margin: 8px 0 0;
   font-size: 14px;
-  line-height: 1.55;
-  color: var(--vp-c-text-2);
+  line-height: 1.5;
+  color: var(--vp-c-text-3);
 }
 .dh-links {
-  margin: 14px 0 0;
+  margin: 16px 0 0;
   padding: 0;
   list-style: none;
 }
 .dh-links li + li {
-  margin-top: 6px;
+  margin-top: 8px;
 }
 /* Links are Ink with a line under them, as in the rest of the docs. */
 .dh-links a,
@@ -365,7 +399,6 @@ const sections = [
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 24px;
   margin-top: 16px;
-  background: var(--vp-c-bg-soft);
 }
 .dh-files {
   margin: 0;
@@ -385,17 +418,17 @@ const sections = [
 }
 .dh-files a {
   font-family: var(--vp-font-family-mono);
-  font-size: 13px;
+  font-size: 14px;
 }
 .dh-files span {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--vp-c-text-3);
 }
 .dh-foot {
-  max-width: 680px;
-  margin: 40px 0 0;
+  max-width: 640px;
+  margin: 48px 0 0;
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 1.5;
   color: var(--vp-c-text-3);
 }
 @media (max-width: 960px) {
@@ -408,12 +441,11 @@ const sections = [
     grid-template-columns: 1fr;
   }
   .dh {
-    padding-top: 32px;
+    padding: 40px 20px 80px;
   }
-  .dh-title {
-    font-size: 34px;
-  }
+  .dh-card,
   .dh-agents {
+    padding: 24px;
     grid-template-columns: 1fr;
   }
 }
