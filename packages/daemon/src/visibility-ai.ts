@@ -77,8 +77,8 @@ const MAX_TOKENS = 2000;
 const SEARCH_RESULTS = 5;
 /** What the worst case of one call's question and search results is counted as, in tokens. */
 const PROMPT_TOKENS_AT_MOST = 12_000;
-const MAX_QUESTIONS = 40;
-const MAX_MODELS = 6;
+export const MAX_QUESTIONS = 40;
+export const MAX_MODELS = 6;
 const SIGN_IN_FOR_MS = 10 * 60_000;
 const TIMEOUT_MS = 120_000;
 const MODELS_FRESH_MS = 60 * 60_000;

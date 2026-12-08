@@ -9,6 +9,7 @@ import { addKnowledge, KNOWLEDGE_LESSON_LIMITS, type LessonSource } from "./know
 import { workspaceOverview, type OverviewSources } from "./workspace-context.js";
 import type { ProjectFolder } from "./project-folder.js";
 import { callJobTool, JOB_STEPS_SCHEMA, JOB_TOOL_NAMES, JOB_TOOLS } from "./workspace-jobs.js";
+import { MAX_MODELS, MAX_QUESTIONS } from "./visibility-ai.js";
 import type { JobBook } from "./job-book.js";
 import type { Kanban } from "./kanban.js";
 import { callKanbanTool, KANBAN_INSTRUCTIONS, KANBAN_TOOL_NAMES, KANBAN_TOOLS } from "./kanban-mcp.js";
@@ -669,7 +670,7 @@ const VISIBILITY_TOOLS = [
         },
         questions: {
           type: "array",
-          description: "Every buyer question to ask AI assistants each week, at most 30; this list replaces the questions kept. Write them as a buyer types them, without the brand's name, except kind brand.",
+          description: `Every buyer question to ask AI assistants each week, at most ${MAX_QUESTIONS}; this list replaces the questions kept, and a question given again with the same words keeps its weeks of answers. Write them as a buyer types them, without the brand's name, except kind brand.`,
           items: {
             type: "object",
             properties: {
@@ -679,7 +680,7 @@ const VISIBILITY_TOOLS = [
             required: ["text"],
           },
         },
-        models: { type: "array", items: { type: "string" }, description: "The AI models to ask, named as OpenRouter names them, such as openai/gpt-chat-latest or perplexity/sonar; at most 6." },
+        models: { type: "array", items: { type: "string" }, description: `The AI models to ask, named as OpenRouter names them, such as openai/gpt-chat-latest or perplexity/sonar; at most ${MAX_MODELS}.` },
         ask_day: { description: "The day the questions are asked each week: a name such as \"monday\", or a number (0 is Sunday)." },
         ask_time: { type: "string", description: "The time the questions are asked, such as 07:00." },
         read_every_day_at: { type: "string", description: "The time Visibility reads Google's numbers each day, such as 06:00." },

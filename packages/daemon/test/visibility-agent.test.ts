@@ -103,6 +103,14 @@ describe("the workspace agent's Visibility tools", () => {
       ai: { openRouterConnected: false, models: ["openai/gpt-chat-latest", "perplexity/sonar"], askEvery: { day: "Thursday", time: "09:30" }, monthlyLimitUsd: 20 },
     });
     expect(second.settings.ai.questions.map((question: { kind: string }) => question.kind)).toEqual(["buying", "brand"]);
+    // A question given again with the same words keeps its id, so its weeks of answers stay with it.
+    const before = await client.call<{ ai: { questions: { id: string; text: string }[] } }>("GET", `/api/groups/${group.id}/visibility`);
+    const sourdough = before.ai.questions.find((question) => question.text.startsWith("Where can I buy"))!;
+    await mcp.call("change_visibility_settings", { questions: [{ text: "where can I buy fresh sourdough in Portland? ", kind: "buying" }, { text: "Which bakery makes wedding cakes?", kind: "buying" }] });
+    const after = await client.call<{ ai: { questions: { id: string; text: string }[] } }>("GET", `/api/groups/${group.id}/visibility`);
+    expect(after.ai.questions[0]!.id).toBe(sourdough.id);
+    expect(after.ai.questions[1]!.id).not.toBe(sourdough.id);
+    await mcp.call("change_visibility_settings", { questions: [{ text: "Where can I buy fresh sourdough in Portland?", kind: "buying" }, { text: "Is Harbour Bakery open on Sundays?", kind: "brand" }] });
     // The person's view says the same.
     const view = await client.call<{ brand: { otherNames: string[] }; ai: { models: string[] } }>("GET", `/api/groups/${group.id}/visibility`);
     expect(view.brand.otherNames).toEqual(["harbourbakery.com"]);

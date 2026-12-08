@@ -729,7 +729,13 @@ export class Visibility {
         if (input.questions !== undefined || Object.values(aiChange).some((value) => value !== undefined)) {
           if (!this.ai) throw new CatervasError(400, "This Catervas does not ask AI assistants, so it keeps no questions or models.");
           if (Object.values(aiChange).some((value) => value !== undefined)) this.ai.saveSettings(groupId, aiChange);
-          if (input.questions !== undefined) this.ai.saveQuestions(groupId, { questions: input.questions });
+          if (input.questions !== undefined) {
+            // A question the agent gives again keeps its id, so that its weeks of answers stay with it and the week's
+            // answers are not asked, and paid for, a second time.
+            const kept = new Map(this.store.visibilityQuestions(groupId).map((question) => [question.text.trim().toLowerCase(), question.id]));
+            const questions = input.questions.map((question) => ({ ...question, id: kept.get(question.text.trim().toLowerCase()) }));
+            this.ai.saveQuestions(groupId, { questions });
+          }
           changed.push("ai");
         }
         if (changed.length === 0) throw new CatervasError(400, "Give a setting to change.");
