@@ -116,8 +116,12 @@
    * so that Codex and Hermes, and Claude Code and OpenClaw, differ 1.7 to 1
    * in brightness, not 1.25 and 1.02. Moss and Plum replaced Lime and Pink,
    * which were too close to Mint and to Alert pink. The owner's decision on
-   * these colours is recorded in the workspace folder "Brand kit".
+   * these colours is recorded in the workspace folder "Brand kit". Goose is
+   * a mid blue (owner, 8 December 2026), the only cool colour among the
+   * programs, so it stands apart from the warm ones by hue; its eyes stand
+   * out 4.4 to 1.
    */
+  --color-cato-goose: #4c7bd9;
   --color-cato-claude: #d97757;
   --color-cato-codex: #ffffff;
   --color-cato-hermes: #d0c3a8;
@@ -1081,6 +1085,7 @@ summary {
   stroke-width: calc(var(--cato-edge-width, 3) / 0.36);
 }
 .cato[data-program="brand"] .cato-body { fill: var(--color-brand); }
+.cato[data-program="goose"] .cato-body { fill: var(--color-cato-goose); }
 .cato[data-program="claude"] .cato-body { fill: var(--color-cato-claude); }
 .cato[data-program="codex"] .cato-body { fill: var(--color-cato-codex); }
 .cato[data-program="hermes"] .cato-body { fill: var(--color-cato-hermes); }
