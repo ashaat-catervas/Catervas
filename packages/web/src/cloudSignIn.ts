@@ -35,7 +35,7 @@ export interface CloudConnector {
 export const GITHUB_CHECK_MS = 3000;
 
 /** What is said when the code was not confirmed in time. */
-export const CODE_RAN_OUT = "The code ran out of time before it was confirmed. Press Sign in to GitHub to get a new one.";
+export const CODE_RAN_OUT = "The code ran out of time. Press Sign in for a new one.";
 
 /**
  * The next state of a sign-in under way, after one look at the host. A look that failed changes nothing, so that
@@ -57,8 +57,8 @@ export function gitHubWords(github: CloudGitHub, agentName: string): string {
 /** What a sign-in under way says, in words for the person. */
 export function attemptWords(attempt: GitHubAttempt): string {
   if (attempt.status === "done") return "Signed in. The agent uses it from its next message.";
-  if (attempt.status === "failed") return attempt.error ?? "The sign-in did not finish. Press Sign in to GitHub to try again.";
-  return "Open GitHub, type this code there and confirm. This page notices by itself when you have.";
+  if (attempt.status === "failed") return attempt.error ?? "The sign-in did not finish. Press Sign in to try again.";
+  return "Type this code on GitHub and confirm it. This page sees when you are done.";
 }
 
 /** What a connector's row says about its sign-in. */

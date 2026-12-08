@@ -42,11 +42,15 @@ import { VISIBILITY_SIGN_IN, type Visibility } from "../../daemon/src/visibility
 import { registerVisibilityRoutes } from "../../daemon/src/visibility-routes.js";
 import { DomainMail } from "../../daemon/src/domain-mail.js";
 import { registerDomainMailRoutes } from "../../daemon/src/domain-mail-routes.js";
+import { DesignSystem } from "../../daemon/src/design-system.js";
+import { registerDesignSystemRoutes } from "../../daemon/src/design-system-routes.js";
+import { chatAgentOf } from "../../daemon/src/notices.js";
 import type { Wakeups } from "../../daemon/src/wakeups.js";
 import { ObjectSecrets, vaultKeyBytes } from "./vault.js";
 import { cloudVisibility, usesVisibility, VISIBILITY_TICK_MS } from "./visibility-cloud.js";
 import { WELCOME_PAGE_EMOJI, WELCOME_PAGE_NAME, welcomePageMarkdown } from "../../daemon/src/welcome-page.js";
 import { createKnowledgeBase } from "../../daemon/src/knowledge-base.js";
+import { layOutSpace, readyMadeSpace, type ReadyMadeSpaceId } from "../../daemon/src/ready-made-spaces.js";
 import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
 
 /** What the cloud host's Worker and objects are given by Cloudflare, under these names. */
@@ -301,6 +305,9 @@ const MOST_FOLLOWED = 4;
  *
  * A deployment gives the pieces of its own by extending this class and overriding `pieces`.
  */
+/** How long after a job's hourly limit frees a place the alarm looks again for the emails that wait. */
+const EMAIL_JOB_LOOK_LATER_MS = 1_000;
+
 export class WorkspaceObject extends DurableObject<CloudEnv> {
   private readonly workspace: Workspace;
   private readonly wakeups: AlarmWakeups;
@@ -325,12 +332,16 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   private secretsMade: ObjectSecrets | null = null;
   /** The workspace's own sign-ins to services through Catervas's sign-in relay, made once the vault opens. */
   private signInMade: ConnectorSignIn | null = null;
+  /** The Design System app: the workspace's library of design systems, which people and agents read and change. */
+  private readonly designSystem: DesignSystem;
   /** Visibility, the workspace's SEO and AEO app, made the first time it is asked for. */
   private visibilityMade: Promise<Visibility> | null = null;
   /** The mail of the workspace's own domains, made the first time it is asked for, once the vault opens. */
   private domainMailMade: Promise<DomainMail> | null = null;
   /** The alarm's wake-up that looks whether a Visibility reading, report or question is due. */
   private readonly visibilityWakeups: Wakeups;
+  /** The alarm's wake-up that looks again when the hourly limit of a job that wakes for each email frees a place. */
+  private readonly emailJobWakeups: Wakeups;
 
   constructor(ctx: DurableObjectState, env: CloudEnv) {
     super(ctx, env);
@@ -372,6 +383,12 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       keepAlive: (work) => ctx.waitUntil(work),
     });
     this.routes = workspaceRoutes(this.workspace);
+    // The Design System app (design-system.ts), in the workspace's own database. A suggestion goes to the workspace's
+    // agent you talk to, as a card given to it.
+    this.designSystem = new DesignSystem(this.workspace.store, this.workspace.kanban, (groupId) => {
+      const agent = chatAgentOf(pieces.agents.members(groupId));
+      return agent ? { id: agent.id, name: agent.name } : null;
+    });
     // Visibility's routes, the same as a person's own computer serves (visibility-routes.ts).
     registerVisibilityRoutes(this.routes, {
       visibility: async (id) => {
@@ -379,6 +396,20 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         const visibility = await this.visibility();
         this.wakeForVisibility();
         return visibility;
+      },
+      whoAsks: (request) => {
+        const id = request.person?.id;
+        if (!id) throw new CatervasError(401, "Not signed in.");
+        const known = (ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? []).find((person) => person.id === id);
+        return { id, name: known?.name ?? "Owner" };
+      },
+    });
+    // The Design System's routes, the same as a person's own computer serves (design-system-routes.ts), with the same
+    // closed frame and its own protective headers for each mockup (card kcard_aa0d84a057).
+    registerDesignSystemRoutes(this.routes, {
+      designSystem: (id) => {
+        this.workspace.mustBe(id);
+        return this.designSystem;
       },
       whoAsks: (request) => {
         const id = request.person?.id;
@@ -409,6 +440,12 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     }));
     this.visibilityWakeups = this.wakeups.wakeupsFor("visibility", () => this.visibilityTick(), Date.now);
     this.visibilityWakeups.start();
+    this.emailJobWakeups = this.wakeups.wakeupsFor("email-jobs", () => void this.lookForEmailJobs(), Date.now);
+    this.emailJobWakeups.start();
+    // When a run ends, the next email that waits for the job starts its run, as the minute look does on a computer.
+    this.workspace.jobs.on("jobs", () => {
+      if (this.holdsWorkspace() && this.workspace.emailJobs.waiting()) void this.lookForEmailJobs();
+    });
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     // An object woken for any reason carries on with what its notices and jobs were doing.
     if (this.workspace.specOrNull()) this.workspace.boot();
@@ -545,6 +582,18 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     return this.workspace.view();
   }
 
+  /**
+   * Give the new workspace a ready-made space's board columns and starter pages, as Catervas on a person's computer
+   * does (card kcard_f85a081cd1). The ecosystem and the job of a space are not given in the cloud yet.
+   */
+  async layOutSpace(spaceId: ReadyMadeSpaceId): Promise<GroupView> {
+    const spec = this.workspace.spec();
+    layOutSpace(this.workspace.items, this.workspace.kanban, spec.id, readyMadeSpace(spaceId));
+    this.workspace.changed();
+    await this.settle();
+    return this.workspace.view();
+  }
+
   async spec(): Promise<GroupSpec> {
     return this.workspace.spec();
   }
@@ -668,6 +717,7 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       // Emptied already by an earlier forget, in this same run of the object.
     }
     this.visibilityWakeups.close();
+    this.emailJobWakeups.close();
     this.workspace.close();
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, "This workspace was deleted.");
     if (spec) await this.workspace.bytes.removeGroup(spec.id);
@@ -1260,6 +1310,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         mostRowBytes: 1_800_000,
       });
       mail.on("changed", (groupId) => this.tell({ type: "email", groupId }));
+      // New mail starts the jobs that watch its address (card kcard_41b154077c).
+      mail.on("arrived", () => void this.lookForEmailJobs());
       return mail;
     })();
     this.domainMailMade.catch(() => {
@@ -1276,8 +1328,28 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     const spec = this.workspace.specOrNull();
     if (!spec || !this.workspace.store.mailReceivers(spec.id).some((each) => each.accountId === accountId)) return false;
     const taken = await (await this.domainMail()).pushed(spec.id, accountId, authorization);
+    // The runs the email starts begin before the answer, so the object is not put away before them.
+    if (taken) await this.lookForEmailJobs();
     await this.settle();
     return taken;
+  }
+
+  /**
+   * Look at the jobs that wake for each email: start a run for an email that waits, and while the hour's limit of a job
+   * holds emails back, look again by the alarm when the limit frees a place (card kcard_41b154077c). The alarm is not
+   * set for a run that is going, whose end starts the next email, so a long run never wakes the object each minute.
+   */
+  private lookForEmailJobs(): Promise<void> {
+    if (!this.holdsWorkspace()) return Promise.resolve();
+    const look = this.workspace.emailJobs.check().then(() => {
+      if (!this.holdsWorkspace()) return;
+      const next = this.workspace.emailJobs.nextLook();
+      if (next === null) this.emailJobWakeups.clear("look");
+      // A little after the place frees, so that the look finds it free.
+      else this.emailJobWakeups.set("look", next + EMAIL_JOB_LOOK_LATER_MS);
+    });
+    this.ctx.waitUntil(look);
+    return look;
   }
 
   /** Wake the workspace now and then while it uses Visibility, to look whether something is due. */
@@ -1488,7 +1560,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
           }),
       };
       // read_visibility and save_visibility_draft, where the deployment can open the vault that Visibility needs.
-    }, this.workspace.notices, await this.visibility().catch(() => undefined), undefined, await this.domainMail().catch(() => undefined));
+      // The Design System's tools need no vault, so every workspace has them.
+    }, this.workspace.notices, await this.visibility().catch(() => undefined), undefined, await this.domainMail().catch(() => undefined), this.designSystem);
     await registerWhiteboardMcp(table, this.whiteboardHost(), (agentId) => {
       const found = mirror(agentId);
       return { agentId, agentName: found.name, groupId: groupId(), fullAccess: found.approvals === "auto-all", ask: (question, kind) => this.askOwner(agentId, question, kind) };

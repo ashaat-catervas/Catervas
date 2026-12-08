@@ -1,6 +1,7 @@
 import type { EmailWake } from "@catervas/core";
 import { WorkspaceExports } from "./workspace-exports.js";
 import { Visibility } from "./visibility.js";
+import { DesignSystem } from "./design-system.js";
 import { VisibilityAi, type ClaudeAgentRoute } from "./visibility-ai.js";
 import { VisibilityDrafts } from "./visibility-drafts.js";
 import { VisibilityWordPress } from "./visibility-wordpress.js";
@@ -179,6 +180,8 @@ export class WorkspaceManager {
   readonly exports: WorkspaceExports;
   /** Each workspace's Visibility: how Google finds its site. */
   readonly visibility: Visibility;
+  /** Each workspace's Design System: the look and the voice of its project, under Apps. */
+  readonly designSystem: DesignSystem;
   /** Looks once a minute for pull request comments that wake a job (card kcard_716c18fa97). */
   readonly pullRequestComments: PullRequestCommentWatch;
   /** The pictures of every workspace. */
@@ -209,6 +212,10 @@ export class WorkspaceManager {
       followCard: (agentId, cardId, conversation) => this.notices.followCard(agentId, cardId, conversation),
     }, (groupId) => this.store.account.members(groupId).map((member) => ({ id: member.personId, name: member.name, role: member.role })));
     this.exports = new WorkspaceExports(this.store, this.vault, this.kanban, (groupId) => this.exportSource(groupId));
+    this.designSystem = new DesignSystem(this.store, this.kanban, (groupId) => {
+      const agent = chatAgentOf(this.members(groupId));
+      return agent ? { id: agent.id, name: agent.name } : null;
+    });
     this.visibility = new Visibility(this.store, this.signIn, this.kanban, this.items, options.searchConsoleUrl);
     {
       const visibility = this.visibility;

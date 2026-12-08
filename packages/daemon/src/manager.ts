@@ -3,10 +3,11 @@ import { HistoryTrim } from "./history-trim.js";
 import type { CardMoves } from "./kanban-moves.js";
 import { WorkspaceMail } from "./email-sources.js";
 import { DomainMail, type DomainMailOptions } from "./domain-mail.js";
-import { EmailJobs } from "./email-jobs.js";
+import { EmailJobs, emailWakeProblem } from "./email-jobs.js";
 import type { EmailWake } from "@catervas/core";
 import type { WorkspaceExports } from "./workspace-exports.js";
 import { VISIBILITY_SIGN_IN, type Visibility } from "./visibility.js";
+import type { DesignSystem } from "./design-system.js";
 import { EventEmitter } from "node:events";
 import { tomlProblem, yamlProblem } from "./settings-text.js";
 import { randomBytes } from "node:crypto";
@@ -105,17 +106,18 @@ import { WorkspaceItems, type DeletedPage, type FolderSummary, type WorkspaceIte
 import { Kanban, type KanbanCardView, type KanbanComment } from "./kanban.js";
 import type { GoogleApp } from "./google.js";
 import type { MicrosoftApp } from "./microsoft.js";
-import { overviewSources, WORKSPACE_CONNECTOR, type WorkspaceCaller } from "./workspace-mcp.js";
+import { DESIGN_SYSTEM_TOOL_NAMES, overviewSources, VISIBILITY_TOOL_NAMES, WORKSPACE_CONNECTOR, type WorkspaceCaller } from "./workspace-mcp.js";
 import { DiskProjectFolder } from "./project-folder.js";
 import { WHITEBOARD_CONNECTOR, type WhiteboardCaller, type WhiteboardHost } from "./whiteboard-mcp.js";
 import type { LoopBook } from "./loop-book.js";
 import { JOB_QUESTION, JOB_RUN_EFFORT, JOBS_CONNECTOR, JobRunner, type JobLimits, type SessionChoices } from "./job-runs.js";
 import { Notices, chatAgentOf, turnNews, type NoticeCaller, type NoticeLimits } from "./notices.js";
-import { JobBook, type JobAccessNeed, type JobOwner } from "./job-book.js";
+import { JobBook, parseJobSave, type JobAccessNeed, type JobOwner } from "./job-book.js";
 import { syncSkills, type Library } from "./library.js";
 import { CATALOG } from "./catalog.js";
 import { ConnectorGate, type GateAnswer, type GateQuestion } from "./connector-gate.js";
-import { chosenEcosystem, ecosystemHeading, type Ecosystem } from "./ecosystems.js";
+import { chosenEcosystem, ECOSYSTEMS, ecosystemHeading, type Ecosystem } from "./ecosystems.js";
+import { layOutSpace, readyMadeSpace, type ReadyMadeSpace } from "./ready-made-spaces.js";
 import { briefing, briefingIn, withBriefing, withoutBriefing } from "./briefing.js";
 import { workspaceNote } from "./workspace-context.js";
 import { generateName, newId } from "./names.js";
@@ -242,14 +244,27 @@ export function isGiveFileToolName(name: string | undefined): boolean {
 }
 
 /**
- * Whether a tool's own name is save_visibility_draft of the workspace connection, which asks nobody: it only keeps,
- * as a page of the workspace, a draft that a person asked for on a fix in Visibility, and the person then reads it
- * and chooses. Asking first would put a second question on Waiting on you for work the person just asked for.
+ * Whether a tool's own name is one of the Design System's tools of the workspace connection, which ask nobody: they
+ * only read and change the workspace's design system, which the person sees and changes in the app, and the person
+ * asked for it to be filled. Asking for each call would stop the agent dozens of times for one design.
+ */
+export function isDesignSystemToolName(name: string | undefined): boolean {
+  if (typeof name !== "string") return false;
+  const match = /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name);
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && DESIGN_SYSTEM_TOOL_NAMES.has(match[2]!);
+}
+
+/**
+ * Whether a tool's own name is one of Visibility's tools of the workspace connection, which ask nobody (owner,
+ * 7 December 2026): in ask mode and in full access alike, the agent may change Visibility's brand, questions, models
+ * and times, ask the AI assistants, mark fixes, write drafts and set up daily or weekly Visibility jobs. Publishing a
+ * post asks nobody either, because the tool itself refuses unless a person switched on publishing without approval.
+ * The monthly limit and the connections have no tool at all.
  */
 export function isSaveDraftToolName(name: string | undefined): boolean {
   if (typeof name !== "string") return false;
   const match = /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name);
-  return match !== null && match[1] === WORKSPACE_CONNECTOR && match[2] === "save_visibility_draft";
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && VISIBILITY_TOOL_NAMES.has(match[2]!);
 }
 
 /**
@@ -581,6 +596,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.cardMoves = this.workspaces.cardMoves;
     this.exports = this.workspaces.exports;
     this.visibility = this.workspaces.visibility;
+    this.designSystem = this.workspaces.designSystem;
     this.historyTrim = new HistoryTrim(this.store);
     this.designAsks = this.workspaces.designAsks;
     this.mail = new WorkspaceMail({
@@ -640,23 +656,10 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
    * the Outlook mailbox must be connected, or the job would never wake.
    */
   emailWakeProblem(groupId: string, wake: EmailWake, runnerId: string | null): string | null {
-    if (!wake.address) {
-      return this.mail.connected(groupId)
-        ? null
-        : "Connect the workspace's Outlook mailbox on the Email place first, or choose an address of the workspace's own domains.";
-    }
-    const aliases = this.store.mailAliases(groupId);
-    const alias = aliases.find((each) => each.address === wake.address);
-    if (!alias) {
-      return aliases.length === 0
-        ? `${wake.address} is not an address of the workspace's own domains. An Owner adds domains and addresses on the Email place.`
-        : `${wake.address} is not an address of the workspace's own domains. Name one of these: ${aliases.map((each) => each.address).join(", ")}.`;
-    }
-    if (runnerId !== null && alias.readers !== null && !alias.readers.includes(runnerId)) {
-      const name = this.store.getAgent(runnerId)?.spec.name ?? "The agent that runs the job";
-      return `${name} may not read ${wake.address}. An Owner chooses which agents read each address, on the Email place.`;
-    }
-    return null;
+    return emailWakeProblem(this.store, groupId, wake, runnerId, {
+      outlookConnected: (id) => this.mail.connected(id),
+      agentName: (agentId) => this.store.getAgent(agentId)?.spec.name ?? null,
+    });
   }
 
   /**
@@ -700,6 +703,8 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   readonly exports: WorkspaceExports;
   /** Each workspace's Visibility: how Google finds its site. */
   readonly visibility: Visibility;
+  /** Each workspace's Design System: the look and the voice of its project, under Apps. */
+  readonly designSystem: DesignSystem;
   /** Shortens the tool output of conversations unused for 30 days, once a day. */
   readonly historyTrim: HistoryTrim;
 
@@ -1452,20 +1457,39 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     const chosen = input.firstAgent && input.agentHarness !== undefined ? this.workspaceAgentPlan(input.agentHarness, ownerId) : null;
     if (chosen) await this.usable(chosen.harness, chosen.runtime);
     const group = this.workspaces.createGroup(input, ownerId);
-    let agentName: string | null = null;
+    const space = input.space === undefined ? null : readyMadeSpace(input.space);
+    // The columns go in before anything opens the board, which would give it the first columns instead.
+    if (space) this.kanban.startColumns(group.id, space.columns);
+    let agent: AgentView | null = null;
     if (input.firstAgent) {
       try {
-        agentName = (await this.createWorkspaceAgent(group.id, group.name, ownerId, input.agentHarness)).name;
+        agent = await this.createWorkspaceAgent(group.id, group.name, ownerId, input.agentHarness, space);
       } catch (error) {
         console.error(`Could not make the first agent of the workspace "${group.name}": ${(error as Error).message}`);
       }
     }
     if (input.welcomePage) {
-      this.items.createPage(group.id, WELCOME_PAGE_NAME, null, welcomePageMarkdown(group.name, agentName), null, WELCOME_PAGE_EMOJI);
+      this.items.createPage(group.id, WELCOME_PAGE_NAME, null, welcomePageMarkdown(group.name, agent?.name ?? null), null, WELCOME_PAGE_EMOJI);
       // And its knowledge base, which the Welcome page explains and its agents add to.
       createKnowledgeBase(this.items, group.id, group.name);
     }
+    if (space) {
+      layOutSpace(this.items, this.kanban, group.id, space);
+      // Its jobs need an agent to run them, and are saved switched off, as every new workspace job is.
+      if (agent) this.giveSpaceJobs(group.id, agent.id, space);
+    }
     return this.views.group(group.id);
+  }
+
+  /** Save a ready-made space's jobs, switched off, run by the workspace's first agent. One that is refused is only logged. */
+  private giveSpaceJobs(groupId: string, agentId: string, space: ReadyMadeSpace): void {
+    for (const job of space.jobs) {
+      try {
+        this.jobBook.create({ groupId }, parseJobSave({ ...job, runner: agentId }), { on: false });
+      } catch (error) {
+        console.error(`Could not save the job "${job.name}" of the ready-made space "${space.title}": ${(error as Error).message}`);
+      }
+    }
   }
 
   /**
@@ -1486,7 +1510,13 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     };
   }
 
-  private async createWorkspaceAgent(groupId: string, workspaceName: string, ownerId: string, harnessId?: string): Promise<AgentView> {
+  private async createWorkspaceAgent(
+    groupId: string,
+    workspaceName: string,
+    ownerId: string,
+    harnessId?: string,
+    space: ReadyMadeSpace | null = null,
+  ): Promise<AgentView> {
     const plan = this.workspaceAgentPlan(harnessId, ownerId);
     const name = workspaceAgentName(workspaceName, new Set(this.store.listAgents().map((record) => record.spec.name)));
     const input: CreateAgentInput = {
@@ -1494,10 +1524,21 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       harness: { id: plan.harness },
       runtime: { type: plan.runtime, packages: [] },
       groupId,
-      start: true,
+      // A ready-made space's ecosystem is given while the agent is stopped, so that it starts once, with it.
+      start: space === null,
     };
     if (plan.accountId !== null) input.harnessAccountId = plan.accountId;
-    return this.create(input, { ownerId });
+    const made = await this.create(input, { ownerId });
+    if (space === null) return made;
+    try {
+      const ecosystem = ECOSYSTEMS.find((each) => each.id === space.ecosystem)!;
+      await this.addEcosystem(made.id, ecosystem.id, { connectors: ecosystem.connectors.core, skills: ecosystem.skills.core });
+    } catch (error) {
+      // The agent works without it, and the person can give it from the Ecosystems tab.
+      console.error(`Could not give ${made.name} the ecosystem "${space.ecosystem}": ${(error as Error).message}`);
+    }
+    await this.start(made.id);
+    return this.get(made.id);
   }
 
   reorderGroups(input: ReorderGroupsInput): GroupView[] {
@@ -4881,7 +4922,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   /**
    * A harness that is set to ask does so before it uses one of Catervas's own
    * tools that change nothing outside Catervas, such as report_goal, give_file,
-   * ask_in_chat and save_visibility_draft. Catervas answers yes itself, as it does for a job's
+   * ask_in_chat and Visibility's tools. Catervas answers yes itself, as it does for a job's
    * finish_step, or each would wait on Waiting on you for the person. A harness
    * that does not give a tool's own name gets no such answer, and the person is
    * asked, which is the safe side to err on.
@@ -4894,7 +4935,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     // Only the tool's own name counts, which the harness gives apart from the words it shows.
     // The words shown are no proof: for a shell command they are the command itself, so a
     // command that merely contained the tool's name would otherwise be allowed without the person.
-    if (!isGoalToolName(event.toolName) && !isGiveFileToolName(event.toolName) && !isAskInChatToolName(event.toolName) && !isSaveDraftToolName(event.toolName)) return;
+    if (!isGoalToolName(event.toolName) && !isGiveFileToolName(event.toolName) && !isAskInChatToolName(event.toolName) && !isSaveDraftToolName(event.toolName) && !isDesignSystemToolName(event.toolName)) return;
     // Such a tool changes no file and runs no command, so a request of such a kind is not one.
     if (event.toolKind !== undefined && ["execute", "edit", "delete", "move"].includes(event.toolKind)) return;
     // Once only: an answer that holds for good is the person's to give.

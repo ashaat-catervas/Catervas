@@ -155,6 +155,26 @@ describe("a question an agent asks the person", () => {
     expect((await call("ask_the_person", { question: "Huh", kind: "maybe" })).error).toContain('"kind"');
   });
 
+  it("takes the person's own words in place of the choices, and tells the agent so (owner, 7 December 2026)", async () => {
+    const { group, ada } = await workspace();
+    const { call, session } = await toolsIn(ada);
+    const plan = await call("ask_the_person", { question: "Which plan should lead?", kind: "choice", choices: ["Free", "Team"] });
+    // Neither a choice nor words is still no answer.
+    expect((await refusal(group.id, plan.id, { text: "   " })).status).toBe(400);
+    const answered = await answer(group.id, plan.id, { text: "Neither: lead with the trial." });
+    expect(answered.ask!.answer).toMatchObject({ choices: [], text: "Neither: lead with the trial." });
+    expect(answered.comments.at(-1)!.body).toBe("Answer, in their own words instead of the choices offered: Neither: lead with the trial.");
+    const notice = await noticeWith(ada.id, "Neither: lead with the trial.");
+    expect(notice.sessionId).toBe(session);
+    expect(notice.text).toContain("in their own words instead of the choices offered");
+    const read = await call("read_board_card", { card: plan.id });
+    expect(read.question.answer).toMatchObject({ text: "Neither: lead with the trial." });
+    expect(read.question.answer.picked).toBeUndefined();
+
+    const yesNo = await call("ask_the_person", { question: "May I spend $20 on a domain?", kind: "yes-no" });
+    expect((await answer(group.id, yesNo.id, { text: "Only up to $12." })).comments.at(-1)!.body).toContain("Only up to $12.");
+  });
+
   it("has a button for a task only the person can do, which tells the agent it is done", async () => {
     const { group, ada } = await workspace();
     const { call, session } = await toolsIn(ada);

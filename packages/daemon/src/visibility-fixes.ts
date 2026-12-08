@@ -7,7 +7,9 @@ import type { ReportRow, VisibilityInspection } from "./visibility.js";
  * Visibility's list of fixes (Phase 3, part 1): what to change first, worked out from the numbers Visibility already
  * keeps, with no call to Google, OpenRouter or a model. Four kinds of evidence make a fix, as the specification asks:
  *
- * - a search that shows the site at positions 8 to 20, the closest to Google's first page;
+ * - a search that shows the site at positions 8 to 20, the closest to Google's first page, typed by a person and not
+ *   sent by a program (machineSearch). A search shown only a few times stays in the list, below the busier ones, so
+ *   that a young site still gets fixes; a person or agent rejects one that is no use, and it stays rejected;
  * - a buyer question where no AI answer names the product;
  * - a page of the site that an AI answer cites without naming the product;
  * - a page that Google's URL Inspection says is not in Google's results.
@@ -82,6 +84,16 @@ export const FixChoiceInput = z.object({ state: z.enum(["new", "rejected", "ship
 /** At most this many fixes of the kind "near-first-page" for each site, so that one busy site does not fill the list. */
 export const NEAR_FIXES_PER_SITE = 10;
 
+/**
+ * True for a search that a person did not type as words: one that holds Google's operators with a value straight
+ * after the colon, such as "-site:x.com" or "inurl:menu", or that is a web address. Programs that watch the web send
+ * such searches, and no page can answer them. Only these leave the list of fixes; the agent still reads every search.
+ */
+export function machineSearch(query: string): boolean {
+  const words = query.trim();
+  return /(^|\s)-?(site|inurl|allinurl|intitle|allintitle|intext|allintext|inanchor|filetype|ext|related|cache|info|link|before|after):\S/i.test(words) || /^(https?:\/\/|www\.)\S+$/i.test(words);
+}
+
 export function fixId(kind: FixKind, siteUrl: string | null, subject: string): string {
   return `fix_${createHash("sha256").update(`${kind}\n${siteUrl ?? ""}\n${subject.trim().toLowerCase()}`).digest("hex").slice(0, 16)}`;
 }
@@ -106,7 +118,7 @@ function listWords(names: string[]): string {
 /** The fixes that one site's Google numbers give. */
 export function googleFixes(siteUrl: string, nearFirstPage: ReportRow[], problems: VisibilityInspection[]): Omit<VisibilityFix, "state" | "changedAt" | "changedBy" | "old">[] {
   const fixes: Omit<VisibilityFix, "state" | "changedAt" | "changedBy" | "old">[] = [];
-  const near = nearFirstPage.slice(0, NEAR_FIXES_PER_SITE);
+  const near = nearFirstPage.filter((row) => !machineSearch(row.key)).slice(0, NEAR_FIXES_PER_SITE);
   const most = Math.max(1, ...near.map((row) => row.impressions));
   for (const row of near) {
     fixes.push({

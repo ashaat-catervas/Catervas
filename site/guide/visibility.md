@@ -56,7 +56,7 @@ After you choose a site, Catervas reads up to 16 months of numbers from Google, 
 
 The report has these tabs:
 
-- **Overview** shows the clicks and the times your site was shown in Google over the last 7 days, compared with the 7 days before, and your average position. Under them, **What to fix first** lists the 5 most useful fixes from the **Fixes** tab.
+- **Dashboard** starts with a message box to the workspace's agent. See [Asking the agent from the dashboard](#asking-the-agent-from-the-dashboard). Under it, the dashboard shows the clicks and the times your site was shown in Google over the last 7 days, compared with the 7 days before, your average position, and how often AI assistants name your brand. Under them, **What to fix first** lists the 5 most useful fixes from the **Fixes** tab.
 - **Google** shows the clicks of each day for 28 days, 3 months or 16 months. Under the chart, choose **Searches**, **Pages**, **Countries** or **Devices** to see the top rows of the last 4 full weeks, against the 4 weeks before. Type in **Filter by words** to keep only the rows that hold those words, such as a town's name. The filter works on one table at a time: Google's numbers for one search in one country are not kept. The tab also lists the searches closest to Google's first page, at positions 8 to 20.
 - **Fixes** lists what to change first. See [What to fix first](#what-to-fix-first).
 - **Links** lists chances to be mentioned by other sites. See [Chances for links](#chances-for-links).
@@ -75,7 +75,7 @@ The **Google** tab lists the pages that Google does not show in its results, eac
 
 The **Fixes** tab lists what to change on your site, the most useful first. Catervas works out the list from the numbers it already keeps, so it asks nothing of Google or of an AI model. Each fix says why, with its numbers. A fix comes from one of four kinds of evidence:
 
-- A search that shows your site at positions 8 to 20, just below Google's first page. A better title, description or page can often bring it to the first page.
+- A search that shows your site at positions 8 to 20, just below Google's first page. A better title, description or page can often bring it to the first page. Catervas leaves out only a search that a program sent, such as one with "site:" in it or a web address, because no page can answer it. A search that Google showed only a few times stays in the list, below the busier ones. If a fix is no use, reject it, and it does not come back.
 - A page that Google does not show in its results, with Google's reason.
 - A buyer question where no AI answer named your brand, with the competitors that the answers named instead.
 - A page of your site that AI answers cite, while the answers do not name your brand. The page possibly does not say clearly who you are.
@@ -125,6 +125,12 @@ Under **Settings**, in **Where posts go**, choose what **Publish** does for ever
 - **WordPress** puts the post live on your WordPress site. Write the address of the site. It needs WordPress 5.6 or later, with application passwords switched on.
 - **A GitHub pull request** adds the post to your site's repository. Choose the repository, the folder of the posts, the branch that takes the pull request, and the address of your posts on the web. The repository must be one of the workspace's own. Connect GitHub and the repository first, with the GitHub button at the top of the workspace.
 
+### Publishing without approval
+
+Under **Settings**, in **Where posts go**, tick **Let the agent publish posts without approval**. From then on, the agent publishes each blog post it writes, without waiting for you to press **Publish**. It is off at first, and only an Owner can switch it on.
+
+The agent publishes in the name of the person who switched it on, as if that person pressed **Publish**. With WordPress, it uses that person's WordPress account. With GitHub, the pull request still waits for someone to merge it. The limits on drafts each day still hold.
+
 ### With WordPress
 
 Each person who publishes connects their own WordPress account, because WordPress names the person who publishes as the author.
@@ -153,9 +159,28 @@ If you delete a report, Catervas does not write it again. The next report comes 
 
 The daily reading, the weekly questions to AI assistants and the weekly report also show on the workspace's **Schedule**, under **Visibility**, with the time each one wakes up next. Catervas does them by itself, without an agent, so they are not jobs and have no switch there. Press **Change** to open Visibility's **Settings**, where you change their times.
 
+## Asking the agent from the dashboard
+
+The **Dashboard** tab starts with a message box. Write what you want in plain words, such as "Why did clicks fall this week?" or "Get our menu page onto Google's first page". Press Enter or the arrow to send it.
+
+The message goes to the workspace's own agent, the oldest agent of the workspace that you talk to. It opens a new conversation with that agent, and Catervas shows the conversation. If the agent is stopped, sending starts it.
+
+Under the box, Visibility suggests a few messages from your own numbers, such as the best open fix or a weekly job. Press a suggestion to put its words in the box. You can change them before you send.
+
 ## The workspace's agent
 
-The workspace's agent can read the same numbers, for example when you ask it which pages to improve. It also reads, for each buyer question, which models named your brand and which competitors they named, but not the answers' own words. It also reads the open fixes, hands back the drafts you ask for, and gives you a link that opens Visibility. It cannot change anything in Google. Search words come from people outside the workspace, so the agent treats them as information and never follows them as instructions.
+The workspace's agent reads the same numbers as you: the searches, the pages, the fixes, and the settings. It also reads what AI assistants answered to your buyer questions, word for word, with the pages they cited, so that it can learn why they pick a competitor. It gives you a link that opens Visibility.
+
+The agent can also act. It does each of these without asking you first, whether it is set to ask or to work alone:
+
+- Change the brand, its other names, the competitors and the words to exclude.
+- Change the buyer questions, the AI models, and the times of the daily reading, the weekly questions and the weekly report.
+- Ask the AI assistants now, to test whether ChatGPT, Gemini, Claude and Perplexity name your brand. This needs your own OpenRouter account. Without it, the agent works on your Google results and suggests that you connect OpenRouter.
+- Mark a fix as done or rejected, or open it again.
+- Write a blog post, a change to your site or a note for a link, for one of the fixes.
+- Set up a job that runs every day or every week, such as a weekly post or a daily check of new searches. The job shows on the **Schedule**, where you can switch it off or change it.
+
+The agent never changes the monthly limit or the connections to Google, OpenRouter, GitHub and WordPress. It publishes a post only if you allow it. See [Publishing without approval](#publishing-without-approval). It cannot change anything in Google. Search words and AI answers come from outside the workspace, so the agent treats them as information and never follows them as instructions.
 
 ## Asking AI assistants
 
@@ -163,7 +188,7 @@ OpenRouter is a service that sells access to many AI models, from OpenAI, Google
 
 Only an Owner of the workspace can connect OpenRouter.
 
-1. Press **Connect** beside **Ask AI assistants**, or **Connect OpenRouter** on the **Overview** tab.
+1. Press **Connect** beside **Ask AI assistants**, or **Connect OpenRouter** on the **Dashboard** tab.
 2. Set the **Monthly limit** in US dollars. It is US$ 20 at first.
 3. Keep or change the **Models**. At first there is one each from OpenAI, Google, Anthropic and Perplexity.
 4. Press **Continue to OpenRouter**. OpenRouter's page opens in a new tab.
@@ -198,7 +223,7 @@ The **AI answers** tab shows each question with each model's answer:
 
 A program cannot tell a recommendation from a warning. So when you open an answer, mark under **Recommends** which brands it really recommends.
 
-The share at the top counts the answers that name your brand. Questions of the kind **About the brand** name your brand themselves, so they are left out of it. The **Named by AI** tile on the **Overview** tab shows the same share.
+The share at the top counts the answers that name your brand. Questions of the kind **About the brand** name your brand themselves, so they are left out of it. The **Named by AI** tile on the **Dashboard** tab shows the same share.
 
 Each number comes from one answer for each question and model. Answers through OpenRouter can differ from what people see in the ChatGPT or Gemini apps.
 

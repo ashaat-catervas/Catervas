@@ -1,5 +1,6 @@
 import { manifestAdapter, type HarnessManifestInput } from "./manifest.js";
 import type { HarnessAdapter } from "./types.js";
+import { CHATGPT_PLAN_MODEL } from "./acp.js";
 import { PR_SIGNATURE } from "@catervas/core";
 
 /**
@@ -73,7 +74,7 @@ const MANIFESTS: HarnessManifestInput[] = [
         request: { method: "_goose/unstable/providers/config/authenticate", params: { providerId: "chatgpt_codex" } },
         pageOrigin: "https://auth.openai.com",
         signedInFile: "{{profile}}/.goose/config/chatgpt_codex/tokens.json",
-        env: { GOOSE_PROVIDER: "chatgpt_codex", GOOSE_MODEL: "gpt-5.5" },
+        env: { GOOSE_PROVIDER: "chatgpt_codex", GOOSE_MODEL: CHATGPT_PLAN_MODEL },
         port: 1455,
       },
       {

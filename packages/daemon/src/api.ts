@@ -55,6 +55,7 @@ import { downloadDisposition, isPicture, MAX_FILE_BYTES, tooLarge } from "./file
 import { registerConnectorProxy } from "./proxy.js";
 import { registerWorkspaceMcp } from "./workspace-mcp.js";
 import { registerVisibilityRoutes } from "./visibility-routes.js";
+import { registerDesignSystemRoutes } from "./design-system-routes.js";
 import { registerDomainMailRoutes } from "./domain-mail-routes.js";
 import { registerWhiteboardMcp } from "./whiteboard-mcp.js";
 import { registerJobsMcp } from "./jobs-mcp.js";
@@ -1249,6 +1250,17 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
       return { id: personOf(request).id, name: person ? personName(person) : "Owner" };
     },
   });
+  // The Design System (design-system.ts): the look and the voice of the workspace's project, under Apps.
+  registerDesignSystemRoutes(routes, {
+    designSystem: (groupId) => {
+      manager.group(groupId);
+      return manager.designSystem;
+    },
+    whoAsks: (request) => {
+      const person = manager.people.person(personOf(request).id);
+      return { id: personOf(request).id, name: person ? personName(person) : "Owner" };
+    },
+  });
   // A workspace's export on a schedule into storage the company owns. Only an Owner sets it; agents have no tool for it.
   routes.get<{ Params: Params }>("/api/groups/:id/export", async (request) => {
     manager.group(request.params.id);
@@ -1824,6 +1836,7 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.visibility,
     manager.mail,
     manager.domainMail,
+    manager.designSystem,
   );
   await registerWhiteboardMcp(routes, manager.whiteboards, (agentId, secret) => manager.whiteboardCaller(agentId, secret));
   await registerJobsMcp(routes, manager.jobs, (agentId, secret) => manager.jobsCaller(agentId, secret), manager.loops);

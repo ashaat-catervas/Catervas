@@ -281,8 +281,7 @@ export function Home({
               <JobsHowTheyRun timeZone={Object.values(boards)[0]?.timeZone} />
               {jobs !== null && jobs.length === 0 ? (
                 <PanelEmpty>
-                  No jobs yet. A job is work that wakes up on a schedule and goes through its steps. To set one up, tell an agent in
-                  a workspace what should happen and when.
+                  No jobs yet. A job is work that runs on a schedule.
                 </PanelEmpty>
               ) : (
                 jobs !== null && <JobsComingUp jobs={jobs} />
@@ -295,7 +294,7 @@ export function Home({
             )}
             <Panel title="Recent conversations" icon={<MessageSquare size={14} aria-hidden />}>
               {recent.length === 0 ? (
-                <PanelEmpty>Conversations you have with any agent appear here, newest first.</PanelEmpty>
+                <PanelEmpty>No conversations yet.</PanelEmpty>
               ) : (
                 <RecentList items={recent} />
               )}

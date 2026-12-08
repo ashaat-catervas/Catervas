@@ -1,6 +1,6 @@
 import { LOOSE_SPACE, workspaceOnScreen } from "./space";
 import { useSyncExternalStore } from "react";
-import { EVERYTHING_OFFERED, type ActivityPage, type AccessChange, type AccessView, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type CardWorkState, type ConnectorConfig, type DesignChange, type HostOffers, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
+import { EVERYTHING_OFFERED, type ActivityPage, type AccessChange, type AccessView, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type CardWorkState, type ConnectorConfig, type DesignChange, type HostOffers, type ReadyMadeSpaceId, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
 import { itemsOf, type FolderSummary, type Makeable, type WorkspaceItemSummary } from "./workspaceItems";
 import { movedWords, placeOf } from "./pageTree";
 import { deletedWords, restoredWords } from "./pageVersions";
@@ -160,6 +160,8 @@ export interface State {
   workspaceTab: WorkspaceTab;
   /** The job open on a workspace's Jobs tab: its id, "new" for a job being made in a chat, "new-steps" for one made step by step, or null for the list. */
   openJobId: string | null;
+  /** The design system open in a workspace's Design System, by its id, or null for the library of every design system. */
+  openDesignSystem: string | null;
   /** The job open on the Jobs tab of an agent in no workspace, in the same way, or null for its list. */
   openAgentJob: { agentId: string; jobId: string } | null;
   /** Each workspace's board of cards ("Board"), by the workspace's id, once it has been opened. */
@@ -381,6 +383,7 @@ class Store {
     space: readSpace(),
     workspaceTab: "overview",
     openJobId: null,
+    openDesignSystem: null,
     openAgentJob: null,
     kanban: {},
     spendingChanges: {},
@@ -532,6 +535,7 @@ class Store {
     } else if (place.page === "groups") {
       this.set(leaving);
       this.showGroup(place.groupId, back.workspaceTab as WorkspaceTab);
+      if (back.openDesignSystem) this.set({ openDesignSystem: back.openDesignSystem });
     } else {
       const { askingFirstUse: _asking, ...rest } = back;
       this.set({ ...leaving, ...(rest as Partial<State>) });
@@ -2220,6 +2224,12 @@ class Store {
     }
   }
 
+  /** In the cloud: cancel a ChatGPT sign-in under way, in either way, so that another can be chosen. */
+  async cloudChatGptCancel(agentId: string): Promise<boolean> {
+    const answer = await this.attempt(() => call("DELETE", `/api/agents/${agentId}/harness/chatgpt`));
+    return answer !== undefined;
+  }
+
   /** In the cloud: pass on the address ChatGPT sent the browser to (localhost:1455) to the agent's container. */
   async returnChatGptSignIn(agentId: string, address: string): Promise<boolean> {
     const answer = await this.attempt(() => call("POST", `/api/agents/${agentId}/harness/chatgpt/return`, { address }));
@@ -2548,7 +2558,7 @@ class Store {
 
   /** Open a workspace's page (a group, in the code), on one workspace if it is named, and on its overview. */
   showGroup(groupId: string | null, tab: WorkspaceTab = "overview"): void {
-    this.set({ page: "groups", settingsPanel: null, workspaceTab: tab, openJobId: null, ...(groupId !== null && { selectedGroupId: groupId }) });
+    this.set({ page: "groups", settingsPanel: null, workspaceTab: tab, openJobId: null, openDesignSystem: null, ...(groupId !== null && { selectedGroupId: groupId }) });
     if ((tab === "board" || tab === "list") && groupId !== null) void this.loadKanban(groupId);
   }
 
@@ -2607,8 +2617,19 @@ class Store {
 
   /** Show another tab of the workspace page that is open. */
   setWorkspaceTab(tab: WorkspaceTab): void {
-    this.set({ workspaceTab: tab, openJobId: null });
+    this.set({ workspaceTab: tab, openJobId: null, openDesignSystem: null });
     if ((tab === "board" || tab === "list") && this.state.selectedGroupId !== null) void this.loadKanban(this.state.selectedGroupId);
+  }
+
+  /**
+   * Open one design system of the workspace's Design System, or the library of them all with null. With `replace`, as
+   * after a delete or a link to a design system that is gone, the address is replaced instead of adding a step, so
+   * that Back never returns to a design system that is no longer there.
+   */
+  openDesignSystem(systemId: string | null, replace = false): void {
+    if (this.state.openDesignSystem === systemId) return;
+    if (replace) this.byItselfDo(() => this.set({ openDesignSystem: systemId }));
+    else this.set({ openDesignSystem: systemId });
   }
 
   /** A workspace's mailbox changed: the Email place reads what it shows again. */
@@ -2819,11 +2840,22 @@ class Store {
 
   /**
    * The addresses of a workspace's own domains, for a job that wakes for each email (card kcard_716c18fa97). Quiet:
-   * none, and no message, where they cannot be read, as in the cloud, which has no Email place yet.
+   * none, and no message, where they cannot be read.
    */
   async domainAddresses(groupId: string): Promise<string[]> {
     const view = await call<DomainMailView>("GET", `/api/groups/${groupId}/email/domains`).catch(() => undefined);
     return view ? view.domains.flatMap((domain) => domain.aliases.map((alias) => alias.address)) : [];
+  }
+
+  /**
+   * Whether this Catervas offers the workspace's Outlook mailbox, for a job that wakes for each email. Catervas Cloud
+   * has only the own domains (card kcard_41b154077c). Quiet: null, and no message, where it cannot be read, so that a
+   * job that watches Outlook keeps its choice.
+   */
+  async outlookOffered(groupId: string): Promise<boolean | null> {
+    if (!this.state.offers.email) return false;
+    const view = await call<MailboxView>("GET", `/api/groups/${groupId}/email`).catch(() => undefined);
+    return view ? view.offered === true : null;
   }
 
   loadDomains(groupId: string): Promise<DomainMailView | undefined> {
@@ -3859,7 +3891,7 @@ class Store {
    * picks the agent's program and the agent is made just after. `program` is the agent program the person chose for
    * that agent in the form, such as "codex"; left out, the service uses the most recent agent's.
    */
-  async createGroup(name: string, withAgent = true, program?: string): Promise<boolean> {
+  async createGroup(name: string, withAgent = true, program?: string, space: ReadyMadeSpaceId | null = null): Promise<boolean> {
     // Making the agent takes a few seconds, and a second press meanwhile would be refused because the workspace's
     // name is already taken, so it is let go.
     if (this.makingGroup) return false;
@@ -3868,7 +3900,13 @@ class Store {
     this.makingGroup = true;
     if (firstAgent) this.set({ working: "Making the workspace and its agent…" });
     const group = await this.attempt(() =>
-      call<GroupView>("POST", "/api/groups", { name, ...(starter && { welcomePage: true, firstAgent }), ...(firstAgent && program !== undefined && { agentHarness: program }) }),
+      call<GroupView>("POST", "/api/groups", {
+        name,
+        ...(starter && { welcomePage: true, firstAgent }),
+        ...(firstAgent && program !== undefined && { agentHarness: program }),
+        // A ready-made space: its columns and pages, and on a person's computer its agent's ecosystem and job.
+        ...(space !== null && { space }),
+      }),
     ).finally(() => {
       this.makingGroup = false;
       if (firstAgent) this.set({ working: null });
@@ -4279,6 +4317,7 @@ const MOVES: (keyof State)[] = [
   "agentTab",
   "selectedGroupId",
   "workspaceTab",
+  "openDesignSystem",
   "selectedItem",
   "selectedBoardId",
   "globalSection",
@@ -4289,7 +4328,7 @@ const MOVES: (keyof State)[] = [
 ];
 
 /** The tabs of a workspace's page. */
-export type WorkspaceTab = "overview" | "list" | "goal" | "board" | "email" | "jobs" | "activity" | "pages" | "files" | "whiteboards" | "visibility" | "items" | "access" | "members" | "keys" | "settings";
+export type WorkspaceTab = "overview" | "list" | "goal" | "board" | "email" | "jobs" | "activity" | "pages" | "files" | "whiteboards" | "visibility" | "design-system" | "items" | "access" | "members" | "keys" | "settings";
 
 export const store = new Store();
 

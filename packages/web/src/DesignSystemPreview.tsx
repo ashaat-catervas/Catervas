@@ -1,0 +1,418 @@
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { GripVertical, Play, Plus, RotateCcw, X } from "lucide-react";
+import { Button } from "./ui";
+import type { DesignEntry, DesignSystemView } from "./designSystemApi";
+
+/*
+ * The Design System's previews (design-system.ts). Each component, animation or mockup runs inside a closed frame that
+ * Catervas serves with a sandbox and a policy of its own, so its code reaches nothing outside the frame. The frame
+ * tells this page how tall its content is; nothing else crosses. Comment pins and drop targets sit in a layer of this
+ * page above a frame, because a frame keeps the pointer for itself.
+ */
+
+export type PreviewTheme = "light" | "dark";
+
+export interface Canvas {
+  width: number;
+  height: number;
+  placed: { entry: string; x: number; y: number; w: number; h: number }[];
+}
+
+export const canvasOf = (entry: DesignEntry): Canvas | null => (entry.data.canvas && typeof entry.data.canvas === "object" ? (entry.data.canvas as Canvas) : null);
+
+/**
+ * Where the frame of an entry is served, under the address of its own design system (`base`), so that it shows that
+ * design system's values. The entry's last change is in the address, so a change shows at once.
+ */
+export function frameAddress(base: string, entry: DesignEntry, theme: PreviewTheme, run = 0): string {
+  return `${base}/frame/${encodeURIComponent(entry.id)}?theme=${theme}&v=${entry.changedAt}${run > 0 ? `&run=${run}` : ""}`;
+}
+
+/** The look of the stage behind a preview, so a component is seen on the page colour it is made for. */
+export const stageClass = (theme: PreviewTheme) => (theme === "dark" ? "bg-[#14161a]" : "bg-white");
+
+/**
+ * One closed frame. With `height` "content" it takes the height its content reports; otherwise the height given. With
+ * `width`, the frame is that wide, and scaled down to fit the space it has when `fit` is set.
+ */
+export function PreviewFrame({
+  base,
+  entry,
+  theme,
+  run = 0,
+  width = null,
+  height = "content",
+  minHeight = 80,
+  fit = false,
+  maxHeight,
+  interactive = true,
+  onProblem,
+  onHeight,
+  className = "",
+}: {
+  base: string;
+  entry: DesignEntry;
+  theme: PreviewTheme;
+  /** Changes to load the frame again, as Replay does. */
+  run?: number;
+  width?: number | null;
+  height?: "content" | number;
+  minHeight?: number;
+  fit?: boolean;
+  /** With fit, the most height the frame may take; it is scaled down further to stay within it. */
+  maxHeight?: number;
+  interactive?: boolean;
+  onProblem?: (words: string | null) => void;
+  /** Told the height the content reports, each time it changes. */
+  onHeight?: (height: number) => void;
+  className?: string;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const holder = useRef<HTMLDivElement>(null);
+  const [reported, setReported] = useState<number | null>(null);
+  const [room, setRoom] = useState<number | null>(null);
+
+  useEffect(() => {
+    const heard = (event: MessageEvent) => {
+      if (!frame.current || event.source !== frame.current.contentWindow) return;
+      const data = event.data as { dsFrame?: unknown; value?: unknown } | null;
+      if (data?.dsFrame === "height" && typeof data.value === "number" && Number.isFinite(data.value)) {
+        const height = Math.min(4000, Math.max(0, data.value));
+        setReported(height);
+        onHeight?.(height);
+      }
+      if (data?.dsFrame === "error" && typeof data.value === "string") onProblem?.(data.value.slice(0, 300));
+    };
+    window.addEventListener("message", heard);
+    return () => window.removeEventListener("message", heard);
+  }, [onProblem, onHeight]);
+
+  useEffect(() => onProblem?.(null), [entry.changedAt, run, onProblem]);
+
+  useLayoutEffect(() => {
+    if (!fit || !holder.current) return;
+    const box = holder.current;
+    const measure = () => setRoom(box.getBoundingClientRect().width);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [fit]);
+
+  const frameHeight = height === "content" ? Math.max(minHeight, reported ?? minHeight) : height;
+  const scale = fit && width && room ? Math.min(1, room / width, maxHeight ? maxHeight / frameHeight : 1) : 1;
+  return (
+    <div ref={holder} className={`relative w-full overflow-hidden ${className}`} style={fit && width ? { height: frameHeight * scale } : undefined}>
+      {/* A scaled frame keeps its full size in the layout, so it is centred by moving it, not by the layout. */}
+      <iframe
+        ref={frame}
+        key={`${entry.id}-${theme}-${run}`}
+        title={`Preview of ${entry.name}`}
+        src={frameAddress(base, entry, theme, run)}
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        tabIndex={interactive ? 0 : -1}
+        className={`block border-0 ${interactive ? "" : "pointer-events-none"}`}
+        style={{
+          width: width ?? "100%",
+          height: frameHeight,
+          transform: scale < 1 ? `translateX(${room && width ? Math.max(0, (room - width * scale) / 2) : 0}px) scale(${scale})` : undefined,
+          transformOrigin: "top left",
+          colorScheme: theme,
+        }}
+      />
+    </div>
+  );
+}
+
+/** A mockup laid out from components on a canvas: each component in its own frame, at its place, scaled to fit. */
+export function CanvasView({ base, view, canvas, theme, interactive = false }: { base: string; view: DesignSystemView; canvas: Canvas; theme: PreviewTheme; interactive?: boolean }) {
+  const holder = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState<number>(canvas.width);
+  useLayoutEffect(() => {
+    if (!holder.current) return;
+    const box = holder.current;
+    const measure = () => setRoom(box.getBoundingClientRect().width);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, []);
+  const scale = Math.min(1, room / canvas.width);
+  return (
+    <div ref={holder} className="w-full overflow-hidden" style={{ height: canvas.height * scale }}>
+      <div className={`relative ${stageClass(theme)}`} style={{ width: canvas.width, height: canvas.height, transform: `scale(${scale})`, transformOrigin: "top left" }}>
+        {canvas.placed.map((placed, index) => {
+          const entry = view.entries.find((each) => each.id === placed.entry);
+          if (!entry) return null;
+          return (
+            <div key={`${placed.entry}-${index}`} className="absolute" style={{ left: placed.x, top: placed.y, width: placed.w, height: placed.h }}>
+              <PreviewFrame base={base} entry={entry} theme={theme} height={placed.h} interactive={interactive} />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** An animation shows still until the person presses Play, so that nothing moves by itself. */
+export function AnimationPoster({ entry, onPlay }: { entry: DesignEntry; onPlay: () => void }) {
+  return (
+    <div className="flex h-full min-h-[140px] w-full flex-col items-center justify-center gap-2 bg-sunken text-ink-3">
+      <Button variant="plain" icon={<Play size={14} aria-hidden />} onClick={onPlay} aria-label={`Play ${entry.name}`}>
+        Play
+      </Button>
+      {typeof entry.data.duration === "string" && <span className="font-mono text-[11px]">{entry.data.duration}</span>}
+    </div>
+  );
+}
+
+/** Play and Replay for an animation, with the frame loaded again on each press so it starts from the beginning. */
+export function PlayControl({ playing, onPlay, label }: { playing: boolean; onPlay: () => void; label: string }) {
+  return (
+    <Button dense variant="plain" icon={playing ? <RotateCcw size={14} aria-hidden /> : <Play size={14} aria-hidden />} onClick={onPlay} aria-label={`${playing ? "Replay" : "Play"} ${label}`}>
+      {playing ? "Replay" : "Play"}
+    </Button>
+  );
+}
+
+/** What a dragged component carries, so that only components land on a canvas. */
+export const COMPONENT_DRAG = "application/x-catervas-design-component";
+
+/**
+ * Lay components out on a canvas by dragging them from the list on the left, then move and resize them. Arrow keys
+ * move the chosen one, with Shift for bigger steps, and Delete takes it off. Add places a component without dragging.
+ */
+export function CanvasEditor({
+  base,
+  view,
+  start,
+  theme,
+  saving,
+  onSave,
+  onCancel,
+  title,
+}: {
+  base: string;
+  view: DesignSystemView;
+  start: Canvas;
+  theme: PreviewTheme;
+  saving: boolean;
+  onSave: (canvas: Canvas) => void;
+  onCancel: () => void;
+  title: ReactNode;
+}) {
+  const [canvas, setCanvas] = useState<Canvas>(start);
+  const [chosen, setChosen] = useState<number | null>(null);
+  const [over, setOver] = useState(false);
+  /** Components just placed, which take the height their content reports once, until the person resizes them. */
+  const fresh = useRef(new Set<number>());
+  const board = useRef<HTMLDivElement>(null);
+  const components = view.entries.filter((entry) => entry.section === "components");
+
+  const place = (entryId: string, x: number, y: number) => {
+    const entry = components.find((each) => each.id === entryId);
+    if (!entry) return;
+    const h = typeof entry.data.height === "number" ? Math.min(600, Math.max(60, entry.data.height)) : 160;
+    if (typeof entry.data.height !== "number") fresh.current.add(canvas.placed.length);
+    const w = Math.min(420, canvas.width);
+    const next = { entry: entryId, x: Math.round(Math.max(0, Math.min(canvas.width - w, x - w / 2))), y: Math.round(Math.max(0, Math.min(canvas.height - h, y - h / 2))), w, h };
+    setCanvas((was) => ({ ...was, placed: [...was.placed, next] }));
+    setChosen(canvas.placed.length);
+  };
+
+  /** The next free spot under what is placed, for Add without dragging. */
+  const addBelow = (entryId: string) => {
+    const bottom = canvas.placed.reduce((most, each) => Math.max(most, each.y + each.h), 0);
+    place(entryId, 24 + Math.min(420, canvas.width) / 2, Math.min(canvas.height - 70, bottom + 24 + 70));
+  };
+
+  const change = (index: number, patch: Partial<Canvas["placed"][number]>) =>
+    setCanvas((was) => ({ ...was, placed: was.placed.map((each, at) => (at === index ? { ...each, ...patch } : each)) }));
+
+  /** Move or resize by dragging, with the pointer held by the handle until it is let go. */
+  const drag = (index: number, mode: "move" | "size") => (event: ReactPointerEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setChosen(index);
+    if (mode === "size") fresh.current.delete(index);
+    const from = { x: event.clientX, y: event.clientY };
+    const was = canvas.placed[index]!;
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const moved = (move: PointerEvent) => {
+      const dx = Math.round(move.clientX - from.x);
+      const dy = Math.round(move.clientY - from.y);
+      if (mode === "move") change(index, { x: Math.max(0, Math.min(canvas.width - was.w, was.x + dx)), y: Math.max(0, Math.min(canvas.height - was.h, was.y + dy)) });
+      else change(index, { w: Math.max(40, Math.min(canvas.width - was.x, was.w + dx)), h: Math.max(30, Math.min(canvas.height - was.y, was.h + dy)) });
+    };
+    const done = () => {
+      target.removeEventListener("pointermove", moved);
+      target.removeEventListener("pointerup", done);
+      target.removeEventListener("pointercancel", done);
+    };
+    target.addEventListener("pointermove", moved);
+    target.addEventListener("pointerup", done);
+    target.addEventListener("pointercancel", done);
+  };
+
+  const keys = (event: ReactKeyboardEvent) => {
+    if (chosen === null) return;
+    const each = canvas.placed[chosen];
+    if (!each) return;
+    const step = event.shiftKey ? 24 : 4;
+    const moves: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (moves[event.key]) {
+      event.preventDefault();
+      const [dx, dy] = moves[event.key]!;
+      change(chosen, { x: Math.max(0, Math.min(canvas.width - each.w, each.x + dx)), y: Math.max(0, Math.min(canvas.height - each.h, each.y + dy)) });
+    } else if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      setCanvas((was) => ({ ...was, placed: was.placed.filter((_, at) => at !== chosen) }));
+      fresh.current.clear();
+      setChosen(null);
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+        <div className="mr-auto min-w-0">{title}</div>
+        <label className="flex items-center gap-1.5 text-[12px] text-ink-2">
+          Width
+          <input
+            type="number"
+            min={240}
+            max={4000}
+            step={10}
+            className="field h-7 w-20"
+            value={canvas.width}
+            onChange={(event) => setCanvas((was) => ({ ...was, width: Math.max(240, Math.min(4000, Number(event.target.value) || was.width)) }))}
+          />
+        </label>
+        <label className="flex items-center gap-1.5 text-[12px] text-ink-2">
+          Height
+          <input
+            type="number"
+            min={200}
+            max={6000}
+            step={10}
+            className="field h-7 w-20"
+            value={canvas.height}
+            onChange={(event) => setCanvas((was) => ({ ...was, height: Math.max(200, Math.min(6000, Number(event.target.value) || was.height)) }))}
+          />
+        </label>
+        <Button dense variant="quiet" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button dense variant="primary" disabled={saving} aria-busy={saving} onClick={() => onSave(canvas)}>
+          {saving ? "Saving…" : "Save mockup"}
+        </Button>
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <aside className="w-60 shrink-0 overflow-y-auto border-r border-line p-3" aria-label="Components to place">
+          <p className="mb-2 text-[12px] text-ink-3">Drag a component onto the canvas, or press Add.</p>
+          {components.length === 0 && <p className="text-[12px] text-ink-2">There are no components yet. Add some under Components first.</p>}
+          <ul className="space-y-1.5">
+            {components.map((entry) => (
+              <li
+                key={entry.id}
+                draggable
+                onDragStart={(event) => {
+                  event.dataTransfer.setData(COMPONENT_DRAG, entry.id);
+                  event.dataTransfer.effectAllowed = "copy";
+                }}
+                className="group flex cursor-grab items-center gap-1.5 rounded-md border border-line bg-surface py-1 pr-1 pl-1.5 text-[13px] active:cursor-grabbing"
+              >
+                <GripVertical size={14} aria-hidden className="shrink-0 text-ink-3" />
+                <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                <Button dense variant="quiet" icon={<Plus size={13} aria-hidden />} aria-label={`Add ${entry.name} to the canvas`} onClick={() => addBelow(entry.id)}>
+                  Add
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </aside>
+        <div className="min-w-0 flex-1 overflow-auto bg-sunken p-6">
+          <div
+            ref={board}
+            role="application"
+            aria-label="Canvas. Arrow keys move the chosen component, Shift for bigger steps, Delete takes it off."
+            tabIndex={0}
+            onKeyDown={keys}
+            onPointerDown={(event) => event.target === event.currentTarget && setChosen(null)}
+            onDragOver={(event) => {
+              if (!event.dataTransfer.types.includes(COMPONENT_DRAG)) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "copy";
+              setOver(true);
+            }}
+            onDragLeave={() => setOver(false)}
+            onDrop={(event) => {
+              setOver(false);
+              const id = event.dataTransfer.getData(COMPONENT_DRAG);
+              if (!id || !board.current) return;
+              event.preventDefault();
+              const box = board.current.getBoundingClientRect();
+              place(id, event.clientX - box.left, event.clientY - box.top);
+            }}
+            className={`relative mx-auto shadow-[var(--shadow-pop)] outline-offset-4 ${stageClass(theme)} ${over ? "outline-2 outline-dashed outline-focus" : ""}`}
+            style={{ width: canvas.width, height: canvas.height }}
+          >
+            {canvas.placed.length === 0 && (
+              <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-[13px] text-ink-3">Drop components here</p>
+            )}
+            {canvas.placed.map((placed, index) => {
+              const entry = view.entries.find((each) => each.id === placed.entry);
+              if (!entry) return null;
+              const active = chosen === index;
+              return (
+                <div
+                  key={`${placed.entry}-${index}`}
+                  className={`absolute ${active ? "outline-2 outline-focus" : "outline-1 outline-dashed outline-line-strong/60"}`}
+                  style={{ left: placed.x, top: placed.y, width: placed.w, height: placed.h }}
+                >
+                  <PreviewFrame
+                    base={base}
+                    entry={entry}
+                    theme={theme}
+                    height={placed.h}
+                    interactive={false}
+                    onHeight={(height) => {
+                      if (!fresh.current.has(index) || height < 30) return;
+                      fresh.current.delete(index);
+                      change(index, { h: Math.min(canvas.height - placed.y, Math.max(30, height)) });
+                    }}
+                  />
+                  {/* The layer above the frame takes the pointer, so the component can be moved. */}
+                  <div className="absolute inset-0 cursor-move" onPointerDown={drag(index, "move")} aria-hidden />
+                  <span className="pointer-events-none absolute -top-5 left-0 rounded-sm bg-focus px-1 text-[10px] leading-4 text-white">{entry.name}</span>
+                  {active && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={`Take ${entry.name} off the canvas`}
+                        className="absolute -top-3 -right-3 flex size-6 items-center justify-center rounded-full border border-line bg-raised text-ink-2 shadow-[var(--shadow-pop)] hover:text-fail-ink"
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={() => {
+                          setCanvas((was) => ({ ...was, placed: was.placed.filter((_, at) => at !== index) }));
+                          fresh.current.clear();
+                          setChosen(null);
+                        }}
+                      >
+                        <X size={12} aria-hidden />
+                      </button>
+                      <span aria-hidden className="absolute -right-1.5 -bottom-1.5 size-3 cursor-nwse-resize rounded-sm border border-white bg-focus" onPointerDown={drag(index, "size")} />
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

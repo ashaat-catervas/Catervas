@@ -6,6 +6,7 @@ import {
   checklistShown,
   newlyDone,
   offerSuggestion,
+  spaceOf,
   stepsFor,
   takeSuggestion,
   type Seen,
@@ -38,9 +39,12 @@ function seen(overrides: Partial<Seen> = {}): Seen {
 const doneIds = (steps: ReturnType<typeof stepsFor>) => steps.filter((step) => step.done).map((step) => step.id);
 
 describe("the first-use choices", () => {
-  // Since 6 December 2026 the question asks for the first project's name and then its kind (owner, in chat).
-  it("offers the six kinds of project, in their order", () => {
-    expect(CHOICES.map((choice) => choice.id)).toEqual(["software", "client", "marketing", "business", "research", "other"]);
+  // Since 6 December 2026 the question asks for the first project's name and then its kind (owner, in chat), and since
+  // 8 December 2026 the first four kinds are the ready-made spaces the owner chose (card kcard_f85a081cd1).
+  it("offers the six kinds of project, in their order, the first four as ready-made spaces", () => {
+    expect(CHOICES.map((choice) => choice.id)).toEqual(["software", "finance", "content", "marketing", "client", "other"]);
+    expect(CHOICES.map((choice) => choice.title).slice(0, 4)).toEqual(["Software product", "Financial management", "Content generation", "Marketing"]);
+    expect(CHOICES.map((choice) => spaceOf(choice.id))).toEqual(["software", "finance", "content", "marketing", null, null]);
   });
 
   it("draws a symbol for every kind, not an emoji", () => {
@@ -81,8 +85,9 @@ describe("the checklist", () => {
   });
 
   it("offers to make the workspace under the name that suits the kind, where none was made yet", () => {
-    const [first] = stepsFor("research", seen());
-    expect(first!.button?.action).toEqual({ kind: "make-workspace", name: "Research" });
+    const [first] = stepsFor("content", seen());
+    expect(first!.button?.action).toEqual({ kind: "make-workspace", name: "Content", space: "content" });
+    expect(stepsFor("client", seen())[0]!.button?.action).toEqual({ kind: "make-workspace", name: "My client", space: null });
   });
 
   it("asks for a client's brief as the first work of client work", () => {
@@ -130,17 +135,32 @@ describe("the checklist", () => {
 
   it("counts only a reply after the account was connected as the first task with it", () => {
     const g = group("g", ["a"]);
-    const connected = agent("a", "g", { connectors: [{ name: "gmail" }], account: { saved: { id: "acc" }, hasKey: false } });
-    const before = seen({ agents: [connected], groups: [g], firstUse: firstUse({ use: "business", ticks: { connect: 100 }, replies: { a: 50 } }) });
-    expect(doneIds(stepsFor("business", before))).not.toContain("first-task");
-    const after = seen({ agents: [connected], groups: [g], firstUse: firstUse({ use: "business", ticks: { connect: 100 }, replies: { a: 150 } }) });
-    expect(doneIds(stepsFor("business", after))).toContain("first-task");
+    const connected = agent("a", "g", { connectors: [{ name: "gmail", kind: "http", secrets: [], headers: {}, signIn: true }], account: { saved: { id: "acc" }, hasKey: false } });
+    const before = seen({ agents: [connected], groups: [g], firstUse: firstUse({ use: "finance", ticks: { connect: 100 }, replies: { a: 50 } }) });
+    expect(doneIds(stepsFor("finance", before))).not.toContain("first-task");
+    const after = seen({ agents: [connected], groups: [g], firstUse: firstUse({ use: "finance", ticks: { connect: 100 }, replies: { a: 150 } }) });
+    expect(doneIds(stepsFor("finance", after))).toContain("first-task");
   });
 
-  it("ticks a job once one exists and its run once a run has finished", () => {
+  it("does not count the connectors a ready-made space gives, which need no account, as connecting the books", () => {
     const g = group("g", ["a"]);
-    const job = { groupId: "g", last: null } as unknown as JobStatus;
-    const ran = { groupId: "g", last: { state: "done" } } as unknown as JobStatus;
+    const free = agent("a", "g", { connectors: [{ name: "fetch", kind: "stdio", secrets: [] }, { name: "exa", kind: "http", secrets: [], headers: {} }] });
+    expect(doneIds(stepsFor("finance", seen({ agents: [free], groups: [g] })))).not.toContain("connect");
+    const books = agent("a", "g", { connectors: [{ name: "harvest", kind: "http", secrets: [], headers: {}, signIn: true }] });
+    expect(doneIds(stepsFor("finance", seen({ agents: [books], groups: [g] })))).toContain("connect");
+    const keyed = agent("a", "g", { connectors: [{ name: "quickbooks", kind: "stdio", secrets: ["QUICKBOOKS_CLIENT_ID"] }] });
+    expect(doneIds(stepsFor("finance", seen({ agents: [keyed], groups: [g] })))).toContain("connect");
+  });
+
+  it("ticks a job once one is switched on, and its run once a run has finished", () => {
+    const g = group("g", ["a"]);
+    // The Marketing space saves its weekly job switched off, so that job alone does not tick the step.
+    const off = { groupId: "g", enabled: false, last: null } as unknown as JobStatus;
+    const offSteps = stepsFor("marketing", seen({ groups: [g], jobStatuses: [off] }));
+    expect(doneIds(offSteps)).not.toContain("job");
+    expect(offSteps.find((step) => step.id === "job")!.button?.action).toEqual({ kind: "workspace", groupId: "g", tab: "jobs" });
+    const job = { groupId: "g", enabled: true, last: null } as unknown as JobStatus;
+    const ran = { groupId: "g", enabled: true, last: { state: "done" } } as unknown as JobStatus;
     expect(doneIds(stepsFor("marketing", seen({ groups: [g], jobStatuses: [job] })))).toContain("job");
     expect(doneIds(stepsFor("marketing", seen({ groups: [g], jobStatuses: [job] })))).not.toContain("run");
     expect(doneIds(stepsFor("marketing", seen({ groups: [g], jobStatuses: [ran] })))).toContain("run");
@@ -148,9 +168,9 @@ describe("the checklist", () => {
 
   it("only counts a page an agent made, and offers to open it", () => {
     const own = group("g", ["a"], { items: [{ id: "p1", kind: "page", updatedBy: null }] });
-    expect(doneIds(stepsFor("research", seen({ groups: [own] })))).not.toContain("page");
+    expect(doneIds(stepsFor("content", seen({ groups: [own] })))).not.toContain("page");
     const written = group("g", ["a"], { items: [{ id: "p2", kind: "page", updatedBy: "a" }] });
-    const steps = stepsFor("research", seen({ groups: [written] }));
+    const steps = stepsFor("content", seen({ groups: [written] }));
     expect(doneIds(steps)).toContain("page");
     expect(steps.find((step) => step.id === "open-page")!.button?.action).toEqual({ kind: "open-page", groupId: "g", itemId: "p2" });
   });

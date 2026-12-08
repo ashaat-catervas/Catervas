@@ -42,7 +42,7 @@ export function MonthSpending({ groupId }: { groupId: string }) {
         ref={button}
         type="button"
         className="underline decoration-dotted underline-offset-2 hover:text-ink-2"
-        title="What the agents spent on model use this month, as their programs report it"
+        title="Model use this month, as the agent programs report it"
         onClick={() => setOpen(open ? null : anchorBelow(button.current, 288))}
       >
         {dollars(thisMonth.usd)} model use this month
@@ -65,8 +65,7 @@ export function MonthSpending({ groupId }: { groupId: string }) {
               </div>
             ))}
             <p className="mt-1 border-t border-line pt-2 text-[11.5px] text-ink-3">
-              As the agent programs report it, at the model makers' prices. Catervas charges nothing: you pay the model's maker directly. On a
-              subscription, you pay the subscription instead.
+              At the model makers' prices. Catervas charges nothing for model use: you pay the model's maker, or your subscription.
             </p>
           </div>
         </FloatingMenu>

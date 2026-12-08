@@ -9,6 +9,7 @@ import {
 } from "@catervas/core";
 import type { SqlDatabase, SqlValue } from "./sql.js";
 import type { ExportRecord, ExportSettings } from "./workspace-exports.js";
+import type { DesignCommentRow, DesignEntryRow, DesignSectionRow, DesignSystemRow } from "./design-system.js";
 import type { KeptFix } from "./visibility-fixes.js";
 import type { VisibilityDraftRecord } from "./visibility-drafts.js";
 import type { WordPressPerson } from "./visibility-wordpress.js";
@@ -535,6 +536,145 @@ export class WorkspaceData {
 
   constructor(private readonly db: SqlDatabase) {}
 
+  // The Design System app (design-system.ts): a library of design systems in each workspace. The service checks
+  // every value; these only keep the rows. Every statement names the workspace, so that one never reaches another's.
+
+  designSystems(groupId: string): DesignSystemRow[] {
+    return this.db.prepare(`SELECT id, name, position, created_at, created_by FROM design_systems WHERE group_id = ? ORDER BY position, created_at`).all(groupId) as DesignSystemRow[];
+  }
+
+  putDesignSystem(groupId: string, row: DesignSystemRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO design_systems (id, group_id, name, position, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position`,
+      )
+      .run(row.id, groupId, row.name, row.position, row.created_at, row.created_by);
+  }
+
+  deleteDesignSystem(groupId: string, systemId: string): void {
+    this.db.prepare(`DELETE FROM design_systems_comments WHERE group_id = ? AND system_id = ?`).run(groupId, systemId);
+    this.db.prepare(`DELETE FROM design_systems_entries WHERE group_id = ? AND system_id = ?`).run(groupId, systemId);
+    this.db.prepare(`DELETE FROM design_systems_sections WHERE group_id = ? AND system_id = ?`).run(groupId, systemId);
+    this.db.prepare(`DELETE FROM design_systems WHERE group_id = ? AND id = ?`).run(groupId, systemId);
+  }
+
+  /** For the library's cards: how many items each section of each design system holds, and when each last changed. */
+  designSystemCounts(groupId: string): { system_id: string; section: string; count: number; changed_at: number }[] {
+    return this.db
+      .prepare(
+        `SELECT system_id, section, COUNT(*) AS count, MAX(changed_at) AS changed_at FROM design_systems_entries WHERE group_id = ? GROUP BY system_id, section
+         UNION ALL
+         SELECT system_id, section, -1 AS count, changed_at FROM design_systems_sections WHERE group_id = ? AND (notes <> '' OR data <> '{}')`,
+      )
+      .all(groupId, groupId) as { system_id: string; section: string; count: number; changed_at: number }[];
+  }
+
+  /** For the library's cards: the colours of each design system, in their order, without the big rows of other sections. */
+  designSystemColours(groupId: string): { system_id: string; data: string }[] {
+    return this.db
+      .prepare(`SELECT system_id, data FROM design_systems_entries WHERE group_id = ? AND section = 'colours' ORDER BY system_id, position`)
+      .all(groupId) as { system_id: string; data: string }[];
+  }
+
+  designSystemOverviews(groupId: string): { system_id: string; data: string }[] {
+    return this.db.prepare(`SELECT system_id, data FROM design_systems_sections WHERE group_id = ? AND section = 'overview'`).all(groupId) as { system_id: string; data: string }[];
+  }
+
+  /** The open comments of each design system, for the library's cards. */
+  designSystemOpenComments(groupId: string): { system_id: string; count: number }[] {
+    return this.db
+      .prepare(`SELECT system_id, COUNT(*) AS count FROM design_systems_comments WHERE group_id = ? AND parent_id IS NULL AND state = 'open' GROUP BY system_id`)
+      .all(groupId) as { system_id: string; count: number }[];
+  }
+
+  /** The design system an entry or a comment is in, or null when it is not in this workspace. */
+  designSystemOfEntry(groupId: string, entryId: string): string | null {
+    const row = this.db.prepare(`SELECT system_id FROM design_systems_entries WHERE group_id = ? AND id = ?`).get(groupId, entryId) as { system_id: string } | undefined;
+    return row?.system_id ?? null;
+  }
+
+  designSystemOfComment(groupId: string, commentId: string): string | null {
+    const row = this.db.prepare(`SELECT system_id FROM design_systems_comments WHERE group_id = ? AND id = ?`).get(groupId, commentId) as { system_id: string } | undefined;
+    return row?.system_id ?? null;
+  }
+
+  designSystemSections(groupId: string, systemId: string): DesignSectionRow[] {
+    return this.db
+      .prepare(`SELECT section, notes, data, changed_at, changed_by FROM design_systems_sections WHERE group_id = ? AND system_id = ?`)
+      .all(groupId, systemId) as DesignSectionRow[];
+  }
+
+  putDesignSystemSection(groupId: string, systemId: string, row: DesignSectionRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO design_systems_sections (system_id, group_id, section, notes, data, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(system_id, section) DO UPDATE SET notes = excluded.notes, data = excluded.data, changed_at = excluded.changed_at, changed_by = excluded.changed_by`,
+      )
+      .run(systemId, groupId, row.section, row.notes, row.data, row.changed_at, row.changed_by);
+  }
+
+  designSystemEntries(groupId: string, systemId: string): DesignEntryRow[] {
+    return this.db
+      .prepare(
+        `SELECT id, section, name, position, data, changed_at, changed_by FROM design_systems_entries WHERE group_id = ? AND system_id = ? ORDER BY section, position, changed_at`,
+      )
+      .all(groupId, systemId) as DesignEntryRow[];
+  }
+
+  putDesignSystemEntry(groupId: string, systemId: string, row: DesignEntryRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO design_systems_entries (id, system_id, group_id, section, name, position, data, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position, data = excluded.data, changed_at = excluded.changed_at, changed_by = excluded.changed_by`,
+      )
+      .run(row.id, systemId, groupId, row.section, row.name, row.position, row.data, row.changed_at, row.changed_by);
+  }
+
+  deleteDesignSystemEntry(groupId: string, systemId: string, id: string): void {
+    this.db.prepare(`DELETE FROM design_systems_comments WHERE group_id = ? AND system_id = ? AND target = ?`).run(groupId, systemId, id);
+    this.db.prepare(`DELETE FROM design_systems_entries WHERE group_id = ? AND system_id = ? AND id = ?`).run(groupId, systemId, id);
+  }
+
+  designSystemComments(groupId: string, systemId: string): DesignCommentRow[] {
+    return this.db
+      .prepare(
+        `SELECT id, target, parent_id, kind, text, x, y, author, by_agent, state, created_at, closed_at, closed_by, card_id FROM design_systems_comments WHERE group_id = ? AND system_id = ? ORDER BY created_at`,
+      )
+      .all(groupId, systemId) as DesignCommentRow[];
+  }
+
+  putDesignSystemComment(groupId: string, systemId: string, row: DesignCommentRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO design_systems_comments (id, system_id, group_id, target, parent_id, kind, text, x, y, author, by_agent, state, created_at, closed_at, closed_by, card_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET text = excluded.text, state = excluded.state, closed_at = excluded.closed_at, closed_by = excluded.closed_by, card_id = excluded.card_id`,
+      )
+      .run(
+        row.id,
+        systemId,
+        groupId,
+        row.target,
+        row.parent_id,
+        row.kind,
+        row.text,
+        row.x,
+        row.y,
+        row.author,
+        row.by_agent,
+        row.state,
+        row.created_at,
+        row.closed_at,
+        row.closed_by,
+        row.card_id,
+      );
+  }
+
+  deleteDesignSystemComment(groupId: string, systemId: string, id: string): void {
+    this.db.prepare(`DELETE FROM design_systems_comments WHERE group_id = ? AND system_id = ? AND (id = ? OR parent_id = ?)`).run(groupId, systemId, id, id);
+  }
+
   /** The person who last saved an item, when a person did. */
   itemPerson(itemId: string): { id: string; name: string } | null {
     const row = this.db.prepare(`SELECT person_id, name FROM item_people WHERE item_id = ?`).get(itemId) as { person_id: string; name: string } | undefined;
@@ -903,6 +1043,13 @@ export class WorkspaceData {
   /** How many runs a job's emails started since a moment. */
   emailJobRunsSince(jobId: string, since: number): number {
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM email_job_mail WHERE job_id = ? AND state = 'started' AND seen_at >= ?`).get(jobId, since) as { n: number }).n;
+  }
+
+  /** When the runs that a job's emails started since a moment began, oldest first, to learn when its hourly limit frees a place. */
+  emailJobRunTimesSince(jobId: string, since: number): number[] {
+    return (this.db.prepare(`SELECT seen_at FROM email_job_mail WHERE job_id = ? AND state = 'started' AND seen_at >= ? ORDER BY seen_at`).all(jobId, since) as { seen_at: number }[]).map(
+      (row) => row.seen_at,
+    );
   }
 
   /** An email's run began. `at` counts towards the job's hourly limit. */
@@ -2290,6 +2437,19 @@ export class WorkspaceData {
     this.db
       .prepare(`INSERT OR REPLACE INTO visibility_publish_ways (group_id, way, repo, folder, base, posts_url) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(groupId, settings.way, settings.repo, settings.folder, settings.base, settings.postsUrl);
+  }
+
+  /** Who switched on publishing without approval in Visibility, and when; undefined while it is off. */
+  visibilityAutoPublish(groupId: string): { personId: string; personName: string; onAt: number } | undefined {
+    const row = this.db.prepare(`SELECT person_id, person_name, on_at FROM visibility_auto_publish WHERE group_id = ?`).get(groupId) as
+      | { person_id: string; person_name: string; on_at: number }
+      | undefined;
+    return row ? { personId: row.person_id, personName: row.person_name, onAt: row.on_at } : undefined;
+  }
+
+  setVisibilityAutoPublish(groupId: string, on: { personId: string; personName: string; onAt: number } | null): void {
+    if (on === null) this.db.prepare(`DELETE FROM visibility_auto_publish WHERE group_id = ?`).run(groupId);
+    else this.db.prepare(`INSERT OR REPLACE INTO visibility_auto_publish (group_id, person_id, person_name, on_at) VALUES (?, ?, ?, ?)`).run(groupId, on.personId, on.personName, on.onAt);
   }
 
   setVisibilityDraftLimits(groupId: string, limits: { perDay: number; waiting: number }): void {

@@ -507,6 +507,21 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
 
   /* ---------- Columns ---------- */
 
+  /**
+   * Give a board that was never opened these columns in place of the first ones, as a ready-made space does
+   * (ready-made-spaces.ts). A board that already has columns keeps them.
+   */
+  startColumns(groupId: string, names: readonly string[]): void {
+    if (this.store.listKanbanColumns(groupId).length > 0) return;
+    this.store.insertKanbanColumns(
+      groupId,
+      names.map((name) => ({ id: newId("kcol"), name: columnName(name) })),
+      null,
+      DEFAULT_OWNER,
+    );
+    this.changed(groupId);
+  }
+
   addColumn(groupId: string, name: string, by: string | null): KanbanBoard {
     const columns = this.columns(groupId);
     if (columns.length >= KANBAN_LIMITS.columns) {
@@ -812,7 +827,8 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     const offered = kind === "yes-no" ? ["Yes", "No"] : (ask?.choices ?? []);
     const picked = [...new Set(input.choices ?? [])];
     if (kind === "choice" || kind === "yes-no") {
-      if (picked.length === 0) throw new CatervasError(400, "Pick an answer.");
+      // The person may write their own answer instead of picking one of the choices offered.
+      if (picked.length === 0 && text === "") throw new CatervasError(400, "Pick an answer, or write your own.");
       if (picked.some((choice) => !offered.includes(choice))) throw new CatervasError(400, "That answer is not one of the choices offered.");
       if (picked.length > 1 && !(kind === "choice" && ask?.multiple)) throw new CatervasError(400, "Pick one answer.");
     } else if (picked.length > 0) {
@@ -1403,6 +1419,7 @@ function commentView(record: KanbanCommentRecord): KanbanComment {
 function answerWords(kind: KanbanAskKind, button: string | null, choices: string[], text: string): string {
   const note = text === "" ? "" : text;
   if (kind === "text") return `Answer: ${note}`;
+  if ((kind === "choice" || kind === "yes-no") && choices.length === 0) return `Answer, in their own words instead of the choices offered: ${note}`;
   if (kind === "choice" || kind === "yes-no") return `Answer: ${choices.join(", ")}${note ? `\n\nNote: ${note}` : ""}`;
   if (kind === "action") return `Done: ${button ?? "Done"}${note ? `\n\nNote: ${note}` : ""}`;
   return `Marked as done${note ? `\n\nNote: ${note}` : "."}`;

@@ -23,6 +23,8 @@ import type {
 import { GoalPanel } from "./GoalPanel";
 import { ConnectorAccess, FirstDayHomeNote } from "./ConnectorAccess";
 import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
+import { WorkspaceSpace } from "./WorkspaceSpace";
+import type { ReadyMadeSpaceId } from "@catervas/core";
 import { Panel, PanelEmpty, RecentList, SharedAccess, StateBar, usePeek } from "./Dashboard";
 import { AgentListRow } from "./Home";
 import { HomeHero } from "./HomePrompt";
@@ -60,6 +62,7 @@ import { MembersView } from "./Members";
 import { WorkspaceKeysView } from "./WorkspaceKeys";
 import { WorkspaceExport } from "./WorkspaceExport";
 import { VisibilityApp, VisibilityInvite } from "./Visibility";
+import { DesignSystemApp } from "./DesignSystem";
 import { WorkspaceNameSection, WorkspaceSettings } from "./WorkspaceSettings";
 import { WorkspaceHandover } from "./WorkspaceHandover";
 import { mayInvite, mayMakeWorkspaces, mayManagePeople, showsMembers } from "./people";
@@ -68,6 +71,9 @@ import { Button, FIELD, PageHeader, ROW, rowTone, Seal, StatusDot, statusOf } fr
 
 /** A form's button becomes the main button once there is something to send. */
 const lead = (ready: boolean) => (ready ? "primary" : "plain");
+// The GitHub button at the end of the tab row: on a phone only GitHub's mark shows, so the tabs keep their room. The
+// button keeps its name and tooltip. The ">" keeps the rule off the words in the GitHub window opened from it.
+const GITHUB_SLOT = "ml-auto flex min-w-0 shrink-0 items-center pl-2 max-sm:pl-1 max-sm:[&>button>span]:hidden max-sm:[&>button]:px-2";
 
 /**
  * Workspaces (called groups in the code and the API): agents that can all use
@@ -379,6 +385,7 @@ function Workspace({
     ...(items !== null ? [{ id: "files" as const, label: "Sheets and slides", count: items.filter((item) => item.kind !== "page").length }] : []),
     { id: "whiteboards" as const, label: "Whiteboards", count: group.boards.length },
     ...(offers.visibility ? [{ id: "visibility" as const, label: "Visibility" }] : []),
+    ...(offers.designSystem ? [{ id: "design-system" as const, label: "Design System" }] : []),
     ...(items !== null ? [{ id: "items" as const, label: "All files", count: items.length }] : []),
     ...(offers.shelf ? [{ id: "access" as const, label: "Shared access" }] : []),
     // Only where the host keeps the workspace's own model key and spending limit, as in the cloud.
@@ -396,7 +403,7 @@ function Workspace({
       title="Hand over to the client"
       icon={<Archive size={15} aria-hidden />}
       tone="danger"
-      hint="When the work ends: give the client the whole workspace as files, then close it with its agents and sign-ins."
+      hint="Give the client the workspace as files, then close it."
     >
       <WorkspaceHandover group={group} />
     </Section>
@@ -491,13 +498,13 @@ function Workspace({
           )}
           {/* The workspace's GitHub account sits at the right end of the tab row (the owner's wish of 27 November 2026). */}
           {offers.github ? (
-            <span className="ml-auto flex min-w-0 shrink-0 items-center pl-2">
+            <span className={GITHUB_SLOT}>
               <WorkspaceGitHubButton group={group} github={github} />
             </span>
           ) : (
             // In the cloud the workspace signs in to GitHub by itself, with a code (owner, 6 December 2026).
             offers.hostedAgents && (
-              <span className="ml-auto flex min-w-0 shrink-0 items-center pl-2">
+              <span className={GITHUB_SLOT}>
                 <CloudWorkspaceGitHubButton group={group} owner={mayManagePeople(groupPeople)} />
               </span>
             )
@@ -585,8 +592,7 @@ function Workspace({
                     <PanelEmpty
                       action={<NewAgent variant="group" group={group} harnesses={harnesses} containers={containers} accounts={accounts} />}
                     >
-                      No agent in this workspace yet. The workspace's agent, and any agents that only run its jobs, use its
-                      GitHub account, connectors and skills, as well as their own.
+                      No agent yet.
                     </PanelEmpty>
                   ) : (
                     <>
@@ -604,7 +610,7 @@ function Workspace({
                     {card === "recent" && (
                 <Panel title="Recent chats" icon={<MessageSquare size={14} aria-hidden />}>
                     {recent.length === 0 ? (
-                      <PanelEmpty>Conversations in this workspace appear here, newest first.</PanelEmpty>
+                      <PanelEmpty>No chats yet.</PanelEmpty>
                     ) : (
                       <RecentList items={recent} />
                     )}
@@ -622,8 +628,7 @@ function Workspace({
                   >
                     {items.length === 0 ? (
                       <PanelEmpty>
-                        Pages, spreadsheets and slides made in this workspace appear here, newest first. Make one from the Pages or
-                        Sheets and slides tab.
+                        No pages, sheets or slides yet.
                       </PanelEmpty>
                     ) : (
                       <RecentFiles group={group} items={recentItems(items, 5)} />
@@ -653,8 +658,7 @@ function Workspace({
                           </Button>
                         }
                       >
-                        No jobs yet. A job is work that wakes up on a schedule and goes through its steps. Make one here, or tell the
-                        workspace&rsquo;s agent what should happen and when.
+                        No jobs yet. A job is work that runs on a schedule.
                       </PanelEmpty>
                     ) : (
                       <JobsComingUp jobs={jobs} limit={6} showOwner={false} />
@@ -678,7 +682,7 @@ function Workspace({
                 ))}
             </div>
             {offeredCards.every((card) => hiddenCards.includes(card)) && (
-              <p className="text-[13px] text-ink-3">Every card is off Home. Customise puts them back.</p>
+              <p className="text-[13px] text-ink-3">Every card is off Home.</p>
             )}
             </div>
           </div>
@@ -688,7 +692,8 @@ function Workspace({
         {tab === "pages" && items !== null && <PagesDashboard group={group} items={items} />}
         {tab === "files" && items !== null && <FilesDashboard group={group} items={items} />}
         {tab === "whiteboards" && <WhiteboardsDashboard group={group} />}
-        {tab === "visibility" && offers.visibility && <VisibilityApp group={group} people={groupPeople} />}
+        {tab === "visibility" && offers.visibility && <VisibilityApp group={group} people={groupPeople} members={members} />}
+        {tab === "design-system" && offers.designSystem && <DesignSystemApp group={group} />}
         {tab === "items" && items !== null && <ItemList group={group} items={items} />}
         {tab === "members" && (
           <MembersView group={group} people={groupPeople} invites={mayInvite(me)} cloudInvites={me?.mayInviteToCloud === true} startsAlone={me?.mayInviteToCloud !== undefined} />
@@ -701,10 +706,10 @@ function Workspace({
           <div className="max-w-3xl space-y-4">
             {offers.shelf ? (
               <>
-                <Section title="GitHub" icon={<GitHubMark size={15} />} hint="The account its agents act as and commit under, unless one has its own.">
+                <Section title="GitHub" icon={<GitHubMark size={15} />} hint="Agents act as this account, unless one has its own.">
                   <GitHubSection agent={group} github={github} />
                 </Section>
-                <Section title="Connectors" icon={<ConnectorsSymbol size={17} />} hint="One key or sign-in for every agent here. Changes apply on the next start.">
+                <Section title="Connectors" icon={<ConnectorsSymbol size={17} />} hint="Changes apply on the next start.">
                   <Connectors agent={group} library={connectors} catalog={catalog} />
                 </Section>
               </>
@@ -718,7 +723,7 @@ function Workspace({
               <Section
                 title="Levels of access"
                 icon={<ShieldCheck size={15} aria-hidden />}
-                hint="What every agent here may do with each kind of tool of these connectors."
+                hint="What each agent here may do with these connectors."
               >
                 <ConnectorAccess
                   holderId={group.id}
@@ -729,12 +734,12 @@ function Workspace({
               </Section>
             )}
             {offers.shelf && (
-              <Section title="Skills" icon={<SkillsSymbol size={17} />} hint="Instructions every agent here can call on. Changes apply on the next start.">
+              <Section title="Skills" icon={<SkillsSymbol size={17} />} hint="Changes apply on the next start.">
                 <Skills agent={group} library={skills} catalog={skillCatalog} />
               </Section>
             )}
             {offers.exports && (
-              <Section title="Export" icon={<Archive size={15} aria-hidden />} hint="A full copy of the workspace, on a schedule, into storage your company owns.">
+              <Section title="Export" icon={<Archive size={15} aria-hidden />} hint="A full copy, on a schedule, into your company's own storage.">
                 <WorkspaceExport group={group} people={groupPeople} />
               </Section>
             )}
@@ -910,14 +915,10 @@ function ItemList({ group, items }: { group: GroupView; items: WorkspaceItemSumm
         </form>
       )}
       {items.length === 0 && folders.length === 0 ? (
-        <EmptyState
-          icon={<FileText size={22} aria-hidden className={MAKE_TONE.page} />}
-          title="No pages or files yet"
-          body="Every agent in this workspace can read and change what is kept here. Folders help sort them."
-        />
+        <EmptyState icon={<FileText size={22} aria-hidden className={MAKE_TONE.page} />} title="No pages or files yet" />
       ) : shownFolders.length === 0 && shownItems.length === 0 ? (
         <p className="panel px-4 py-5 text-[13px] text-ink-2">
-          This folder is empty. Make something in it above, or move a spreadsheet, slides or a creative here from its “⋯” menu.
+          This folder is empty.
         </p>
       ) : (
         <div className="panel overflow-hidden">
@@ -994,12 +995,12 @@ function changedWhen(at: number): string {
 }
 
 /** What a tab shows when it has nothing in it: what will appear there, and why. */
-function EmptyState({ icon, title, body }: { icon: React.ReactNode; title: string; body: string }) {
+function EmptyState({ icon, title, body }: { icon: React.ReactNode; title: string; body?: string }) {
   return (
     <div className="panel flex flex-col items-center px-6 py-10 text-center">
       <span className="mb-3 text-ink-3">{icon}</span>
       <p className="text-[14px] font-medium">{title}</p>
-      <p className="mt-1 max-w-sm text-[13px] text-pretty text-ink-2">{body}</p>
+      {body && <p className="mt-1 max-w-sm text-[13px] text-pretty text-ink-2">{body}</p>}
     </div>
   );
 }
@@ -1023,7 +1024,7 @@ function JobsLoading() {
 export const CLOUD_ACCESS_PANEL_WORDS = {
   github: "The account its agents act as on GitHub, unless one has a sign-in of its own.",
   connectors:
-    "In Catervas Cloud each agent has its own connectors and its own sign-ins. Add a connector on an agent's Connectors tab, or from the Library.",
+    "Here each agent has its own connectors and its own sign-ins.",
   noAgents: "Make an agent first. Then add connectors to it.",
 };
 
@@ -1041,8 +1042,14 @@ export function CloudWorkspaceAccess({ group, members, owner }: { group: GroupVi
         ) : (
           <div className="flex flex-wrap gap-2">
             {members.map((agent) => (
-              <Button key={agent.id} onClick={() => void store.selectAgent(agent.id, "connectors")}>
-                Connectors of {agent.name}
+              <Button
+                key={agent.id}
+                icon={<ConnectorsSymbol size={15} />}
+                aria-label={`Connectors of ${agent.name}`}
+                title={`Connectors of ${agent.name}`}
+                onClick={() => void store.selectAgent(agent.id, "connectors")}
+              >
+                {agent.name}
               </Button>
             ))}
             <Button variant="quiet" onClick={() => store.showPage("library")}>
@@ -1058,6 +1065,7 @@ export function CloudWorkspaceAccess({ group, members, owner }: { group: GroupVi
 function NewGroup({ first }: { first: boolean }) {
   const [name, setName] = useState("");
   const [program, setProgram] = useWorkspaceProgram();
+  const [space, setSpace] = useState<ReadyMadeSpaceId | null>(null);
   const { offers, me } = useCatervas();
   if (!mayMakeWorkspaces(me)) return null;
   return (
@@ -1066,8 +1074,8 @@ function NewGroup({ first }: { first: boolean }) {
       icon={<Layers size={15} aria-hidden />}
       hint={
         offers.workspaceStarter
-          ? "It comes with its own agent, on the program you choose, and a Welcome page. Connect GitHub and add connectors here once, for everything inside it."
-          : "Connect GitHub and add connectors here once, then make the workspace's agent inside it."
+          ? "It comes with its own agent and a Welcome page."
+          : "Connect GitHub and connectors once, for everything inside it."
       }
     >
       <form
@@ -1076,7 +1084,10 @@ function NewGroup({ first }: { first: boolean }) {
           event.preventDefault();
           if (name.trim() === "") return;
           const { withAgent, program: chosen } = programFor(program);
-          if (await store.createGroup(name.trim(), withAgent, chosen)) setName("");
+          if (await store.createGroup(name.trim(), withAgent, chosen, space)) {
+            setName("");
+            setSpace(null);
+          }
         }}
       >
         <label htmlFor="group-new-name" className="sr-only">
@@ -1092,6 +1103,7 @@ function NewGroup({ first }: { first: boolean }) {
           onChange={(event) => setName(event.target.value)}
           className={`${FIELD} w-48 max-w-full`}
         />
+        <WorkspaceSpace value={space} onChange={setSpace} />
         <WorkspaceProgram value={program} onChange={setProgram} />
         <Button type="submit" variant={lead(name.trim() !== "")} disabled={name.trim() === ""}>
           Make workspace
@@ -1136,10 +1148,10 @@ function Group({
       <Section
         title="Agents"
         icon={<Bot size={15} aria-hidden />}
-        hint="Each can use everything below. An agent's own GitHub account or connector of the same name wins."
+        hint="An agent's own GitHub account or connector of the same name wins over the workspace's."
       >
         {members.length === 0 ? (
-          <p className="mb-3 text-[13px] text-ink-3">This workspace has no agents yet.</p>
+          <p className="mb-3 text-[13px] text-ink-3">No agents yet.</p>
         ) : (
           <ul className="mb-3 divide-y divide-line">
             {members.map((agent) => {
@@ -1174,7 +1186,7 @@ function Group({
           <Section
             title="GitHub"
             icon={<GitHubMark size={15} />}
-            hint="The account its agents act as and commit under, unless one has its own."
+            hint="Agents act as this account, unless one has its own."
           >
             <GitHubSection agent={group} github={github} />
           </Section>
@@ -1182,7 +1194,7 @@ function Group({
           <Section
             title="Connectors"
             icon={<ConnectorsSymbol size={17} />}
-            hint="One key or sign-in for every agent here. A new connection restarts the running agents by themselves, and their tasks carry on. A removed one goes on the next start."
+            hint="A new connection restarts the running agents, and their tasks carry on. A removed one goes on the next start."
           >
             <Connectors agent={group} library={connectors} catalog={catalog} />
           </Section>
@@ -1198,7 +1210,7 @@ function Group({
         <Section
           title="Levels of access"
           icon={<ShieldCheck size={15} aria-hidden />}
-          hint="What every agent here may do with each kind of tool of these connectors."
+          hint="What each agent here may do with these connectors."
         >
           <ConnectorAccess
             holderId={group.id}
@@ -1212,7 +1224,7 @@ function Group({
       <Section
         title="Skills"
         icon={<SkillsSymbol size={17} />}
-        hint="Instructions every agent here can call on. Changes apply on the next start."
+        hint="Changes apply on the next start."
       >
         <Skills agent={group} library={skills} catalog={skillCatalog} />
       </Section>

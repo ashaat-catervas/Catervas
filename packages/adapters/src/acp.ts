@@ -84,8 +84,31 @@ function contentText(content: any): string | null {
   return null;
 }
 
-/** Read the options a harness reports, keeping the ones that are a choice from a list. */
-function readOptions(raw: unknown): HarnessOption[] {
+/** The model Goose starts on with a ChatGPT plan: one OpenAI accepts there (owner, 8 December 2026). */
+export const CHATGPT_PLAN_MODEL = "gpt-5.6-sol";
+
+/**
+ * The models Goose 1.62.0 lists for a ChatGPT plan that OpenAI refuses there: "The 'gpt-5.5' model is not supported
+ * when using Codex with a ChatGPT account." The owner tried each in production on 8 December 2026. gpt-5.6-sol,
+ * gpt-5.6-terra and gpt-5.6-luna worked, and these three did not.
+ */
+export const CHATGPT_PLAN_REFUSED_MODELS = ["gpt-5.6", "gpt-5.5", "gpt-5.4"];
+
+/**
+ * The choices of a harness's options that are never offered, by option id, for a harness started with these
+ * variables. Goose on a ChatGPT plan does not offer the models OpenAI refuses, so neither a person nor a saved
+ * setting can pick one.
+ */
+export function hiddenChoices(harnessId: string, env: Record<string, string | undefined>): Record<string, string[]> {
+  if (harnessId === "goose" && env.GOOSE_PROVIDER === "chatgpt_codex") return { model: CHATGPT_PLAN_REFUSED_MODELS };
+  return {};
+}
+
+/**
+ * Read the options a harness reports, keeping the ones that are a choice from a list, without the choices in
+ * `hidden`. The choice in effect is always kept, so that an option never shows a value it does not list.
+ */
+function readOptions(raw: unknown, hidden: Record<string, string[]> = {}): HarnessOption[] {
   if (!Array.isArray(raw)) return [];
   const options: HarnessOption[] = [];
   for (const entry of raw) {
@@ -94,8 +117,10 @@ function readOptions(raw: unknown): HarnessOption[] {
     const flat = (Array.isArray(entry.options) ? entry.options : []).flatMap((item: any) =>
       Array.isArray(item?.options) ? item.options : [item],
     );
+    const current = String(entry.currentValue ?? "");
     const choices = flat
       .filter((item: any) => item && typeof item.value === "string")
+      .filter((item: any) => item.value === current || !hidden[entry.id]?.includes(item.value))
       .map((item: any) => ({
         value: item.value as string,
         name: String(item.name ?? item.value),
@@ -107,7 +132,7 @@ function readOptions(raw: unknown): HarnessOption[] {
       name: String(entry.name ?? entry.id),
       description: typeof entry.description === "string" ? entry.description : null,
       category: typeof entry.category === "string" ? entry.category : null,
-      value: String(entry.currentValue ?? ""),
+      value: current,
       choices,
     }));
   }
@@ -186,6 +211,8 @@ export class AcpConnection implements HarnessConnection {
     private readonly systemPrompt?: string,
     /** The folder where the harness keeps its records of conversations, to learn when what they wait on has ended. */
     recordsDir: string | null = null,
+    /** The choices of the harness's options that are never offered, by option id. See hiddenChoices. */
+    private readonly hidden: Record<string, string[]> = {},
   ) {
     this.waiting = new WaitingTracker((sessionId, items) => this.emit(sessionId, { type: "waiting.update", items }), recordsDir);
     onLines(input, (line) => this.onLine(line));
@@ -338,7 +365,7 @@ export class AcpConnection implements HarnessConnection {
     reported: unknown,
     settings: Record<string, string>,
   ): Promise<HarnessOption[]> {
-    let options = readOptions(reported);
+    let options = readOptions(reported, this.hidden);
     // Apply the agent's chosen options where the harness offers that choice.
     for (const option of options) {
       const wanted = settings[option.id];
@@ -350,7 +377,7 @@ export class AcpConnection implements HarnessConnection {
           configId: option.id,
           value: wanted,
         });
-        const updated = readOptions(changed?.configOptions);
+        const updated = readOptions(changed?.configOptions, this.hidden);
         if (updated.length > 0) options = updated;
       } catch (error) {
         this.emit(sessionId, {
@@ -365,7 +392,7 @@ export class AcpConnection implements HarnessConnection {
   /** Change one option in an open conversation, and report the options as they then are. */
   async setOption(sessionId: string, configId: string, value: string): Promise<HarnessOption[]> {
     const changed = await this.request("session/set_config_option", { sessionId, configId, value });
-    return this.remember(sessionId, readOptions(changed?.configOptions));
+    return this.remember(sessionId, readOptions(changed?.configOptions, this.hidden));
   }
 
   /** Keep the options a conversation was last known to have, so a change the harness makes itself can be told apart. */
@@ -384,7 +411,7 @@ export class AcpConnection implements HarnessConnection {
     const before = this.known.get(sessionId) ?? [];
     let after: HarnessOption[];
     if (update.sessionUpdate === "config_option_update") {
-      after = readOptions(update.configOptions);
+      after = readOptions(update.configOptions, this.hidden);
     } else {
       const mode = typeof update.currentModeId === "string" ? update.currentModeId : null;
       if (mode === null) return;

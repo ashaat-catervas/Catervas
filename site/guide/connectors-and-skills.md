@@ -180,7 +180,7 @@ It prepares invoices, reminders and payments as drafts. It never sends, pays or 
 
 ### Ready-made sets for an agent in the cloud
 
-In the cloud Catervas, the Library works the same way, but there is no shelf yet. So Catervas does not offer **Yours** and **Add**. Instead, you add a connector of your own on the agent's **Connectors** tab, as the next section says. A workspace in the cloud has no connectors that all its agents share. Its page has a button **Connectors of** each agent, which opens that agent's **Connectors** tab. You add a ready-made set to an agent in the cloud the same way as on your own computer, with a few differences.
+In the cloud Catervas, the Library works the same way, but there is no shelf yet. So Catervas does not offer **Yours** and **Add**. Instead, you add a connector of your own on the agent's **Connectors** tab, as the next section says. A workspace in the cloud has no connectors that all its agents share. Its page has a button for each agent, with the connectors symbol and the agent's name. The button opens that agent's **Connectors** tab. You add a ready-made set to an agent in the cloud the same way as on your own computer, with a few differences.
 
 You cannot tick two kinds of part in the cloud. They show unticked, with a sentence that says why:
 
@@ -199,9 +199,8 @@ Catervas does not write the ready-made set's few lines about what the agent is f
 
 An Owner of the workspace can also give an agent in the cloud one connector or one skill at a time. The Owner does this from its entry in the Library or from the agent's own tabs.
 
-On the agent's **Connectors** tab, **Add a connector** lists the ready-made connectors, with a search box. Each row says how you use the connector:
+On the agent's **Connectors** tab, **Add a connector** lists the ready-made connectors with their logos, and a search box. Most connectors are signed in to from the browser after you add them, and their rows say nothing more. Other rows say how you use the connector:
 
-- you sign in to it from the browser after you add it
 - it needs no sign-in
 - it runs as a program inside the agent's computer
 - it needs a key.

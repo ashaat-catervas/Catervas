@@ -23,6 +23,8 @@ To use your ChatGPT plan:
 
 The page returns to Goose on your computer. Catervas then starts the agent again, and the agent uses your ChatGPT plan. This sign-in belongs to this one agent. It works only for an agent on this computer, not for an agent in a container. **Sign out** removes it.
 
+On a ChatGPT plan, the agent starts on the model GPT-5.6 Sol. You can choose GPT-5.6 Terra or GPT-5.6 Luna in the chat instead. Catervas does not offer GPT-5.6, GPT-5.5 or GPT-5.4 on a ChatGPT plan, because OpenAI refuses them there.
+
 To use an OpenRouter account:
 
 1. Press **Sign in with OpenRouter**. The agent does not have to run.
@@ -66,21 +68,23 @@ To use your OpenRouter account:
 
 Catervas keeps the OpenRouter key encrypted, outside the agent's computer, and adds it to each call that the agent makes to OpenRouter.
 
-To use your ChatGPT plan, first switch on device code sign-in in ChatGPT's settings, under **Security**. Then:
+To use your ChatGPT plan, first switch on device code sign-in in ChatGPT: open **Settings**, then **Security**. You do this only once. On a ChatGPT Business or Enterprise plan, an admin of the ChatGPT workspace switches it on in the workspace's permissions. If this setting is off, OpenAI's page says that the sign-in is not allowed. Then:
 
 1. Press **Sign in with ChatGPT**. Catervas wakes the agent, which takes a few seconds, and shows a short code.
-2. Press **Open OpenAI's sign-in page**, and sign in to your ChatGPT account there.
-3. Type the code on that page.
+2. Press **Copy the code and open OpenAI**. Catervas copies the code and opens OpenAI's page in a new tab.
+3. Sign in to your ChatGPT account on that page, paste the code and approve.
 
-Catervas checks every few seconds. When OpenAI accepts the code, the agent starts again on your ChatGPT plan. The code works for 15 minutes. The sign-in stays in the agent's own computer and never passes through Catervas.
+You do not need to come back to Catervas with anything. Catervas notices by itself when OpenAI accepts the code, and the agent starts again on your ChatGPT plan. The code works for 15 minutes. The sign-in stays in the agent's own computer and never passes through Catervas. The agent starts on GPT-5.6 Sol, and you can choose GPT-5.6 Terra or GPT-5.6 Luna in the chat.
 
-If OpenAI does not allow the code, you can press **Sign in with ChatGPT in the browser instead**:
+While a sign-in waits, the other choices stay on the page. **Cancel** ends the sign-in, and the agent keeps the account it had. **Get a new ChatGPT code** ends the old code and gives a new one. A press on any other choice also ends a sign-in that waits.
+
+If OpenAI does not allow the code, you can press **Sign in with ChatGPT in the browser instead**, under the choices:
 
 1. Press **Open the ChatGPT sign-in page**, and sign in there.
 2. Copy the address of the page that ChatGPT then shows. The page does not open, and its address starts with `http://localhost:1455`.
 3. Paste the address into Catervas within 5 minutes of opening the sign-in page, and press **Send**. Catervas then says whether the sign-in worked.
 
-ChatGPT sends your browser to your own computer, not to the agent's computer in the cloud. So the page cannot open, and that is expected. Goose waits only 5 minutes for the address, and each address works only once. **Use the workspace's key instead** leaves either account.
+ChatGPT sends your browser to your own computer, not to the agent's computer in the cloud. So the page cannot open, and that is expected. OpenAI lets this sign-in return only to that address, so Catervas cannot catch it for you. Goose waits only 5 minutes for the address, and each address works only once. **Use the workspace's key instead** leaves either account.
 
 The workspace's spending limit does not apply to an agent on your own OpenRouter account or ChatGPT plan. You pay OpenRouter or OpenAI directly.
 
@@ -88,7 +92,7 @@ The workspace's spending limit does not apply to an agent on your own OpenRouter
 
 Catervas in the cloud is in testing, with invited people only. These sections tell how it works for them.
 
-In Catervas in the cloud, an agent thinks with its workspace's model key. An Owner adds this key on the workspace's **Model and spending** tab. An agent that runs Claude Code can think with your own Claude subscription instead.
+In Catervas in the cloud, an agent thinks with its workspace's model key. An Owner adds this key on the workspace's **Model and spending** tab. While the workspace has no model key, one notice above the agent's message box says so, with **Add the model key**. The chat does not say it again under a refused reply or a failed run. An agent that runs Claude Code can think with your own Claude subscription instead.
 
 1. Open the agent's **Settings**, then **Agent program**.
 2. Press **Use my Claude subscription**.

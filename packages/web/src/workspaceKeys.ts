@@ -78,11 +78,11 @@ export function spendingWords(spending: Spending): string {
   const limit = spending.limitUsd === null ? "" : dollars(spending.limitUsd);
   switch (levelOf(spending)) {
     case "no-limit":
-      return `No monthly limit is set. ${used} has been used this month.`;
+      return `${used} used this month. No monthly limit.`;
     case "fine":
       return `${used} of ${limit} used this month.`;
     case "near":
-      return `${used} of ${limit} used this month. That is four fifths of the limit or more, so the Owners have been told.`;
+      return `${used} of ${limit} used this month. That is four fifths of the limit or more, so the Owners were told.`;
     case "reached":
       return `${used} of ${limit} used this month. The limit is reached, so agents in this workspace cannot use the model until an Owner raises the limit or the month ends.`;
   }
@@ -107,10 +107,10 @@ export function checkModelKey(text: string): { ok: true; key: string } | { ok: f
 
 /** The sentence on the screen where a subscription token is saved, by the owner's brief of 2026-11-21. */
 export const TOKEN_NOTE =
-  "A Claude subscription token is for internal testing on this staging copy only. Once one is saved, every member's messages in this workspace run on the Claude subscription of the person who made the token.";
+  "A Claude subscription token is for internal tests on this staging copy only. Once it is saved, every member's messages here run on the subscription of the person who made the token.";
 
 /** What the Spending panel says where the workspace keeps a subscription token, which Catervas does not count. */
-export const TOKEN_SPENDING = "Spending is not counted for a Claude subscription, and the limit below does not apply to it: Anthropic keeps the subscription's usage and its own limits.";
+export const TOKEN_SPENDING = "Catervas does not count a Claude subscription, and the limit below does not apply to it. Anthropic applies its own limits.";
 
 /** How the kept key is named on the screen. */
 export function keptKindWords(kind: ModelKeyStatus["kind"]): string {

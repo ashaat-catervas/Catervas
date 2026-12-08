@@ -1,3 +1,4 @@
+import type { ConnectorConfig, ReadyMadeSpaceId } from "@catervas/core";
 import type { AgentView, FirstUseChoice, FirstUseView, GroupView, JobStatus } from "@catervas/daemon";
 import { itemsOf } from "./workspaceItems";
 
@@ -20,40 +21,53 @@ export const CHOICES: Choice[] = [
   {
     id: "software",
     title: "Software product",
-    line: "An app, website or open source project. Its agent works in your GitHub repositories.",
+    line: "An app, website or open source project.",
     workspace: "My product",
+  },
+  {
+    id: "finance",
+    title: "Financial management",
+    line: "Invoices, bills, bookkeeping and reports.",
+    workspace: "Finances",
+  },
+  {
+    id: "content",
+    title: "Content generation",
+    line: "Articles, newsletters, guides and other writing.",
+    workspace: "Content",
+  },
+  {
+    id: "marketing",
+    title: "Marketing",
+    line: "Campaigns, social posts and adverts for one brand.",
+    workspace: "Marketing",
   },
   {
     id: "client",
     title: "Client work",
-    line: "Work for one client. Their files, accounts and history stay apart from your other clients.",
+    line: "Work for one client, kept apart from your other clients.",
     workspace: "My client",
-  },
-  {
-    id: "marketing",
-    title: "Marketing and content",
-    line: "Posts, articles and campaigns for one brand, planned and written on a schedule.",
-    workspace: "Marketing",
-  },
-  {
-    id: "business",
-    title: "Your own business",
-    line: "Planning, admin and the tools your company already uses, such as Notion or Stripe.",
-    workspace: "My business",
-  },
-  {
-    id: "research",
-    title: "Research and writing",
-    line: "Reports, proposals and plans, written into pages you keep.",
-    workspace: "Research",
   },
   {
     id: "other",
     title: "Something else",
-    line: "Any other project. Start with an empty workspace and shape it as you go.",
+    line: "Any other project, from an empty workspace.",
     workspace: "My first project",
   },
 ];
+
+/**
+ * Whether a connector reaches an account of the person's: it needs a key or a sign-in. The connectors a ready-made
+ * space gives at first need neither (a test in the daemon's ecosystems.test.ts holds them to that).
+ */
+function ofAnAccount(connector: ConnectorConfig): boolean {
+  return connector.secrets.length > 0 || (connector.kind === "http" && (connector.signIn === true || Object.keys(connector.headers ?? {}).length > 0));
+}
+
+/** The ready-made space a kind of project starts as, or null for a kind that starts empty (card kcard_f85a081cd1). */
+export function spaceOf(id: FirstUseChoice | null): ReadyMadeSpaceId | null {
+  return id === "software" || id === "finance" || id === "content" || id === "marketing" ? id : null;
+}
 
 export function choiceOf(id: FirstUseChoice): Choice {
   return CHOICES.find((choice) => choice.id === id)!;
@@ -61,7 +75,7 @@ export function choiceOf(id: FirstUseChoice): Choice {
 
 /** What pressing a step's button does. */
 export type StepAction =
-  | { kind: "make-workspace"; name: string }
+  | { kind: "make-workspace"; name: string; space: ReadyMadeSpaceId | null }
   | { kind: "add-agent"; groupId: string }
   | { kind: "sign-in"; agentId: string }
   | { kind: "chat"; agentId: string; suggestion: string | null }
@@ -75,7 +89,10 @@ export type StepAction =
 export interface Step {
   id: string;
   title: string;
-  /** One sentence on what the step is, for someone who has never used Catervas. */
+  /**
+   * One short line for someone who has never used Catervas, such as the first definition of a Catervas word or what
+   * the step lets an agent reach, or "" where the title says it all (owner, 7 December 2026: no explaining the obvious).
+   */
   explain: string;
   done: boolean;
   /** The button's words and what it does, or null when the step cannot be done yet. */
@@ -134,18 +151,16 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
     {
       id: "workspace",
       title: "Name the project and make its workspace",
-      explain:
-        "A workspace holds one project's pages, board and accounts, and one agent you talk to. Each new project or client gets a workspace of its own, from the switcher at the top left.",
+      explain: "A workspace holds one project's pages, board, accounts and agent.",
       done: group !== null,
-      button: { label: "Make it", action: { kind: "make-workspace", name: choice.workspace } },
+      button: { label: "Make it", action: { kind: "make-workspace", name: choice.workspace, space: spaceOf(use) } },
     },
   ];
   if (use === "software") {
     steps.push({
       id: "github",
       title: "Connect GitHub to the workspace",
-      explain:
-        "GitHub is where the code is kept. The workspace's agents then work as your GitHub account. The GitHub button at the right of the workspace's tabs changes it later.",
+      explain: "The workspace's agents then act as this GitHub account.",
       // In the cloud a workspace's GitHub sign-in is not part of the workspace as the dashboard reads it, so the button
       // ticks this step when it sees the sign-in.
       done: group?.github != null,
@@ -156,16 +171,17 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
     {
       id: "agent",
       title: "Add an agent to it",
-      explain: "An agent is an AI assistant with its own name and accounts. Your agents are listed in the sidebar beside the dark bar on the left, and on Home.",
+      explain: "An agent is an AI assistant with its own name and accounts.",
       done: members.length > 0,
       button: group && members.length === 0 ? { label: "Add an agent", action: { kind: "add-agent", groupId: group.id } } : null,
     },
     {
       id: "sign-in",
       title: "Sign the agent in to its AI account",
+      // The owner's rule: Catervas provides no AI model, so the words say so where an account or a key is asked for.
       explain: seen.workspaceGitHub
-        ? "An agent needs an AI account to think with. Sign it in with ChatGPT or OpenRouter in its settings, or an Owner adds the workspace's model key on the Model and spending tab."
-        : "An agent needs your Claude, ChatGPT or other AI account to think with. For Claude, the agent's own Terminal tab does it, step by step.",
+        ? "Catervas provides no AI model. Use your own ChatGPT or OpenRouter sign-in, or the workspace's model key."
+        : "Catervas provides no AI model. Use your own Claude, ChatGPT or other AI account.",
       done: members.length > 0 && members.every(signedIn),
       button: needsSignIn ? { label: "Sign it in", action: { kind: "sign-in", agentId: needsSignIn.id } } : null,
     },
@@ -175,8 +191,7 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
   steps.push({
     id: "waiting-on-you",
     title: "See where agents ask you",
-    explain:
-      "When an agent needs your yes before it acts, a pink count appears on Waiting on you, the second place on the dark bar on the left, and the question waits there. Open it once to see.",
+    explain: "An agent asks you there before it acts.",
     done: false,
     button: { label: "Open Waiting on you", action: { kind: "waiting" } },
   });
@@ -191,14 +206,14 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
       {
         id: "page",
         title,
-        explain: "A page is a piece of writing kept in the workspace, which you and its agent can read and change.",
+        explain: "A page holds writing that you and the agent both can change.",
         done: page !== undefined,
         button: chat(suggestion),
       },
       {
         id: "open-page",
         title: "Open the page it wrote",
-        explain: "Read it, and change anything you like. The agent sees your changes.",
+        explain: "The agent sees any change you make.",
         done: ticks["open-page"] !== undefined,
         button: page && group ? { label: "Open the page", action: { kind: "open-page", groupId: group.id, itemId: page.id } } : null,
       },
@@ -216,24 +231,30 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
         ),
       );
       break;
-    case "research":
-      steps.push(...pageSteps("Ask it to write something into a page", "Write a one-page summary of the main points about … as a page in this workspace."));
+    case "content":
+      steps.push(
+        ...pageSteps(
+          "Ask it to write a first draft",
+          "Read the page Content brief, ask me what it does not say yet, then write a first draft of one piece as a page in this workspace.",
+        ),
+      );
       break;
-    case "business": {
-      const connected = members.find((each) => each.connectors.length > 0) ?? null;
+    case "finance": {
+      // Only a connector to an account of the person's counts. The Financial management space gives its agent
+      // connectors that need no account, such as fetch, and those would tick this step from the start.
+      const connected = members.find((each) => each.connectors.some(ofAnAccount)) ?? null;
       steps.push(
         {
           id: "connect",
-          title: "Connect one service your business uses",
-          explain:
-            "A connector lets the agent use a service such as Notion, Linear or Stripe, signed in as you. Connect it to this workspace only, and your other projects never see it.",
-          done: connected !== null || (group?.connectors.length ?? 0) > 0,
+          title: "Connect the service that keeps your books",
+          explain: "A connector lets the agent use a service such as QuickBooks or Harvest as you, in this workspace only.",
+          done: connected !== null || (group?.connectors.some(ofAnAccount) ?? false),
           button: { label: "Choose a service", action: { kind: "library" } },
         },
         {
           id: "first-task",
           title: "Give it a first task with that service",
-          explain: "For example, ask what needs your attention there this week.",
+          explain: "",
           done:
             ticks.connect !== undefined && members.some((each) => repliedAfter(seen, each.id, ticks.connect)),
           button: chat("Look at the service I just connected and tell me in a few lines what needs my attention this week."),
@@ -243,17 +264,22 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
     }
     case "marketing": {
       steps.push(
+        // A workspace made as the Marketing space already holds the job "Weekly content plan", switched off, so the
+        // step counts once a job is switched on, and its button opens Schedule where that job is.
         {
           id: "job",
-          title: "Ask for a content plan every week",
-          explain: "Catervas calls this a job. It wakes the agent up at the time you say, even when you are away.",
-          done: jobs.length > 0,
-          button: chat("Every Monday at 9, write a plan of three posts for this week as a page in this workspace."),
+          title: "Switch on a weekly content plan",
+          explain: "A job wakes the agent at the time you set, even when you are away.",
+          done: jobs.some((job) => job.enabled),
+          button:
+            jobs.length > 0 && group
+              ? { label: "Open Schedule", action: { kind: "workspace", groupId: group.id, tab: "jobs" } }
+              : chat("Every Monday at 9, write a plan of three posts for this week as a page in this workspace."),
         },
         {
           id: "run",
           title: "Run it once now",
-          explain: "So you see the first plan today, without waiting for Monday. Every job of the workspace is under Schedule, on the dark bar on the left.",
+          explain: "",
           done: jobs.some((job) => job.last?.state === "done"),
           button: group ? { label: "Open Schedule", action: { kind: "workspace", groupId: group.id, tab: "jobs" } } : null,
         },
@@ -270,22 +296,21 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
               // may. Until 7 December 2026 it pointed at an agent setting the cloud does not have and never ticked.
               id: "repository",
               title: "Choose the repository the agent works on",
-              explain:
-                "A repository is the folder of code kept on GitHub. The workspace's GitHub window lists them; with none chosen, the agent may work on every repository the account reaches.",
+              explain: "With none chosen, the agent may work on every repository the account reaches.",
               done: ticks.github !== undefined || group?.github != null,
               button: group ? { label: "Choose one", action: { kind: "github", groupId: group.id } } : null,
             }
           : {
               id: "repository",
               title: "Choose the repository the agent works on",
-              explain: "A repository is the folder of code kept on GitHub.",
+              explain: "",
               done: withRepo !== null,
               button: agent ? { label: "Choose one", action: { kind: "agent-access", agentId: agent.id } } : null,
             },
         {
           id: "change",
           title: "Ask it for one small change",
-          explain: "For example, a spelling fix in the README. It shows you what it changed.",
+          explain: "",
           done:
             ticks.repository !== undefined && members.some((each) => repliedAfter(seen, each.id, ticks.repository)),
           button: chat("Find one small spelling or wording mistake in this repository and fix it."),
@@ -297,7 +322,7 @@ export function stepsFor(use: FirstUseChoice, seen: Seen): Step[] {
       steps.push({
         id: "hello",
         title: "Say hello and tell it about the project",
-        explain: "Say what the project is and what you want done first. The agent remembers it for this workspace only.",
+        explain: "The agent remembers it for this workspace only.",
         done: members.some((each) => seen.firstUse.replies[each.id] !== undefined),
         button: chat("Hello! This project is about … What can you help me with first?"),
       });

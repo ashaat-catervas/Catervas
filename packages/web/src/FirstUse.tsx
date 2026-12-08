@@ -2,6 +2,7 @@ import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspacePr
 import { Check, ChevronRight, ListChecks, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { GitHubConnectButton, GitHubConnectPanel, gitHubWay } from "./GitHubConnect";
+import { GitHubMark, withGitHubMarks } from "./WorkspaceGitHub";
 import type { FirstUseChoice, HarnessView } from "@catervas/daemon";
 import { PROJECT_SYMBOLS } from "./projectSymbols";
 import {
@@ -13,6 +14,7 @@ import {
   type Choice,
   newlyDone,
   offerSuggestion,
+  spaceOf,
   stepsFor,
   type Step,
   type StepAction,
@@ -79,7 +81,7 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
       // The page stays open while the workspace is made, for the GitHub part that follows on it.
       store.askFirstUse(true);
       const { withAgent, program } = programFor(workspaceProgram);
-      if (!(await store.createGroup(name.trim(), withAgent, program))) return;
+      if (!(await store.createGroup(name.trim(), withAgent, program, spaceOf(kind)))) return;
       const groupId = store.snapshot().selectedGroupId;
       if (!groupId) return;
       // The question counts as answered as soon as the workspace exists, so that a reload during the GitHub part, as a
@@ -113,9 +115,7 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
           {first ? "Set up your first project" : "What kind of project is it?"}
         </h1>
         <p className="mt-3 max-w-[36rem] text-[15px] leading-relaxed text-ink-2">
-          {first
-            ? "Every project gets its own workspace and its own agent. Nothing from one project reaches another, so give each product or client a project of its own."
-            : "Catervas gives you a short checklist for this kind of project, which takes you to your first finished piece of work."}
+          {first ? START_WORDS.lead : START_WORDS.again}
         </p>
 
         {first && (
@@ -138,7 +138,6 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
                 placeholder="For example: Acme Studio, or Habit Tracker"
                 onChange={(event) => setName(event.target.value)}
               />
-              <p className="mt-1.5 text-[12px] text-ink-3">Use the name of one product or one client. You can rename it later.</p>
             </div>
           </section>
         )}
@@ -153,9 +152,6 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
           ) : (
             <legend className="sr-only">The kind of project</legend>
           )}
-          {first && (
-            <p className="mt-1 pl-8 text-[13px] text-ink-2">Catervas uses this to give you a short checklist to your first finished piece of work.</p>
-          )}
           <div className={`mt-3 grid gap-2 sm:grid-cols-2 ${first ? "sm:pl-8" : ""}`}>
             {CHOICES.map((choice) => (
               <KindCard key={choice.id} choice={choice} chosen={kind === choice.id} locked={made !== null} onChoose={() => setKind(choice.id)} />
@@ -164,7 +160,7 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
           {kind === "other" && (
             <div className={`pop-in mt-3 ${first ? "sm:pl-8" : ""}`}>
               <label htmlFor={wordsId} className="block text-[13px] font-medium">
-                Describe the project in a few words <span className="font-normal text-ink-3">(you can leave this empty)</span>
+                The project in a few words <span className="font-normal text-ink-3">(optional)</span>
               </label>
               <input
                 id={wordsId}
@@ -174,7 +170,6 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
                 placeholder="For example: a podcast about local history"
                 onChange={(event) => setWords(event.target.value)}
               />
-              <p className="mt-1 text-[12px] text-ink-3">Catervas keeps these words to remember what the project is for. You can change or remove them later.</p>
             </div>
           )}
         </fieldset>
@@ -215,14 +210,12 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
         {github !== null && (
           <section ref={githubPart} className="mt-10 scroll-mt-6" aria-labelledby={`${nameId}-github`}>
             <PartHeading number={3} done={connected} id={`${nameId}-github`} muted={made === null}>
-              Connect GitHub
+              {/* GitHub's mark stands for the word, which screen readers and the tooltip keep. */}
+              Connect <GitHubMark size={18} label="GitHub" className={made === null ? "text-ink-3" : "text-ink"} />
             </PartHeading>
             <div className="mt-2.5 pl-8">
               {madeGroup === null ? (
-                <p className="text-[13px] text-ink-3">
-                  Once the workspace is made, you sign it in to GitHub here. GitHub is where code is kept, and the
-                  workspace's agents then work as your GitHub account.
-                </p>
+                <p className="text-[13px] text-ink-3">{START_WORDS.githubLater}</p>
               ) : (
                 <div className="pop-in panel px-4 py-4 text-[13px]">
                   <GitHubConnectPanel group={madeGroup} owner onConnected={onConnected} />
@@ -237,7 +230,6 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
             <Button variant={connected ? "primary" : "plain"} icon={<ChevronRight size={14} aria-hidden />} onClick={() => void finish()}>
               Open the workspace
             </Button>
-            {!connected && <span className="text-[12px] text-ink-3">You can also connect GitHub later, from the workspace's GitHub button.</span>}
           </div>
         )}
         {tried && !ready && made === null && (
@@ -249,11 +241,6 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
                 : "Choose the kind of project first."}
           </p>
         )}
-        {first && made === null && (
-          <p className="mt-3 text-[12px] text-ink-3 sm:pl-8">
-            Each later product or client gets a new workspace, from the switcher at the top left.
-          </p>
-        )}
       </form>
     </main>
   );
@@ -262,7 +249,7 @@ export function FirstUseQuestion({ again = false }: { again?: boolean }) {
 /** The number of a part of the question, ticked once that part is answered, and its question. */
 function PartHeading({ number, done, id, muted = false, children }: { number: number; done: boolean; id?: string; muted?: boolean; children: ReactNode }) {
   return (
-    <h2 id={id} className={`flex items-center gap-3 text-[16px] font-semibold ${muted ? "text-ink-3" : ""}`}>
+    <h2 id={id} className={`flex items-center gap-x-3 text-[16px] font-semibold ${muted ? "text-ink-3" : ""}`}>
       <span
         aria-hidden
         className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold transition-colors ${
@@ -404,9 +391,7 @@ export function Checklist({ groupId }: { groupId: string }) {
             </button>
           </p>
         </div>
-        <Button variant="quiet" dense icon={<X size={14} aria-hidden />} onClick={() => void hideChecklist()}>
-          Hide the checklist
-        </Button>
+        <Button variant="quiet" iconOnly aria-label="Hide the checklist" title="Hide the checklist" icon={<X size={16} aria-hidden />} onClick={() => void hideChecklist()} />
       </header>
       <div
         className="h-1 bg-sunken"
@@ -421,11 +406,10 @@ export function Checklist({ groupId }: { groupId: string }) {
 
       {next === null ? (
         <div className="px-4 py-4">
-          <p className="text-[14px] font-semibold">That's your first piece of work done.</p>
+          <p className="text-[14px] font-semibold">Your first piece of work is done.</p>
           <p className="mt-1 max-w-prose text-[13px] text-ink-2">
-            Some ideas for what to try next: give the agent a standing instruction in its Settings, or ask it to put a
-            piece of work on the workspace's Board, on the dark bar on the left. To start another piece of work in its
-            own room, with an agent of its own, make a new workspace from the switcher at the top left.
+            Next, ask the agent to put work on the Board, or make a workspace for another project from the switcher at the
+            top left.
           </p>
           <Button className="mt-3" onClick={() => void store.changeFirstUse({ hidden: true })}>
             Close the checklist
@@ -451,6 +435,15 @@ async function hideChecklist(): Promise<void> {
   store.tell(CHECKLIST_WORDS.hidden, () => void store.changeFirstUse({ hidden: false }));
 }
 
+/** Words of the start page, kept together so that the tests can read them. */
+export const START_WORDS = {
+  /** The one line under the heading: the core message, that nothing crosses between projects. */
+  lead: "Every project gets its own workspace and agent. Nothing from one project reaches another.",
+  again: "The kind decides the steps of your checklist.",
+  /** Under the GitHub part while the workspace is not made yet. */
+  githubLater: "After the workspace is made.",
+};
+
 /** Words of the checklist, kept together so that the tests can read them. */
 export const CHECKLIST_WORDS = {
   hidden: "The checklist is hidden. First steps, at the foot of the sidebar, shows it again.",
@@ -471,9 +464,9 @@ function StepRow({ step, number, current }: { step: Step; number: number; curren
       <div className="min-w-0 flex-1">
         <p className={`text-[13px] font-medium ${step.done ? "text-ink-3 line-through decoration-ink-3/50" : ""}`}>
           <span className="sr-only">{step.done ? "Done: " : "To do: "}</span>
-          {step.title}
+          {withGitHubMarks(step.title)}
         </p>
-        {!step.done && <p className="mt-0.5 max-w-prose text-[12px] text-pretty text-ink-2">{step.explain}</p>}
+        {!step.done && step.explain && <p className="mt-0.5 max-w-prose text-[12px] text-pretty text-ink-2">{withGitHubMarks(step.explain, 12)}</p>}
         {current && step.button && <StepButton action={step.button.action} label={step.button.label} />}
       </div>
     </li>
@@ -509,7 +502,7 @@ function StepButton({ action, label }: { action: StepAction; label: string }) {
             // The person comes back to the checklist, where the next step is waiting.
             if (name.trim())
               void run(() =>
-                store.createGroup(name.trim(), programFor(workspaceProgram).withAgent, programFor(workspaceProgram).program).then((made) => {
+                store.createGroup(name.trim(), programFor(workspaceProgram).withAgent, programFor(workspaceProgram).program, action.space).then((made) => {
                   // The new workspace's Home holds the checklist, so the next step is in sight.
                   const groupId = store.snapshot().selectedGroupId;
                   if (made && groupId) store.showGroup(groupId, "overview");
@@ -561,7 +554,7 @@ function StepButton({ action, label }: { action: StepAction; label: string }) {
           }}
         >
           <label className="block text-[12px]">
-            <span className="block text-ink-2">Its name (you can leave this empty)</span>
+            <span className="block text-ink-2">Its name (optional)</span>
             <input className={`${FIELD} mt-1 w-48 max-w-full`} value={name} maxLength={40} placeholder="For example: Ada" onChange={(event) => setName(event.target.value)} />
           </label>
           {programs.length > 1 && (
@@ -581,8 +574,8 @@ function StepButton({ action, label }: { action: StepAction; label: string }) {
           </Button>
           <p className="w-full text-[12px] text-ink-3">
             {where === "docker"
-              ? "It runs in a container of its own, as Catervas recommends."
-              : "It runs on this computer, so it is not separated from your files or your other agents. Start Docker to give it a container of its own instead."}
+              ? "It runs in a container of its own."
+              : "It runs on this computer, so it is not separated from your files or your other agents. Start Docker to give it a container instead."}
           </p>
         </form>
       );
@@ -669,14 +662,14 @@ export function FirstStepsRow({ className, onShown }: { className: string; onSho
   );
 }
 
-/** After "Skip for now": one quiet line that offers the question again, until the first agent exists. */
+/** After "Skip for now": one quiet link that offers the question again, until the first agent exists. */
 export function FirstUseInvite() {
   const { firstUse, agents } = useCatervas();
   if (!firstUse || !firstUse.asked || firstUse.use !== null || agents.length > 0) return null;
   return (
-    <p className="text-[13px] text-ink-2">
-      Want a checklist to get started?{" "}
-      <button type="button" className="font-medium text-ink underline underline-offset-2" onClick={() => store.askFirstUse(true)}>
+    <p className="text-[13px]">
+      <button type="button" className="inline-flex items-center gap-1.5 font-medium text-ink underline underline-offset-2" onClick={() => store.askFirstUse(true)}>
+        <ListChecks size={14} aria-hidden />
         Set up your first project
       </button>
     </p>

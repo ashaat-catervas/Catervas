@@ -4,6 +4,7 @@ import { GitHubMark } from "./WorkspaceGitHub";
 import { useEffect, useState } from "react";
 import type { AgentView } from "@catervas/daemon";
 import { AddCloudConnector } from "./CloudAddConnector";
+import { ServiceLogo } from "./Catalog";
 import { AddOwnCloudConnector } from "./CloudOwnConnector";
 import { Panel } from "./Dashboard";
 import { mayManagePeople } from "./people";
@@ -52,8 +53,8 @@ export function CloudConnections({ agent }: { agent: AgentView }) {
       <Panel title="Connectors" icon={<ConnectorsSymbol size={16} />} count={held.connectors.length}>
         {held.connectors.length === 0 ? (
           <p className="px-4 py-4 text-[13px] text-ink-2">
-            {agent.name} has no connectors yet. A connector lets the agent use a service, such as Notion or Linear.
-            {owner ? " Add one below." : " An Owner of this workspace adds them."}
+            No connectors yet. A connector lets the agent use a service, such as Notion.
+            {owner ? "" : " An Owner of this workspace adds them."}
           </p>
         ) : (
           <ul>
@@ -136,6 +137,8 @@ function GitHubSignIn({ agentId, signedIn }: { agentId: string; signedIn: boolea
 /** One connector, with "Sign in" where its service signs in from the browser. */
 function ConnectorRow({ agentId, agentName, connector, owner }: { agentId: string; agentName: string; connector: CloudConnector; owner: boolean }) {
   const [opening, setOpening] = useState(false);
+  // A connector from the library shows its title, such as "Notion", rather than its name, such as "notion".
+  const title = useCatervas().catalog.find((entry) => entry.name === connector.name)?.title ?? connector.name;
   async function signIn() {
     // The window is opened at once, while the click still counts, and sent to the service once its address is known.
     const opened = window.open("", "_blank");
@@ -147,9 +150,10 @@ function ConnectorRow({ agentId, agentName, connector, owner }: { agentId: strin
     else opened?.close();
   }
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-4 py-3 text-[13px] last:border-b-0">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3 text-[13px] last:border-b-0">
+      <ServiceLogo name={connector.name} size={32} />
       <div className="min-w-0 flex-1">
-        <p className="font-medium">{connector.name}</p>
+        <p className="font-medium">{title}</p>
         <p className="text-[12px] text-ink-2">{connectorWords(connector)}</p>
       </div>
       {owner && signsInFromBrowser(connector) && (
@@ -159,7 +163,7 @@ function ConnectorRow({ agentId, agentName, connector, owner }: { agentId: strin
       )}
       {owner && (
         <ConfirmButton
-          confirmLabel={`Remove ${connector.name}`}
+          confirmLabel={`Remove ${title}`}
           question={`${agentName} can no longer use it, and its sign-in or key is forgotten.`}
           onConfirm={() => void store.removeCloudConnector(agentId, connector.name)}
         >

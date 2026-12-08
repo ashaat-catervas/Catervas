@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { AgentView } from "@catervas/daemon";
 import { PersonMark } from "./PersonMark";
@@ -104,12 +105,12 @@ export function WaitingOnYou({
           </nav>
         )}
         {decisions.length > 0 && groupId !== null && (
-          <Section id="waiting-decisions" title="Decisions" hint="Pick one of the answers the agent offers. Add a note if you want to say more." count={decisions.length}>
+          <Section id="waiting-decisions" title="Decisions" hint="Pick an answer, or write your own." count={decisions.length}>
             {cardItems(decisions, groupId, youId)}
           </Section>
         )}
         {questions.length > 0 && groupId !== null && (
-          <Section id="waiting-questions" title="Questions" hint="Answer in your own words." count={questions.length}>
+          <Section id="waiting-questions" title="Questions" count={questions.length}>
             {cardItems(questions, groupId, youId)}
           </Section>
         )}
@@ -117,7 +118,7 @@ export function WaitingOnYou({
           <Section
             id="waiting-chats"
             title="Asked in a chat"
-            hint="Questions an agent asked in one of its conversations. Answer here or in the chat; the answer goes to that conversation."
+            hint="Answer here or in the chat. The answer goes to that conversation."
             count={inChats.length}
           >
             {inChats.map(({ agent, question }) => (
@@ -140,7 +141,6 @@ export function WaitingOnYou({
           <Section
             id="waiting-tasks"
             title="Tasks for you"
-            hint="Things only you can do, and cards on the board given to you. Press the button once each is done."
             count={tasks.length}
           >
             {cardItems(tasks, groupId, youId)}
@@ -150,7 +150,6 @@ export function WaitingOnYou({
           <Section
             id="waiting-approvals"
             title="Approvals"
-            hint="An agent, or a step of a job, waits for your yes before it goes on."
             count={waiting.length}
           >
             {approvalItems(waiting)}
@@ -160,23 +159,20 @@ export function WaitingOnYou({
           <Section
             id="waiting-others"
             title="Approvals asked of someone else first"
-            hint="Another person of the workspace is asked first. You may answer them too."
+            hint="You can answer them too."
             count={othersFirst.length}
           >
             {approvalItems(othersFirst)}
           </Section>
         )}
         {notices.length > 0 && (
-          <Section id="waiting-spending" title="Spending" hint="A workspace is close to its monthly limit, or has reached it." count={notices.length}>
+          <Section id="waiting-spending" title="Spending" count={notices.length}>
             <Notices notices={notices} groupName={(groupId) => groups.find((group) => group.id === groupId)?.name ?? "A workspace"} />
           </Section>
         )}
         {count === 0 && (
           <EmptyNote>
-            You are all caught up. When an agent has a question or a decision for you, needs your
-            approval before it acts, or asks you to do something, when a job reaches a step that asks
-            you, or when a card on the board is given to you, it appears here, and you answer it right
-            here without opening the agent.
+            When an agent, a job or a card needs you, it shows here.
           </EmptyNote>
         )}
         {answered.length > 0 && (
@@ -284,7 +280,7 @@ export function WaitingOnYou({
 }
 
 /** One kind of thing waiting, under its heading, in two columns where the page is wide enough. */
-function Section({ id, title, hint, count, children }: { id: string; title: string; hint: string; count: number; children: ReactNode }) {
+function Section({ id, title, hint, count, children }: { id: string; title: string; hint?: string; count: number; children: ReactNode }) {
   return (
     <section aria-labelledby={`${id}-title`} id={id} className="mb-7 scroll-mt-4">
       <div className="mb-1 flex items-baseline gap-2">
@@ -293,7 +289,7 @@ function Section({ id, title, hint, count, children }: { id: string; title: stri
         </h2>
         <span className="text-[12px] font-medium text-ink-3">{count}</span>
       </div>
-      <p className="mb-3 text-[12px] text-ink-3">{hint}</p>
+      {hint ? <p className="mb-3 text-[12px] text-ink-3">{hint}</p> : <div className="mb-3" />}
       <ul className="grid items-start gap-3 lg:grid-cols-2">{children}</ul>
     </section>
   );
@@ -355,8 +351,8 @@ function Notices({ notices, groupName }: { notices: SpendingNotice[]; groupName:
           </p>
           <div className="mt-2.5 flex flex-wrap items-center gap-1">
             <Button onClick={() => store.showGroup(notice.groupId, "keys")}>Change the limit</Button>
-            <Button variant="quiet" onClick={() => void store.dismissNotice(notice)}>
-              Dismiss
+            <Button variant="quiet" iconOnly aria-label="Dismiss" title="Dismiss" onClick={() => void store.dismissNotice(notice)}>
+              <X size={15} aria-hidden />
             </Button>
           </div>
         </li>

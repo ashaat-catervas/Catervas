@@ -34,7 +34,7 @@ import { agentsOn, NavRail, spaceOn, TopBar } from "./Shell";
 import { LOOSE_SPACE } from "./space";
 import { cardsWaitingOnYou } from "./waitingCards";
 import { Library } from "./Library";
-import { AgentMenuButton } from "./Menu";
+import { AgentMenuButton, AGENT_TAB_ICONS } from "./Menu";
 import { agentTabsFor, AGENT_TAB_LABELS, onAgentTabWanted, type AgentTab } from "./agentTabs";
 import { returnFocusToOpener } from "./menuKeys";
 import { ItemMenu } from "./Folders";
@@ -989,10 +989,13 @@ function AgentPage({
                 aria-controls="agent-view"
                 tabIndex={tab === id ? 0 : -1}
                 onClick={() => setTab(id)}
-                className={`relative h-8 rounded-md px-3 text-[13px] font-medium pointer-coarse:h-11 transition-colors ${
+                className={`relative inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium pointer-coarse:h-11 transition-colors ${
                   tab === id ? "text-ink" : "text-ink-2 hover:bg-hover hover:text-ink"
                 }`}
               >
+                <span aria-hidden className="inline-flex shrink-0">
+                  {AGENT_TAB_ICONS[id]}
+                </span>
                 {TAB_LABELS[id]}
               </button>
             ))}

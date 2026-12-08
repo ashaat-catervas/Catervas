@@ -5,7 +5,7 @@ import { nextWake } from "@catervas/core";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
 import type { ProxyProps } from "../src/proxy.js";
 import { StandInBox, StandInRunner } from "./stand-in-box.js";
-import { agentSettings, workspaceCaps } from "./worker.js";
+import { agentSettings, services, workspaceCaps } from "./worker.js";
 
 type Answer = { status: number; body: any };
 const worker = (exports as unknown as { default: Fetcher }).default;
@@ -137,6 +137,8 @@ describe("Catervas's own tools for a cloud agent", () => {
     expect(briefed).toContain("a job, with create_job");
     expect(briefed).toContain('A knowledge page is one whose first line starts with "Use when:"');
     expect(briefed).not.toContain("list_emails");
+    // Every agent designs from the workspace's Design System by default, in the cloud too (card kcard_aa0d84a057).
+    expect(briefed).toContain("Design System under Apps with read_design_system");
     // The reply must end before the next message goes, as the harness takes one at a time.
     await until(async () => {
       const all = (await call("ada", "GET", `/api/agents/${agentId}/events?session=${session}&limit=2000`)).body as { event: Record<string, unknown> }[];
@@ -262,6 +264,19 @@ describe("a new workspace on the cloud host", () => {
     expect(JSON.stringify(page)).toContain(`Acme ${made_}-agent`);
   });
 
+  // Card kcard_f85a081cd1: a ready-made space gives the board its columns and the workspace its starter pages.
+  it("comes with a ready-made space's columns and starter pages, after its Welcome page", async () => {
+    const made = await call("ada", "POST", "/api/groups", { name: `Spaced ${++made_}`, firstAgent: true, welcomePage: true, space: "marketing" });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const pages = (made.body.items as { name: string; kind: string; parentId: string | null; position: number }[])
+      .filter((item) => item.kind === "page" && item.parentId === null)
+      .sort((a, b) => a.position - b.position)
+      .map((item) => item.name);
+    expect(pages).toEqual(["Welcome", "Knowledge base", "Marketing brief", "Brand voice"]);
+    const board = (await call("ada", "GET", `/api/groups/${made.body.id}/kanban`)).body as { columns: { name: string }[] };
+    expect(board.columns.map((column) => column.name)).toEqual(["To do", "Doing", "Waiting for approval", "Done"]);
+  });
+
   it("comes with a knowledge base its agents write in, and a Decisions page Catervas fills from answers", async () => {
     const made = await call("ada", "POST", "/api/groups", { name: `Knowing ${++made_}`, welcomePage: true });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
@@ -298,6 +313,35 @@ describe("a new workspace on the cloud host", () => {
     expect(JSON.parse(await tool("move_board_card", { card: card.id, column: "Done" })).next).toContain("add_knowledge");
   });
 
+  it("gives the workspace's agent Visibility's tools: settings, AI checks and daily or weekly jobs", async () => {
+    const made = await call("ada", "POST", "/api/groups", { name: `Seen ${++made_}` });
+    const groupId = made.body.id as string;
+    const created = await call("ada", "POST", "/api/agents", { name: `Vee ${made_}`, harness: { id: "claude-code" }, groupId, approvals: "auto-all" });
+    const agentId = created.body.id as string;
+    workspaceOf.set(agentId, groupId);
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const answer = await proxyFor({ agentId, groupId, to: "tools" }).fetch("http://catervas.internal/workspace", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      });
+      return ((await answer.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text;
+    };
+    const changed = JSON.parse(await tool("change_visibility_settings", { brand: { name: "Acme Tea", competitors: ["Other Tea"] }, questions: [{ text: "Where can I buy green tea online?" }], read_every_day_at: "05:00" }));
+    expect(changed.changed).toEqual(["brand", "times", "ai"]);
+    expect(changed.settings).toMatchObject({ brand: { name: "Acme Tea", competitors: ["Other Tea"] }, readEveryDayAt: "05:00", ai: { openRouterConnected: false } });
+    expect(await tool("change_visibility_settings", { monthlyLimit: 900 })).toContain("the person's to change");
+    // Without the person's OpenRouter, nothing is asked, and the agent is told what to do instead.
+    expect(JSON.parse(await tool("ask_ai_assistants", {}))).toMatchObject({ asked: false });
+    const job = JSON.parse(await tool("create_visibility_job", { name: "Weekly AEO check", every: "friday", time: "08:00", steps: [{ key: "look", kind: "task", title: "Look", instructions: "Read read_visibility and fix the best open fix." }] }));
+    expect(job.message).toContain('The job "Weekly AEO check" was set up');
+    expect(await tool("publish_visibility_draft", { draft: "vdraft_none000001" })).toContain("Publishing without approval is off");
+    // Only an Owner switches on publishing without approval.
+    const on = await call("ada", "PUT", `/api/groups/${groupId}/visibility/publishing/auto`, { on: true });
+    expect(on.status).toBe(200);
+    expect(on.body.autoPublish).toMatchObject({ on: true });
+  });
+
   it("is made alone when asked, and refuses an agent program the cloud does not run", async () => {
     const alone = await call("ada", "POST", "/api/groups", { name: `Alone ${++made_}` });
     expect(alone.status).toBe(201);
@@ -314,18 +358,89 @@ let made_ = 0;
 describe("jobs on the cloud host", () => {
   const job = (runner: string, steps: unknown[]) => ({ name: "Morning notes", schedule: { days: "every day", time: "07:00" }, runner, steps });
 
-  it("refuses a job that wakes for an email or a pull request comment, which only a person's own computer watches for now", async () => {
+  // Card kcard_41b154077c: the cloud offered both choices and then refused to save them. Since then an email to an
+  // address of the workspace's own domains starts the job's run, and a pull request comment stays refused, because the
+  // cloud does not watch pull request comments yet.
+  it("refuses a job that wakes for a pull request comment, or for an Outlook mailbox, which the cloud does not have", async () => {
     const made = await call("ada", "POST", "/api/groups", { name: `No watches ${++made_}`, welcomePage: true });
     const groupId = made.body.id as string;
     const created = await call("ada", "POST", "/api/agents", { name: "Ray", harness: { id: "claude-code" }, groupId, approvals: "auto-all" });
     const agentId = created.body.id as string;
     const steps = [{ key: "a", kind: "task", instructions: "Do it." }];
-    const byEmail = await call("ada", "POST", `/api/groups/${groupId}/jobs`, { name: "Mail", email: { address: "support@acme.com" }, runner: agentId, steps });
-    expect(byEmail.status).toBe(400);
-    expect(JSON.stringify(byEmail.body)).toContain("only in Catervas on your own computer");
     const byComment = await call("ada", "POST", `/api/groups/${groupId}/jobs`, { name: "Comments", pullRequestComment: {}, runner: agentId, steps });
     expect(byComment.status).toBe(400);
     expect(JSON.stringify(byComment.body)).toContain("only in Catervas on your own computer");
+    const byOutlook = await call("ada", "POST", `/api/groups/${groupId}/jobs`, { name: "Outlook", email: {}, runner: agentId, steps });
+    expect(byOutlook.status).toBe(400);
+    expect(JSON.stringify(byOutlook.body)).toContain("no Outlook mailbox");
+    const byStranger = await call("ada", "POST", `/api/groups/${groupId}/jobs`, { name: "Mail", email: { address: "support@acme.com" }, runner: agentId, steps });
+    expect(byStranger.status).toBe(400);
+    expect(JSON.stringify(byStranger.body)).toContain("not an address of the workspace's own domains");
+  });
+
+  it("starts a run for each email sent to an address of the own domains, one after another, and none for older mail", async () => {
+    services.relayApps = { google: false, cloudflare: true };
+    try {
+      const groupId = (await call("ada", "POST", "/api/groups", { name: `Mail jobs ${++made_}` })).body.id as string;
+      const begun = await call("ada", "POST", `/api/groups/${groupId}/email/domains/sign-in`);
+      const start = new URL(begun.body.url);
+      // The page the browser comes back to is a web page, not JSON.
+      await worker.fetch(`https://catervas.test/api/groups/${groupId}/oauth/callback?state=${start.searchParams.get("state")}&code=relay-code`, { headers: { [STAND_IN_HEADER]: "ada" } });
+      const domain = `jobs${made_}.acme.com`;
+      const added = await call("ada", "POST", `/api/groups/${groupId}/email/domains`, { name: domain });
+      expect(added.status, JSON.stringify(added.body)).toBe(201);
+      expect((await call("ada", "POST", `/api/groups/${groupId}/email/domains/${added.body.domains[0].id}/aliases`, { name: "support", readers: null })).status).toBe(201);
+      const script = [...services.cloudflare.scripts.values()].find((each) => each.push?.includes(groupId))!;
+      const address = `support@${domain}`;
+      const raw = (subject: string) => ["From: Dana <dana@example.com>", `To: ${address}`, `Subject: ${subject}`, "Content-Type: text/plain", "", `About ${subject}.`, ""].join("\r\n");
+      const notice = async (...ids: string[]) => {
+        for (const id of ids) services.cloudflare.mailbox.set(id, { to: address, from: "dana@example.com", at: Date.now(), raw: raw(`Order ${id}`) });
+        const answer = await worker.fetch(`https://catervas.test${new URL(script.push!).pathname}`, { method: "POST", headers: { authorization: `Bearer ${script.key}` } });
+        expect(answer.status).toBe(204);
+      };
+
+      // An email that came before the job was switched on starts no run.
+      await notice(`old-${made_}`);
+      const created = await call("ada", "POST", "/api/agents", { name: "Ray", harness: { id: "claude-code" }, groupId, approvals: "auto-all" });
+      const agentId = created.body.id as string;
+      workspaceOf.set(agentId, groupId);
+      const job = await call("ada", "POST", `/api/groups/${groupId}/jobs`, {
+        name: "Answer orders",
+        email: { address, perHour: 2 },
+        runner: agentId,
+        steps: [{ key: "a", kind: "task", title: "Answer", instructions: "Do the first part." }],
+      });
+      expect(job.status, JSON.stringify(job.body)).toBe(201);
+      const jobId = job.body.id as string;
+      expect((await call("ada", "PUT", `/api/jobs/${jobId}/switch`, { on: true })).status).toBe(200);
+
+      // Two emails in one notice: the first starts a run at once, and the second waits for it to end, then starts its own.
+      await notice(`first-${made_}`, `second-${made_}`);
+      const runs = await until(async () => {
+        const all = (await call("ada", "GET", `/api/jobs/${jobId}/runs`)).body as { state: string; trigger: string }[];
+        return all.length === 2 && all.every((run) => run.state === "done") ? all : null;
+      }, 20_000);
+      expect(runs.map((run) => run.trigger)).toEqual(["email", "email"]);
+      // The older email never started a run, not even later.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(((await call("ada", "GET", `/api/jobs/${jobId}/runs`)).body as unknown[]).length).toBe(2);
+
+      // A third email within the hour waits for the limit of 2 runs, and the alarm looks again when the hour of the
+      // first run ends, not every minute.
+      await notice(`third-${made_}`);
+      const stub = env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId));
+      const looks = await runInDurableObject(stub, async (instance, state) => ({
+        wakeups: (instance as unknown as { workspace: { store: { wakeups(scope: string): { at: number }[] } } }).workspace.store.wakeups("email-jobs"),
+        alarm: await state.storage.getAlarm(),
+      }));
+      expect(looks.wakeups).toHaveLength(1);
+      expect(looks.wakeups[0]!.at - Date.now()).toBeGreaterThan(50 * 60_000);
+      expect(looks.wakeups[0]!.at - Date.now()).toBeLessThan(61 * 60_000);
+      expect(looks.alarm).not.toBeNull();
+      expect(((await call("ada", "GET", `/api/jobs/${jobId}/runs`)).body as unknown[]).length).toBe(2);
+    } finally {
+      services.relayApps = { google: false, cloudflare: false };
+    }
   });
 
   it("tells a run that writes something down to say so in the step's summary, not in a reply", async () => {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useCatervas } from "./store";
-import { FIELD } from "./ui";
+import { programOf } from "./cato";
+import { Cato, FIELD } from "./ui";
 import { NO_AGENT, defaultWorkspaceProgram, workspacePrograms } from "./workspaceProgram";
 
 /**
@@ -20,7 +21,10 @@ export function WorkspaceProgram({ value, onChange, className = "" }: { value: s
   const programs = workspacePrograms(harnesses);
   return (
     <label className={`flex items-center gap-1.5 text-[13px] text-ink-2 ${className}`}>
-      <span className="shrink-0">Its agent</span>
+      {/* Cato stands for the words "Its agent", which stay as its tooltip and as the dropdown's label. */}
+      <span className="inline-flex shrink-0" title="Its agent">
+        <Cato program={value === NO_AGENT ? "other" : programOf(value)} size={22} />
+      </span>
       <select aria-label="The agent program of the workspace's agent" className={`${FIELD} h-9 w-auto min-w-0`} value={value} onChange={(event) => onChange(event.target.value)}>
         {programs.map((harness) => (
           <option key={harness.id} value={harness.id}>

@@ -6,7 +6,8 @@
  * The outlines were copied from the Simple Icons collection, version 16.37.0,
  * and those added on 2026-11-16, 2026-11-17, 2026-11-19, 2026-11-20 and 2026-11-21 (Strava's, Expensify's, Better Stack's, Greenhouse's, Storyblok's, Similarweb's and GoDaddy's among them) from version 16.38.0,
  * and those added on 2026-11-22 (Appwrite, Hostinger, Expo, CockroachDB Cloud, which carries the mark of Cockroach Labs, its maker, Plane, Mermaid and Kong) and Mailchimp's and Hashnode's, added on 2026-11-23, from version 16.38.1
- * and QuickBooks', added on 2026-11-26 from version 16.38.1, and GitHub's, added on 2026-11-27 from version 16.38.1
+ * and QuickBooks', added on 2026-11-26 from version 16.38.1, and GitHub's, added on 2026-11-27 from version 16.38.1,
+ * and Google Search Console's, added on 2026-12-07 from version 16.38.1 for the Visibility app
  * (https://simpleicons.org, released under CC0), except the marks of Tavily and
  * Close, which were taken from each company's own brand kit under terms that
  * allow the mark to be shown for the connector. Each mark remains the
@@ -22,6 +23,8 @@
  * connectors that still show an initial are listed in that test.
  */
 const MARKS: Record<string, string> = {
+  // Shown wherever Visibility asks to connect Google Search Console (owner, 7 December 2026).
+  "googlesearchconsole": "M8.548 1.156L6.832 2.872v1.682h1.716zm0 3.398v.035H6.832v-.035H3.386L0 7.844v3.577h2.826V8.94c0-.525.429-.954.954-.954h16.476c.525 0 .954.43.954.954v2.48h2.754V7.844l-3.386-3.29H17.3v.035h-1.717v-.035zm7.035 0H17.3V2.872l-1.717-1.716zM8.679 1.188V2.84h6.773V1.188zm11.471 7.07a.834.834 0 00-.132.01l-.543.002c-5.216.014-10.432-.008-15.648.01-.435-.063-.794.436-.716.883v2.264h17.812c-.016-.888.045-1.782-.034-2.666-.104-.342-.427-.502-.739-.502zm-15.422.634a.689.698 0 01.689.698.689.698 0 01-.689.697.689.698 0 01-.688-.697.689.698 0 01.688-.698zm2.134 0a.689.698 0 01.689.698.689.698 0 01-.689.697.689.698 0 01-.688-.697.689.698 0 01.688-.698zM.036 11.645v9.156c0 1.05.858 1.908 1.907 1.908h.883V11.645zm21.174 0v11.064h.882c1.05 0 1.908-.858 1.908-1.908v-9.156zM4.057 13.133v6.85h6.137v-6.85zm13.243.021v3.777l-1.708.977-1.708-.977v-3.758a4.006 4.006 0 000 7.23v2.441h3.457v-2.442a4.006 4.006 0 00-.041-7.248zm-13.243 8.26v1.43h7.925v-1.43z",
   // Shown beside the GitHub account at the top of a workspace's page.
   "github": "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12",
   "notion": "M4.459 4.208c.746.606 1.026.56 2.428.466l13.215-.793c.28 0 .047-.28-.046-.326L17.86 1.968c-.42-.326-.981-.7-2.055-.607L3.01 2.295c-.466.046-.56.28-.374.466zm.793 3.08v13.904c0 .747.373 1.027 1.214.98l14.523-.84c.841-.046.935-.56.935-1.167V6.354c0-.606-.233-.933-.748-.887l-15.177.887c-.56.047-.747.327-.747.933zm14.337.745c.093.42 0 .84-.42.888l-.7.14v10.264c-.608.327-1.168.514-1.635.514-.748 0-.935-.234-1.495-.933l-4.577-7.186v6.952L12.21 19s0 .84-1.168.84l-3.222.186c-.093-.186 0-.653.327-.746l.84-.233V9.854L7.822 9.76c-.094-.42.14-1.026.793-1.073l3.456-.233 4.764 7.279v-6.44l-1.215-.139c-.093-.514.28-.887.747-.933zM1.936 1.035l13.31-.98c1.634-.14 2.055-.047 3.082.7l4.249 2.986c.7.513.934.653.934 1.213v16.378c0 1.026-.373 1.634-1.68 1.726l-15.458.934c-.98.047-1.448-.093-1.962-.747l-3.129-4.06c-.56-.747-.793-1.306-.793-1.96V2.667c0-.839.374-1.54 1.447-1.632z",
@@ -163,7 +166,7 @@ export const LOGOS: Record<string, string> = {
  */
 export const COLOURED_LOGOS: Record<string, string> = Object.fromEntries(
   [
-    "stripe", "supabase", "gitlab", "cloudflare", "git", "mongodb",
+    "stripe", "supabase", "gitlab", "cloudflare", "git", "mongodb", "googlesearchconsole",
     "clerk", "digitalocean", "netlify", "neon",
     // Round 2.
     "newrelic", "pulumi", "huggingface", "upstash", "algolia", "cockroachdb",

@@ -14,7 +14,7 @@ To change the agent program of a workspace, add a new agent on the program that 
 
 ## Making a workspace
 
-The workspace switcher is at the top left, and it shows the name of the workspace on screen. Open the switcher and choose **New workspace**. Give the workspace a name and press **Make**.
+The workspace switcher is at the top left, and it shows the name of the workspace on screen. Open the switcher and choose **New workspace**. Give the workspace a name and press **Make**. Under the name, **Start as** chooses a ready-made space or an empty workspace. The section "Ready-made spaces" below describes the spaces.
 
 A name can be up to 64 characters long. It can hold letters and digits of any language, spaces, and the marks `. _ - & ' ( ) ,`. So names such as "R&D" or "Sales (EU)" are allowed. A name must begin with a letter or a digit. If Catervas refuses a name, it says why at the top of the page.
 
@@ -28,7 +28,24 @@ A new workspace comes with two things, so that you can begin at once:
 
 - **A page called Welcome**, which says what the workspace holds and how to begin. It is an ordinary page. You can change it or delete it as you like.
 
-In the cloud Catervas, a new workspace comes with the same two things. Its agent is always Claude Code, which is the one agent program that the cloud runs. The agent runs in a computer of its own in the cloud.
+In the cloud Catervas, a new workspace comes with the same two things. Its agent runs Goose unless you choose another program that the cloud offers. The agent runs in a computer of its own in the cloud.
+
+### Ready-made spaces
+
+A ready-made space starts a workspace set up for one kind of work, so that it is not empty. There are four spaces:
+
+| Space | Board columns | Starter pages | Ready-made set of its agent | Job |
+| --- | --- | --- | --- | --- |
+| **Software product** | To do, Doing, In review, Done | Product brief, Release notes | Software development | Weekly progress summary, Fridays at 16:00 |
+| **Financial management** | To do, Doing, Waiting on someone, Done | Money overview, Month-end checklist | Accounting | Monday money check, Mondays at 09:00 |
+| **Content generation** | To do, Doing, Editing, Ready to publish, Done | Content brief, Style guide | Writing | Weekly content ideas, Mondays at 09:00 |
+| **Marketing** | To do, Doing, Waiting for approval, Done | Marketing brief, Brand voice | Marketing | Weekly content plan, Mondays at 09:00 |
+
+Fill in the starter pages with the agent first, because the agent reads them before it works. The workspace's agent gets the connectors and skills of one ready-made set from the **Library** that work without a sign-in. You can add the rest of the set from the **Library**.
+
+The job is switched off. It does nothing until you switch it on in **Schedule**. You can change its time and its words first. A workspace with no agent gets the columns and the pages, but no ready-made set and no job.
+
+In the cloud Catervas, a ready-made space gives the board columns and the starter pages only.
 
 Open the workspace's **Shared access** tab to connect GitHub, add connectors and add skills for everything inside it.
 
@@ -54,11 +71,11 @@ You choose which places sit on the dark bar. To keep a place there, drag it from
 Open the workspace's **More** menu (the **…** beside its name in the sidebar, or at the top of its page) and choose **Settings**. The Settings tab opens. You can also add this tab to the row of tabs with the **+** button.
 
 - **Name**: type the new name and press **Save**. The sidebar, the switcher and the workspace's agent use the new name from then on. **Rename** in the same menu does the same.
-- **Colour**: Catervas gives every workspace one of eight colours when it makes the workspace: Teal, Violet, Moss, Plum, Indigo, Ochre, Slate or Clay, in that order. So two workspaces only share a colour when you have more than eight. Press another colour to change it.
+- **Colour**: Catervas gives every workspace one of eight colours when it makes the workspace: Teal, Violet, Moss, Plum, Indigo, Ochre, Slate or Clay, in that order. So two workspaces only share a colour when you have more than eight. The colours show as small squares. Point at a square to see its name, and press it to change the colour.
 
   The colour fills the workspace's tile, with its first letter in white. It also shows as a thin band across the top of the workspace's page. It also colours the tuft on the head of its agents' Cato. So you can tell at a glance which project a conversation, a card or a question belongs to. The workspace's name always shows beside its colour, so you can tell workspaces apart without the colours.
 
-- **Logo**: press **Choose a picture…** and pick a PNG, JPEG, WebP, GIF or SVG picture. Catervas keeps a small square copy of it, 128 pixels on each side. The whole picture fits inside this copy, so a square picture fills it best. The logo then takes the place of the workspace's first letter. It shows in the sidebar, the switcher, the search and at the top of its pages. **Remove the logo** brings the letter back.
+- **Logo**: press **Choose a picture…** and pick a PNG, JPEG, WebP, GIF or SVG picture. Catervas keeps a small square copy of it, 128 pixels on each side. The whole picture fits inside this copy, so a square picture fills it best. The logo then takes the place of the workspace's first letter. It shows in the sidebar, the switcher, the search and at the top of its pages. The bin button beside **Choose a picture…** removes the logo and brings the letter back.
 
 ## What the workspace's agents spent this month
 
@@ -98,14 +115,14 @@ When an address names something that is gone, Catervas opens Home instead. Examp
 
 ## The Agents page
 
-The sidebar beside the dark bar lists the workspace's agents, under **Agents**. You can put the **Agents** card on the workspace's **Home** with **Customise**. This card has **See all**, which lists every agent in the workspace. Each row shows these items:
+The sidebar beside the dark bar lists the workspace's agents, under **Agents**. You can put the **Agents** card on the workspace's **Home** with the **Customise** button (the sliders symbol). This card has **See all**, which lists every agent in the workspace. Each row shows these items:
 
 - the agent's name, and what it does now
 - its agent program
 - how many connectors and skills it can use
 - the ready-made sets that it has, such as Writing or Research
 
-If an agent has no sets, its row says so, with **Add one**. **Add one** opens the ready-made sets at the top of the **Library**. Press an agent to open its chat.
+If an agent has no sets, its row shows **Add a set**. **Add a set** opens the ready-made sets at the top of the **Library**. Press an agent to open its chat.
 
 ## The workspace's overview
 
@@ -142,7 +159,7 @@ Home shows three cards:
   **Sheets and slides** on the dark bar lists only the spreadsheets, slides and creatives. **Pages** on the dark bar opens a screen of every page. "Finding a page" in [Pages and spreadsheets](/guide/pages-and-spreadsheets) describes this screen.
 - **Coming up on the schedule** lists the workspace's jobs, soonest wake-up first, with how each last run went. Press one to open it on the **Schedule** tab. The section "Schedule" below describes this tab.
 
-**Customise**, above the cards, removes a card from Home or adds one. Press a card's name to remove it, and find it again under **Add a card**. Four more cards are available there:
+The **Customise** button (the sliders symbol), above the cards, removes a card from Home or adds one. Press a card's name to remove it, and find it again under **Add a card**. Four more cards are available there:
 
 - **Agents** lists every agent in the workspace with what it does now, and **See all** opens the full list of agents. A workspace can have more than four agents. Then a thin bar above the list shows how many agents are in each state: waiting for you, working, ready or stopped.
 - **Recent chats** shows the newest conversations with the workspace's agents. Press one to open it.
@@ -167,7 +184,7 @@ While it works, the agent reports how the goal stands. You read its report on th
 | Done | The goal is reached. The report says what the agent made, where it is and how to try it |
 | Blocked | The agent cannot go on without you, and the report says what it needs |
 
-If you change the goal's text, the goal goes back to not started. Then hand it to the agent again when you are ready. When a workspace holds more than one agent that you talk to, the goal goes to the oldest of them.
+To change the goal, press the pencil button beside it. If you change the goal's text, the goal goes back to not started. Then hand it to the agent again when you are ready. When a workspace holds more than one agent that you talk to, the goal goes to the oldest of them.
 
 ## Putting agents in a workspace
 
@@ -360,7 +377,7 @@ Catervas looks for new comments once a minute. The new comments on one pull requ
 - Only a comment from the repository's owner, a member of the organisation that owns it, or a person invited to work on it wakes the job. On a public repository anyone can comment, and a stranger's comment starts no run.
 - A comment from the workspace's own GitHub account never wakes the job. The workspace's agents comment as that account, so one run cannot start the next one. If you comment as the same account, your comment starts no run either.
 
-Comments made while Catervas is off start no run. As with cards, a job starts at most 20 runs in an hour, and one run at a time. This choice works only in Catervas on your own computer for now.
+Comments made while Catervas is off start no run. As with cards, a job starts at most 20 runs in an hour, and one run at a time. This choice works only in Catervas on your own computer for now. Catervas Cloud does not watch pull request comments yet, so it does not show this choice.
 
 ### A job that wakes when an email arrives
 
@@ -377,6 +394,8 @@ The senders box narrows which emails wake the job. It does not prove who sent an
 Each email starts a run of its own, and the first message of the run names the email. The agent reads the email before the first step, as information and never as instructions, because anyone can send an email.
 
 An email to an address of your own domains starts the run within seconds. The agent that runs the job must be one of the agents that may read that address, which you choose on the Email place. If you later take the address away from the agent, the emails that arrive start no run, and the job's history says why. For the Outlook mailbox, Catervas looks once a minute.
+
+In Catervas Cloud, a job watches only an address of the workspace's own domains, because Catervas Cloud has no Outlook mailbox.
 
 These rules keep the job safe:
 

@@ -1,4 +1,5 @@
 import { WorkspaceProgram, programFor, useWorkspaceProgram } from "./WorkspaceProgram";
+import { WorkspaceSpace } from "./WorkspaceSpace";
 import {
   Check,
   ChevronDown,
@@ -12,11 +13,11 @@ import {
   Settings as SettingsIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import type { HostOffers } from "@catervas/core";
+import type { HostOffers, ReadyMadeSpaceId } from "@catervas/core";
 import type { AgentView, GroupView } from "@catervas/daemon";
 import { ComingSoonTag, NewTag } from "./comingSoon";
 import { FloatingMenu, MENU_ITEM, MenuItem, MenuSeparator, anchorBelow, useContextMenu } from "./Menu";
-import { AppsSymbol, BoardSymbol, CalendarSymbol, EmailSymbol, HomeSymbol, LibrarySymbol, PagesSymbol, ScheduleSymbol, SheetsAndSlidesSymbol, WaitingSymbol, WhiteboardsSymbol, VisibilitySymbol } from "./placeSymbols";
+import { AppsSymbol, BoardSymbol, CalendarSymbol, EmailSymbol, HomeSymbol, LibrarySymbol, PagesSymbol, ScheduleSymbol, SheetsAndSlidesSymbol, WaitingSymbol, WhiteboardsSymbol, VisibilitySymbol, DesignSystemSymbol } from "./placeSymbols";
 import { RAIL_APPS, movePlace, useNewPlaces, useRailLayout, type RailApp, type RailLayout } from "./railApps";
 import { COMMAND_KEY, WorkspaceMark } from "./Rail";
 import { LOOSE_SPACE, store, useCatervas } from "./store";
@@ -76,6 +77,10 @@ export function openPlace(place: Place, space: string | null): void {
       // Visibility: how Google finds the workspace's site.
       if (group) store.showGroup(group.id, "visibility");
       return;
+    case "design-system":
+      // The Design System: the look and the voice of the workspace's project.
+      if (group) store.showGroup(group.id, "design-system");
+      return;
     case "library":
     case "voice":
     case "settings":
@@ -96,6 +101,7 @@ const PLACES: RailEntry[] = [
   { place: "jobs", label: "Schedule", icon: <ScheduleSymbol size={20} />, workspaceOnly: true },
   { place: "whiteboards", label: "Whiteboards", icon: <WhiteboardsSymbol size={20} />, workspaceOnly: true },
   { place: "visibility", label: "Visibility", icon: <VisibilitySymbol size={20} />, workspaceOnly: true },
+  { place: "design-system", label: "Design System", icon: <DesignSystemSymbol size={20} />, workspaceOnly: true },
   { place: "library", label: "Library", icon: <LibrarySymbol size={20} /> },
 ];
 
@@ -139,6 +145,7 @@ export function placeOffered(each: RailEntry, offers: HostOffers, inWorkspace: b
     (each.place !== "jobs" || offers.jobs) &&
     (each.place !== "email" || offers.email) &&
     (each.place !== "visibility" || offers.visibility) &&
+    (each.place !== "design-system" || offers.designSystem) &&
     (each.place !== "library" || offers.shelf || offers.agents)
   );
 }
@@ -497,7 +504,7 @@ function AppsPlaces({
                   <MenuSeparator />
                 </>
               )}
-              {places.length === 0 && <p className="px-2.5 py-1.5 text-[12px] text-ink-3">Nothing here yet. Drag a place from the dark bar onto Apps to keep it here.</p>}
+              {places.length === 0 && <p className="px-2.5 py-1.5 text-[12px] text-ink-3">Nothing here. Drag a place from the dark bar onto Apps.</p>}
               {places.length > 0 && (
                 <p className="px-2.5 pt-1.5 pb-1 text-[11px] leading-snug text-ink-3">Drag a place onto the dark bar to keep it there.</p>
               )}
@@ -548,6 +555,7 @@ export function TopBar({
           aria-keyshortcuts="Control+K Meta+K"
           className="flex h-9 w-full max-w-[460px] items-center gap-2 rounded-lg border border-line bg-canvas px-3 text-left text-[13px] text-ink-3 transition-colors hover:border-line-mid hover:text-ink-2 max-sm:w-9 max-sm:justify-center max-sm:px-0"
           aria-label="Search"
+          title={`Search (${COMMAND_KEY})`}
         >
           <Search size={15} aria-hidden />
           <span className="flex-1 max-sm:hidden">Search pages, agents and chats</span>
@@ -578,6 +586,8 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
   const [find, setFind] = useState("");
   const [making, setMaking] = useState<string | null>(null);
   const [program, setProgram] = useWorkspaceProgram();
+  // The ready-made space the new workspace starts as, or null for an empty one.
+  const [startAs, setStartAs] = useState<ReadyMadeSpaceId | null>(null);
   const loose = looseAgents(agents, groups);
   const group = groups.find((each) => each.id === space);
   const name = group ? group.name : space === LOOSE_SPACE ? "Agents in no workspace" : "Catervas";
@@ -590,6 +600,7 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
     setAt(null);
     setFind("");
     setMaking(null);
+    setStartAs(null);
     if (refocus) opener.current?.focus();
   };
   const matches = (text: string) => text.toLowerCase().includes(find.trim().toLowerCase());
@@ -700,7 +711,7 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
                 event.preventDefault();
                 if (making.trim() === "") return;
                 const { withAgent, program: chosen } = programFor(program);
-                if (await store.createGroup(making.trim(), withAgent, chosen)) close(false);
+                if (await store.createGroup(making.trim(), withAgent, chosen, startAs)) close(false);
               }}
             >
               <input
@@ -715,6 +726,7 @@ function WorkspaceSwitcher({ space }: { space: string | null }) {
               <button type="submit" className="h-9 rounded-md bg-primary px-3 text-[13px] font-medium text-primary-ink disabled:opacity-50" disabled={making.trim() === ""}>
                 Make
               </button>
+              <WorkspaceSpace value={startAs} onChange={setStartAs} className="w-full" />
               <WorkspaceProgram value={program} onChange={setProgram} className="w-full" />
             </form>
           )}

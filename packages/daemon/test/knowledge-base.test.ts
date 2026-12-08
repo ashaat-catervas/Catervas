@@ -295,6 +295,10 @@ describe("the parts, one at a time", () => {
     const at = new Date(2026, 10, 29, 12);
     const line = decisionLine({ id: "kcard_1", title: "Ship it?" }, { choices: ["Yes"], text: "", writer: "Omar" }, at);
     expect(line).toBe("- **29 Nov**, Omar: Ship it? **Yes.** (card kcard_1)");
+    // An answer in the person's own words, with no choice picked, is written as those words.
+    expect(decisionLine({ id: "kcard_2", title: "Ship it?" }, { choices: [], text: "Next week", writer: "Omar" }, at)).toBe(
+      "- **29 Nov**, Omar: Ship it? **Next week.** (card kcard_2)",
+    );
     const once = withDecision("Use when: x. Catervas adds each answered question here by itself.\n", line, at);
     expect(once).toBe(`Use when: x. Catervas adds each answered question here by itself.\n\n## November 2026\n\n${line}\n`);
     expect(withDecision(once, line, at)).toBe(`${once}${line}\n`);

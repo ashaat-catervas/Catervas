@@ -705,7 +705,7 @@ export class JobBook {
     }
     if (input.email) {
       if (!this.host.emailWakeProblem) {
-        throw new CatervasError(400, "A job that wakes when an email arrives works only in Catervas on your own computer for now, because only it has the Email place.");
+        throw new CatervasError(400, "A job that wakes when an email arrives works only where Catervas has the Email place.");
       }
       if (!("groupId" in owner)) throw new CatervasError(400, "Only a workspace's job can wake when an email arrives, because the mailbox belongs to the workspace.");
       const problem = this.host.emailWakeProblem(owner.groupId, input.email, frame.runnerId ?? null);

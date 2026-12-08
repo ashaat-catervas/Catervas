@@ -280,6 +280,24 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/groups/:id/kanban/move-to-workspace": at("group", "settings"),
   // Visibility: everyone in the workspace reads the report and describes the brand; connecting Google and choosing
   // its sites is a connection, like the workspace's other sign-ins.
+  // The Design System (design-system.ts): everyone in the workspace who may change its pages reads and changes its
+  // design systems, makes and deletes them, comments on them and sends a suggestion to its agent.
+  "GET /api/groups/:id/design-systems": at("group", "write"),
+  "GET /api/groups/:id/design-systems/stamp": at("group", "write"),
+  "POST /api/groups/:id/design-systems": at("group", "write"),
+  "GET /api/groups/:id/design-systems/:system": at("group", "write"),
+  "PUT /api/groups/:id/design-systems/:system": at("group", "write"),
+  "DELETE /api/groups/:id/design-systems/:system": at("group", "write"),
+  "PUT /api/groups/:id/design-systems/:system/sections/:section": at("group", "write"),
+  "POST /api/groups/:id/design-systems/:system/entries": at("group", "write"),
+  "PUT /api/groups/:id/design-systems/:system/entries/:entry": at("group", "write"),
+  "PUT /api/groups/:id/design-systems/:system/entries/:entry/place": at("group", "write"),
+  "DELETE /api/groups/:id/design-systems/:system/entries/:entry": at("group", "write"),
+  "POST /api/groups/:id/design-systems/:system/comments": at("group", "write"),
+  "PUT /api/groups/:id/design-systems/:system/comments/:comment": at("group", "write"),
+  "DELETE /api/groups/:id/design-systems/:system/comments/:comment": at("group", "write"),
+  "POST /api/groups/:id/design-systems/:system/ask": at("group", "write"),
+  "GET /api/groups/:id/design-systems/:system/frame/:entry": at("group", "write"),
   "GET /api/groups/:id/visibility": at("group", "write"),
   "GET /api/groups/:id/visibility/report": at("group", "write"),
   "GET /api/groups/:id/visibility/fixes": at("group", "write"),
@@ -288,6 +306,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/groups/:id/visibility/drafts": at("group", "write"),
   "PUT /api/groups/:id/visibility/drafts/limits": at("group", "manage-connections"),
   "PUT /api/groups/:id/visibility/publishing": at("group", "manage-connections"),
+  "PUT /api/groups/:id/visibility/publishing/auto": at("group", "manage-connections"),
   "GET /api/groups/:id/visibility/wordpress": at("group", "write"),
   "POST /api/groups/:id/visibility/wordpress/connect": at("group", "write"),
   "PUT /api/groups/:id/visibility/wordpress/account": at("group", "write"),

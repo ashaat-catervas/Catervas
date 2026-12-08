@@ -136,6 +136,9 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     // Visibility runs in each workspace's object (visibility-cloud.ts). Google's Search Console is signed in through
     // Catervas's sign-in relay, and the route to Claude through the workspace's agent is not offered.
     visibility: true,
+    // The Design System runs in each workspace's object, with the same routes, tools and closed frame as on a person's
+    // own computer (card kcard_aa0d84a057).
+    designSystem: true,
     // The onboarding: each person's answer and checklist, kept for that person (owner, 6 December 2026).
     firstUse: true,
     settings: false,
@@ -603,6 +606,8 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
       }
     }
     if (input.welcomePage) view = await stubOf(spec.id).addWelcomePage(agentName);
+    // A ready-made space's columns and pages, after the Welcome page so that it stays first.
+    if (input.space) view = await stubOf(spec.id).layOutSpace(input.space);
     return reply.code(201).send(agentName ? await stubOf(spec.id).view() : view);
   });
   table.delete<{ Params: { id: string } }>("/api/groups/:id", async (call, reply) => {
@@ -854,6 +859,10 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     );
     table.get<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/device", async (call) =>
       unwrap(await (await agentIn(call.params.id, "manage-connections")).chatGptDeviceStatus()),
+    );
+    // Cancel a ChatGPT sign-in under way, in either way, so that the person can choose another (owner, 7 December 2026).
+    table.delete<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).cancelChatGptSignIn()),
     );
     table.post<{ Params: { id: string } }>("/api/agents/:id/harness/chatgpt/return", async (call) =>
       unwrap(await (await agentIn(call.params.id, "manage-connections")).returnChatGptSignIn((call.body as { address?: unknown } | undefined)?.address)),

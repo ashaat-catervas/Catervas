@@ -5,6 +5,10 @@ import { mayManagePeople } from "./people";
 import { store, useCatervas } from "./store";
 import { Terminal } from "./Terminal";
 import { Button } from "./ui";
+import { COLOURED_LOGOS } from "./logos";
+
+/** Claude's own mark, beside the words of a button that uses a Claude subscription. */
+const CLAUDE_MARK = <img src={COLOURED_LOGOS["claude-docs"]} alt="" width={14} height={14} aria-hidden />;
 
 /**
  * Which model account a cloud agent thinks with: the workspace's model key, or one person's own Claude
@@ -82,7 +86,7 @@ function ClaudeModelAccount({ agent }: { agent: AgentView }) {
       )}
 
       {owner && account.subscriptionsOffered && claudeCode && account.uses === "workspace-key" && !asking && (
-        <Button onClick={() => setAsking(true)}>Use my Claude subscription</Button>
+        <Button icon={CLAUDE_MARK} onClick={() => setAsking(true)}>Use my Claude subscription</Button>
       )}
 
       {owner && claudeCode && account.uses === "subscription" && !mine && !asking && (
@@ -111,11 +115,11 @@ function ClaudeModelAccount({ agent }: { agent: AgentView }) {
       {owner && account.uses === "subscription" && !asking && (
         <div className="flex flex-wrap gap-2">
           {mine && (
-            <Button variant={account.signedIn === true ? "plain" : "primary"} onClick={() => setSigningIn(true)}>
+            <Button variant={account.signedIn === true ? "plain" : "primary"} icon={CLAUDE_MARK} onClick={() => setSigningIn(true)}>
               Sign in to Claude
             </Button>
           )}
-          {!mine && claudeCode && <Button onClick={() => setAsking(true)}>Use my subscription instead</Button>}
+          {!mine && claudeCode && <Button icon={CLAUDE_MARK} onClick={() => setAsking(true)}>Use my subscription instead</Button>}
           <Button variant="quiet" disabled={switching} onClick={() => void choose("workspace-key")}>
             Use the workspace's key instead
           </Button>
@@ -134,21 +138,29 @@ function ClaudeModelAccount({ agent }: { agent: AgentView }) {
   );
 }
 
-/**
- * Which model account a cloud agent on Goose thinks with (owner, 5 December 2026): the workspace's model key, a
- * person's own OpenRouter account, whose key Catervas keeps outside the agent's computer, or a person's own ChatGPT
- * plan, which Goose signs in to itself inside the agent's computer.
- */
 /** How often the panel asks whether the person typed the device code on OpenAI's page. */
 const CHATGPT_DEVICE_CHECK_MS = 3000;
 
 /** The words of the ChatGPT sign-in with a device code, kept together so that the tests can read them. */
 export const CHATGPT_DEVICE_WORDS = {
-  waiting: (name: string) => `Catervas checks every few seconds. When OpenAI accepts the code, ${name} starts again on your ChatGPT plan. The code works for 15 minutes.`,
+  copyAndOpen: "Copy the code and open OpenAI",
+  copied: "The code is copied. Paste it on OpenAI's page and approve.",
+  waiting: (name: string) => `This page notices by itself when OpenAI accepts the code, and ${name} starts again on your ChatGPT plan. The code works for 15 minutes.`,
+  // OpenAI refuses the code until the person switched this on: the owner's sign-in in production failed this way
+  // on 7 December 2026, while the words sat in small grey text under the code. So it is the first step now.
   switchOn:
-    "If OpenAI says that this sign-in is not allowed, switch on device code sign-in in ChatGPT's settings, under Security, and start again. You can also sign in with the browser instead.",
+    "First time only: in ChatGPT, open Settings, then Security, and switch on device code sign-in. On a ChatGPT Business or Enterprise plan, an admin of the ChatGPT workspace switches it on in its permissions.",
+  notAllowed: "If OpenAI's page says that this sign-in is not allowed, this setting is still off.",
 };
 
+/**
+ * Which model account a cloud agent on Goose thinks with (owner, 5 December 2026): the workspace's model key, a
+ * person's own OpenRouter account, whose key Catervas keeps outside the agent's computer, or a person's own ChatGPT
+ * plan, which Goose signs in to itself inside the agent's computer.
+ *
+ * Every choice stays on screen while a ChatGPT sign-in is under way, and each sign-in has a Cancel button: until
+ * 8 December 2026 a click on one sign-in hid the others and left the person in it (owner, 7 December 2026).
+ */
 function GooseModelAccount({ agent }: { agent: AgentView }) {
   const { me, people, keys } = useCatervas();
   const groupId = agent.group?.id ?? null;
@@ -157,8 +169,9 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
     if (groupId && !keys[groupId]) void store.loadKeys(groupId);
   }, [groupId, keys]);
   const [address, setAddress] = useState("");
-  const [starting, setStarting] = useState(false);
+  const [starting, setStarting] = useState<"device" | "browser" | "cancel" | null>(null);
   const [sent, setSent] = useState(false);
+  const [copied, setCopied] = useState(false);
   const account = agent.modelAccount ?? { uses: "workspace-key", person: null, signedIn: null, email: null, waitingForSignIn: false, subscriptionsOffered: false };
   const owner = agent.group ? mayManagePeople(people[agent.group.id]) : false;
   const mine = account.person?.id === me?.personId;
@@ -168,17 +181,38 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
   const [deviceProblem, setDeviceProblem] = useState<string | null>(null);
 
   async function startChatGpt() {
-    setStarting(true);
+    setStarting("browser");
     setSent(false);
+    setDeviceProblem(null);
     await store.cloudChatGptSignIn(agent.id);
-    setStarting(false);
+    setStarting(null);
   }
 
   async function startChatGptDevice() {
-    setStarting(true);
+    setStarting("device");
     setDeviceProblem(null);
+    setCopied(false);
     await store.cloudChatGptDevice(agent.id);
-    setStarting(false);
+    setStarting(null);
+  }
+
+  async function cancel() {
+    setStarting("cancel");
+    setDeviceProblem(null);
+    await store.cloudChatGptCancel(agent.id);
+    setStarting(null);
+    setSent(false);
+    setCopied(false);
+  }
+
+  /** One click copies the code and opens OpenAI's page, so that the person only pastes it there. */
+  function copyAndOpen(code: string, page: string) {
+    // The copy is asked for first, while the click still counts: opening a tab can end that.
+    void navigator.clipboard?.writeText(code).then(
+      () => setCopied(true),
+      () => setCopied(false),
+    );
+    window.open(page, "_blank", "noopener,noreferrer");
   }
 
   // While a code waits to be typed on OpenAI's page, Catervas asks how it stands every few seconds.
@@ -190,6 +224,8 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
     }, CHATGPT_DEVICE_CHECK_MS);
     return () => clearInterval(timer);
   }, [agent.id, device]);
+
+  const busy = starting !== null;
 
   return (
     <div className="space-y-3 text-[13px]">
@@ -209,17 +245,21 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
 
       {!owner && <p className="text-ink-3">Only an Owner of the workspace can change this.</p>}
 
-      {owner && !underWay && !device && (
+      {owner && (
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => void store.openRouterSignIn(agent.id)}>Sign in with OpenRouter</Button>
-          <Button disabled={starting} aria-busy={starting} onClick={() => void startChatGptDevice()}>
-            Sign in with ChatGPT
+          <Button
+            variant={underWay || device ? "plain" : "primary"}
+            disabled={busy}
+            aria-busy={starting === "device"}
+            onClick={() => void startChatGptDevice()}
+          >
+            {device ? "Get a new ChatGPT code" : "Sign in with ChatGPT"}
           </Button>
-          <Button variant="quiet" disabled={starting} onClick={() => void startChatGpt()}>
-            Sign in with ChatGPT in the browser instead
+          <Button disabled={busy} onClick={() => void store.openRouterSignIn(agent.id)}>
+            Sign in with OpenRouter
           </Button>
           {account.uses !== "workspace-key" && (
-            <Button variant="quiet" onClick={() => void store.chooseModelAccount(agent.id, "workspace-key")}>
+            <Button variant="quiet" disabled={busy} onClick={() => void store.chooseModelAccount(agent.id, "workspace-key")}>
               Use the workspace's key instead
             </Button>
           )}
@@ -230,18 +270,26 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
 
       {owner && device && (
         <div className="notice space-y-2 px-3 py-3">
-          <p>
-            1.{" "}
-            <a href={device.verificationUrl} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-2">
-              Open OpenAI's sign-in page
-            </a>{" "}
-            and sign in to your ChatGPT account.
+          <p className="font-medium">1. {CHATGPT_DEVICE_WORDS.switchOn}</p>
+          <p className="flex flex-wrap items-center gap-3">
+            <span>2.</span>
+            <span className="font-mono text-[18px] font-semibold tracking-[0.15em]" aria-label="Your ChatGPT code">
+              {device.userCode}
+            </span>
+            <Button variant="primary" onClick={() => copyAndOpen(device.userCode, device.verificationUrl)}>
+              {CHATGPT_DEVICE_WORDS.copyAndOpen}
+            </Button>
           </p>
-          <p className="flex flex-wrap items-center gap-2">
-            2. Type this code there: <span className="font-mono text-[18px] font-semibold tracking-[0.15em]">{device.userCode}</span>
+          <p role="status">
+            3. {copied ? CHATGPT_DEVICE_WORDS.copied : "Sign in to ChatGPT on OpenAI's page, type this code there and approve."}
           </p>
           <p className="text-ink-2">{CHATGPT_DEVICE_WORDS.waiting(agent.name)}</p>
-          <p className="text-[12px] text-ink-3">{CHATGPT_DEVICE_WORDS.switchOn}</p>
+          <p className="text-[12px] text-ink-2">{CHATGPT_DEVICE_WORDS.notAllowed} You can also sign in with the browser instead.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="quiet" disabled={busy} onClick={() => void cancel()}>
+              Cancel
+            </Button>
+          </div>
         </div>
       )}
 
@@ -289,9 +337,28 @@ function GooseModelAccount({ agent }: { agent: AgentView }) {
           ) : (
             <p role="status" className="text-ink-2">Waking {agent.name} and getting the ChatGPT sign-in page…</p>
           )}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="quiet" disabled={starting === "cancel"} onClick={() => void cancel()}>
+              Cancel
+            </Button>
+          </div>
         </div>
+      )}
+
+      {owner && !underWay && (
+        <p className="text-[12px] text-ink-3">
+          The ChatGPT code does not work for you?{" "}
+          <button
+            type="button"
+            disabled={busy}
+            className="underline underline-offset-2 disabled:opacity-50"
+            onClick={() => void startChatGpt()}
+          >
+            Sign in with ChatGPT in the browser instead
+          </button>
+          , which needs one address copied back.
+        </p>
       )}
     </div>
   );
 }
-

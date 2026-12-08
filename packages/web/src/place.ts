@@ -14,7 +14,8 @@ import type { GlobalSection } from "./globalSettings";
 export type Place =
   | { page: "agents"; agentId: string; sessionId: string | null; tab?: AgentTab }
   | { page: "agent-list" }
-  | { page: "groups"; groupId: string; tab: string }
+  /** `designSystem` is the design system open in the Design System's library, when one is. */
+  | { page: "groups"; groupId: string; tab: string; designSystem?: string }
   | { page: "item"; groupId: string; itemId: string }
   | { page: "board"; boardId: string }
   | { page: "deleted"; groupId?: string }
@@ -30,6 +31,7 @@ export interface Whereabouts {
   selectedSession: Record<string, string | null>;
   selectedGroupId: string | null;
   workspaceTab: string;
+  openDesignSystem?: string | null;
   selectedItem: { groupId: string; itemId: string } | null;
   selectedBoardId: string | null;
   agentTab?: AgentTab;
@@ -42,7 +44,7 @@ export interface Whereabouts {
 }
 
 /** Every tab a workspace's page can have, as `WorkspaceTab` in `store.ts` lists them. */
-const WORKSPACE_TABS = ["overview", "list", "goal", "board", "email", "jobs", "activity", "pages", "files", "whiteboards", "visibility", "items", "access", "members", "keys", "settings"];
+const WORKSPACE_TABS = ["overview", "list", "goal", "board", "email", "jobs", "activity", "pages", "files", "whiteboards", "visibility", "design-system", "items", "access", "members", "keys", "settings"];
 
 const PAGES_ALONE = new Set(["home", "waiting", "library", "discord", "voice"]);
 
@@ -66,7 +68,11 @@ export function shownPlace(state: Whereabouts): Place | null {
     const tab = state.agentTab;
     return { page: "agents", agentId: state.selectedAgentId, sessionId, ...(tab && tab !== "chat" && { tab }) };
   }
-  if (state.page === "groups") return state.selectedGroupId ? { page: "groups", groupId: state.selectedGroupId, tab: state.workspaceTab } : null;
+  if (state.page === "groups") {
+    if (!state.selectedGroupId) return null;
+    const system = state.workspaceTab === "design-system" && state.openDesignSystem ? { designSystem: state.openDesignSystem } : {};
+    return { page: "groups", groupId: state.selectedGroupId, tab: state.workspaceTab, ...system };
+  }
   if (state.page === "item") return state.selectedItem ? { page: "item", ...state.selectedItem } : null;
   if (state.page === "board") return state.selectedBoardId ? { page: "board", boardId: state.selectedBoardId } : null;
   if (state.page === "deleted") return state.selectedGroupId ? { page: "deleted", groupId: state.selectedGroupId } : { page: "deleted" };
@@ -123,7 +129,9 @@ export function placeToOpen(
         (tab !== "email" || known.offers.email) &&
         (tab !== "activity" || known.offers.activity) &&
         (tab !== "goal" || known.offers.agents);
-      return { page: "groups", selectedGroupId: place.groupId, workspaceTab: offeredTab ? tab : "overview" };
+      // A design system that was deleted since is not known here: the Design System then shows its library instead.
+      const system = offeredTab && tab === "design-system" && place.designSystem ? { openDesignSystem: place.designSystem } : {};
+      return { page: "groups", selectedGroupId: place.groupId, workspaceTab: offeredTab ? tab : "overview", ...system };
     }
     case "item": {
       const group = known.groups.find((each) => each.id === place.groupId);

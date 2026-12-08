@@ -49,7 +49,7 @@ import { FOLDER_TONE, MAKE_TONE, WHITEBOARD_TONE } from "./itemIcon";
 import { BoardSymbol, ScheduleSymbol } from "./placeSymbols";
 import { SIGN_OUT_ADDRESS } from "./cloudWords";
 import { Button, Cato, FIELD, Logo, ROW, rowTone, Seal, StatusDot, statusOf, ThemeChoiceControl } from "./ui";
-import { AccountChoice, ImportQuestion, WhereQuestion, type Where } from "./Welcome";
+import { AccountChoice, HarnessLogo, ImportQuestion, WhereQuestion, type Where } from "./Welcome";
 import { FolderTree, NameForm as RenameForm } from "./Folders";
 import { PageTree, setPageOpen, SidebarHeading } from "./PageTree";
 import { pageTrail } from "./pageTree";
@@ -403,6 +403,7 @@ const PLACE_HEADINGS: Record<Place, string> = {
   jobs: "Schedule",
   whiteboards: "Whiteboards",
   visibility: "Visibility",
+  "design-system": "Design System",
   library: "Library",
   voice: "Voice",
   settings: "Settings",
@@ -1201,43 +1202,30 @@ export function NewAgent({
                 <Cato program="brand" size={16} className="mt-0.5 shrink-0" />
                 <span>
                   <span className="block font-medium">New agent</span>
-                  <span className="block text-[12px] text-ink-3">Uses this workspace's accounts.</span>
                 </span>
               </button>}
               <button role="menuitem" className={CHOICE} onClick={() => setMaking("page")}>
                 <FileText size={16} aria-hidden className={`mt-0.5 ${MAKE_TONE.page}`} />
-                <span>
-                  <span className="block font-medium">New page</span>
-                  <span className="block text-[12px] text-ink-3">Writing its agents can read and change.</span>
-                </span>
+                <span className="font-medium">New page</span>
               </button>
               <button role="menuitem" className={CHOICE} onClick={() => setMaking("spreadsheet")}>
                 <Sheet size={16} aria-hidden className={`mt-0.5 ${MAKE_TONE.spreadsheet}`} />
-                <span>
-                  <span className="block font-medium">New spreadsheet</span>
-                  <span className="block text-[12px] text-ink-3">A table its agents can read and fill in.</span>
-                </span>
+                <span className="font-medium">New spreadsheet</span>
               </button>
               <button role="menuitem" className={CHOICE} onClick={() => setMaking("slides")}>
                 <GalleryVerticalEnd size={16} aria-hidden className={`mt-0.5 ${MAKE_TONE.slides}`} />
-                <span>
-                  <span className="block font-medium">New slides</span>
-                  <span className="block text-[12px] text-ink-3">A deck to present, which its agents can make and change.</span>
-                </span>
+                <span className="font-medium">New slides</span>
               </button>
               <button role="menuitem" className={CHOICE} onClick={() => setMaking("creative")}>
                 <ImageIcon size={16} aria-hidden className={`mt-0.5 ${MAKE_TONE.creative}`} />
                 <span>
                   <span className="block font-medium">New creative</span>
-                  <span className="block text-[12px] text-ink-3">An advert or a social post, at the size it needs.</span>
+                  <span className="block text-[12px] text-ink-3">An advert or a social post.</span>
                 </span>
               </button>
               <button role="menuitem" className={CHOICE} onClick={() => setMaking("folder")}>
                 <FolderPlus size={16} aria-hidden className={`mt-0.5 ${FOLDER_TONE}`} />
-                <span>
-                  <span className="block font-medium">New folder</span>
-                  <span className="block text-[12px] text-ink-3">For sorting its spreadsheets, slides and creatives.</span>
-                </span>
+                <span className="font-medium">New folder</span>
               </button>
             </div>
           ) : (making === "page" || making === "spreadsheet" || making === "slides" || making === "creative" || making === "folder") && group ? (
@@ -1322,9 +1310,10 @@ export function NewAgent({
               {!refusedHere && usable.map((harness) => (
                 <button
                   key={harness.id}
-                  className="flex h-8 pointer-coarse:h-11 w-full items-center justify-between rounded-md px-3 text-left text-[13px] transition-colors hover:bg-hover"
+                  className="flex h-8 pointer-coarse:h-11 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors hover:bg-hover"
                   onClick={() => (choices.askWhere ? setAsking(harness) : create(harness.id, "docker", false))}
                 >
+                  <HarnessLogo harness={harness} size={22} />
                   <span className="font-medium">{harness.name}</span>
                 </button>
               ))}
@@ -1360,7 +1349,7 @@ export function NewAgent({
               )}
               {group && !refusedHere && (
                 <p className="px-3 pt-2 pb-1 text-[12px] text-ink-3">
-                  The agent is made in the workspace “{group.name}” and stays in it.
+                  It stays in “{group.name}”.
                 </p>
               )}
               {!refusedHere && usable.some((harness) => accounts.some((account) => account.harnessId === harness.id)) && (

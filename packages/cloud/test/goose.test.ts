@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { STAND_IN_HEADER } from "../../daemon/src/sockets.js";
@@ -154,7 +154,7 @@ describe("Goose in the cloud", () => {
     expect(box.disk.home.has(".goose/config/chatgpt_codex/tokens.json")).toBe(true);
     const started = box.starts.at(-1)!.env;
     expect(started.GOOSE_PROVIDER).toBe("chatgpt_codex");
-    expect(started.GOOSE_MODEL).toBe("gpt-5.5");
+    expect(started.GOOSE_MODEL).toBe("gpt-5.6-sol");
     expect(started.ANTHROPIC_API_KEY).toBeUndefined();
   });
 
@@ -196,7 +196,111 @@ describe("Goose in the cloud", () => {
     expect(view.modelAccount.chatgptDevice ?? null).toBeNull();
     expect(box.disk.home.has(".goose/config/chatgpt_codex/tokens.json")).toBe(true);
     expect(box.starts.at(-1)!.env.GOOSE_PROVIDER).toBe("chatgpt_codex");
-    expect(box.starts.at(-1)!.env.GOOSE_MODEL).toBe("gpt-5.5");
+    expect(box.starts.at(-1)!.env.GOOSE_MODEL).toBe("gpt-5.6-sol");
+  });
+
+  // On 7 December 2026 the owner clicked one ChatGPT sign-in in production, and every other choice disappeared.
+  it("cancels a browser sign-in, tells Goose to stop waiting, and lets the person start again", async () => {
+    const group = (await call("POST", "/api/groups", { name: "Goose cancel" })).body.id as string;
+    const made = await call("POST", "/api/agents", { name: "Cass", harness: { id: "goose" }, groupId: group });
+    expect((await call("POST", `/api/agents/${made.body.id}/harness/chatgpt`)).status).toBe(200);
+    const box = boxOf(made.body.id);
+    const cancelled = await call("DELETE", `/api/agents/${made.body.id}/harness/chatgpt`);
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+    expect(cancelled.body).toEqual({ cancelled: true });
+    expect(box.signInReturns.at(-1)).toMatch(/^\/auth\/callback\?error=cancelled/);
+    // Goose's late refusal of the cancelled attempt leaves no failure behind and does not end the next attempt.
+    for (let tries = 0; tries < 40 && box.finishSignIn !== null; tries++) await new Promise((resolve) => setTimeout(resolve, 25));
+    let view = (await call("GET", `/api/agents/${made.body.id}`)).body;
+    expect(view.modelAccount.chatgptSignIn ?? null).toBeNull();
+    expect(view.modelAccount.uses).toBe("workspace-key");
+    const again = await call("POST", `/api/agents/${made.body.id}/harness/chatgpt`);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    view = (await call("GET", `/api/agents/${made.body.id}`)).body;
+    expect(view.modelAccount.chatgptSignIn).toEqual({ page: again.body.page });
+    expect((await call("DELETE", `/api/agents/${made.body.id}/harness/chatgpt`)).status).toBe(200);
+    // Nothing under way: the cancel says so.
+    expect((await call("DELETE", `/api/agents/${made.body.id}/harness/chatgpt`)).body).toEqual({ cancelled: false });
+  });
+
+  it("ends a browser sign-in when the person asks for a code instead, and a code when they choose another account", async () => {
+    const group = (await call("POST", "/api/groups", { name: "Goose switch" })).body.id as string;
+    const made = await call("POST", "/api/agents", { name: "Swen", harness: { id: "goose" }, groupId: group });
+    expect((await call("POST", `/api/agents/${made.body.id}/harness/chatgpt`)).status).toBe(200);
+    const coded = await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/device`);
+    expect(coded.status, JSON.stringify(coded.body)).toBe(200);
+    const box = boxOf(made.body.id);
+    expect(box.signInReturns.at(-1)).toMatch(/error=cancelled/);
+    let view = (await call("GET", `/api/agents/${made.body.id}`)).body;
+    expect(view.modelAccount.chatgptSignIn ?? null).toBeNull();
+    expect(view.modelAccount.chatgptDevice).toMatchObject({ userCode: "WXYZ-1234" });
+
+    // A new browser sign-in ends the code, in the container too.
+    expect((await call("POST", `/api/agents/${made.body.id}/harness/chatgpt`)).status).toBe(200);
+    expect(box.chatgptDevice).toBeNull();
+    view = (await call("GET", `/api/agents/${made.body.id}`)).body;
+    expect(view.modelAccount.chatgptDevice ?? null).toBeNull();
+
+    // A code, then the cancel: the code is forgotten in the container.
+    expect((await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/device`)).status).toBe(200);
+    expect(box.chatgptDevice).toBe("waiting");
+    expect((await call("DELETE", `/api/agents/${made.body.id}/harness/chatgpt`)).body).toEqual({ cancelled: true });
+    expect(box.chatgptDevice).toBeNull();
+    expect((await call("GET", `/api/agents/${made.body.id}`)).body.modelAccount.chatgptDevice ?? null).toBeNull();
+  });
+
+  // Until 8 December 2026 every refusal to start a code read as "switch on device code sign-in".
+  it("says why a code did not start, and asks to switch on device codes only when OpenAI does not offer them", async () => {
+    const group = (await call("POST", "/api/groups", { name: "Goose refusal" })).body.id as string;
+    const made = await call("POST", "/api/agents", { name: "Rae", harness: { id: "goose" }, groupId: group });
+    // A first code wakes the agent's computer; the next start of a code is refused.
+    expect((await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/device`)).status).toBe(200);
+    const box = boxOf(made.body.id);
+    box.chatgptDeviceRefusal = { error: "OpenAI did not start the sign-in (530)." };
+    const passing = await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/device`);
+    expect(passing.status).toBe(502);
+    expect(JSON.stringify(passing.body)).toContain("(530)");
+    expect(JSON.stringify(passing.body)).not.toContain("Security");
+    box.chatgptDeviceRefusal = { error: "OpenAI does not offer the device code for this sign-in.", off: true };
+    const off = await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/device`);
+    expect(JSON.stringify(off.body)).toContain("under Security");
+  });
+
+  it("finishes a code by itself at the half-minute look, once, even when two panels ask at the same moment", async () => {
+    const group = (await call("POST", "/api/groups", { name: "Goose look" })).body.id as string;
+    const made = await call("POST", "/api/agents", { name: "Lou", harness: { id: "goose" }, groupId: group });
+    expect((await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/device`)).status).toBe(200);
+    const box = boxOf(made.body.id);
+    const startsBefore = box.starts.length;
+    box.chatgptDevice = "done";
+    // Nobody has the settings open: the agent's own look notices the approval.
+    expect(await runDurableObjectAlarm(env.AGENTS.get(env.AGENTS.idFromName(made.body.id)))).toBe(true);
+    for (let tries = 0; tries < 200 && box.starts.length === startsBefore; tries++) await new Promise((resolve) => setTimeout(resolve, 25));
+    let view = (await call("GET", `/api/agents/${made.body.id}`)).body;
+    expect(view.modelAccount.uses).toBe("chatgpt");
+    expect(view.modelAccount.chatgptDevice ?? null).toBeNull();
+
+    // A second code, and two panels that ask at once after the approval: the agent starts again only once.
+    expect((await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/device`)).status).toBe(200);
+    const again = box.starts.length;
+    box.chatgptDevice = "done";
+    const answers = await Promise.all([1, 2].map(() => call("GET", `/api/agents/${made.body.id}/harness/chatgpt/device`)));
+    expect(answers.map((each) => each.body.status).sort()).toEqual(["done", "none"]);
+    for (let tries = 0; tries < 200 && box.starts.length === again; tries++) await new Promise((resolve) => setTimeout(resolve, 25));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(box.starts.length).toBe(again + 1);
+    view = (await call("GET", `/api/agents/${made.body.id}`)).body;
+    expect(view.modelAccount.uses).toBe("chatgpt");
+  });
+
+  it("answers a question about a cancelled code with nothing, not with a failure", async () => {
+    const group = (await call("POST", "/api/groups", { name: "Goose quiet" })).body.id as string;
+    const made = await call("POST", "/api/agents", { name: "Quin", harness: { id: "goose" }, groupId: group });
+    expect((await call("POST", `/api/agents/${made.body.id}/harness/chatgpt/device`)).status).toBe(200);
+    expect((await call("DELETE", `/api/agents/${made.body.id}/harness/chatgpt`)).body).toEqual({ cancelled: true });
+    expect((await call("GET", `/api/agents/${made.body.id}/harness/chatgpt/device`)).body).toEqual({ status: "none" });
+    const activity = JSON.stringify((await call("GET", `/api/agents/${made.body.id}`)).body);
+    expect(activity).not.toContain("lost the code");
   });
 
   it("says plainly when Goose stopped waiting for the address", async () => {

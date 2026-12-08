@@ -57,6 +57,7 @@ export {
   type SkillCatalogEntry,
 } from "./catalog.js";
 export { ECOSYSTEMS, chosenEcosystem, ecosystemHeading, type Ecosystem, type EcosystemOffer } from "./ecosystems.js";
+export { READY_MADE_SPACES, layOutSpace, readyMadeSpace, type ReadyMadeSpace } from "./ready-made-spaces.js";
 export { Store, type HarnessAccount } from "./store.js";
 export {
   LoggedUsage,
@@ -86,6 +87,7 @@ export type { MailAddress, MailAttachment, MailFolder, MailMessage, MailSummary 
 export type { PictureType, WorkspaceFileSummary } from "./files.js";
 export type { FieldInfo, RecordInfo, TableRead } from "./tables.js";
 export { WORKSPACE_CONNECTOR } from "./workspace-mcp.js";
+export { type DesignComment, type DesignEntry, type DesignLibraryView, type DesignSection, type DesignSystemSummary, type DesignSystemView } from "./design-system.js";
 export { WHITEBOARD_CONNECTOR, setWhiteboardAskWait } from "./whiteboard-mcp.js";
 export { JOBS_CONNECTOR, JOB_QUESTION, JOB_LIMITS, type JobLimits, type JobRunView, type JobStatus, type EffortLevels } from "./job-runs.js";
 export { JobSave, RUN_RESULT_WORDS, type JobAccessNeed, type JobDetail, type JobRunEntry, type JobSummary, type RunResult } from "./job-book.js";

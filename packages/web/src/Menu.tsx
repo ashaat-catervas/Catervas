@@ -377,3 +377,6 @@ export function AgentMenuButton({
     </>
   );
 }
+
+/** The symbol of each tab of an agent's page, the same in its tab row as in its menu. */
+export const AGENT_TAB_ICONS = TAB_ICONS;

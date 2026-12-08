@@ -104,6 +104,12 @@ export interface VisibilityDraft extends Omit<VisibilityDraftRecord, "groupId"> 
 export interface DraftsView {
   limits: { perDay: number; waiting: number };
   publishing: PublishingSettings & { githubConnected: boolean; wordpressSite: string | null };
+  /**
+   * Whether the workspace's agent may publish blog posts without a person's approval, and who switched it on (owner,
+   * 7 December 2026). Off unless a person switches it on under Settings; the agent then publishes with that person's
+   * WordPress account, or opens the pull request in their name.
+   */
+  autoPublish: { on: boolean; by: string | null; at: number | null };
   /** Blog drafts asked for today, on this computer's clock, and drafts that wait for a person's choice. */
   blogToday: number;
   waitingNow: number;
@@ -125,6 +131,7 @@ export const DraftDetailsInput = z.object({
   description: z.string().trim().max(300, "Keep the description to at most 300 characters."),
   slug: z.union([z.literal(""), z.string().trim().toLowerCase().max(80, "Keep the address to at most 80 characters.").regex(SLUG, "Write the address in small letters, numbers and dashes, such as fresh-sourdough-portland.")]),
 });
+export const AutoPublishInput = z.object({ on: z.boolean() });
 export const DraftLimitsInput = z.object({
   perDay: z.number().int().min(0).max(10),
   waiting: z.number().int().min(1).max(20),
@@ -272,13 +279,13 @@ export class VisibilityDrafts {
    * A person presses Publish on a blog draft. With the GitHub way, Visibility opens a pull request that adds the post
    * as one Markdown file, under the workspace's GitHub account, and names the person as the author. It never merges.
    */
-  async publish(groupId: string, draftId: string, who: { id: string; name: string }): Promise<DraftsView> {
+  async publish(groupId: string, draftId: string, who: { id: string; name: string }, agentName?: string): Promise<DraftsView> {
     const person = who.name;
     const record = this.record(groupId, draftId);
     if (record.kind !== "blog") throw new CatervasError(400, "Only a blog post is published. Approve a drafted change instead.");
     if (record.state !== "draft") throw new CatervasError(400, record.state === "in-review" ? "This post already has a pull request." : "Only a written draft can be published.");
     const settings = this.publishing(groupId);
-    if (settings.way === "wordpress") return this.publishToWordPress(groupId, record, who);
+    if (settings.way === "wordpress") return this.publishToWordPress(groupId, record, who, agentName);
     if (settings.way !== "github" || !settings.repo) throw new CatervasError(400, "Choose where posts go first, under Settings in Visibility.");
     const account = this.publisher?.accountOf(groupId);
     if (!this.publisher || !account) throw new CatervasError(400, "Connect GitHub to the workspace first, with the GitHub button at the top of the workspace.");
@@ -312,7 +319,9 @@ export class VisibilityDrafts {
       message: `Add the blog post "${record.title}"`,
       title: `Blog post: ${record.title}`,
       body: [
-        `${person} pressed Publish on this post in Visibility, in Catervas, and is its author. The workspace's GitHub account opened this pull request for them.`,
+        agentName
+          ? `The workspace's agent ${agentName} wrote this post and published it from Visibility, in Catervas, because ${person} switched on publishing without approval. The workspace's GitHub account opened this pull request.`
+          : `${person} pressed Publish on this post in Visibility, in Catervas, and is its author. The workspace's GitHub account opened this pull request for them.`,
         "",
         `The post answers: "${record.fix.subject}".`,
         "",
@@ -320,9 +329,10 @@ export class VisibilityDrafts {
       ].join("\n"),
     });
     const at = this.now();
-    const changed: VisibilityDraftRecord = { ...record, state: "in-review", prRepo: settings.repo, prNumber: opened.number, prUrl: opened.url, publishedBy: person, publishedAt: at, checkedAt: at, note: null, changedBy: person, changedAt: at };
+    const by = agentName ?? person;
+    const changed: VisibilityDraftRecord = { ...record, state: "in-review", prRepo: settings.repo, prNumber: opened.number, prUrl: opened.url, publishedBy: by, publishedAt: at, checkedAt: at, note: null, changedBy: by, changedAt: at };
     this.store.putVisibilityDraft(changed);
-    this.markFix(groupId, changed, "approved", person);
+    this.markFix(groupId, changed, "approved", by);
     return this.view(groupId);
   }
 
@@ -330,17 +340,53 @@ export class VisibilityDrafts {
    * Publish to WordPress with the account of the person who pressed Publish, so that WordPress names them as the
    * author. The post is live at once; a refusal leaves the draft as it was and says WordPress's reason.
    */
-  private async publishToWordPress(groupId: string, record: VisibilityDraftRecord, who: { id: string; name: string }): Promise<DraftsView> {
+  private async publishToWordPress(groupId: string, record: VisibilityDraftRecord, who: { id: string; name: string }, agentName?: string): Promise<DraftsView> {
     if (!this.wordpress) throw new CatervasError(400, "This Catervas cannot publish to WordPress.");
     if (!record.pageId || !this.items.summaries(groupId).some((item) => item.id === record.pageId)) throw new CatervasError(400, "The page of this draft was deleted. Bring it back from Deleted pages first.");
     if (!SLUG.test(record.slug)) throw new CatervasError(400, "Give the post an address first, with Change the title and address.");
     const markdown = this.items.readPage(groupId, record.pageId).markdown.trim();
     const made = await this.wordpress.publish(groupId, who.id, { title: record.title, description: record.description, slug: record.slug, markdown });
     const at = this.now();
-    const published: VisibilityDraftRecord = { ...record, state: "published", liveUrl: made.link, publishedBy: who.name, publishedAt: at, note: null, changedBy: who.name, changedAt: at };
+    const by = agentName ?? who.name;
+    const published: VisibilityDraftRecord = { ...record, state: "published", liveUrl: made.link, publishedBy: by, publishedAt: at, note: null, changedBy: by, changedAt: at };
     this.store.putVisibilityDraft(published);
-    this.markFix(groupId, published, "shipped", who.name);
+    this.markFix(groupId, published, "shipped", by);
     return this.view(groupId);
+  }
+
+  /** Switch publishing without approval on or off. The person who switches it on is the one the agent publishes as. */
+  setAutoPublish(groupId: string, body: unknown, who: { id: string; name: string }): DraftsView {
+    const { on } = AutoPublishInput.parse(body);
+    this.store.setVisibilityAutoPublish(groupId, on ? { personId: who.id, personName: who.name, onAt: this.now() } : null);
+    return this.view(groupId);
+  }
+
+  /**
+   * The agent publishes a written blog post with publish_visibility_draft. Only where a person switched on publishing
+   * without approval; the post then goes out as that person's, as if they had pressed Publish, and the record says
+   * that the agent did it.
+   */
+  async publishForAgent(caller: { groupId: string; agentName: string }, args: unknown): Promise<Record<string, unknown>> {
+    const { draft } = z.object({ draft: z.string().trim().min(1) }).parse(args);
+    const on = this.store.visibilityAutoPublish(caller.groupId);
+    if (!on) {
+      throw new CatervasError(
+        403,
+        "Publishing without approval is off in this workspace, so a person presses Publish on each post under Blog drafts in Visibility. Tell the person the post is ready to read. A person can switch publishing without approval on under Settings in Visibility.",
+      );
+    }
+    const view = await this.publish(caller.groupId, draft, { id: on.personId, name: on.personName }, caller.agentName);
+    const done = view.drafts.find((each) => each.id === draft);
+    return {
+      published: true,
+      state: done?.state ?? null,
+      pullRequest: done?.prUrl ?? null,
+      liveUrl: done?.liveUrl ?? null,
+      note:
+        done?.state === "in-review"
+          ? "Visibility opened a pull request with the post. It goes live when someone merges it; Catervas never merges it. Give the person its link."
+          : "The post is live. Give the person its address.",
+    };
   }
 
   /**
@@ -387,6 +433,10 @@ export class VisibilityDrafts {
     return {
       limits: this.limits(groupId),
       publishing: { ...this.publishing(groupId), githubConnected: this.publisher?.accountOf(groupId) != null, wordpressSite: this.store.visibilityWordPressSite(groupId)?.siteUrl ?? null },
+      autoPublish: (() => {
+        const on = this.store.visibilityAutoPublish(groupId);
+        return { on: on !== undefined, by: on?.personName ?? null, at: on?.onAt ?? null };
+      })(),
       blogToday: records.filter((draft) => draft.kind === "blog" && localDay(draft.askedAt) === today).length,
       waitingNow: records.filter((draft) => draft.state === "asked" || draft.state === "draft").length,
       drafts,
@@ -399,7 +449,7 @@ export class VisibilityDrafts {
   }
 
   /** A person asks the workspace's agent to draft a fix, with a card given to the agent. */
-  ask(groupId: string, fixId: string, body: unknown, person: { id: string; name: string } | null): DraftsView {
+  ask(groupId: string, fixId: string, body: unknown, person: { id: string; name: string } | null, byAgent?: string): DraftsView {
     const { kind } = DraftAskInput.parse(body);
     const fix = this.fixes(groupId).find((each) => each.id === fixId);
     if (!fix) throw new CatervasError(404, "This fix is no longer in Visibility's list. Open the Fixes tab again to see the list as it is now.");
@@ -429,10 +479,14 @@ export class VisibilityDrafts {
         );
       }
     }
-    const agent = this.chatAgent(groupId);
-    if (!agent) throw new CatervasError(400, "This workspace has no agent to write the draft. Add an agent to the workspace first.");
     const id = newId("vdraft");
-    const card = this.kanban.addCard(groupId, { title: cardTitle(kind, fix), description: cardText(id, kind, fix), assignee: agent.id, labels: ["Visibility"] }, null, null, person?.id ?? null);
+    // The agent that starts a draft itself writes it at once, so no card asks it to.
+    let card: { id: string } | null = null;
+    if (byAgent === undefined) {
+      const agent = this.chatAgent(groupId);
+      if (!agent) throw new CatervasError(400, "This workspace has no agent to write the draft. Add an agent to the workspace first.");
+      card = this.kanban.addCard(groupId, { title: cardTitle(kind, fix), description: cardText(id, kind, fix), assignee: agent.id, labels: ["Visibility"] }, null, null, person?.id ?? null);
+    }
     const { kind: fixKind, siteUrl, subject, title, why, evidence } = fix;
     this.store.putVisibilityDraft({
       id,
@@ -441,12 +495,12 @@ export class VisibilityDrafts {
       kind,
       state: "asked",
       fix: { kind: fixKind, siteUrl, subject, title, why, evidence },
-      cardId: card.id,
+      cardId: card?.id ?? null,
       pageId: null,
       title: "",
       description: "",
       slug: "",
-      askedBy: person?.name ?? "Owner",
+      askedBy: byAgent ?? person?.name ?? "Owner",
       askedAt: this.now(),
       writtenBy: null,
       writtenAt: null,
@@ -499,7 +553,9 @@ export class VisibilityDrafts {
       note:
         checks.problems.length > 0
           ? "The draft is saved, and the person sees it under Blog drafts with these problems. Fix one only when you can with facts that the site or the workspace's pages prove, and then call save_visibility_draft again with the same draft id. Never add words, facts or repetition to reach a number: a short true post is better than a long one. Otherwise leave the draft as it is and say in your reply why the problems stay."
-          : "The draft is saved. The person reads it under Blog drafts in Visibility, with every sentence that holds a number, a quotation or a claim listed for them to check. Do not publish anything: only the person chooses.",
+          : saved.kind === "blog" && this.store.visibilityAutoPublish(caller.groupId)
+            ? "The draft is saved. A person switched on publishing without approval, so you may publish it with publish_visibility_draft once every fact in it is one that the site or the workspace's pages prove. Leave it for the person when you are not sure."
+            : "The draft is saved. The person reads it under Blog drafts in Visibility, with every sentence that holds a number, a quotation or a claim listed for them to check. Do not publish anything: only the person chooses.",
     };
   }
 
