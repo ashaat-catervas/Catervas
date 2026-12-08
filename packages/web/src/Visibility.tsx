@@ -8,7 +8,8 @@ import { FixesTab, TopFixes } from "./VisibilityFixes";
 import { BlogDraftsTab, DraftLimits, PublishSettings } from "./VisibilityDrafts";
 import { LinksTab } from "./VisibilityLinks";
 import { call, CLAUDE_AGENT, when, type AiReport, type AiView } from "./visibilityApi";
-import type { GroupView } from "@catervas/daemon";
+import type { AgentView, GroupView } from "@catervas/daemon";
+import { VisibilityHero } from "./VisibilityHome";
 import { mayManagePeople, type Members } from "./people";
 import { store, useCatervas } from "./store";
 import { Button, ConfirmButton, FIELD } from "./ui";
@@ -126,7 +127,7 @@ export function openVisibilitySettings(groupId: string): void {
   store.showGroup(groupId, "visibility");
 }
 
-export function VisibilityApp({ group, people }: { group: GroupView; people: Members | undefined }) {
+export function VisibilityApp({ group, people, members }: { group: GroupView; people: Members | undefined; members: AgentView[] }) {
   const [view, setView] = useState<View | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [step, setStep] = useState<Step | null>(null);
@@ -170,6 +171,23 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
     setView(next);
     setProblem(null);
   };
+  // The message box to the workspace's agent leads the dashboard, and the first open too, as the agent can help set up.
+  const hero = (
+    <VisibilityHero
+      members={members}
+      base={base}
+      stamp={`${view.refresh.lastSuccessAt}-${view.ai?.lastRunAt}-${view.brand?.name}`}
+      brandName={view.brand?.name ?? null}
+      workspaceName={group.name}
+      openRouter={view.ai ? view.ai.canAsk : null}
+      googleSites={view.sites.length}
+      onSettings={() => {
+        setStep(null);
+        setTab("settings");
+      }}
+      onProblem={setProblem}
+    />
+  );
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 text-[13px]">
@@ -178,7 +196,12 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
           {problem}
         </p>
       )}
-      {shown === "list" && <SetupList view={view} owner={owner} groupName={group.name} onStep={setStep} />}
+      {shown === "list" && (
+        <>
+          {hero}
+          <SetupList view={view} owner={owner} groupName={group.name} onStep={setStep} />
+        </>
+      )}
       {shown === "connect" && (
         <ConnectGoogle
           view={view}
@@ -226,7 +249,7 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
           <nav role="tablist" aria-label="Visibility" className="flex gap-1 overflow-x-auto border-b border-line pb-2">
             {(
               [
-                ["overview", "Overview"],
+                ["overview", "Dashboard"],
                 ["google", "Google"],
                 ...(view.ai ? ([["ai", "AI answers"]] as const) : []),
                 ["fixes", "Fixes"],
@@ -246,6 +269,7 @@ export function VisibilityApp({ group, people }: { group: GroupView; people: Mem
               </button>
             ))}
           </nav>
+          {tab === "overview" && hero}
           {tab === "fixes" ? (
             <FixesTab base={base} groupId={group.id} stamp={`${view.refresh.lastSuccessAt}-${view.ai?.lastRunAt}`} onProblem={setProblem} />
           ) : tab === "links" ? (

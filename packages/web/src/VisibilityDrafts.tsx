@@ -99,6 +99,8 @@ async function connectWordPress(base: string, onProblem: (words: string) => void
 export interface DraftsView {
   limits: { perDay: number; waiting: number };
   publishing: Publishing;
+  /** Whether the agent may publish posts without a person's approval, and who switched it on. */
+  autoPublish: { on: boolean; by: string | null; at: number | null };
   blogToday: number;
   waitingNow: number;
   drafts: Draft[];
@@ -464,6 +466,27 @@ export function PublishSettings({ base, groupId, owner, onProblem }: { base: str
         <Button variant="plain" disabled={form === null} onClick={save}>
           Save where posts go
         </Button>
+      )}
+      {view.publishing.way !== null && form === null && (
+        <label className="flex items-start gap-2 border-t border-line pt-3">
+          <input
+            type="checkbox"
+            className="mt-1"
+            disabled={!owner}
+            checked={view.autoPublish.on}
+            onChange={(event) =>
+              void call<DraftsView>("PUT", `${base}/publishing/auto`, { on: event.target.checked }).then(setView, (error: Error) => onProblem(error.message))
+            }
+          />
+          <span>
+            <span className="font-medium text-ink">Let the agent publish posts without approval</span>
+            <span className="block text-[12px] text-ink-3">
+              {view.autoPublish.on
+                ? `On since ${view.autoPublish.by ?? "a person"} switched it on. The agent publishes each post it writes in ${view.autoPublish.by ?? "that person"}'s name, as if they pressed Publish.`
+                : "Off: a person presses Publish on each post. When on, the agent publishes the posts it writes, in your name."}
+            </span>
+          </span>
+        </label>
       )}
       {view.publishing.way === "wordpress" && wordpress && form === null && (
         <div className="space-y-2 border-t border-line pt-3">
