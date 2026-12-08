@@ -136,8 +136,9 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     // Visibility runs in each workspace's object (visibility-cloud.ts). Google's Search Console is signed in through
     // Catervas's sign-in relay, and the route to Claude through the workspace's agent is not offered.
     visibility: true,
-    // The Design System comes to the cloud later (card kcard_aa0d84a057).
-    designSystem: false,
+    // The Design System runs in each workspace's object, with the same routes, tools and closed frame as on a person's
+    // own computer (card kcard_aa0d84a057).
+    designSystem: true,
     // The onboarding: each person's answer and checklist, kept for that person (owner, 6 December 2026).
     firstUse: true,
     settings: false,
