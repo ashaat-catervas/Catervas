@@ -46,7 +46,7 @@ The list on the left shows the twelve sections. A green dot means that a section
 | Shadows | Each shadow, drawn on a light and a dark card. |
 | Strokes | Each line width and style, drawn on a box. |
 | Components | The building blocks, such as buttons and cards, running live. |
-| Animations | How things move, with their timing. |
+| Animations | How things move: the speeds and easings of small movements, such as a press or a hover, and animations with their timing. |
 | Mockups | Whole screens, which the agent writes or you lay out from components. |
 | Communication style | How the product talks to its users: from "few words and more symbols" to "explain everything fully", its tone, words to use and avoid, and examples. |
 | Assets | Logos, icons, pictures and fonts. |
@@ -66,6 +66,16 @@ To change an item, press it. To delete it, press it, then press **Delete** at th
 To change the order of a section, drag an item to a new place. You can also select an item and press **Alt** with an arrow key.
 
 To add assets, drop files on the dashed box in **Assets**, or press **Choose files**. The Design System keeps SVG, PNG, JPEG, GIF and WebP pictures and WOFF, TTF and OTF fonts of up to 2 MB. A font that you add is used in the type samples and in every preview.
+
+## Speeds and easings for small movements
+
+A speed is how long a small movement takes, such as 120ms for a button that you press. An easing is how the movement starts and stops, such as fast at first and slow at the end. Your agent uses them for every hover, press and other small movement, so that the whole project moves in the same way.
+
+1. Open **Animations**.
+2. Press **Add speed** or **Add easing**.
+3. Fill in the name, the duration or the easing, and when to use it. Then press **Save**.
+
+A speed takes a time, such as `120ms` or `0.2s`. An easing takes a name, such as `ease-out`, or a curve, such as `cubic-bezier(0.2, 0, 0, 1)`. Each card shows the name that the agent's code uses, such as `var(--ds-motion-fast)`. Point at a card to see the movement. It does not move when your computer asks for less motion.
 
 ## Seeing components, animations and screens
 

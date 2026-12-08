@@ -43,6 +43,43 @@ export const sectionInfo = (id: DesignSection) => SECTIONS.find((section) => sec
 
 export const CODE_SECTIONS: DesignSection[] = ["components", "animations", "mockups"];
 
+/** An Animations item that is a speed or an easing for small movements, kept as a CSS variable, not code (design-system.ts). */
+export type MotionKind = "speed" | "easing";
+
+export function motionKindOf(entry: Pick<DesignEntry, "section" | "data">): MotionKind | null {
+  if (entry.section !== "animations") return null;
+  return entry.data.kind === "speed" || entry.data.kind === "easing" ? entry.data.kind : null;
+}
+
+/** Whether an item is code that runs in a closed frame: a component, a mockup, or an animation that is not a speed or an easing. */
+export function isCodeEntry(entry: Pick<DesignEntry, "section" | "data">): boolean {
+  return CODE_SECTIONS.includes(entry.section) && motionKindOf(entry) === null;
+}
+
+/** A speed's or an easing's CSS variable, as the daemon writes it: "fast" is --ds-motion-fast and "ease out" is --ds-ease-out. */
+export function motionVariable(kind: MotionKind, slug: string): string {
+  const word = kind === "speed" ? "motion" : "ease";
+  const rest = slug.startsWith(`${word}-`) ? slug.slice(word.length + 1) : kind === "speed" && slug.startsWith("speed-") ? slug.slice(6) : slug;
+  return `--ds-${word}-${rest}`;
+}
+
+/** An easing as the four numbers of a cubic Bézier curve, for drawing it, or null for steps and other shapes. */
+export function easingCurve(value: string): [number, number, number, number] | null {
+  const named: Record<string, [number, number, number, number]> = {
+    linear: [0, 0, 1, 1],
+    ease: [0.25, 0.1, 0.25, 1],
+    "ease-in": [0.42, 0, 1, 1],
+    "ease-out": [0, 0, 0.58, 1],
+    "ease-in-out": [0.42, 0, 0.58, 1],
+  };
+  const words = value.trim().toLowerCase();
+  if (named[words]) return named[words];
+  const match = /^cubic-bezier\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)$/.exec(words);
+  if (!match) return null;
+  const numbers = match.slice(1).map(Number) as [number, number, number, number];
+  return numbers.every((each) => Number.isFinite(each)) ? numbers : null;
+}
+
 /** Whether a section holds nothing yet. */
 export function isEmpty(view: DesignSystemView, section: DesignSection): boolean {
   if (section === "overview" || section === "voice") return Object.keys(view.sections[section].data).length === 0 && view.sections[section].notes === "";
