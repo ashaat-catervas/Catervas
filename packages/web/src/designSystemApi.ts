@@ -1,6 +1,6 @@
-import type { DesignComment, DesignEntry, DesignSection, DesignSystemView } from "@catervas/daemon";
+import type { DesignComment, DesignEntry, DesignLibraryView, DesignSection, DesignSystemSummary, DesignSystemView } from "@catervas/daemon";
 
-export type { DesignComment, DesignEntry, DesignSection, DesignSystemView };
+export type { DesignComment, DesignEntry, DesignLibraryView, DesignSection, DesignSystemSummary, DesignSystemView };
 
 /** One call to the daemon for the Design System's screens: the answer, or an error with the daemon's plain words. */
 export async function call<T>(method: string, route: string, body?: unknown): Promise<T> {

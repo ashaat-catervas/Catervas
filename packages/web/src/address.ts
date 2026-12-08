@@ -17,6 +17,7 @@ import type { GlobalSection } from "./globalSettings";
  * | Every agent                        | `/agents`                                       |
  * | An agent, on a tab, in a chat      | `/agents/ag_1`, `/agents/ag_1/skills`, `?conversation=ses_1` |
  * | A workspace, on a tab              | `/workspaces/grp_1`, `/workspaces/grp_1/board`  |
+ * | One design system of the library   | `/workspaces/grp_1/design-system/dsy_1`         |
  * | A page, spreadsheet or design      | `/workspaces/grp_1/items/page_1`                |
  * | A workspace's deleted pages        | `/workspaces/grp_1/deleted`                     |
  * | A whiteboard                       | `/whiteboards/brd_1`                            |
@@ -43,6 +44,7 @@ export function addressOf(place: Place): string {
       return `/agents/${part(place.agentId)}${tab}${conversation}`;
     }
     case "groups":
+      if (place.tab === "design-system" && place.designSystem) return `/workspaces/${part(place.groupId)}/design-system/${part(place.designSystem)}`;
       return `/workspaces/${part(place.groupId)}${place.tab === "overview" ? "" : `/${part(place.tab)}`}`;
     case "item":
       return `/workspaces/${part(place.groupId)}/items/${part(place.itemId)}`;
@@ -89,6 +91,7 @@ export function placeAt(pathname: string, search = ""): Place | null {
     if (parts.length === 2) return { page: "groups", groupId: second!, tab: "overview" };
     if (parts.length === 3) return third === "deleted" ? { page: "deleted", groupId: second! } : { page: "groups", groupId: second!, tab: third! };
     if (parts.length === 4 && third === "items") return { page: "item", groupId: second!, itemId: fourth! };
+    if (parts.length === 4 && third === "design-system") return { page: "groups", groupId: second!, tab: "design-system", designSystem: fourth! };
     return null;
   }
   if (first === "whiteboards" && parts.length === 2) return { page: "board", boardId: second! };

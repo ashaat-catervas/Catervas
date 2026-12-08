@@ -37,6 +37,11 @@ describe("a reload opens the place that was open", () => {
 
   it("opens the goal from an address kept when it was on the tab of the team", () => {
     expect(placeToOpen({ page: "groups", groupId: "grp_1", tab: "goal" }, known)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "goal" });
+    // One design system of the Design System's library is a place of its own, and only on that tab.
+    const system = shownPlace(shown({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "design-system", openDesignSystem: "dsy_1" }));
+    expect(system).toEqual({ page: "groups", groupId: "grp_1", tab: "design-system", designSystem: "dsy_1" });
+    expect(placeToOpen(system, known)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "design-system", openDesignSystem: "dsy_1" });
+    expect(shownPlace(shown({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "board", openDesignSystem: "dsy_1" }))).toEqual({ page: "groups", groupId: "grp_1", tab: "board" });
     expect(placeToOpen({ page: "groups", groupId: "grp_1", tab: "team" }, known)).toEqual({ page: "groups", selectedGroupId: "grp_1", workspaceTab: "goal" });
     // Where agents are not offered there is no goal tab, and the workspace opens on its overview.
     const noAgents = { ...known, offers: { ...known.offers, agents: false } };

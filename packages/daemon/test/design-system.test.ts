@@ -1,6 +1,9 @@
 import fs from "node:fs";
+import path from "node:path";
+import Database from "better-sqlite3";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { designCss, FRAME_POLICY, slugOf, type DesignComment, type DesignEntry, type DesignSystemView } from "../src/design-system.js";
+import { designCss, FRAME_POLICY, slugOf, type DesignComment, type DesignEntry, type DesignLibraryView, type DesignSystemSummary, type DesignSystemView } from "../src/design-system.js";
+import { DESIGN_LIBRARY_STEP, Store } from "../src/store.js";
 import { isDesignSystemToolName } from "../src/manager.js";
 import { startDaemon, WORKSPACE_CONNECTOR, type AgentView, type GroupView } from "../src/index.js";
 import { WORKSPACE_TEXT } from "../src/workspace-mcp.js";
@@ -13,7 +16,10 @@ let launch: GroupView;
 let agent: AgentView;
 let server: { url: string; headers: { name: string; value: string }[] };
 
-const base = () => `/api/groups/${launch.id}/design-system`;
+/** The first design system, which the agent's first write makes. */
+let systemId: string;
+const library = () => `/api/groups/${launch.id}/design-systems`;
+const base = () => `${library()}/${systemId}`;
 
 /** Call a workspace tool as the agent's harness would. A refusal comes back as `{ error }`. */
 async function tool(name: string, args: Record<string, unknown>): Promise<{ data?: Record<string, unknown>; error?: string }> {
@@ -71,11 +77,12 @@ describe("the Design System's tools", () => {
     expect(WORKSPACE_TEXT.instructions()).toContain("Before you design a site, app or screen: read_design_system");
   });
 
-  it("say which sections are empty and give the link, before anything is written", async () => {
+  it("say that there is no design system yet, and give the link to the library, before anything is written", async () => {
     const { data } = await tool("read_design_system", {});
-    expect(data!.emptySections).toHaveLength(12);
-    expect(data!.nextStep).toMatch(/first make it here as a mockup with write_design_system/);
+    expect(data!.designSystems).toEqual([]);
+    expect(data!.nextStep).toMatch(/no design system yet.*make one first with write_design_system/);
     expect((data!.open as { link: string }).link).toBe(`[Open the Design System](/workspaces/${launch.id}/design-system)`);
+    expect((await client.call<DesignLibraryView>("GET", library())).systems).toEqual([]);
   });
 
   it("fill a section's fields and notes, and add and change items by name", async () => {
@@ -85,6 +92,12 @@ describe("the Design System's tools", () => {
       fields: { name: "Launch", summary: "A tool to plan rocket launches.", personality: ["calm", "exact"] },
     });
     expect(overview.data!.saved).toEqual(["Overview fields"]);
+    // The first write made the workspace's first design system, which takes the overview's name.
+    const made = overview.data!.system as { id: string; name: string };
+    systemId = made.id;
+    expect(made).toEqual({ id: expect.stringMatching(/^dsy_/), name: "Launch" });
+    expect(overview.data!.created).toMatch(/A new design system "Launch" was made/);
+    expect((overview.data!.open as { link: string }).link).toBe(`[Open Launch in the Design System](/workspaces/${launch.id}/design-system/${systemId})`);
     // While sections are empty, the answer names them and says to fill them when the person asked for the whole design system.
     expect(overview.data!.nextStep).toMatch(/fill each section in emptySections too: Colours, Typography/);
     const colours = await tool("write_design_system", {
@@ -225,9 +238,9 @@ describe("people in the app", () => {
   });
 
   it("see a new stamp after any change, so the screen knows to read again", async () => {
-    const before = (await client.call<{ stamp: number }>("GET", `${base()}/stamp`)).stamp;
+    const before = (await client.call<{ stamp: number }>("GET", `${library()}/stamp`)).stamp;
     await client.call("PUT", `${base()}/sections/voice`, { data: { density: 2, tone: "Warm", use: ["you"] } });
-    const after = (await client.call<{ stamp: number }>("GET", `${base()}/stamp`)).stamp;
+    const after = (await client.call<{ stamp: number }>("GET", `${library()}/stamp`)).stamp;
     expect(after).toBeGreaterThan(before);
     const view = await client.call<DesignSystemView>("GET", base());
     expect(view.sections.voice.data).toEqual({ density: 2, tone: "Warm", use: ["you"] });
@@ -241,6 +254,120 @@ describe("people in the app", () => {
     const screen = after.entries.find((entry) => entry.name === "Start screen")!;
     expect((screen.data.canvas as { placed: unknown[] }).placed).toEqual([]);
     expect(after.comments.some((comment) => comment.target === button.id)).toBe(false);
+  });
+});
+
+describe("the library of design systems", () => {
+  let second: DesignSystemSummary;
+
+  it("lists each design system as a card, with its colours and what it holds", async () => {
+    const shown = await client.call<DesignLibraryView>("GET", library());
+    expect(shown.agent).toBe("alice");
+    expect(shown.systems).toHaveLength(1);
+    expect(shown.systems[0]).toMatchObject({ id: systemId, name: "Launch", summary: "A tool to plan rocket launches.", colours: ["#ffffff", "#14161a"] });
+    expect(shown.systems[0]!.counts.colours).toBe(2);
+    expect(shown.systems[0]!.filled).toBeGreaterThanOrEqual(8);
+  });
+
+  it("makes a new, empty design system with a name of its own, and refuses a name that is taken", async () => {
+    second = await client.call<DesignSystemSummary>("POST", library(), {});
+    expect(second).toMatchObject({ name: "Design system", colours: [], filled: 0, counts: {}, createdBy: "Owner" });
+    const third = await client.call<DesignSystemSummary>("POST", library(), {});
+    expect(third.name).toBe("Design system 2");
+    expect((await raw("POST", library(), { name: "launch" })).status).toBe(409);
+    const renamed = await client.call<DesignSystemSummary>("PUT", `${library()}/${third.id}`, { name: "Marketing site" });
+    expect(renamed.name).toBe("Marketing site");
+    const view = await client.call<DesignSystemView>("GET", `${library()}/${third.id}`);
+    expect(view.system).toEqual({ id: third.id, name: "Marketing site" });
+    expect(view.entries).toEqual([]);
+    expect((await client.call<DesignLibraryView>("GET", library())).systems.map((each) => each.name)).toEqual(["Launch", "Design system", "Marketing site"]);
+  });
+
+  it("keeps each design system's items, values and previews apart", async () => {
+    const red = await client.call<DesignEntry>("POST", `${library()}/${second.id}/entries`, { section: "colours", name: "Paper", data: { light: "#ff0000" } });
+    const card = await client.call<DesignEntry>("POST", `${library()}/${second.id}/entries`, { section: "components", name: "Card", data: { html: "<div>card</div>" } });
+    expect(red.name).toBe("Paper");
+    const html = await (await raw("GET", `${library()}/${second.id}/frame/${card.id}`)).text();
+    expect(html).toContain("--ds-color-paper: #ff0000;");
+    expect(html).not.toContain("#ffffff");
+    // A preview is served only from its own design system.
+    expect((await raw("GET", `${base()}/frame/${card.id}`)).status).toBe(404);
+    expect((await raw("DELETE", `${base()}/entries/${card.id}`)).status).toBe(404);
+    const first = await client.call<DesignSystemView>("GET", base());
+    expect(first.entries.find((entry) => entry.name === "Paper")!.data.light).toBe("#ffffff");
+  });
+
+  it("makes the Overview's name and the design system's name one and the same", async () => {
+    await client.call("PUT", `${library()}/${second.id}/sections/overview`, { data: { name: "Mobile app", summary: "The phone app." } });
+    const view = await client.call<DesignSystemView>("GET", `${library()}/${second.id}`);
+    expect(view.system.name).toBe("Mobile app");
+    expect(view.sections.overview.data).toMatchObject({ name: "Mobile app", summary: "The phone app." });
+    await client.call("PUT", `${library()}/${second.id}`, { name: "Phone app" });
+    expect((await client.call<DesignSystemView>("GET", `${library()}/${second.id}`)).sections.overview.data.name).toBe("Phone app");
+  });
+
+  it("asks an agent to name the design system once there are several, reads the first without a name, and makes one only when asked", async () => {
+    const refused = await tool("write_design_system", { section: "spacing", items: [{ name: "Tiny", value: "2px" }] });
+    expect(refused.error).toMatch(/several design systems: "Launch" \(dsy_.*\), "Phone app".*Say which one with system/);
+    const named = await tool("write_design_system", { system: "phone app", section: "spacing", items: [{ name: "Tiny", value: "2px" }] });
+    expect(named.data).toMatchObject({ system: { id: second.id, name: "Phone app" }, saved: ["Tiny"] });
+    const unknown = await tool("write_design_system", { system: "Watch app", section: "spacing", items: [{ name: "Tiny", value: "2px" }] });
+    expect(unknown.error).toMatch(/no design system "Watch app".*create true/);
+    const made = await tool("write_design_system", { system: "Watch app", create: true, section: "colours", items: [{ name: "Ink", light: "#000000" }] });
+    expect(made.data).toMatchObject({ system: { name: "Watch app" }, created: expect.stringMatching(/Watch app/), saved: ["Ink"] });
+    const read = await tool("read_design_system", {});
+    expect(read.data!.system).toMatchObject({ id: systemId, name: "Launch" });
+    expect((read.data!.designSystems as { name: string }[]).map((each) => each.name)).toEqual(["Launch", "Phone app", "Marketing site", "Watch app"]);
+    const other = await tool("read_design_system", { system: second.id, section: "spacing" });
+    expect(other.data!.items).toEqual([expect.objectContaining({ name: "Tiny", value: "2px" })]);
+  });
+
+  it("sends a request about one design system to the agent, naming it", async () => {
+    const sent = await client.call<{ cardId: string }>("POST", `${library()}/${second.id}/ask`, { text: "Add a dark look." });
+    const card = await client.call<{ description: string }>("GET", `/api/groups/${launch.id}/kanban/cards/${sent.cardId}`);
+    expect(card.description).toContain(`system "${second.id}"`);
+    expect(card.description).toContain(`/workspaces/${launch.id}/design-system/${second.id}`);
+  });
+
+  it("deletes a design system with everything in it, and leaves the others", async () => {
+    await client.call("POST", `${library()}/${second.id}/comments`, { target: "section:colours", text: "Too red." });
+    await client.call("DELETE", `${library()}/${second.id}`);
+    expect((await raw("GET", `${library()}/${second.id}`)).status).toBe(404);
+    const names = (await client.call<DesignLibraryView>("GET", library())).systems.map((each) => each.name);
+    expect(names).toEqual(["Launch", "Marketing site", "Watch app"]);
+    expect((await client.call<DesignSystemView>("GET", base())).entries.length).toBeGreaterThan(3);
+  });
+});
+
+describe("a workspace's design system from before the library", () => {
+  it("becomes the first design system of its library, once, with its items and comments", () => {
+    const file = path.join(tempHome(), "catervas.db");
+    new Store(file).close();
+    const db = new Database(file);
+    expect(DESIGN_LIBRARY_STEP).toBeGreaterThan(0);
+    db.prepare(`INSERT INTO groups (id, owner_id, name, spec, created_at) VALUES (?, ?, ?, ?, ?)`).run("grp_a", "owner", "Alpha", JSON.stringify({ id: "grp_a" }), 1);
+    db.prepare(`INSERT INTO design_system_sections (group_id, section, notes, data, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?)`).run("grp_a", "overview", "", JSON.stringify({ name: "Alpha look", summary: "Old." }), 5, "Owner");
+    db.prepare(`INSERT INTO design_system_entries (id, group_id, section, name, position, data, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run("dse_1", "grp_a", "colours", "Ink", 1, JSON.stringify({ light: "#000" }), 7, "alice");
+    db.prepare(
+      `INSERT INTO design_system_comments (id, group_id, target, parent_id, kind, text, x, y, author, by_agent, state, created_at, closed_at, closed_by, card_id) VALUES (?, ?, ?, NULL, 'comment', ?, NULL, NULL, 'Owner', 0, 'open', 3, NULL, NULL, NULL)`,
+    ).run("dsc_1", "grp_a", "dse_1", "Darker?");
+    db.pragma(`user_version = ${DESIGN_LIBRARY_STEP}`);
+    db.close();
+
+    const check = () => {
+      const store = new Store(file);
+      expect(store.designSystems("grp_a")).toEqual([{ id: "dsy_grp_a", name: "Alpha look", position: 1, created_at: 3, created_by: null }]);
+      expect(store.designSystemEntries("grp_a", "dsy_grp_a").map((row) => row.id)).toEqual(["dse_1"]);
+      expect(store.designSystemComments("grp_a", "dsy_grp_a").map((row) => row.id)).toEqual(["dsc_1"]);
+      expect(store.designSystemSections("grp_a", "dsy_grp_a").map((row) => row.section)).toEqual(["overview"]);
+      store.close();
+    };
+    check();
+    // Run again, as a later test that replays the steps does: nothing is copied twice.
+    const again = new Database(file);
+    again.pragma(`user_version = ${DESIGN_LIBRARY_STEP}`);
+    again.close();
+    check();
   });
 });
 
