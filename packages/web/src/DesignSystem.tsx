@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ArrowLeft, Check, Code2, Copy, Download, LayoutTemplate, Maximize2, MessageSquare, MessageSquarePlus, Pencil, Plus, Send, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, Check, Code2, Copy, Download, ExternalLink, LayoutTemplate, Maximize2, MessageSquare, MessageSquarePlus, Pencil, Plus, Send, Trash2, Upload, X } from "lucide-react";
 import type { GroupView } from "@catervas/daemon";
-import { Button, ConfirmButton } from "./ui";
+import { Button, buttonClass, ConfirmButton } from "./ui";
+import { mockupPageAddress } from "./mockupPage";
 import { Markdown } from "./Markdown";
 import { DesignSystemSymbol } from "./placeSymbols";
 import { DesignSystemLibrary } from "./DesignSystemLibrary";
@@ -817,8 +818,9 @@ function ContrastChip({ label, ratio }: { label: string; ratio: number }) {
 }
 
 /** A component, animation or mockup as a card with its live preview. An animation shows still until Play. */
-function CodeCard({ view, base, theme, entry, onOpen }: Shared & { entry: DesignEntry; onOpen: () => void }) {
+function CodeCard({ view, base, groupId, theme, entry, onOpen }: Shared & { entry: DesignEntry; onOpen: () => void }) {
   const [run, setRun] = useState(0);
+  const tab = entry.section === "mockups" ? mockupTab(groupId, view, entry, theme) : null;
   const canvas = canvasOf(entry);
   const comments = openCommentsOn(view, entry.id).length;
   const animation = entry.section === "animations";
@@ -827,6 +829,10 @@ function CodeCard({ view, base, theme, entry, onOpen }: Shared & { entry: Design
   return (
     <article className="panel flex h-full flex-col overflow-hidden hover:border-line-strong">
       <div className={`relative flex h-48 items-center overflow-hidden ${stageClass(theme)}`}>
+        {/* A click on a mockup opens it alone in a new tab, at full size, to go through it as a visitor does. */}
+        {tab && (
+          <a href={tab} target="_blank" rel="noopener noreferrer" draggable={false} className="absolute inset-0 z-10" title={`Open ${entry.name} in a new tab`} aria-label={`Open ${entry.name} in a new tab`} />
+        )}
         {animation && run === 0 ? (
           <AnimationPoster entry={entry} onPlay={() => setRun(1)} />
         ) : canvas ? (
@@ -851,9 +857,31 @@ function CodeCard({ view, base, theme, entry, onOpen }: Shared & { entry: Design
           {typeof entry.data.description === "string" && <p className="mt-0.5 line-clamp-2 text-[12px] text-ink-2">{entry.data.description}</p>}
           {animation && Boolean(entry.data.duration || entry.data.easing) && <p className="mt-0.5 font-mono text-[11px] text-ink-3">{[entry.data.duration, entry.data.easing].filter(Boolean).join(" · ")}</p>}
         </div>
+        {tab && <NewTabLink address={tab} name={entry.name} iconOnly />}
         <Button dense variant="quiet" iconOnly icon={<Maximize2 size={14} aria-hidden />} aria-label={`Open ${entry.name}`} title="Open" onClick={onOpen} />
       </div>
     </article>
+  );
+}
+
+/** The address of a mockup's own tab (mockupPage.ts), in the look the person sees it in. */
+const mockupTab = (groupId: string, view: DesignSystemView, entry: DesignEntry, theme: PreviewTheme) =>
+  mockupPageAddress({ groupId, systemId: view.system.id, entryId: entry.id, theme });
+
+/** A link that opens a mockup alone in a new tab, drawn as a button. */
+function NewTabLink({ address, name, iconOnly = false }: { address: string; name: string; iconOnly?: boolean }) {
+  return (
+    <a
+      href={address}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={buttonClass({ variant: iconOnly ? "quiet" : "plain", dense: true, iconOnly })}
+      aria-label={`Open ${name} in a new tab`}
+      title="Open in a new tab"
+    >
+      <ExternalLink size={14} aria-hidden />
+      {!iconOnly && "New tab"}
+    </a>
   );
 }
 
@@ -1271,7 +1299,7 @@ function SheetHeader({ children, onClose }: { children: ReactNode; onClose: () =
 }
 
 /** A component, animation or mockup at full size: its look and width, comments on spots, its notes and its code. */
-function Viewer({ view, base, theme: startTheme, entry, onClose, onEdit, onLay, onChanged, onProblem }: Shared & { entry: DesignEntry; onClose: () => void; onEdit: () => void; onLay: () => void }) {
+function Viewer({ view, base, groupId, theme: startTheme, entry, onClose, onEdit, onLay, onChanged, onProblem }: Shared & { entry: DesignEntry; onClose: () => void; onEdit: () => void; onLay: () => void }) {
   const [theme, setTheme] = useState<PreviewTheme>(startTheme);
   const [device, setDevice] = useState<DeviceWidth>("fit");
   const [run, setRun] = useState(entry.section === "animations" ? 0 : 1);
@@ -1338,6 +1366,7 @@ function Viewer({ view, base, theme: startTheme, entry, onClose, onEdit, onLay, 
           {commenting ? "Click a spot to comment" : "Comment on a spot"}
         </Button>
         <span className="ml-auto flex items-center gap-1">
+          {entry.section === "mockups" && <NewTabLink address={mockupTab(groupId, view, entry, theme)} name={entry.name} />}
           {canvas ? (
             <Button dense variant="plain" icon={<LayoutTemplate size={14} aria-hidden />} onClick={onLay}>
               Edit layout

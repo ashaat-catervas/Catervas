@@ -1,13 +1,14 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { MockupPage } from "./MockupPage";
+import { mockupPageAt } from "./mockupPage";
 import { rememberPlayedEntrances } from "./motion";
 import "./styles.css";
 
 rememberPlayedEntrances();
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+// A mockup opened in a tab of its own shows alone, without the dashboard around it (mockupPage.ts).
+const mockup = mockupPageAt(window.location.pathname, window.location.search);
+
+createRoot(document.getElementById("root")!).render(<StrictMode>{mockup ? <MockupPage place={mockup} /> : <App />}</StrictMode>);
