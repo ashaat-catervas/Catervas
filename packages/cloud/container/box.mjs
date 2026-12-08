@@ -28,7 +28,8 @@
 //   Goose's AGENTS.md); POST /instructions?file= writes it.
 // - POST /chatgpt-device starts ChatGPT's device-code sign-in for Goose here, inside the agent's own computer: it
 //   answers the short code the person types on auth.openai.com, and keeps asking OpenAI until they did. Then it writes
-//   Goose's own sign-in file. GET /chatgpt-device says how it stands. The sign-in never leaves this computer.
+//   Goose's own sign-in file. GET /chatgpt-device says how it stands, and POST /chatgpt-device-cancel ends it. The
+//   sign-in never leaves this computer.
 // - POST /stop-runner: stop the runner and its harness, so that the next /launch starts them in this container.
 // - On SIGTERM, Cloudflare's warning before a planned stop, it saves the home folder and the whole project.
 // - At start it starts Docker's daemon, so that the agent can build and run containers inside its own.
@@ -695,14 +696,37 @@ const CHATGPT_CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann";
 const CHATGPT_DEVICE_MS = 15 * 60 * 1000;
 let chatgptDevice = null;
 
+/** OpenAI's own words in a refusal, when it gave any, cut short for a person to read. */
+async function openAiWords(answer) {
+  const text = await answer.text().catch(() => "");
+  try {
+    const error = JSON.parse(text).error;
+    return String((typeof error === "string" ? error : (error?.message ?? error?.code)) ?? "").slice(0, 200);
+  } catch {
+    return "";
+  }
+}
+
 async function startChatGptDevice() {
-  const asked = await fetch(`${CHATGPT_ISSUER}/api/accounts/deviceauth/usercode`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ client_id: CHATGPT_CLIENT }),
-  });
-  if (asked.status === 404) return { error: "OpenAI does not offer the device code for this sign-in." };
-  if (!asked.ok) return { error: `OpenAI did not start the sign-in (${asked.status}).` };
+  // A new code ends the attempt before it, so that only one code is ever waited for.
+  chatgptDevice = null;
+  let asked;
+  try {
+    asked = await fetch(`${CHATGPT_ISSUER}/api/accounts/deviceauth/usercode`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_id: CHATGPT_CLIENT }),
+    });
+  } catch (error) {
+    log(`chatgpt device sign-in: ${error.message}`);
+    return { error: `The agent's computer did not reach OpenAI (${error.message}).` };
+  }
+  if (asked.status === 404) return { error: "OpenAI does not offer the device code for this sign-in.", off: true };
+  if (!asked.ok) {
+    const words = await openAiWords(asked);
+    log(`chatgpt device sign-in: usercode ${asked.status} ${words}`);
+    return { error: `OpenAI did not start the sign-in (${asked.status}${words ? `: ${words}` : ""}).` };
+  }
   const given = await asked.json();
   const userCode = given.user_code ?? given.usercode;
   if (!given.device_auth_id || !userCode) return { error: "OpenAI's answer had no code." };
@@ -710,19 +734,32 @@ async function startChatGptDevice() {
   const attempt = { status: "waiting", userCode, verificationUrl: `${CHATGPT_ISSUER}/codex/device`, expiresAt: started + CHATGPT_DEVICE_MS, error: null };
   chatgptDevice = attempt;
   const every = Math.max(1, Number(given.interval) || 5) * 1000;
+  const fail = (error) => {
+    log(`chatgpt device sign-in: ${error}`);
+    Object.assign(attempt, { status: "failed", error });
+  };
   const poll = async () => {
     if (chatgptDevice !== attempt) return;
-    if (Date.now() > attempt.expiresAt) return Object.assign(attempt, { status: "failed", error: "The code expired after 15 minutes." });
+    if (Date.now() > attempt.expiresAt) return fail("The code expired after 15 minutes.");
     try {
       const answer = await fetch(`${CHATGPT_ISSUER}/api/accounts/deviceauth/token`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ device_auth_id: given.device_auth_id, user_code: userCode }),
       });
-      // OpenAI answers 403 or 404 until the person typed the code.
+      // OpenAI answers 403 or 404 until the person typed the code. A busy or passing fault at OpenAI or on the way
+      // (429, or 500 and above, such as Cloudflare's 530) is asked again, as the code still holds.
       if (answer.status === 403 || answer.status === 404) return void setTimeout(poll, every);
-      if (!answer.ok) return Object.assign(attempt, { status: "failed", error: `OpenAI refused the sign-in (${answer.status}).` });
+      if (answer.status === 429 || answer.status >= 500) {
+        log(`chatgpt device sign-in: OpenAI answered ${answer.status}, asking again`);
+        return void setTimeout(poll, every * 2);
+      }
+      if (!answer.ok) {
+        const words = await openAiWords(answer);
+        return fail(`OpenAI refused the sign-in (${answer.status}${words ? `: ${words}` : ""}).`);
+      }
       const code = await answer.json();
+      if (chatgptDevice !== attempt) return;
       const tokens = await fetch(`${CHATGPT_ISSUER}/oauth/token`, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -734,9 +771,13 @@ async function startChatGptDevice() {
           code_verifier: code.code_verifier,
         }),
       });
-      if (!tokens.ok) return Object.assign(attempt, { status: "failed", error: `OpenAI refused the code (${tokens.status}).` });
+      if (!tokens.ok) {
+        const words = await openAiWords(tokens);
+        return fail(`OpenAI accepted the code but refused the sign-in (${tokens.status}${words ? `: ${words}` : ""}).`);
+      }
       writeGooseChatGpt(await tokens.json());
       Object.assign(attempt, { status: "done" });
+      log("chatgpt device sign-in: done");
     } catch (error) {
       log(`chatgpt device sign-in: ${error.message}`);
       setTimeout(poll, every);
@@ -744,6 +785,13 @@ async function startChatGptDevice() {
   };
   setTimeout(poll, every);
   return { userCode, verificationUrl: attempt.verificationUrl, expiresAt: attempt.expiresAt };
+}
+
+/** End a device-code sign-in that waits, because the person cancelled it or chose another way. */
+function cancelChatGptDevice() {
+  const had = chatgptDevice !== null;
+  chatgptDevice = null;
+  return { cancelled: had };
 }
 
 function chatGptDeviceStatus() {
@@ -821,6 +869,7 @@ const server = http
       if (url.pathname === "/browser-pages-clear") return send((fs.rmSync(BROWSER_PAGES, { force: true }), { ok: true }));
       if (url.pathname === "/sign-in-return") return send(await signInReturn((await body(request)).path));
       if (url.pathname === "/chatgpt-device") return send(await startChatGptDevice());
+      if (url.pathname === "/chatgpt-device-cancel") return send(cancelChatGptDevice());
       if (url.pathname === "/stop-runner") return send(await stopRunner());
       if (url.pathname === "/instructions") {
         const file = instructionsFile(url);

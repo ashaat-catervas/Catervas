@@ -81,6 +81,8 @@ export class StandInBox implements AgentBox {
   private usedKey: string | null = null;
   /** How the stand-in's ChatGPT sign-in with a device code stands; a test sets "done" when the person typed the code. */
   chatgptDevice: "waiting" | "done" | "failed" | null = null;
+  /** Set by a test to make the stand-in refuse to start a device code, as the box program answers then. */
+  chatgptDeviceRefusal: { error: string; off?: boolean } | null = null;
   /** Calls refused for want of the key, as the box program refuses them. */
   refusedForKey = 0;
 
@@ -201,11 +203,17 @@ export class StandInBox implements AgentBox {
         // As the box program does with OpenAI's device code: a short code first, then "done" once the person typed it,
         // with Goose's sign-in file written. The test says when the person typed it.
         if ((init?.method ?? "GET") === "POST") {
+          if (this.chatgptDeviceRefusal) return Response.json(this.chatgptDeviceRefusal);
           this.chatgptDevice = "waiting";
           return Response.json({ userCode: "WXYZ-1234", verificationUrl: "https://auth.openai.com/codex/device", expiresAt: Date.now() + 900_000 });
         }
         if (this.chatgptDevice === "done") this.disk.home.set(".goose/config/chatgpt_codex/tokens.json", "{}");
         return Response.json({ status: this.chatgptDevice ?? "none" });
+      }
+      case "/chatgpt-device-cancel": {
+        const cancelled = this.chatgptDevice !== null;
+        this.chatgptDevice = null;
+        return Response.json({ cancelled });
       }
       case "/sign-in-return": {
         const given = String(body.path ?? "");
@@ -571,6 +579,8 @@ export class StandInRunner {
         this.box.browserPages.push("https://elsewhere.example.com/not-a-sign-in", "https://auth.openai.com/oauth/authorize?state=stand-in");
         const returned = await new Promise<string>((resolve) => (this.box.finishSignIn = resolve));
         this.box.finishSignIn = null;
+        // As Goose's callback route does with an error in the address, which is how Catervas cancels a sign-in.
+        if (/[?&]error=/.test(returned)) throw new Error("Internal error: Failed to authenticate provider: OAuth flow failed: The sign-in was cancelled.");
         // As OpenAI does with a code it does not know, or one used before: Goose's token exchange is refused.
         if (returned.includes("code=refused")) throw new Error('Internal error: Failed to authenticate provider: Authentication error: OAuth flow failed: Token exchange failed (401 Unauthorized): {"error":{"message":"Could not validate your token."}}');
         this.box.disk.home.set(".goose/config/chatgpt_codex/tokens.json", "{}");
