@@ -82,7 +82,7 @@ const POLICIES: { id: ApprovalPolicy; title: string; detail: string }[] = [
   {
     id: "auto-read",
     title: "Allow reading, ask for the rest",
-    detail: "Reading and searching go ahead; changes and commands wait for you.",
+    detail: "Reading and searching go ahead. Changes and commands wait for you.",
   },
   {
     id: "auto-all",
@@ -2432,7 +2432,7 @@ function Details({ agent }: { agent: AgentView }) {
           <div key={label} className="grid grid-cols-[164px_minmax(0,1fr)] gap-3 py-2 max-sm:grid-cols-1 max-sm:gap-0.5">
             <dt className="flex items-center gap-1.5 text-ink-3">
               {/* Every label keeps the same slot for a symbol, so that the labels stay in one line. */}
-              <span aria-hidden className="inline-flex w-4 shrink-0 justify-center">
+              <span aria-hidden className={`inline-flex w-4 shrink-0 justify-center ${DETAIL_SYMBOLS[label] ? "" : "max-sm:hidden"}`}>
                 {DETAIL_SYMBOLS[label]}
               </span>
               {label}
