@@ -13,7 +13,7 @@ export interface CloudLimits {
   check(action: CloudAction): Promise<Verdict>;
   /**
    * How long an agent of this workspace is idle before its container sleeps, in milliseconds, so that it can be
-   * tuned without a release of the product. A piece that does not say leaves the plan's three minutes.
+   * tuned without a release of the product. A piece that does not say leaves the plan's fifteen minutes (three until 9 December 2026).
    */
   idleTime?(groupId: string | null): Promise<number | undefined>;
 }
