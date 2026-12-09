@@ -3921,12 +3921,22 @@ class Store {
     });
     if (!group) return false;
     const known = this.state.groups.some((other) => other.id === group.id);
+    // With no live connection, as in the cloud, nothing else tells the dashboard of the workspace's new agent, so
+    // the agents are read again here, before the workspace opens. Until 9 December 2026 they were not, and the
+    // new workspace looked empty until the page was loaded again (owner, in chat).
+    const agents = firstAgent && this.socket === null ? await call<AgentView[]>("GET", "/api/agents").catch(() => null) : null;
     this.set({
-      groups: known ? this.state.groups : [...this.state.groups, group],
+      groups: known ? this.state.groups.map((other) => (other.id === group.id ? group : other)) : [...this.state.groups, group],
+      ...(agents && { agents }),
       selectedGroupId: group.id,
       page: "groups",
     });
     void this.loadPeople([group.id]);
+    // Catervas makes the workspace even when its agent cannot be made, so the person is told, rather than left with
+    // a workspace that has no agent and no word on why.
+    if (firstAgent && group.members.length === 0) {
+      this.raise("The workspace is ready, but its agent could not be made. Add one with New agent.", "createGroup");
+    }
     return true;
   }
 
