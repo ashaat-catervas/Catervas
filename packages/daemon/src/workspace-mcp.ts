@@ -268,6 +268,19 @@ const BASE_TOOLS = [
     },
   },
   {
+    name: "ask_to_sign_in",
+    description:
+      'Ask the person to sign in to one of your connectors, as a card in this chat with a Sign in button that opens the service\'s own sign-in page. Use it when a connector you hold needs a sign-in, or its tools refuse because nobody signed in or the sign-in ended. Name the connector as your Connectors list names it, such as "notion", and say in "reason" in one plain sentence what you will do with it. Waiting on you lists the card too until it is answered. When the person finishes, "I signed in" or "Not now" comes back as their next message in this conversation, so end your reply after asking. The connector works at once after the sign-in. A connector you do not hold yet cannot be signed in to from the chat: ask the person to add it in your Connectors tab instead. In a run of a job, use ask_the_person.',
+    inputSchema: {
+      type: "object",
+      properties: {
+        connector: { type: "string", description: 'The connector\'s name, as your Connectors list names it, such as "notion".' },
+        reason: { type: "string", description: 'One plain sentence on why, shown on the card, such as "Sign in to Notion so that I can read your meeting notes." Left out, the card only asks to sign in.' },
+      },
+      required: ["connector"],
+    },
+  },
+  {
     name: "read_workspace_overview",
     description:
       "Read what is going on in the workspace right now, in a few lines: the goal, the cards being worked on and those given to you, the questions waiting on the person, and which jobs wake up today and tomorrow. Catervas gives it on the first message of a conversation too; read it again when you need it as it is now, such as before you take up a card or plan a day.",
@@ -1004,6 +1017,13 @@ export interface WorkspaceCaller {
    * give_file. Left out where the host cannot show such a card.
    */
   askInChat?: ((questions: ChatQuestion[]) => string) | string;
+  /**
+   * Show a card in the conversation this call came from that asks the person to sign in to one of the agent's
+   * connectors, with ask_to_sign_in, and give the connector's title. Refuses with a CatervasError that tells the agent
+   * what to do when the agent holds no such connector, or it signs in with no browser page. A sentence instead when
+   * the card cannot be shown at all, as for askInChat. Left out where the host cannot show such a card.
+   */
+  askToSignIn?: ((connector: string, reason: unknown) => Promise<string>) | string;
   /** Show a question asked with ask_the_person in the conversation this call came from too. Left out where it cannot. */
   showAskedCard?: (groupId: string, cardId: string) => void;
   /**
@@ -1324,6 +1344,14 @@ async function callTool(
       }
       askInChat(questions);
       return `The person sees ${questions.length === 1 ? "the question" : "the questions"} as a card in the chat. End your reply now. Their answers come as their next message in this conversation.`;
+    }
+    case "ask_to_sign_in": {
+      const askToSignIn = caller.askToSignIn ?? "A sign-in card cannot be shown here. Ask the person with ask_the_person to sign in from your Connectors tab instead.";
+      if (typeof askToSignIn === "string") throw new CatervasError(409, askToSignIn);
+      const name = text(args, "connector")?.trim();
+      if (!name) throw new CatervasError(400, 'Give "connector": the name of the connector to sign in to, as your Connectors list names it.');
+      const title = await askToSignIn(name, args.reason);
+      return `The person sees a card in the chat with a button to sign in to ${title}. End your reply now. "I signed in" or "Not now" comes as their next message in this conversation.`;
     }
     case "list_items": {
       const paths = new Map(items.folders(groupId).map((each) => [each.id, each.path]));

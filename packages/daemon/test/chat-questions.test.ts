@@ -164,3 +164,43 @@ describe("ask_in_chat", () => {
     expect(answerAt).toBeGreaterThan(lastChunk);
   });
 });
+
+describe("ask_to_sign_in", () => {
+  it("is offered and explained to an agent in a workspace, and asks nobody first", () => {
+    expect(WORKSPACE_TEXT.tools().some((tool) => tool.name === "ask_to_sign_in")).toBe(true);
+    expect(WORKSPACE_TEXT.instructions()).toMatch(/ask_to_sign_in/);
+    expect(isAskInChatToolName("mcp__catervas-workspace__ask_to_sign_in")).toBe(true);
+    expect(isAskInChatToolName("mcp__other__ask_to_sign_in")).toBe(false);
+  });
+
+  it("shows a Sign in card for a connector the agent holds, and sends the answer back in the conversation", async () => {
+    const notes = await client.call<{ id: string }>("POST", "/api/connectors", { kind: "http", name: "notes", url: "https://notes.example.com/mcp", signIn: true });
+    await client.call("POST", `/api/agents/${agent.id}/connectors`, { connectorId: notes.id });
+    const session = await client.newSession(agent.id);
+    const reply = await client.ask(agent.id, session.id, `workspace-tool ask_to_sign_in ${JSON.stringify({ connector: "notes", reason: "Sign in so that I can read your notes." })}`);
+    expect(reply).toMatch(/button to sign in to notes/);
+    const card = ofType(await client.events(agent.id), session.id, "question.asked").at(-1)!;
+    expect(card.questions).toEqual([
+      { question: "Sign in so that I can read your notes.", kind: "sign-in", choices: ["I signed in", "Not now"], multiple: false, connector: { name: "notes", title: "notes", workspace: false } },
+    ]);
+    expect(await answer(session.id, card.id, [{ picked: ["I signed in"] }])).toEqual({ status: 200, error: undefined });
+    const events = await client.events(agent.id);
+    expect(userWords(events, session.id).at(-1)).toBe("Sign in to notes (connector notes): I signed in");
+    expect(ofType(events, session.id, "question.answered").at(-1)?.id).toBe(card.id);
+  });
+
+  it("refuses a connector the agent does not hold, naming those it has", async () => {
+    const session = await client.newSession(agent.id);
+    const reply = await client.ask(agent.id, session.id, `workspace-tool ask_to_sign_in ${JSON.stringify({ connector: "notion" })}`);
+    expect(reply).toMatch(/no connector named "notion"; yours are notes/);
+    expect(ofType(await client.events(agent.id), session.id, "question.asked")).toEqual([]);
+  });
+
+  it("refuses a connector with no sign-in page", async () => {
+    const keyed = await client.call<{ id: string }>("POST", "/api/connectors", { kind: "http", name: "keyed", url: "https://keyed.example.com/mcp", signIn: false });
+    await client.call("POST", `/api/agents/${agent.id}/connectors`, { connectorId: keyed.id });
+    const session = await client.newSession(agent.id);
+    const reply = await client.ask(agent.id, session.id, `workspace-tool ask_to_sign_in ${JSON.stringify({ connector: "keyed" })}`);
+    expect(reply).toMatch(/has no sign-in page/);
+  });
+});

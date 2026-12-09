@@ -1548,6 +1548,18 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
                 );
                 return id;
               },
+        // A card with a Sign in button for one of the agent's connectors, in the chat the call came from, checked as
+        // for questions in the chat. The agent's own object checks that it holds the connector.
+        askToSignIn: !known || !agents
+          ? "Catervas cannot tell which conversation this call came from, so it cannot show a sign-in card in the chat. Ask with ask_the_person instead."
+          : this.workspace.jobs.owns(agentId, conversation)
+            ? "This conversation is a run of a job, which nobody reads as it goes. Ask the person with ask_the_person to sign in from your Connectors tab."
+            : async (name, reason) => {
+                const id = `chatq-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+                const answer = await agents.get(agents.idFromName(agentId)).signInAsked(conversation, id, name, reason);
+                if ("refused" in answer) throw new CatervasError(answer.refused.status, answer.refused.message);
+                return answer.value.title;
+              },
         // A question put on Waiting on you with ask_the_person shows as its card in the chat it was asked from too, and
         // a page, spreadsheet, slides or creative the agent made or changed shows as a card that opens it.
         ...(known &&

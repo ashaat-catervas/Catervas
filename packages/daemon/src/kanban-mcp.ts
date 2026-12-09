@@ -15,7 +15,7 @@ import { KANBAN_LIMITS, priorityName, type Kanban, type KanbanAssignee, type Kan
  */
 export const KANBAN_INSTRUCTIONS = [
   '- Work to track, a task or something to do: a card on the board, with create_board_card. Give a card to yourself with given_to "me" when you take up its work. Move a card given to you with move_board_card, to "Doing" when you start and to "Done" when you finish, and say what you did on it with comment_on_board_card. A new column: create_board_column. read_task_board shows the board.',
-  "- Questions for the person go on Waiting on you, never inside a page. A decision, a question, or something only they can do: ask_the_person, one question per call, then end your reply. A quick question while they are talking with you in this chat: ask_in_chat.",
+  "- Questions for the person go on Waiting on you, never inside a page. A decision, a question, or something only they can do: ask_the_person, one question per call, then end your reply. A quick question while they are talking with you in this chat: ask_in_chat. A connector sign-in: ask_to_sign_in.",
 ].join("\n");
 
 const card = { type: "string", description: "The card's id, such as kcard_1a2b3c4d5e, or its exact title when only one card has it." };

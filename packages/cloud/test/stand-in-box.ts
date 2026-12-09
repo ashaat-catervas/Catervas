@@ -665,6 +665,10 @@ export class StandInRunner {
       // "askchat <question>": ask a yes-or-no question as a card in this chat, with ask_in_chat.
       const done = await this.useTool(sessionId, "workspace", "ask_in_chat", { questions: [{ question: words.slice(1).join(" "), kind: "yes-no" }] });
       say(done ?? "was not allowed");
+    } else if (words[0] === "asksignin") {
+      // "asksignin <connector> <reason>": ask the person to sign in to a connector, with ask_to_sign_in.
+      const done = await this.useTool(sessionId, "workspace", "ask_to_sign_in", { connector: words[1], reason: words.slice(2).join(" ") });
+      say(done ?? "was not allowed");
     } else if (words[0] === "askperson") {
       // "askperson <question>": put a yes-or-no question on Waiting on you, with ask_the_person.
       const done = await this.useTool(sessionId, "workspace", "ask_the_person", { question: words.slice(1).join(" "), kind: "yes-no" });
