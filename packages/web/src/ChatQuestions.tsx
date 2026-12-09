@@ -248,7 +248,8 @@ function SignInQuestion({
     let failed: string | null = null;
     for (let attempt = 1; attempt <= tries; attempt++) {
       failed = await store.answerQuestions(agent.id, sessionId, item.id, [{ picked: [choice], own: null }]);
-      if (failed === null || attempt === tries) break;
+      // An answer that Catervas refused for good, such as one given already in another place, is not tried again.
+      if (failed === null || attempt === tries || /already been answered|no longer waiting/.test(failed)) break;
       await new Promise((settle) => setTimeout(settle, SIGN_IN_CHECK_MS));
     }
     setSending(false);
@@ -258,9 +259,13 @@ function SignInQuestion({
     }
   }
 
-  // The sign-in begun on this card is done: the agent is told at once, so that it goes on.
+  // The sign-in begun on this card is done: the agent is told at once, so that it goes on. A connector that already
+  // showed as signed in when the button was pressed, as for a sign-in to do again, must first show as not signed in,
+  // so that opening the tab alone never answers for the person.
+  const wasSignedIn = useRef(false);
   useEffect(() => {
-    if (watching && signedIn && !answered) {
+    if (watching && !signedIn) wasSignedIn.current = false;
+    if (watching && signedIn && !answered && !wasSignedIn.current) {
       setWatching(false);
       void send(done, SIGN_IN_SEND_TRIES);
     }
@@ -283,6 +288,7 @@ function SignInQuestion({
       await store.signIn(connector.workspace && full?.group ? full.group.id : agent.id, connector.name);
       setOpening(false);
     }
+    wasSignedIn.current = signedIn;
     setWatching(true);
   }
 
@@ -324,7 +330,7 @@ function SignInQuestion({
         ) : (
           <span className="text-ink-2">An Owner of this workspace signs in.</span>
         )}
-        <Button variant={signedIn ? "plain" : "quiet"} onClick={() => void send(done)} disabled={sending}>
+        <Button variant={signedIn ? "plain" : "quiet"} onClick={() => void send(done, SIGN_IN_SEND_TRIES)} disabled={sending}>
           {done}
         </Button>
         <Button variant="quiet" onClick={() => void send(notNow)} disabled={sending}>
