@@ -156,7 +156,7 @@ describe("an agent's object", () => {
       github: null,
       workspacePath: "/workspace",
       options: expect.arrayContaining([expect.objectContaining({ id: "model" })]),
-      commands: [],
+      commands: expect.any(Array),
       account: { methods: [], acceptsKey: false, hasKey: false, saved: null },
     });
     const sessions = (await call("ada", "GET", `/api/agents/${id}/sessions`)).body;
@@ -172,6 +172,21 @@ describe("an agent's object", () => {
       expect.objectContaining({ id: "goose", installed: true, supported: true, container: true, install: null }),
       expect.objectContaining({ id: "claude-code", installed: true, supported: true, container: true, install: null }),
     ]);
+  });
+
+  it("offers the commands its harness listed, keeps them while it sleeps, and hands a command to the harness as typed", async () => {
+    const { id, sessionId, box } = await agent();
+    // Until 2026-12-09 the view always said there were none, so "/" offered nothing in the cloud.
+    const names = async () => ((await call("ada", "GET", `/api/agents/${id}`)).body.commands as { name: string }[]).map((each) => each.name);
+    expect(await until(async () => ((await names()).length > 0 ? names() : null))).toEqual(["compact", "model"]);
+    await send(id, sessionId, "hello");
+    await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+    await asleep(id);
+    expect(await names()).toEqual(["compact", "model"]);
+    // A command is the first message of a new conversation here, so no workspace note is added after it.
+    const fresh = (await call("ada", "POST", `/api/agents/${id}/sessions`)).body.id as string;
+    await send(id, fresh, "/model haiku");
+    await until(() => box.prompted.includes("/model haiku"));
   });
 
   it("gives the number of its newest event in its view, so that a dashboard with no live connection knows when to read more", async () => {
