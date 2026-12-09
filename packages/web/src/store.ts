@@ -1,4 +1,4 @@
-import { LOOSE_SPACE, workspaceOnScreen } from "./space";
+import { itemPlaceFor, LOOSE_SPACE, workspaceOnScreen, type Place as RailPlace } from "./space";
 import { useSyncExternalStore } from "react";
 import { EVERYTHING_OFFERED, type ActivityPage, type AccessChange, type AccessView, type BoardDoc, type ConversationOverview, type ChatAnswer, type BoardScope, type CardWorkState, type ConnectorConfig, type DesignChange, type HostOffers, type ReadyMadeSpaceId, type StoredEvent, type UpdateAgentInput, type WorkspaceColour } from "@catervas/core";
 import { itemsOf, type FolderSummary, type Makeable, type WorkspaceItemSummary } from "./workspaceItems";
@@ -69,7 +69,7 @@ import { historyKey, mergeEvents, type HistoryPart, type HistoryState } from "./
 import type { Attached, UploadAnswer } from "./attach";
 import { followConversation, freeFor, lastSeq, type WaitingMessage } from "./waiting";
 import { nextPoll, readAfter } from "./polling";
-import { placeToOpen, readPlace, shownPlace, writePlace, type Place } from "./place";
+import { namedOrKept, placeToOpen, readPlace, shownPlace, writePlace, type Place } from "./place";
 import { addsStep, placeAt, showAddress } from "./address";
 import type { ModelKeyStatus, Spending, SpendingNotice } from "./workspaceKeys";
 import type { CloudConnector, CloudGitHub, GitHubAttempt } from "./cloudSignIn";
@@ -206,6 +206,12 @@ export interface State {
   selectedAgentId: string | null;
   /** The page or spreadsheet open on the "item" screen, and the workspace it is in. */
   selectedItem: { groupId: string; itemId: string } | null;
+  /**
+   * The place on the rail the open item was opened from, such as an agent, Home or the board. The item stays in that
+   * place, with its sidebar, instead of moving the person to Pages (owner, 9 December 2026). Null counts the item as
+   * Pages or as Sheets and slides by its kind.
+   */
+  itemPlace: RailPlace | null;
   /** An agent's settings, open in a panel over the page, and the section they open on. */
   /** The Settings panel that is open. `confirmDelete` opens it with the delete question already showing. */
   settingsPanel: { agentId: string; section: SettingsSection; confirmDelete?: boolean } | null;
@@ -414,6 +420,7 @@ class Store {
     globalSection: "appearance",
     selectedAgentId: null,
     selectedItem: null,
+    itemPlace: null,
     settingsPanel: null,
     sessions: {},
     selectedSession: {},
@@ -538,7 +545,9 @@ class Store {
       if (back.openDesignSystem) this.set({ openDesignSystem: back.openDesignSystem });
     } else {
       const { askingFirstUse: _asking, ...rest } = back;
-      this.set({ ...leaving, ...(rest as Partial<State>) });
+      // A page the person opens from a link, such as one in a chat, stays in the place they are in, as `showItem` does.
+      const stays = place.page === "item" && this.byItself === 0 ? { itemPlace: itemPlaceFor(this.state) } : {};
+      this.set({ ...leaving, ...(rest as Partial<State>), ...stays });
     }
     return true;
   }
@@ -806,7 +815,7 @@ class Store {
     // The address names the place first, as in a link or a bookmark; at `/`, the place kept for this tab's reload.
     if (!this.opened) {
       const named = window.location.pathname !== "/";
-      const saved = named ? placeAt(window.location.pathname, window.location.search) : readPlace();
+      const saved = named ? namedOrKept(placeAt(window.location.pathname, window.location.search), readPlace()) : readPlace();
       this.opened = true;
       const shown = this.byItselfDo(() => this.openPlace(saved));
       if (shown) return;
@@ -3530,7 +3539,7 @@ class Store {
 
   /** Open a page, spreadsheet or design of a workspace. */
   showItem(groupId: string, itemId: string): void {
-    this.set({ page: "item", selectedItem: { groupId, itemId }, selectedGroupId: groupId, settingsPanel: null, viewingVersion: null });
+    this.set({ page: "item", selectedItem: { groupId, itemId }, itemPlace: itemPlaceFor(this.state), selectedGroupId: groupId, settingsPanel: null, viewingVersion: null });
   }
 
   /**

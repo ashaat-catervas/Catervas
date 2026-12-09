@@ -114,8 +114,12 @@ export class StandInBox implements AgentBox {
     this.lastEnd = null;
   }
 
+  /** Set by a test to make every call to the box program wait for good, as a container that stopped answering. */
+  hangCalls = false;
+
   async call(path: string, init?: RequestInit): Promise<Response> {
     if (!this.running) throw new Error("The container is not running.");
+    if (this.hangCalls) await new Promise(() => undefined);
     const url = new URL(path, "http://box");
     // As the box program does: every call but /health carries the key given at start.
     if (url.pathname !== "/health" && this.startKey && this.usedKey !== this.startKey) {
@@ -332,6 +336,16 @@ export class StandInBox implements AgentBox {
     if (this.destroyWay !== "stuck") this.stop(137, null);
     if (this.destroyWay === "fails") throw new Error("The container could not be stopped.");
     if (this.destroyWay !== "normal") await new Promise(() => undefined);
+  }
+
+  /**
+   * The container stops where no object sees it, as when Cloudflare reset the object first (production, 9 December
+   * 2026): nobody waiting for its end is told.
+   */
+  vanish(): void {
+    this.waiters = [];
+    this.hangCalls = false;
+    this.stop(137, null);
   }
 
   /** The container dies, as when it is killed with no warning. */

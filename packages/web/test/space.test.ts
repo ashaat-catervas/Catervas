@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentView, GroupView } from "@catervas/daemon";
-import { agentsOn, LOOSE_SPACE, placeOf, spaceOn, workspaceOnScreen } from "../src/space";
+import { agentsOn, itemPlaceFor, LOOSE_SPACE, placeOf, spaceOn, workspaceOnScreen } from "../src/space";
 
 const agent = (id: string) => ({ id, name: id, pendingPermissions: [] }) as unknown as AgentView;
 const group = (id: string, members: string[]) => ({ id, name: id, members, boards: [] }) as unknown as GroupView;
@@ -74,5 +74,34 @@ describe("the place of the rail that is open", () => {
     expect(open("tbl_1")).toBe("files");
     expect(open("dsn_1")).toBe("files");
     expect(placeOf({ page: "groups", workspaceTab: "files" })).toBe("files");
+  });
+});
+
+describe("a page or slides opened from a place stays in that place (owner, 9 December 2026)", () => {
+  const slides = { id: "grp_a", name: "A", members: [], boards: [], items: [{ id: "dsn_1", kind: "slides", name: "Deck" }] } as unknown as GroupView;
+  const open = { groupId: "grp_a", itemId: "dsn_1" };
+
+  it("keeps the agent's place, so that its sidebar of agents stays", () => {
+    expect(itemPlaceFor({ page: "agents", workspaceTab: "overview" })).toBe("agents");
+    expect(placeOf({ page: "item", workspaceTab: "overview", itemPlace: "agents" })).toBe("agents");
+    expect(placeOf({ page: "item", workspaceTab: "overview", selectedItem: open, groups: [slides], itemPlace: "agents" })).toBe("agents");
+  });
+
+  it("keeps Home, the board and Waiting on you too", () => {
+    expect(itemPlaceFor({ page: "groups", workspaceTab: "overview" })).toBe("home");
+    expect(itemPlaceFor({ page: "groups", workspaceTab: "board" })).toBe("board");
+    expect(itemPlaceFor({ page: "waiting", workspaceTab: "overview" })).toBe("waiting");
+  });
+
+  it("keeps the place of the page that was open when another page is opened from it", () => {
+    expect(itemPlaceFor({ page: "item", workspaceTab: "overview", itemPlace: "agents" })).toBe("agents");
+  });
+
+  it("counts an item opened from Pages, or from Sheets and slides, by its kind, as before", () => {
+    expect(itemPlaceFor({ page: "groups", workspaceTab: "pages" })).toBeNull();
+    expect(itemPlaceFor({ page: "groups", workspaceTab: "files" })).toBeNull();
+    expect(itemPlaceFor({ page: "item", workspaceTab: "overview" })).toBeNull();
+    expect(placeOf({ page: "item", workspaceTab: "overview", selectedItem: open, groups: [slides], itemPlace: null })).toBe("files");
+    expect(placeOf({ page: "item", workspaceTab: "overview", itemPlace: null })).toBe("pages");
   });
 });

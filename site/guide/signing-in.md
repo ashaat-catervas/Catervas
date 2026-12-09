@@ -109,7 +109,7 @@ The agent's settings then say that it is signed in. Catervas keeps the messages 
 
 You sign in on Anthropic's own page, and the sign-in stays inside the agent's own computer in the cloud. Catervas never sees the sign-in and keeps no copy, because Anthropic does not let other services keep a subscription's sign-in.
 
-As a result, the sign-in ends each time that the agent goes to sleep. When the agent wakes again, it keeps any message that it gets. Then it asks you to sign in again with **Sign in to Claude** in the same place. An agent on a subscription stays awake for 30 minutes without work before it sleeps. Other agents sleep after a few minutes.
+As a result, the sign-in ends each time that the agent goes to sleep. When the agent wakes again, it keeps any message that it gets. Then it asks you to sign in again with **Sign in to Claude** in the same place. An agent on a subscription stays awake for 30 minutes without work before it sleeps. Other agents sleep after 15 minutes without work.
 
 Catervas does not count spending for a subscription, and the workspace's spending limit does not apply to that agent. If your subscription reaches its own usage limit, the chat says so. Then an Owner can return the agent to the workspace's key with **Use the workspace's key instead**. This button also signs the agent out of your subscription.
 

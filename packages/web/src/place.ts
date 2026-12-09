@@ -4,6 +4,7 @@ import { itemsOf } from "./workspaceItems";
 import { offersLibrary } from "./hostOffers";
 import { agentTabsFor, type AgentTab } from "./agentTabs";
 import type { GlobalSection } from "./globalSettings";
+import type { Place as RailPlace } from "./space";
 
 /**
  * Where the person is in the dashboard. It is kept in the browser's own storage for this tab, so that a reload opens
@@ -16,7 +17,11 @@ export type Place =
   | { page: "agent-list" }
   /** `designSystem` is the design system open in the Design System's library, when one is. */
   | { page: "groups"; groupId: string; tab: string; designSystem?: string }
-  | { page: "item"; groupId: string; itemId: string }
+  /**
+   * `from` is the place on the rail the item was opened from, such as an agent's list, so that a reload keeps the
+   * same sidebar. It is kept for this tab only and is not part of the address.
+   */
+  | { page: "item"; groupId: string; itemId: string; from?: RailPlace }
   | { page: "board"; boardId: string }
   | { page: "deleted"; groupId?: string }
   | { page: "settings"; section?: GlobalSection }
@@ -33,6 +38,8 @@ export interface Whereabouts {
   workspaceTab: string;
   openDesignSystem?: string | null;
   selectedItem: { groupId: string; itemId: string } | null;
+  /** The place on the rail the open item was opened from, as `space.ts` reads it. */
+  itemPlace?: RailPlace | null;
   selectedBoardId: string | null;
   agentTab?: AgentTab;
   globalSection?: GlobalSection;
@@ -73,7 +80,10 @@ export function shownPlace(state: Whereabouts): Place | null {
     const system = state.workspaceTab === "design-system" && state.openDesignSystem ? { designSystem: state.openDesignSystem } : {};
     return { page: "groups", groupId: state.selectedGroupId, tab: state.workspaceTab, ...system };
   }
-  if (state.page === "item") return state.selectedItem ? { page: "item", ...state.selectedItem } : null;
+  if (state.page === "item") {
+    if (!state.selectedItem) return null;
+    return { page: "item", ...state.selectedItem, ...(state.itemPlace && { from: state.itemPlace }) };
+  }
   if (state.page === "board") return state.selectedBoardId ? { page: "board", boardId: state.selectedBoardId } : null;
   if (state.page === "deleted") return state.selectedGroupId ? { page: "deleted", groupId: state.selectedGroupId } : { page: "deleted" };
   if (state.page === "settings") {
@@ -137,7 +147,13 @@ export function placeToOpen(
       const group = known.groups.find((each) => each.id === place.groupId);
       const items = group ? itemsOf(group) : null;
       if (!items?.some((item) => item.id === place.itemId)) return null;
-      return { page: "item", selectedGroupId: place.groupId, selectedItem: { groupId: place.groupId, itemId: place.itemId } };
+      // An address names no place to open the item in, so the place the person is in then stays as it was.
+      return {
+        page: "item",
+        selectedGroupId: place.groupId,
+        selectedItem: { groupId: place.groupId, itemId: place.itemId },
+        ...(typeof place.from === "string" && { itemPlace: place.from }),
+      };
     }
     case "board": {
       const group = known.groups.find((each) => each.boards.some((board) => board.id === place.boardId));
@@ -156,6 +172,15 @@ export function placeToOpen(
     default:
       return offered(place.page, known.offers) ? { page: place.page } : null;
   }
+}
+
+/**
+ * The place to open when the dashboard is loaded at an address. The address wins, but when it names the item kept for
+ * this tab, the kept place also says which place on the rail the item was opened from, which the address does not.
+ */
+export function namedOrKept(named: Place | null, kept: Place | null): Place | null {
+  if (named?.page === "item" && kept?.page === "item" && kept.groupId === named.groupId && kept.itemId === named.itemId) return kept;
+  return named;
 }
 
 const KEY = "catervas.place";
