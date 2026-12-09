@@ -320,6 +320,7 @@ export class TestAgentObject extends AgentObject {
         stopMs: 500,
         boxCallMs: 1_000,
         boxSaveMs: 3_000,
+        memoryFullMs: 600,
         get waitRetryMs() {
           return agentSettings.waitRetryMs;
         },
