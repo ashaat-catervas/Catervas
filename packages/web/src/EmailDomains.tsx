@@ -1,4 +1,4 @@
-import { AtSign, Cloud, Globe, Inbox, Mail, Paperclip, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { AtSign, Cloud, ExternalLink, Globe, Inbox, Mail, Paperclip, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { AgentView, CloudflareZone, DomainEmailList, DomainEmailView, DomainMailView, GroupView, MailDomainView } from "@catervas/daemon";
 import { store } from "./store";
@@ -373,7 +373,7 @@ export function DomainSettings({
               dense
               variant="danger"
               confirmLabel={`Remove ${domain.name}`}
-              question="Its aliases stop receiving mail, and the mail kept of them is deleted. Cloudflare's email service and the receiving program stay in your Cloudflare account."
+              question="Its aliases stop receiving mail, and the mail kept of them is deleted. Cloudflare's email service stays on for the domain."
               onConfirm={() =>
                 void store.removeDomain(group.id, domain.id).then((next) => {
                   if (!next) return;
@@ -394,8 +394,9 @@ export function DomainSettings({
             <span className={`size-2 rounded-full ${STATUS[domain.status].dot}`} /> {STATUS[domain.status].words}
           </span>
           <span>Cloudflare account: {domain.accountName}</span>
-          <span>{domain.live ? "Connected: mail arrives at once" : "Not connected now: mail waits in Cloudflare until Catervas connects"}</span>
+          <span>{domain.live ? "Connected: mail arrives at once" : "Not connected now: mail waits in Catervas's mail service until Catervas connects"}</span>
         </div>
+        {domain.confirm && <ConfirmAddress group={group} confirm={domain.confirm} onView={onView} />}
         {domain.status === "setting-up" && (
           <p role="status" className="text-[12.5px] text-ink-2">
             Cloudflare is writing the mail records of {domain.name}. This usually takes a few minutes.
@@ -479,13 +480,52 @@ export function DomainSettings({
                 {refused}
               </p>
             )}
-            <Button variant="primary" type="submit" aria-busy={busy} disabled={busy || name.trim() === "" || domain.status === "problem"}>
+            <Button variant="primary" type="submit" aria-busy={busy} disabled={busy || name.trim() === "" || domain.status === "problem" || domain.confirm !== null}>
               Add alias
             </Button>
           </form>
         )}
       </div>
     </Pane>
+  );
+}
+
+/**
+ * The one step only the person can do: open Cloudflare's confirmation link for the workspace's Catervas address.
+ * Cloudflare's check for robots keeps Catervas from opening it. Aliases can be added once Cloudflare says it is done.
+ */
+function ConfirmAddress({ group, confirm, onView }: { group: GroupView; confirm: { address: string; link: string | null }; onView: (view: DomainMailView) => void }) {
+  const [checking, setChecking] = useState(false);
+  return (
+    <div role="status" className="space-y-2 rounded-md border border-wait/40 bg-wait-soft px-3 py-3 text-[12.5px] leading-relaxed text-wait-ink">
+      <p className="font-semibold">Confirm the Catervas address in Cloudflare</p>
+      <p>
+        Your aliases forward their mail to <span className="font-mono">{confirm.address}</span>. Cloudflare sent a confirmation link for it, and you must open it one time.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        {confirm.link ? (
+          <a href={confirm.link} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-[12.5px] font-medium text-primary-ink hover:bg-primary-hover">
+            <ExternalLink size={14} aria-hidden /> Open the confirmation link
+          </a>
+        ) : (
+          <span>The link arrives in a moment…</span>
+        )}
+        <Button
+          dense
+          aria-busy={checking}
+          disabled={checking}
+          onClick={() => {
+            setChecking(true);
+            void store.checkDomains(group.id).then((next) => {
+              setChecking(false);
+              if (next) onView(next);
+            });
+          }}
+        >
+          I opened the link
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -576,7 +616,7 @@ export function AliasInbox({ group, view, aliasId, members, changes, onChoose }:
       </div>
       {!domain.live && (
         <p role="status" className="mb-3 rounded-md border border-line-mid bg-sunken px-3 py-2 text-[12.5px] text-ink-2">
-          Catervas is not connected to Cloudflare now. New mail waits there and arrives here when Catervas connects again.
+          Catervas is not connected to its mail service now. New mail waits there and arrives here when Catervas connects again.
         </p>
       )}
       <div className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-line">

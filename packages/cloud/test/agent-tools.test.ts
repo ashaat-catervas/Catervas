@@ -389,13 +389,15 @@ describe("jobs on the cloud host", () => {
       const domain = `jobs${made_}.acme.com`;
       const added = await call("ada", "POST", `/api/groups/${groupId}/email/domains`, { name: domain });
       expect(added.status, JSON.stringify(added.body)).toBe(201);
+      const [tag, box] = [...services.mail.boxes.entries()].find(([, each]) => each.push?.includes(groupId))!;
+      // The person opens Cloudflare's confirmation link for the workspace's Catervas address.
+      for (const each of services.cloudflare.destinations.values()) if (each.email === box.address) each.verified = "2026-12-09T00:00:00Z";
       expect((await call("ada", "POST", `/api/groups/${groupId}/email/domains/${added.body.domains[0].id}/aliases`, { name: "support", readers: null })).status).toBe(201);
-      const script = [...services.cloudflare.scripts.values()].find((each) => each.push?.includes(groupId))!;
       const address = `support@${domain}`;
       const raw = (subject: string) => ["From: Dana <dana@example.com>", `To: ${address}`, `Subject: ${subject}`, "Content-Type: text/plain", "", `About ${subject}.`, ""].join("\r\n");
       const notice = async (...ids: string[]) => {
-        for (const id of ids) services.cloudflare.mailbox.set(id, { to: address, from: "dana@example.com", at: Date.now(), raw: raw(`Order ${id}`) });
-        const answer = await worker.fetch(`https://catervas.test${new URL(script.push!).pathname}`, { method: "POST", headers: { authorization: `Bearer ${script.key}` } });
+        for (const id of ids) services.mail.waiting.set(id, { tag, to: address, from: "dana@example.com", at: Date.now(), raw: raw(`Order ${id}`) });
+        const answer = await worker.fetch(`https://catervas.test${new URL(box.push!).pathname}`, { method: "POST" });
         expect(answer.status).toBe(204);
       };
 

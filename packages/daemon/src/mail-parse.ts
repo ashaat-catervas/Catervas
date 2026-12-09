@@ -1,7 +1,7 @@
 /*
  * Reading a raw email (RFC 5322 and MIME) into what the Email place and the agents show: who sent it and to whom, the
  * subject, the date, its words as plain text, and the names and sizes of its attachments. Used for the mail of a
- * workspace's own domains, which arrives raw from the receiving program (mail-receiver.ts).
+ * workspace's own domains, which arrives raw from the workspace's mailbox at the Catervas mail Worker (domain-mail.ts).
  *
  * It reads what mail programs send in practice: folded headers, encoded words in headers (RFC 2047), nested
  * multipart parts, base64 and quoted-printable bodies, and any character set the runtime knows. An HTML-only email

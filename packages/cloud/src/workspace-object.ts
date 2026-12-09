@@ -113,6 +113,8 @@ export interface CloudEnv {
   OPENROUTER_SITE?: string;
   /** Catervas's sign-in relay, through which a workspace signs in to Google and Cloudflare. Left out, auth.catervas.com. */
   SIGN_IN_RELAY_URL?: string;
+  /** The Catervas mail Worker, which keeps the email of a workspace's own domains. Left out, mail.catervas.com. */
+  CATERVAS_MAIL_URL?: string;
 }
 
 /** The pieces a deployment plugs into a workspace's object. Each has a built-in piece. */
@@ -272,13 +274,13 @@ export interface HarnessChoices {
 export const OWNER_QUESTION = "catervas-ask-";
 
 /**
- * Where a receiving program in a person's Cloudflare account sends its notice of each new email, for one workspace
- * and account. The Worker answers it before any sign-in, because the program has none: it carries its own secret,
- * which the workspace's object checks. Cloudflare Access lets this path through without a sign-in.
+ * Where the Catervas mail Worker sends its notice of each new email for one workspace, with the workspace's push token,
+ * a secret only the workspace and its mailbox know. The Worker answers it before any sign-in, and the workspace's
+ * object checks the token. Cloudflare Access lets this path through without a sign-in.
  */
 export const MAIL_PUSH_PREFIX = "/api/mail-in/";
-export function mailPushPath(groupId: string, accountId: string): string {
-  return `${MAIL_PUSH_PREFIX}${encodeURIComponent(groupId)}/${encodeURIComponent(accountId)}`;
+export function mailPushPath(groupId: string, token: string): string {
+  return `${MAIL_PUSH_PREFIX}${encodeURIComponent(groupId)}/${encodeURIComponent(token)}`;
 }
 /** Catervas's own tools for agents, by the last part of their address at `http://catervas.internal`. */
 export const AGENT_TOOLS = ["workspace", "whiteboard", "jobs"] as const;
@@ -1305,7 +1307,8 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         store: this.workspace.store,
         offered: async () => (await relay.apps()).cloudflare,
         fetch: this.send(),
-        push: (groupId, accountId) => `${this.origin()}${mailPushPath(groupId, accountId)}`,
+        push: (groupId, token) => `${this.origin()}${mailPushPath(groupId, token)}`,
+        ...(this.env.CATERVAS_MAIL_URL && { mailUrl: this.env.CATERVAS_MAIL_URL }),
         keepAlive: (work) => this.ctx.waitUntil(work),
         // A cloud object's database takes rows of 2 MB at most.
         mostRowBytes: 1_800_000,
@@ -1322,13 +1325,13 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   }
 
   /**
-   * Called by the Worker: a receiving program's notice of a new email, with the program's secret, which is checked
+   * Called by the Worker: the mail Worker's notice of a new email, with the workspace's push token, which is checked
    * here. Answers whether the notice was taken; the email is collected before this answers.
    */
-  async mailPushed(accountId: string, authorization: string | null): Promise<boolean> {
+  async mailPushed(token: string): Promise<boolean> {
     const spec = this.workspace.specOrNull();
-    if (!spec || !this.workspace.store.mailReceivers(spec.id).some((each) => each.accountId === accountId)) return false;
-    const taken = await (await this.domainMail()).pushed(spec.id, accountId, authorization);
+    if (!spec || !this.workspace.store.mailBox(spec.id)) return false;
+    const taken = await (await this.domainMail()).pushed(spec.id, token);
     // The runs the email starts begin before the answer, so the object is not put away before them.
     if (taken) await this.lookForEmailJobs();
     await this.settle();
