@@ -20,6 +20,8 @@ interface PageState {
   /** The page, spreadsheet or design that is open, so that a spreadsheet, slides or a creative counts as Sheets and slides. */
   selectedItem?: { groupId: string; itemId: string } | null;
   groups?: GroupView[];
+  /** The place the person was in when the open page, spreadsheet or design was opened, which it stays in. */
+  itemPlace?: Place | null;
 }
 
 /** Whether the open item is a spreadsheet, slides or a creative rather than a page. */
@@ -62,6 +64,16 @@ export function agentsOn(space: string | null, agents: AgentView[], groups: Grou
   return group ? agents.filter((agent) => group.members.includes(agent.id)) : [];
 }
 
+/**
+ * The place a page, spreadsheet or design opens in: the place the person is in. In the Pages or the Sheets and slides
+ * place, and where the state names no place, it is null, so that the item counts as Pages or Sheets and slides by its
+ * kind, as an item opened from those lists always did.
+ */
+export function itemPlaceFor(state: PageState): Place | null {
+  const here = placeOf(state);
+  return here === "pages" || here === "files" ? null : here;
+}
+
 /** Which place on the rail the open page belongs to. */
 export function placeOf(state: PageState): Place | null {
   switch (state.page) {
@@ -72,7 +84,10 @@ export function placeOf(state: PageState): Place | null {
     case "agents":
       return "agents";
     case "item":
-      return openItemIsFile(state) ? "files" : "pages";
+      // A page or slides opened from a list beside an agent, from a chat or from a card stays in the place it was
+      // opened from, so that the agents stay in the sidebar (owner, 9 December 2026). Only one opened with nothing
+      // remembered, such as from a link or a bookmark, counts as Pages or as Sheets and slides.
+      return state.itemPlace ?? (openItemIsFile(state) ? "files" : "pages");
     case "deleted":
       return "pages";
     case "board":
