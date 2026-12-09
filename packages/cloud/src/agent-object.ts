@@ -149,12 +149,38 @@ export interface AgentTimings {
    * (gap 1 of the cloud audit).
    */
   longestAwakeMs?: number;
+  /**
+   * The longest a short call to the container may take, such as its stats or the link to its runner, before the
+   * object gives up on it. 20 seconds if left out.
+   */
+  boxCallMs?: number;
+  /** The longest a save of the agent's files may take before the object gives up on it. Three minutes if left out. */
+  boxSaveMs?: number;
 }
 
 /** The longest awake time after the last message, where the timings name none. */
 export const LONGEST_AWAKE_MS = 4 * 60 * 60 * 1000;
 
-export const AGENT_TIMINGS: AgentTimings = { lookMs: 30_000, idleMs: 180_000, projectSaveMs: 600_000, bootMs: 90_000, stopMs: 30_000, signedInIdleMs: 1_800_000 };
+/**
+ * The time limits on calls to the container, where the timings name none. Before them a container that stopped
+ * answering held the object's queue for good: on 9 December 2026 one look waited until Cloudflare's 15-minute limit
+ * reset the object, and every new object waited on the container past its 30-second start limit.
+ */
+export const BOX_CALL_MS = 20_000;
+export const BOX_SAVE_MS = 180_000;
+/** The longest one look may take, saves included, so that a look never holds the queue until the object is reset. */
+const LOOK_MS = 600_000;
+
+/** The work, or an error once it has taken longer than `ms`. The work itself is not stopped, only no longer waited for. */
+export function withLimit<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`The agent's container did not answer ${what} within ${Math.round(ms / 1000)} seconds.`)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+export const AGENT_TIMINGS: AgentTimings = { lookMs: 30_000, idleMs: 900_000, projectSaveMs: 600_000, bootMs: 90_000, stopMs: 30_000, signedInIdleMs: 1_800_000 };
 
 /**
  * Which model account an agent thinks with. Most use the workspace's model key, which the proxy adds outside the
@@ -468,6 +494,8 @@ const K = {
   /** Whether the harness said at its start that it can read a message in the middle of a turn. */
   canSteer: "agent.can-steer",
   stats: "agent.stats",
+  /** Since when the container has not said how it stands, while it runs. */
+  unanswered: "agent.unanswered",
   oomSeen: "agent.oom-seen",
   raise: "agent.raise",
   snapshot: "agent.snapshot",
@@ -675,16 +703,41 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const left = this.agentIdOrNull() ? this.store.getAgent(this.agentId())?.state : undefined;
     if (this.box && !this.box.running && (left === "starting" || left === "stopping")) this.store.setState(this.agentId(), "stopped");
     if (this.box && !this.box.running && left !== undefined && left !== "stopped") ctx.waitUntil(this.giveBackPlace());
+    // A reply left going by a container that stopped while no object watched it is ended, or the conversation shows
+    // as working for good and takes no message (production, 9 December 2026).
+    if (this.box && !this.box.running && this.agentIdOrNull()) {
+      ctx.waitUntil(
+        this.serial(async () => {
+          if (this.box?.running) return;
+          this.endTurnsOfGoneBox();
+          if (this.store.getAgent(this.agentId())?.state !== "stopped") {
+            this.store.setState(this.agentId(), "stopped");
+            await this.tellWorkspace();
+          }
+        }).catch(() => undefined),
+      );
+    }
     if (this.box?.running && this.agentIdOrNull()) {
       ctx.blockConcurrencyWhile(async () => {
         try {
-          await this.handOutbound().catch((error) => this.note("raw", { harness: "catervas", payload: { kind: "outbound-not-handed", message: String(error) } }));
-          await this.reach();
+          // Cloudflare resets an object whose start waits more than 30 seconds, and the next one waited again.
+          await withLimit(
+            (async () => {
+              await this.handOutbound().catch((error) => this.note("raw", { harness: "catervas", payload: { kind: "outbound-not-handed", message: String(error) } }));
+              await this.reach();
+            })(),
+            this.boxCallMs(),
+            "when its object started again",
+          );
           this.watch();
           if (left === "starting" || left === "stopping") this.store.setState(this.agentId(), "running");
           this.arm(Date.now() + 1_000);
         } catch (error) {
+          this.link?.close();
+          this.link = null;
           this.note("error", { message: `The agent's object could not reach its container again: ${(error as Error).message}` });
+          // The next look tries again, and puts a container that never answers to sleep.
+          this.arm(Date.now() + this.made.timings.lookMs);
         }
       });
     }
@@ -1204,7 +1257,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
   private async keepInstructions(): Promise<void> {
     if (this.get<KeptInstructions>(K.instructions)?.pending === true) return;
     try {
-      this.kv(K.instructions, { content: await this.driver!.readInstructions(this.harness().instructionsFile), pending: false });
+      this.kv(K.instructions, { content: await withLimit(this.driver!.readInstructions(this.harness().instructionsFile), this.boxCallMs(), "when its instructions were read"), pending: false });
     } catch {
       // Not read: the text kept earlier stays.
     }
@@ -1452,7 +1505,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
   override async alarm(): Promise<void> {
     // A sleeping agent that waits for a place tries again; an awake one is looked at as before.
     if (this.get<WantsWake>(K.wantsWake) && !this.box?.running) await this.serial(() => this.tryWaiting());
-    else await this.serial(() => this.look());
+    else await this.serial(() => withLimit(this.look(), LOOK_MS, "while it was looked at")).catch((error) => {
+      this.note("error", { message: (error as Error).message });
+      this.arm(Date.now() + this.made.timings.lookMs);
+    });
   }
 
   // ---- The agent's routes -----------------------------------------------
@@ -1892,7 +1948,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // A message still waiting for the agent to wake is taken back.
     this.kv(K.inbox, this.inbox().filter((each) => each.sessionId !== sessionId));
     await this.stopWaitingIfNothingWaits();
-    if (this.link && session.epoch === this.record().epoch) await this.link.request("session.cancel", { sessionId: session.harnessSessionId }).catch(() => undefined);
+    if (this.link && this.box?.running && session.epoch === this.record().epoch) await this.link.request("session.cancel", { sessionId: session.harnessSessionId }).catch(() => undefined);
+    // No container to stop it: the reply is ended in the record, so that the conversation takes messages again.
+    else if (this.busy().includes(sessionId)) await this.serial(async () => {
+      if (this.busy().includes(sessionId) && (!this.link || !this.box?.running)) this.append(sessionId, { type: "turn.end", reason: "cancelled" });
+    });
   }
 
   /**
@@ -1901,6 +1961,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
    * reply stays saved, and is given when that reply ends: two people, or two browsers, may write at the same moment.
    */
   private async deliver(): Promise<void> {
+    this.endTurnsOfGoneBox();
     for (;;) {
       const busy = new Set(this.busy());
       const next = this.inbox().find((each) => !busy.has(each.sessionId));
@@ -2236,6 +2297,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.watch();
       return;
     }
+    // A new container runs no reply yet, so a reply the record still holds as going belongs to one that is gone,
+    // as when a terminal woke the agent after its container stopped where nobody saw it (production, 9 December 2026).
+    this.endTurnsOfGoneBox();
     const started = Date.now();
     const verdict = (await this.workspace()?.mayWake(agentId)) ?? (await this.made.limits.check({ kind: "container.wake", agentId, groupId: "", running: 0 }));
     if (!verdict.allowed) {
@@ -2292,6 +2356,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       await this.reach();
       this.watch();
       this.kv(K.awakeSince, Date.now());
+      this.kv(K.unanswered, null);
       this.kv(K.startedOn, fromSnapshot ? fromSnapshot.image : this.made.imageVersion);
       this.kv(K.projectSaved, this.get<number>(K.projectSaved) ?? Date.now());
       this.store.setState(agentId, "running");
@@ -2475,9 +2540,12 @@ export class AgentObject extends DurableObject<CloudEnv> {
    * Put the agent to sleep: save the home folder and the whole project, take a snapshot where that is used, then
    * stop the container. A request waiting for a person stays open, in the chat and the Inbox.
    */
-  private async sleep(why: string): Promise<boolean> {
+  private async sleep(why: string, saveMs?: number): Promise<boolean> {
     if (!this.box?.running) {
-      if (this.agentIdOrNull()) this.store.setState(this.agentId(), "stopped");
+      if (this.agentIdOrNull()) {
+        this.endTurnsOfGoneBox();
+        this.store.setState(this.agentId(), "stopped");
+      }
       return false;
     }
     const agentId = this.agentId();
@@ -2485,8 +2553,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
     this.store.setState(agentId, "stopping");
     await this.keepInstructions();
     try {
-      await this.save("home");
-      await this.save("project-full");
+      await this.save("home", false, saveMs);
+      await this.save("project-full", false, saveMs);
       this.kv(K.failedSaves, 0);
     } catch (error) {
       const failed = (this.get<number>(K.failedSaves) ?? 0) + 1;
@@ -2500,7 +2568,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // A snapshot is the whole disk, so an agent that may hold a sign-in to Claude takes none.
     if (this.made.snapshots && !this.subscription()) {
       try {
-        const taken = await this.box.snapshot(`${agentId}-${Date.now()}`);
+        const taken = await withLimit(this.box.snapshot(`${agentId}-${Date.now()}`), this.made.timings.boxSaveMs ?? BOX_SAVE_MS, "while its snapshot was taken");
         if (taken) snapshot = { id: taken.id, image: this.get<string>(K.startedOn) ?? this.made.imageVersion };
       } catch (error) {
         this.note("raw", { harness: "catervas", payload: { kind: "snapshot-failed", message: (error as Error).message } });
@@ -2558,9 +2626,28 @@ export class AgentObject extends DurableObject<CloudEnv> {
     for (const sessionId of this.busy()) this.append(sessionId, { type: "turn.end", reason });
   }
 
-  private async save(kind: SaveKind, ifChanged = false): Promise<void> {
+  /**
+   * Replies still going in the record while no container runs: the container stopped where no object saw it, as
+   * when Cloudflare reset the object first. They are ended, with a line that says so, so that the conversations show
+   * as stopped and take messages again. Before this, Sleep, Stop and Send now did nothing for such a conversation.
+   */
+  private endTurnsOfGoneBox(): void {
+    if (this.box?.running || !this.agentIdOrNull()) return;
+    const left = this.busy();
+    if (left.length === 0) return;
+    for (const sessionId of left) {
+      this.append(sessionId, { type: "error", message: "The agent's container stopped while it was working, so this reply ended. Send a message to carry on." });
+      this.append(sessionId, { type: "turn.end", reason: "error" });
+    }
+  }
+
+  private boxCallMs(): number {
+    return this.made.timings.boxCallMs ?? BOX_CALL_MS;
+  }
+
+  private async save(kind: SaveKind, ifChanged = false, ms = this.made.timings.boxSaveMs ?? BOX_SAVE_MS): Promise<void> {
     if (!this.box?.running) return;
-    const answer = (await this.boxCall(`/save?kind=${kind}${ifChanged ? "&ifChanged=1" : ""}`)) as { skipped?: boolean };
+    const answer = (await withLimit(this.boxCall(`/save?kind=${kind}${ifChanged ? "&ifChanged=1" : ""}`), ms, `the save of ${kind}`)) as { skipped?: boolean };
     if (answer.skipped) return;
     this.kv(kind === "home" ? K.homeSaved : K.projectSaved, Date.now());
     await new AgentSaves(this.env.FILES, this.agentId()).prune(this.made.keepSaves).catch(() => undefined);
@@ -2578,10 +2665,28 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const now = Date.now();
     let stats: BoxStats | null = null;
     try {
-      stats = await this.driver!.stats();
+      stats = await withLimit(this.driver!.stats(), this.boxCallMs(), "when asked how it stands");
       this.kv(K.stats, stats);
+      this.kv(K.unanswered, null);
     } catch {
-      // A container that does not answer is looked at again next time; its end is noticed by the watch.
+      // A container that does not answer is looked at again next time; its end is noticed by the watch. One that
+      // has not answered for the idle time is put to sleep, since nothing inside can be reached or given a message.
+      const since = this.get<number>(K.unanswered) ?? now;
+      this.kv(K.unanswered, since);
+      if (now - since >= Math.max(await this.idleTime(), this.made.timings.lookMs * 3)) {
+        this.note("error", { message: "Catervas put the agent to sleep, because its container stopped answering. What was running inside stopped. A new message wakes it." });
+        await this.sleep("its container stopped answering", this.boxCallMs());
+        return;
+      }
+    }
+    // The link to the runner was lost, as when the object could not reach the container when it started again.
+    if (stats && (!this.link || this.link.isClosed)) {
+      try {
+        await withLimit(this.reach(), this.boxCallMs(), "when its runner was reached again");
+        this.watch();
+      } catch (error) {
+        this.note("raw", { harness: "catervas", payload: { kind: "runner-not-reached", message: (error as Error).message } });
+      }
     }
     if (stats) this.memory(stats);
     const busy = this.busy();
@@ -2594,7 +2699,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // A code that waits is looked at here too, so that the sign-in finishes, or ends when its code expires, even
     // when nobody has the agent's settings open. It runs after this look, since it needs the queue this look holds.
     if (this.get(K.chatgptDevice) != null) this.ctx.waitUntil(this.chatGptDeviceStatus().then(() => undefined));
-    const idle = !signingIn && this.terminals === 0 && !waitingMessages && (stats?.commands.length ?? 0) === 0 && (busy.length === 0 || onlyWaiting);
+    // A container that did not say how it stands may be running a command, so it is not counted as idle.
+    const idle = stats !== null && !signingIn && this.terminals === 0 && !waitingMessages && stats.commands.length === 0 && (busy.length === 0 || onlyWaiting);
 
     if (this.get<boolean>(K.raise) && busy.length === 0 && this.inbox().length === 0) {
       await this.raiseSize();
