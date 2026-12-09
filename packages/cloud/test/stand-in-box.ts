@@ -501,6 +501,21 @@ export class StandInRunner {
     }
   }
 
+  /**
+   * As Claude Code does, a conversation that opens or is picked up again lists the commands the harness understands.
+   * Claude Code sends the list just after its answer; the stand-in sends it just before, so that a test which reads
+   * the events after opening a conversation never races it.
+   */
+  private listCommands(sessionId: string): void {
+    this.emit(sessionId, {
+      type: "commands.update",
+      commands: [
+        { name: "compact", description: "Clear the conversation but keep a summary", hint: null },
+        { name: "model", description: "Set the AI model", hint: "<model>" },
+      ],
+    });
+  }
+
   private emit(sessionId: string | null, event: AgentEvent): void {
     const stored: StoredEvent = { seq: ++this.seq, sessionId, ts: Date.now(), event };
     this.journal.push(stored);
@@ -546,6 +561,7 @@ export class StandInRunner {
         this.modes.set(sessionId, frame.params.settings?.mode ?? "auto");
         this.box.openedWith.push({ ...(frame.params.settings ?? {}) });
         this.box.extraWith.push([...(frame.params.extraServers ?? [])] as StandInBox["extraWith"][number]);
+        this.listCommands(sessionId);
         return { sessionId, options: StandInRunner.optionsWith(frame.params.settings ?? {}) };
       }
       case "session.load": {
@@ -554,6 +570,7 @@ export class StandInRunner {
         this.modes.set(frame.params.sessionId, frame.params.settings?.mode ?? "auto");
         this.box.openedWith.push({ ...(frame.params.settings ?? {}) });
         this.box.extraWith.push([...(frame.params.extraServers ?? [])] as StandInBox["extraWith"][number]);
+        this.listCommands(frame.params.sessionId);
         return { options: StandInRunner.optionsWith(frame.params.settings ?? {}) };
       }
       case "session.setOption": {
