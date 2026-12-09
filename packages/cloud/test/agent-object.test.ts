@@ -45,7 +45,7 @@ async function agent() {
   const created = await call("ada", "POST", "/api/agents", { name: "Ann", harness: { id: "claude-code" }, groupId: group.body.id });
   expect(created.status).toBe(201);
   const id = created.body.id as string;
-  expect(created.body).toMatchObject({ name: "Ann", asleep: true, size: "small", state: "stopped" });
+  expect(created.body).toMatchObject({ name: "Ann", asleep: true, size: "standard-1", state: "stopped" });
   const session = await call("ada", "POST", `/api/agents/${id}/sessions`);
   expect(session.status).toBe(201);
   return { id, groupId: group.body.id as string, sessionId: session.body.id as string, box: boxOf(id) };
@@ -310,9 +310,9 @@ describe("an agent's object", () => {
     const { id, sessionId, box } = await agent();
     agentSettings.idleMs = 60_000;
     await send(id, sessionId, "oom");
-    // A new agent starts small, with 1 GiB, and moves up to standard-1, with 4 GiB.
-    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.size === "standard-1");
-    await until(() => box.running && box.size === "standard-1");
+    // A new agent starts at standard-1, with 4 GiB, and moves up to standard-2, with 8 GiB.
+    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.size === "standard-2");
+    await until(() => box.running && box.size === "standard-2");
     await until(async () => (await said(id, sessionId)).some((each) => /^echo: A command you ran was stopped/.test(each)));
   });
 
@@ -321,10 +321,10 @@ describe("an agent's object", () => {
     agentSettings.idleMs = 60_000;
     box.destroyWay = "hangs";
     await send(id, sessionId, "oom");
-    await until(() => box.running && box.size === "standard-1");
+    await until(() => box.running && box.size === "standard-2");
     box.destroyWay = "normal";
     await until(async () => (await said(id, sessionId)).some((each) => /^echo: A command you ran was stopped/.test(each)));
-    expect((await call("ada", "GET", `/api/agents/${id}`)).body).toMatchObject({ state: "running", size: "standard-1" });
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body).toMatchObject({ state: "running", size: "standard-2" });
   });
 
   it("goes to sleep when the stop of its container fails or never answers but the container ended", async () => {
@@ -510,6 +510,49 @@ describe("an agent's object", () => {
     box.hangCalls = false;
     await send(id, sessionId, "after it stopped answering");
     await until(async () => (await said(id, sessionId)).includes("echo: after it stopped answering"));
+  }, 45_000);
+
+  it("runs an agent kept at \"small\" at the starting size, standard-1, from its next wake", async () => {
+    const { id, sessionId, box } = await agent();
+    await asleep(id);
+    // An agent made before 9 December 2026 started at "small", with 1 GiB.
+    await runInDurableObject(env.AGENTS.get(env.AGENTS.idFromName(id)), (_instance, state) => state.storage.kv.put("agent.size", "small"));
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.size).toBe("standard-1");
+    await send(id, sessionId, "hello");
+    await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+    expect(box.size).toBe("standard-1");
+  });
+
+  it("moves up a size when its memory stays full, though no program was killed, and tells the agent in the reply that was going", async () => {
+    const { id, sessionId, box } = await agent();
+    agentSettings.idleMs = 60_000;
+    await send(id, sessionId, "hello");
+    await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+    await send(id, sessionId, "slow manual");
+    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.activity === "busy");
+    // The programs hold nine tenths of the memory, and the reply never ends by itself.
+    box.programsBytes = 0.9 * 4 * 2 ** 30;
+    await until(() => box.running && box.size === "standard-2", 15_000);
+    await until(async () => (await said(id, sessionId)).some((each) => /^echo: Your container's memory stayed full/.test(each)));
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body).toMatchObject({ state: "running", size: "standard-2" });
+  }, 30_000);
+
+  it("moves up a size when its memory was full and it then stopped answering", async () => {
+    const { id, sessionId, box } = await agent();
+    agentSettings.idleMs = 60_000;
+    await send(id, sessionId, "hello");
+    await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+    // Full, but for less than the memory time, then silent: as the production agent of 9 December 2026.
+    box.programsBytes = 0.9 * 4 * 2 ** 30;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    box.hangCalls = true;
+    await until(() => box.running && box.size === "standard-2", 30_000);
+    // Its files could not be saved from a container that did not answer, so a new conversation carries on.
+    const fresh = await call("ada", "POST", `/api/agents/${id}/sessions`);
+    expect(fresh.status).toBe(201);
+    await send(id, fresh.body.id, "after the move");
+    await until(async () => (await said(id, fresh.body.id)).includes("echo: after the move"));
+    expect(sessionId).not.toBe(fresh.body.id);
   }, 45_000);
 
   it("is deleted with its saves, and leaves the workspace's lists", async () => {
