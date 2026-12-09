@@ -17,7 +17,7 @@ import { turnNews } from "../../daemon/src/notices.js";
 import { isFinishStep, JOBS_CONNECTOR } from "../../daemon/src/job-runs.js";
 import { DESIGN_SYSTEM_TOOL_NAMES, VISIBILITY_TOOL_NAMES, WORKSPACE_CONNECTOR } from "../../daemon/src/workspace-mcp.js";
 import { WHITEBOARD_CONNECTOR } from "../../daemon/src/whiteboard-mcp.js";
-import { BOX_KEY_ENV, CloudflareBox, nextSize, SIZES, type AgentBox, type BoxSize } from "./agent-box.js";
+import { BOX_KEY_ENV, CloudflareBox, nextSize, SIZES, START_SIZE, type AgentBox, type BoxSize } from "./agent-box.js";
 import { AgentSaves, type SaveKind } from "./agent-files.js";
 import { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
 import { cappedNextSize } from "./agent-box.js";
@@ -156,6 +156,11 @@ export interface AgentTimings {
   boxCallMs?: number;
   /** The longest a save of the agent's files may take before the object gives up on it. Three minutes if left out. */
   boxSaveMs?: number;
+  /**
+   * How long the programs in the container may hold nearly all its memory before the agent moves up a size, with no
+   * program killed. Two minutes if left out.
+   */
+  memoryFullMs?: number;
 }
 
 /** The longest awake time after the last message, where the timings name none. */
@@ -168,6 +173,14 @@ export const LONGEST_AWAKE_MS = 4 * 60 * 60 * 1000;
  */
 export const BOX_CALL_MS = 20_000;
 export const BOX_SAVE_MS = 180_000;
+/**
+ * The share of the container's memory that its programs hold when it counts as full. A container whose programs hold
+ * this much for `memoryFullMs` moves up a size, though no program was killed: on 9 December 2026 an agent's tests held
+ * the whole 1 GiB of the smallest size for more than 45 minutes, the container grew too slow to answer, and nothing was
+ * ever killed, so the agent never moved up.
+ */
+export const MEMORY_FULL_SHARE = 0.85;
+export const MEMORY_FULL_MS = 120_000;
 /** The longest one look may take, saves included, so that a look never holds the queue until the object is reset. */
 const LOOK_MS = 600_000;
 
@@ -497,6 +510,8 @@ const K = {
   stats: "agent.stats",
   /** Since when the container has not said how it stands, while it runs. */
   unanswered: "agent.unanswered",
+  /** Since when the container's programs have held nearly all its memory. */
+  memoryFull: "agent.memory-full",
   oomSeen: "agent.oom-seen",
   raise: "agent.raise",
   snapshot: "agent.snapshot",
@@ -786,8 +801,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
     if (group) this.store.saveGroup(group);
     this.store.insertAgent(spec, "stopped");
     this.kv(K.groupId, group?.id ?? null);
-    // A new agent starts at the smallest size; an agent made before "small" keeps the size it has.
-    this.kv<BoxSize>(K.size, SIZES[0]);
+    // A new agent starts at the starting size (standard-1 since 9 December 2026, "small" before).
+    this.kv<BoxSize>(K.size, START_SIZE);
     await this.tellWorkspace();
     return this.view();
   }
@@ -2405,6 +2420,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.watch();
       this.kv(K.awakeSince, Date.now());
       this.kv(K.unanswered, null);
+      this.kv(K.memoryFull, null);
       this.kv(K.startedOn, fromSnapshot ? fromSnapshot.image : this.made.imageVersion);
       this.kv(K.projectSaved, this.get<number>(K.projectSaved) ?? Date.now());
       this.store.setState(agentId, "running");
@@ -2721,6 +2737,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
       // has not answered for the idle time is put to sleep, since nothing inside can be reached or given a message.
       const since = this.get<number>(K.unanswered) ?? now;
       this.kv(K.unanswered, since);
+      // A container whose memory was full when it last answered is moved up a size, as soon as its memory has been
+      // full for the memory time: it is too slow to answer because its memory is full.
+      const wasFull = this.get<number>(K.memoryFull);
+      const next = cappedNextSize(this.size(), this.env.AGENT_SIZE_CAP);
+      if (wasFull != null && next && now - Math.min(wasFull, since) >= this.memoryFullMs()) {
+        this.raiseFor("memory-full", next);
+        await this.raiseSize(this.boxCallMs());
+        return;
+      }
       if (now - since >= Math.max(await this.idleTime(), this.made.timings.lookMs * 3)) {
         this.note("error", { message: "Catervas put the agent to sleep, because its container stopped answering. What was running inside stopped. A new message wakes it." });
         await this.sleep("its container stopped answering", this.boxCallMs());
@@ -2750,7 +2775,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // A container that did not say how it stands may be running a command, so it is not counted as idle.
     const idle = stats !== null && !signingIn && this.terminals === 0 && !waitingMessages && stats.commands.length === 0 && (busy.length === 0 || onlyWaiting);
 
-    if (this.get<boolean>(K.raise) && busy.length === 0 && this.inbox().length === 0) {
+    const raise = this.get<{ why?: string } | boolean>(K.raise);
+    // After a kill, the agent moves up once its reply has ended. With its memory full, it moves up now, because a
+    // reply in a container that is full may never end.
+    if (raise && ((typeof raise === "object" && raise.why === "memory-full") || (busy.length === 0 && this.inbox().length === 0))) {
       await this.raiseSize();
       return;
     }
@@ -3233,6 +3261,16 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.note("raw", { harness: "catervas", payload: { kind: "ran-out-of-memory", size: this.size(), next, during } });
       if (next) this.kv(K.raise, { to: next, sessionId: during });
     }
+    const { programsBytes, limitBytes } = stats.memory;
+    if (programsBytes !== null && limitBytes && programsBytes / limitBytes >= MEMORY_FULL_SHARE) {
+      const since = this.get<number>(K.memoryFull) ?? Date.now();
+      this.kv(K.memoryFull, since);
+      const next = cappedNextSize(this.size(), this.env.AGENT_SIZE_CAP);
+      if (next && Date.now() - since >= this.memoryFullMs() && !this.get(K.raise)) {
+        this.note("raw", { harness: "catervas", payload: { kind: "memory-full", size: this.size(), next, programsBytes, limitBytes } });
+        this.raiseFor("memory-full", next);
+      }
+    } else this.kv(K.memoryFull, null);
     const { usedBytes, totalBytes } = stats.disk;
     if (usedBytes !== null && totalBytes) {
       const full = usedBytes / totalBytes > 0.9;
@@ -3241,14 +3279,25 @@ export class AgentObject extends DurableObject<CloudEnv> {
     }
   }
 
+  /** Ask for a move up a size because the memory stayed full, for the conversation in the middle of a reply. */
+  private raiseFor(why: "memory-full", to: BoxSize): void {
+    const during = this.busy()[0] ?? this.store.recentEventsOfType(this.agentId(), "turn.end", 1)[0]?.sessionId ?? null;
+    this.kv(K.raise, { to, sessionId: during, why });
+  }
+
+  private memoryFullMs(): number {
+    return this.made.timings.memoryFullMs ?? MEMORY_FULL_MS;
+  }
+
   /** Move the agent up a size after it ran out of memory: save, sleep, wake at the next size, and carry on. */
-  private async raiseSize(): Promise<void> {
-    const raise = this.get<{ to: BoxSize; sessionId: string | null } | boolean>(K.raise);
+  private async raiseSize(saveMs?: number): Promise<void> {
+    const raise = this.get<{ to: BoxSize; sessionId: string | null; why?: string } | boolean>(K.raise);
     this.kv(K.raise, null);
     if (!raise || typeof raise !== "object") return;
     const from = this.size();
+    const full = raise.why === "memory-full";
     try {
-      await this.sleep("moving up a size");
+      await this.sleep("moving up a size", saveMs);
     } catch (error) {
       // Kept, so that the next look tries the move again.
       this.kv(K.raise, raise);
@@ -3257,14 +3306,17 @@ export class AgentObject extends DurableObject<CloudEnv> {
     this.kv<BoxSize>(K.size, raise.to);
     // The snapshot was taken at the old size, and is of no use at the new one.
     this.kv(K.snapshot, null);
-    this.note("raw", { harness: "catervas", payload: { kind: "size-raised", from, to: raise.to, why: "a program in the container ran out of memory" } });
+    this.kv(K.memoryFull, null);
+    this.note("raw", { harness: "catervas", payload: { kind: "size-raised", from, to: raise.to, why: full ? "the container's memory stayed full" : "a program in the container ran out of memory" } });
     if (raise.sessionId) {
       this.kv(K.inbox, [
         ...this.inbox(),
         {
           id: newId("msg"),
           sessionId: raise.sessionId,
-          text: "A command you ran was stopped because your container ran out of memory. Your container now has more memory. If that command is still needed, run it again, then carry on with your task.",
+          text: full
+            ? "Your container's memory stayed full, so it became too slow to work, and what was running in it stopped. Your container now has more memory. If a command you ran is still needed, run it again, then carry on with your task."
+            : "A command you ran was stopped because your container ran out of memory. Your container now has more memory. If that command is still needed, run it again, then carry on with your task.",
           author: null,
           at: Date.now(),
         } satisfies Waiting,
@@ -3308,7 +3360,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
   }
 
   private size(): BoxSize {
-    return this.get<BoxSize>(K.size) ?? "standard-1";
+    const kept = this.get<BoxSize>(K.size);
+    // An agent kept at a size below the starting size, as "small" before 9 December 2026, runs at the starting size.
+    return kept === undefined || SIZES.indexOf(kept) < SIZES.indexOf(START_SIZE) ? START_SIZE : kept;
   }
 
   /** The conversations in the middle of a reply, by the record. */

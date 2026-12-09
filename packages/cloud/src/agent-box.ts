@@ -47,6 +47,13 @@ export const SIZES = ["small", "standard-1", "standard-2", "standard-3", "standa
 export type BoxSize = (typeof SIZES)[number];
 
 /**
+ * The size an agent starts at, and the least it runs at. Since 9 December 2026 (owner) this is standard-1, half a
+ * processor and 4 GiB, one above "small": on production an agent's tests filled the 1 GiB of "small" and froze it. An
+ * agent kept at "small" runs at standard-1 from its next wake.
+ */
+export const START_SIZE: BoxSize = "standard-1";
+
+/**
  * What Cloudflare is given for each size. "small" has the memory and processor of Cloudflare's "basic" size, 1 GiB
  * and a quarter processor, which a container of an object cannot be given by that name, and keeps standard-1's 8 GB
  * of disk, so that the image and a project still fit.
