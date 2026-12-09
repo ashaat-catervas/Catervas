@@ -409,6 +409,94 @@ describe("an agent's object", () => {
     await new Promise((resolve) => setTimeout(resolve, 500));
   });
 
+  it("ends a reply left going by a container that stopped where nobody saw it, so Sleep, Stop and Send now work again", async () => {
+    const events = async (id: string, sessionId: string) =>
+      ((await call("ada", "GET", `/api/agents/${id}/events?session=${sessionId}&limit=2000`)).body as { event: { type: string; message?: string } }[]).map((each) => each.event);
+    // Sleep: until 9 December 2026 it answered at once and the conversation stayed "working" for good.
+    {
+      const { id, sessionId, box } = await agent();
+      agentSettings.idleMs = 60_000;
+      // A first reply that ended saved the harness's record of the conversation, so it can be picked up after a wake.
+      await send(id, sessionId, "hello");
+      await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+      await send(id, sessionId, "slow manual");
+      await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.activity === "busy");
+      box.vanish();
+      expect((await call("ada", "POST", `/api/agents/${id}/stop`)).status).toBe(200);
+      expect((await call("ada", "GET", `/api/agents/${id}`)).body).toMatchObject({ state: "stopped", asleep: true });
+      expect((await call("ada", "GET", `/api/agents/${id}`)).body.activity).not.toBe("busy");
+      expect((await events(id, sessionId)).filter((each) => each.type === "error").at(-1)?.message).toMatch(/container stopped while it was working/);
+      await send(id, sessionId, "after sleep");
+      await until(async () => (await said(id, sessionId)).includes("echo: after sleep"));
+    }
+    // Send now: the message was kept and waited for the end of a reply that never came.
+    {
+      const { id, sessionId, box } = await agent();
+      agentSettings.idleMs = 60_000;
+      // A first reply that ended saved the harness's record of the conversation, so it can be picked up after a wake.
+      await send(id, sessionId, "hello");
+      await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+      await send(id, sessionId, "slow manual");
+      await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.activity === "busy");
+      box.vanish();
+      const steered = await call("ada", "POST", `/api/agents/${id}/sessions/${sessionId}/steer`, { text: "are you there" });
+      expect(steered.body.outcome).toBe("sent");
+      await until(async () => (await said(id, sessionId)).includes("echo: are you there"));
+    }
+    // Stop: with no container, there was nothing to stop the reply, so it stayed going.
+    {
+      const { id, sessionId, box } = await agent();
+      agentSettings.idleMs = 60_000;
+      // A first reply that ended saved the harness's record of the conversation, so it can be picked up after a wake.
+      await send(id, sessionId, "hello");
+      await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+      await send(id, sessionId, "slow manual");
+      await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.activity === "busy");
+      box.vanish();
+      expect((await call("ada", "POST", `/api/agents/${id}/sessions/${sessionId}/cancel`)).status).toBe(200);
+      await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.activity !== "busy");
+      expect((await events(id, sessionId)).at(-1)).toMatchObject({ type: "turn.end", reason: "cancelled" });
+    }
+    // Wake up, or a terminal: the new container ran, and the old reply still showed as going.
+    {
+      const { id, sessionId, box } = await agent();
+      agentSettings.idleMs = 60_000;
+      await send(id, sessionId, "slow manual");
+      await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.activity === "busy");
+      box.vanish();
+      expect((await call("ada", "POST", `/api/agents/${id}/start`)).status).toBe(200);
+      expect(box.running).toBe(true);
+      expect((await call("ada", "GET", `/api/agents/${id}`)).body.activity).not.toBe("busy");
+      expect((await call("ada", "POST", `/api/agents/${id}/stop`)).body.asleep).toBe(true);
+    }
+  });
+
+  it("ends such a reply by itself when its object is started again and finds the container gone", async () => {
+    const { id, sessionId, box } = await agent();
+    agentSettings.idleMs = 60_000;
+    await send(id, sessionId, "hello");
+    await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+    await send(id, sessionId, "slow manual");
+    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.activity === "busy");
+    box.vanish();
+    await runInDurableObject(env.AGENTS.get(env.AGENTS.idFromName(id)), (_instance, state) => state.abort("Reset, as Cloudflare did.")).catch(() => undefined);
+    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.activity !== "busy");
+    expect((await call("ada", "GET", `/api/agents/${id}`)).body.state).toBe("stopped");
+  });
+
+  it("puts to sleep a container that stops answering, instead of waiting on it for good", async () => {
+    const { id, sessionId, box } = await agent();
+    await send(id, sessionId, "hello");
+    await until(async () => (await said(id, sessionId)).includes("echo: hello"));
+    box.hangCalls = true;
+    // Its looks give up on each call after a second, and its saves too, so the sleep ends the container after three tries.
+    await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.asleep === true, 30_000);
+    expect(box.running).toBe(false);
+    box.hangCalls = false;
+    await send(id, sessionId, "after it stopped answering");
+    await until(async () => (await said(id, sessionId)).includes("echo: after it stopped answering"));
+  }, 45_000);
+
   it("is deleted with its saves, and leaves the workspace's lists", async () => {
     const { id, groupId, sessionId } = await agent();
     await send(id, sessionId, "hello");
