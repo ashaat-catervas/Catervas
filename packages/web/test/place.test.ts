@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GroupView } from "@catervas/daemon";
 import { EVERYTHING_OFFERED, type HostOffers } from "@catervas/core";
-import { placeToOpen, readPlace, shownPlace, writePlace, type Whereabouts } from "../src/place";
+import { namedOrKept, placeToOpen, readPlace, shownPlace, writePlace, type Whereabouts } from "../src/place";
 
 // A reload opens the place that was open, on every host (decided 21 November 2026), and Home when that place is gone.
 const shown = (over: Partial<Whereabouts>): Whereabouts => ({
@@ -106,5 +106,20 @@ describe("where the place is kept", () => {
     const refusing = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); }, removeItem: () => undefined };
     expect(() => writePlace({ page: "waiting" }, refusing)).not.toThrow();
     expect(readPlace(refusing)).toBeNull();
+  });
+});
+
+describe("a reload keeps the place a page was opened from", () => {
+  it("keeps it beside the page, but not in the address", () => {
+    const item = shownPlace(shown({ page: "item", selectedItem: { groupId: "grp_1", itemId: "page_1" }, itemPlace: "agents" }));
+    expect(item).toEqual({ page: "item", groupId: "grp_1", itemId: "page_1", from: "agents" });
+    expect(placeToOpen(item, known)).toEqual({ page: "item", selectedGroupId: "grp_1", selectedItem: { groupId: "grp_1", itemId: "page_1" }, itemPlace: "agents" });
+  });
+
+  it("takes it from the kept place when the address names the same page, and never for another page", () => {
+    const kept = { page: "item" as const, groupId: "grp_1", itemId: "page_1", from: "agents" as const };
+    expect(namedOrKept({ page: "item", groupId: "grp_1", itemId: "page_1" }, kept)).toEqual(kept);
+    expect(namedOrKept({ page: "item", groupId: "grp_1", itemId: "page_2" }, kept)).toEqual({ page: "item", groupId: "grp_1", itemId: "page_2" });
+    expect(namedOrKept({ page: "waiting" }, kept)).toEqual({ page: "waiting" });
   });
 });
