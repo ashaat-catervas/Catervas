@@ -110,10 +110,15 @@ export class StandInBox implements AgentBox {
     // the container before looked like a new running out of memory, and the agent was moved up a size again: the
     // test "moves up a size … never answers" then found it "stopping" when the computer was busy (27 November).
     this.oomKills = 0;
+    this.programsBytes = 5e8;
+    // A new container answers, whatever the one before did.
+    this.hangCalls = false;
     this.commands = [];
     this.lastEnd = null;
   }
 
+  /** The memory the programs inside hold, of the 4 GiB the stand-in reports; a test raises it to fill the container. */
+  programsBytes = 5e8;
   /** Set by a test to make every call to the box program wait for good, as a container that stopped answering. */
   hangCalls = false;
 
@@ -155,7 +160,7 @@ export class StandInBox implements AgentBox {
       case "/stats":
         return Response.json({
           image: this.image,
-          memory: { usedBytes: 1e9, programsBytes: 5e8, limitBytes: 4 * 2 ** 30 },
+          memory: { usedBytes: 1e9, programsBytes: this.programsBytes, limitBytes: 4 * 2 ** 30 },
           oomKills: this.oomKills,
           disk: { usedBytes: 1e9, totalBytes: 8e9 },
           commands: this.commands,
