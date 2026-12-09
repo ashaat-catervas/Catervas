@@ -1,11 +1,21 @@
 import { Check } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AgentView } from "@catervas/daemon";
 import type { ChatAnswer } from "@catervas/core";
 import type { ChatItem } from "./chat";
 import { canSendAnswers, oneClickAnswer, answeredWords, type Draft } from "./chatQuestions";
-import { store } from "./store";
+import { ServiceLogo } from "./Catalog";
+import { mayManagePeople } from "./people";
+import { store, useCatervas } from "./store";
 import { Button } from "./ui";
+import { sleepsWhenIdle } from "./wake";
+
+/** How often a sign-in begun on the card is looked at, until the connector says it is signed in. */
+const SIGN_IN_CHECK_MS = 3000;
+/** How long the card looks, after the Sign in button was pressed, before it leaves the person to say so. */
+const SIGN_IN_WATCH_MS = 10 * 60_000;
+/** How many times the card tries to send its own answer after a sign-in, a few seconds apart. */
+const SIGN_IN_SEND_TRIES = 10;
 
 /**
  * A card of questions the agent asked inside its chat with ask_in_chat (owner, 26 November 2026): choices to
@@ -27,6 +37,25 @@ export function ChatQuestions({
   shared?: boolean;
   /** False on Waiting on you, so that "Open the conversation" finds the chat's own card, not this copy. */
   marked?: boolean;
+}) {
+  if (item.questions.length === 1 && item.questions[0]!.kind === "sign-in" && item.questions[0]!.connector) {
+    return <SignInQuestion item={item} agent={agent} sessionId={sessionId} shared={shared} marked={marked} />;
+  }
+  return <QuestionsCard item={item} agent={agent} sessionId={sessionId} shared={shared} marked={marked} />;
+}
+
+function QuestionsCard({
+  item,
+  agent,
+  sessionId,
+  shared,
+  marked,
+}: {
+  item: Extract<ChatItem, { kind: "questions" }>;
+  agent: Pick<AgentView, "id" | "name">;
+  sessionId: string;
+  shared: boolean;
+  marked: boolean;
 }) {
   const [drafts, setDrafts] = useState<Draft[]>(() => item.questions.map(() => ({ picked: [], own: "" })));
   const [sending, setSending] = useState(false);
@@ -150,4 +179,168 @@ export function ChatQuestions({
 
 function answersOf(drafts: readonly Draft[]): ChatAnswer[] {
   return drafts.map((draft) => ({ picked: draft.picked, own: draft.own.trim() === "" ? null : draft.own.trim() }));
+}
+
+/**
+ * A card that asks the person to sign in to one of the agent's connectors, from ask_to_sign_in (owner, 8 December
+ * 2026). Sign in opens the service's own page in a new tab, as the Connectors tab does. Once the connector says it is
+ * signed in, the card answers "I signed in" by itself; the person can also answer that, or "Not now", by hand. In the
+ * cloud only an Owner signs in, as on the Connectors tab.
+ */
+function SignInQuestion({
+  item,
+  agent,
+  sessionId,
+  shared,
+  marked,
+}: {
+  item: Extract<ChatItem, { kind: "questions" }>;
+  agent: Pick<AgentView, "id" | "name">;
+  sessionId: string;
+  shared: boolean;
+  marked: boolean;
+}) {
+  const question = item.questions[0]!;
+  const connector = question.connector!;
+  const [done, notNow] = [question.choices[0] ?? "I signed in", question.choices[1] ?? "Not now"];
+  const state = useCatervas();
+  const full = state.agents.find((each) => each.id === agent.id);
+  const cloud = full !== undefined && sleepsWhenIdle(full);
+  const people = state.people[full?.group?.id ?? ""];
+  const maySignIn = !cloud || mayManagePeople(people);
+  const signedIn = cloud
+    ? state.cloudConnections[agent.id]?.connectors.find((each) => each.name === connector.name)?.signedIn === true
+    : full?.connectors.find((each) => each.name === connector.name && each.inherited === connector.workspace)?.signedIn === true;
+  const [opening, setOpening] = useState(false);
+  const [watching, setWatching] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const answered = item.answers !== undefined;
+  const sent = useRef(false);
+
+  // The cloud's connectors are read from the host; a person's own computer sends every change by itself.
+  useEffect(() => {
+    if (cloud && !answered && state.cloudConnections[agent.id] === undefined) void store.loadCloudConnections(agent.id);
+  }, [cloud, answered, agent.id, state.cloudConnections]);
+
+  // After Sign in, the card looks again every few seconds in the cloud, until the sign-in is done or ten minutes pass.
+  useEffect(() => {
+    if (!watching || !cloud || answered) return;
+    const began = Date.now();
+    const timer = setInterval(() => {
+      if (Date.now() - began > SIGN_IN_WATCH_MS) {
+        clearInterval(timer);
+        setWatching(false);
+      } else void store.loadCloudConnections(agent.id);
+    }, SIGN_IN_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [watching, cloud, answered, agent.id]);
+
+  /**
+   * Send the answer. The answer that the card sends by itself after a sign-in is tried a few times: on a person's own
+   * computer Catervas restarts the agent as soon as the sign-in works, and a message cannot reach it until it is back.
+   */
+  async function send(choice: string, tries = 1) {
+    if (sent.current) return;
+    sent.current = true;
+    setSending(true);
+    setProblem(null);
+    let failed: string | null = null;
+    for (let attempt = 1; attempt <= tries; attempt++) {
+      failed = await store.answerQuestions(agent.id, sessionId, item.id, [{ picked: [choice], own: null }]);
+      if (failed === null || attempt === tries) break;
+      await new Promise((settle) => setTimeout(settle, SIGN_IN_CHECK_MS));
+    }
+    setSending(false);
+    if (failed !== null) {
+      sent.current = false;
+      setProblem(failed);
+    }
+  }
+
+  // The sign-in begun on this card is done: the agent is told at once, so that it goes on.
+  useEffect(() => {
+    if (watching && signedIn && !answered) {
+      setWatching(false);
+      void send(done, SIGN_IN_SEND_TRIES);
+    }
+    // send is the same function in effect on every render; only these values decide.
+  }, [watching, signedIn, answered]);
+
+  async function signIn() {
+    setProblem(null);
+    if (cloud) {
+      // The window is opened at once, while the click still counts, and sent to the service once its address is known.
+      const opened = window.open("", "_blank");
+      setOpening(true);
+      const url = await store.connectorSignIn(agent.id, connector.name);
+      setOpening(false);
+      if (url && opened) opened.location.href = url;
+      else if (url) window.location.href = url;
+      else return void opened?.close();
+    } else {
+      setOpening(true);
+      await store.signIn(connector.workspace && full?.group ? full.group.id : agent.id, connector.name);
+      setOpening(false);
+    }
+    setWatching(true);
+  }
+
+  if (answered) {
+    const picked = item.answers![0]?.picked[0];
+    const by = shared && item.answeredBy ? `${item.answeredBy}: ` : "";
+    return (
+      <p className="flex items-center gap-1.5 text-[13px] text-ink-2">
+        <Check size={14} aria-hidden className="shrink-0" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          {by}
+          {picked ? `${connector.title}: ${picked}` : answeredWords(item.questions)}
+        </span>
+      </p>
+    );
+  }
+
+  if (item.passed) {
+    return <p className="text-[13px] text-ink-3 [overflow-wrap:anywhere]">You replied in the chat instead of signing in to {connector.title}</p>;
+  }
+
+  return (
+    <div role="group" aria-label={`${agent.name} asks you to sign in to ${connector.title}`} data-question={marked ? item.id : undefined} className="panel pop-in border-line-mid px-4 py-3.5 text-[13px] shadow-xs">
+      <div className="flex items-start gap-3">
+        <ServiceLogo name={connector.name} size={36} />
+        <div className="min-w-0 flex-1">
+          <p className="text-ink-2">
+            <span className="font-medium text-ink">{agent.name}</span> asks you to sign in to <span className="font-medium text-ink">{connector.title}</span>
+            {connector.workspace ? " for the whole workspace" : ""}
+          </p>
+          <p className="mt-1 text-pretty whitespace-pre-wrap [overflow-wrap:anywhere]">{question.question}</p>
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {maySignIn ? (
+          <Button variant="primary" onClick={() => void signIn()} disabled={opening || sending} aria-busy={opening}>
+            {signedIn ? `Sign in to ${connector.title} again` : `Sign in to ${connector.title}`}
+          </Button>
+        ) : (
+          <span className="text-ink-2">An Owner of this workspace signs in.</span>
+        )}
+        <Button variant={signedIn ? "plain" : "quiet"} onClick={() => void send(done)} disabled={sending}>
+          {done}
+        </Button>
+        <Button variant="quiet" onClick={() => void send(notNow)} disabled={sending}>
+          {notNow}
+        </Button>
+      </div>
+      {watching && !signedIn && (
+        <p role="status" className="mt-2 text-[12px] text-ink-3">
+          Finish the sign-in in the new tab. {agent.name} hears of it by itself.
+        </p>
+      )}
+      {problem && (
+        <p role="alert" className="mt-2 text-[12px] text-fail-ink">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
 }

@@ -949,6 +949,30 @@ describe("files into and out of an agent's container", () => {
     expect((await call("ada", "GET", `/api/agents/${agentId}`)).body.chatQuestions).toEqual([]);
   });
 
+  // Owner, 8 December 2026: an agent asks the person to sign in to a connector, with a Sign in button in the chat.
+  it("shows a Sign in card for a connector the agent holds, and refuses one it does not hold", async () => {
+    const { agentId } = await workspace();
+    expect((await call("ada", "POST", `/api/agents/${agentId}/connectors/from-library`, { name: "notion" })).status).toBe(201);
+    await call("ada", "POST", `/api/agents/${agentId}/start`);
+    await until(() => boxOf(agentId)?.running);
+    const asked = await say(agentId, "asksignin notion Sign in so that I can read your notes.", "ask_to_sign_in");
+    expect(asked.words).toContain("button to sign in to Notion");
+    const card = asked.events.find((each) => each.sessionId === asked.sessionId && each.event.type === "question.asked");
+    expect(card?.event).toMatchObject({
+      questions: [{ question: "Sign in so that I can read your notes.", kind: "sign-in", choices: ["I signed in", "Not now"], connector: { name: "notion", title: "Notion", workspace: false } }],
+    });
+    const questionId = card!.event.id as string;
+    const answered = await call("ada", "POST", `/api/agents/${agentId}/sessions/${asked.sessionId}/questions/${questionId}`, { answers: [{ picked: ["I signed in"] }] });
+    expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+    await until(async () => {
+      const all = (await call("ada", "GET", `/api/agents/${agentId}/events?session=${asked.sessionId}&limit=2000`)).body as { event: { type: string; role?: string; text?: string } }[];
+      return all.some((each) => each.event.type === "message.delta" && each.event.role === "user" && each.event.text === "Sign in to Notion (connector notion): I signed in") ? all : null;
+    });
+    const refused = await say(agentId, "asksignin linear Sign in.", "ask_to_sign_in");
+    expect(refused.words).toContain('no connector named "linear"; yours are notion');
+    expect(refused.events.some((each) => each.sessionId === refused.sessionId && each.event.type === "question.asked")).toBe(false);
+  });
+
   it("shows a question put on Waiting on you as its card in the chat it was asked from", async () => {
     const { groupId, agentId } = await workspace();
     await call("ada", "POST", `/api/agents/${agentId}/start`);

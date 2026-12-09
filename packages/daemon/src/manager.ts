@@ -29,7 +29,9 @@ import {
   CONVERSATION_PLACEHOLDER,
   answersMessage,
   readChatAnswers,
+  signInQuestion,
   type ChatAnswer,
+  type ChatQuestion,
   DEFAULT_OWNER,
   DEFAULT_PR_TEMPLATE,
   peopleNote,
@@ -268,14 +270,14 @@ export function isSaveDraftToolName(name: string | undefined): boolean {
 }
 
 /**
- * Whether a tool's own name is ask_in_chat of the workspace connection, which asks nobody either: it only shows the
- * agent's questions to the person in the agent's own chat. Asking first would put an approval on Waiting on you,
+ * Whether a tool's own name is ask_in_chat or ask_to_sign_in of the workspace connection, which ask nobody either: they
+ * only show the agent's questions, or a Sign in button, to the person in the agent's own chat. Asking first would put an approval on Waiting on you,
  * which questions in the chat are meant to stay off (owner, 26 November 2026).
  */
 export function isAskInChatToolName(name: string | undefined): boolean {
   if (typeof name !== "string") return false;
   const match = /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name);
-  return match !== null && match[1] === WORKSPACE_CONNECTOR && match[2] === "ask_in_chat";
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "ask_in_chat" || match[2] === "ask_to_sign_in");
 }
 
 /** How the id of an approval request begins when Catervas itself asks it, and not the harness. */
@@ -2758,6 +2760,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       folder: new DiskProjectFolder(agentPaths(agentId, this.catervasHome).workspace, this.runtime(spec).view(spec).workspace),
       handOver: this.handOver(agentId, conversation),
       askInChat: this.chatAsker(agentId, conversation),
+      askToSignIn: this.signInAsker(agentId, conversation),
       showAskedCard: this.askedCardShower(agentId, conversation),
       showItemChanged: this.itemChangeShower(agentId, conversation),
       book: this.jobBook,
@@ -2817,6 +2820,47 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       const id = `${CHAT_QUESTION}${randomBytes(8).toString("hex")}`;
       this.append(agentId, session.id, { type: "question.asked", id, questions });
       return id;
+    };
+  }
+
+  /**
+   * How ask_to_sign_in shows a card with a Sign in button in the conversation its call came from (owner, 8 December
+   * 2026), checked as for ask_in_chat. The connector must be one the agent holds, itself or from its workspace, that
+   * signs in from a browser page; otherwise the agent is told what to do instead.
+   */
+  private signInAsker(agentId: string, conversation: string | undefined): WorkspaceCaller["askToSignIn"] {
+    const asker = this.chatAsker(agentId, conversation);
+    if (typeof asker !== "function") {
+      // The same reasons as for questions in the chat, in words about a sign-in card.
+      const record = this.record(agentId);
+      const session = conversation ? this.store.getSession(agentId, conversation) : undefined;
+      return !session || session.epoch !== record.epoch
+        ? "Catervas cannot tell which conversation this call came from, so it cannot show a sign-in card in the chat. Ask with ask_the_person instead."
+        : "This conversation is a run of a job, which nobody reads as it goes. Ask the person with ask_the_person to sign in from your Connectors tab.";
+    }
+    return async (name, reason) => {
+      const record = this.record(agentId);
+      const held = this.uses(record.spec).connectors;
+      const used = held.find((each) => each.config.name === name);
+      if (!used) {
+        const names = held.map((each) => each.config.name);
+        throw new CatervasError(
+          404,
+          `You hold no connector named "${name}"${names.length > 0 ? `; yours are ${names.join(", ")}` : ""}. To use a new service, ask the person to add it in your Connectors tab.`,
+        );
+      }
+      const title = connectorTitle(name);
+      if (used.config.kind !== "http" || !used.config.signIn) {
+        throw new CatervasError(409, `${title} has no sign-in page: it uses a key or needs none. If it lacks a key, ask the person to give it in your Connectors tab.`);
+      }
+      let question: ChatQuestion;
+      try {
+        question = signInQuestion({ name, title, workspace: isGroupId(used.holderId) }, reason);
+      } catch (error) {
+        throw new CatervasError(400, (error as Error).message);
+      }
+      asker([question]);
+      return title;
     };
   }
 
