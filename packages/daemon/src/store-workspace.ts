@@ -2705,18 +2705,43 @@ export class WorkspaceData {
     return (this.db.prepare(`SELECT * FROM mail_receivers WHERE group_id = ? ORDER BY created_at`).all(groupId) as MailReceiverSql[]).map(toReceiver);
   }
 
-  /** Every receiver of every workspace, which Catervas connects to when it starts. */
-  allMailReceivers(): MailReceiverRow[] {
-    return (this.db.prepare(`SELECT * FROM mail_receivers ORDER BY created_at`).all() as MailReceiverSql[]).map(toReceiver);
+  /** The workspace's mailbox at the Catervas mail Worker, or null before its first domain. */
+  mailBox(groupId: string): MailBoxRow | null {
+    const row = this.db.prepare(`SELECT * FROM mail_boxes WHERE group_id = ?`).get(groupId) as MailBoxSql | undefined;
+    return row ? toMailBox(row) : null;
   }
 
-  saveMailReceiver(row: MailReceiverRow): void {
+  /** Every workspace's mailbox, which Catervas connects to when it starts. */
+  allMailBoxes(): MailBoxRow[] {
+    return (this.db.prepare(`SELECT * FROM mail_boxes ORDER BY created_at`).all() as MailBoxSql[]).map(toMailBox);
+  }
+
+  saveMailBox(row: MailBoxRow): void {
+    this.db
+      .prepare(`INSERT INTO mail_boxes (group_id, tag, address, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (group_id) DO UPDATE SET tag = excluded.tag, address = excluded.address`)
+      .run(row.groupId, row.tag, row.address, row.createdAt);
+  }
+
+  deleteMailBox(groupId: string): void {
+    this.db.prepare(`DELETE FROM mail_boxes WHERE group_id = ?`).run(groupId);
+  }
+
+  mailDestinations(groupId: string): MailDestinationRow[] {
+    return (this.db.prepare(`SELECT * FROM mail_destinations WHERE group_id = ? ORDER BY created_at`).all(groupId) as MailDestinationSql[]).map(toMailDestination);
+  }
+
+  saveMailDestination(row: MailDestinationRow): void {
     this.db
       .prepare(
-        `INSERT INTO mail_receivers (group_id, account_id, account_name, script, url, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (group_id, account_id) DO UPDATE SET account_name = excluded.account_name, script = excluded.script, url = excluded.url, version = excluded.version`,
+        `INSERT INTO mail_destinations (group_id, account_id, account_name, destination_id, verified_at, confirm_link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (group_id, account_id) DO UPDATE SET account_name = excluded.account_name, destination_id = excluded.destination_id,
+           verified_at = excluded.verified_at, confirm_link = excluded.confirm_link`,
       )
-      .run(row.groupId, row.accountId, row.accountName, row.script, row.url, row.version, row.createdAt);
+      .run(row.groupId, row.accountId, row.accountName, row.destinationId, row.verifiedAt, row.confirmLink, row.createdAt);
+  }
+
+  deleteMailDestination(groupId: string, accountId: string): void {
+    this.db.prepare(`DELETE FROM mail_destinations WHERE group_id = ? AND account_id = ?`).run(groupId, accountId);
   }
 
   deleteMailReceiver(groupId: string, accountId: string): void {
@@ -3424,6 +3449,49 @@ const toReceiver = (row: MailReceiverSql): MailReceiverRow => ({
   script: row.script,
   url: row.url,
   version: Number(row.version),
+  createdAt: row.created_at,
+});
+
+export interface MailBoxRow {
+  groupId: string;
+  tag: string;
+  /** The workspace's Catervas address, such as in+<tag>@in.catervas.com. */
+  address: string;
+  createdAt: number;
+}
+interface MailBoxSql {
+  group_id: string;
+  tag: string;
+  address: string;
+  created_at: number;
+}
+const toMailBox = (row: MailBoxSql): MailBoxRow => ({ groupId: row.group_id, tag: row.tag, address: row.address, createdAt: row.created_at });
+
+export interface MailDestinationRow {
+  groupId: string;
+  accountId: string;
+  accountName: string;
+  destinationId: string;
+  verifiedAt: string | null;
+  confirmLink: string | null;
+  createdAt: number;
+}
+interface MailDestinationSql {
+  group_id: string;
+  account_id: string;
+  account_name: string;
+  destination_id: string;
+  verified_at: string | null;
+  confirm_link: string | null;
+  created_at: number;
+}
+const toMailDestination = (row: MailDestinationSql): MailDestinationRow => ({
+  groupId: row.group_id,
+  accountId: row.account_id,
+  accountName: row.account_name,
+  destinationId: row.destination_id,
+  verifiedAt: row.verified_at,
+  confirmLink: row.confirm_link,
   createdAt: row.created_at,
 });
 

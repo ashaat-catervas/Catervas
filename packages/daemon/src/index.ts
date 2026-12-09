@@ -132,7 +132,7 @@ const INSTALLATION_KEY = "install/relay-installation";
 
 export interface DaemonOptions {
   home?: string;
-  /** Stand-ins for Cloudflare and the receiving programs of email with a workspace's own domains, for tests. */
+  /** Stand-ins for Cloudflare and the Catervas mail Worker of email with a workspace's own domains, for tests. */
   domainMail?: import("./manager.js").ManagerOptions["domainMail"];
   /** 0 picks any free port. */
   port?: number;

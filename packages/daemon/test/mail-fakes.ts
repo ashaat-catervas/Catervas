@@ -1,117 +1,119 @@
+import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import Database from "better-sqlite3";
 import WebSocket, { WebSocketServer } from "ws";
 import { ANSWERED_BY } from "../src/sign-in-relay.js";
-import { RECEIVER_SOURCE } from "../src/mail-receiver.js";
 import type { CloudflareSend } from "../src/cloudflare-api.js";
 
 /*
- * Stand-ins for email with a workspace's own domains: the receiving program as Catervas uploads it, run in Node with
- * a stand-in Durable Object; a stand-in of a person's Cloudflare account; and a stand-in sign-in relay that offers
- * Catervas's Cloudflare app.
+ * Stand-ins for email with a workspace's own domains: the Catervas mail Worker, with the same calls as the real one in
+ * catervas-ops (mail-worker/); a stand-in of a person's Cloudflare account, whose alias rules forward to the Worker; and
+ * a stand-in sign-in relay that offers Catervas's Cloudflare app.
  */
 
-/** The receiving program's own module: its Worker and its Durable Object class, from the exact source Catervas uploads. */
-export async function loadReceiver(): Promise<{ worker: any; Mailbox: any }> {
-  const module = await import(`data:text/javascript;base64,${Buffer.from(RECEIVER_SOURCE).toString("base64")}`);
-  return { worker: module.default, Mailbox: module.Mailbox };
+interface Waiting {
+  id: string;
+  at: number;
+  to: string;
+  from: string;
+  raw: Uint8Array;
 }
 
-/** A Durable Object's SQLite storage, as Cloudflare gives it: exec(sql, ...bindings) answers a cursor. */
-function sqlStorage() {
-  const db = new Database(":memory:");
-  return {
-    exec(sql: string, ...bindings: unknown[]) {
-      const statement = db.prepare(sql);
-      const values = bindings.map((each) => (each instanceof ArrayBuffer ? Buffer.from(each) : each));
-      const rows = statement.reader ? (statement.all(...values) as Array<Record<string, unknown>>) : (statement.run(...values), []);
-      // Cloudflare gives BLOBs as ArrayBuffers.
-      const shaped = rows.map((row) =>
-        Object.fromEntries(Object.entries(row).map(([key, value]) => [key, Buffer.isBuffer(value) ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) : value])),
-      );
-      return { toArray: () => shaped, [Symbol.iterator]: () => shaped[Symbol.iterator]() };
-    },
-  };
+interface Box {
+  tag: string;
+  key: string;
+  push: string | null;
+  address: string;
+  mail: Waiting[];
+  sockets: Set<WebSocket>;
 }
 
-/** One sent notice, as a socket the stand-in Durable Object holds. */
-export interface HeldSocket {
-  send(message: string): void;
-}
-
-/** The receiving program of one workspace, served over HTTP and WebSocket on this computer, with its mailbox. */
-export class FakeReceiver {
-  readonly sockets = new Set<HeldSocket>();
+/** The Catervas mail Worker on this computer: one mailbox for each workspace, over HTTP and WebSocket. */
+export class FakeMailWorker {
+  readonly boxes = new Map<string, Box>();
+  /** Requests the Worker answered, as "METHOD /path". */
+  readonly seen: string[] = [];
   private server: Server | null = null;
   private wss: WebSocketServer | null = null;
   origin = "";
-  worker: any;
-  mailbox: any;
-  env: any;
-  /** Requests the receiving program answered, as "METHOD /path". */
-  readonly seen: string[] = [];
-
-  constructor(readonly key: string) {}
 
   async start(): Promise<void> {
-    const { worker, Mailbox } = await loadReceiver();
-    this.worker = worker;
-    const state = { storage: { sql: sqlStorage() }, acceptWebSocket: () => undefined, getWebSockets: () => [...this.sockets] };
-    this.mailbox = new Mailbox(state, {});
-    const stub = { fetch: (input: string | Request, init?: RequestInit) => this.mailbox.fetch(input instanceof Request ? input : new Request(input, init)) };
-    this.env = { CATERVAS_KEY: this.key, MAILBOX: { idFromName: () => "mailbox", get: () => stub } };
     this.server = createServer(async (incoming, outgoing) => {
       const chunks: Buffer[] = [];
       for await (const chunk of incoming) chunks.push(chunk as Buffer);
-      const request = new Request(`http://receiver${incoming.url}`, {
-        method: incoming.method,
-        headers: incoming.headers as Record<string, string>,
-        ...(chunks.length > 0 && { body: Buffer.concat(chunks) }),
-      });
       this.seen.push(`${incoming.method} ${incoming.url}`);
-      const answer: Response = await this.worker.fetch(request, this.env);
-      outgoing.writeHead(answer.status, Object.fromEntries(answer.headers.entries()));
-      outgoing.end(Buffer.from(await answer.arrayBuffer()));
+      const send = (status: number, body: string | Uint8Array = "", headers: Record<string, string> = {}) => {
+        outgoing.writeHead(status, headers);
+        outgoing.end(body);
+      };
+      if (incoming.url === "/mailboxes" && incoming.method === "POST") {
+        const asked = JSON.parse(Buffer.concat(chunks).toString() || "{}") as { push?: string };
+        const tag = randomBytes(20).toString("hex").replace(/[^a-z2-7]/g, "a").padEnd(32, "a").slice(0, 32);
+        const box: Box = { tag, key: randomBytes(32).toString("hex"), push: asked.push ?? null, address: `in+${tag}@in.catervas.com`, mail: [], sockets: new Set() };
+        this.boxes.set(tag, box);
+        return send(201, JSON.stringify({ tag, address: box.address, key: box.key }), { "content-type": "application/json" });
+      }
+      const box = this.boxOf(incoming.url ?? "", incoming.headers.authorization);
+      if (!box) return send(401, "Not allowed.");
+      const path = (incoming.url ?? "").slice(`/m/${box.tag}`.length);
+      if (path === "/" && incoming.method === "DELETE") {
+        for (const socket of box.sockets) socket.close();
+        this.boxes.delete(box.tag);
+        return send(204);
+      }
+      if (path === "/mail") return send(200, JSON.stringify(box.mail.map(({ id, at, to, from, raw }) => ({ id, at, to, from, size: raw.byteLength }))), { "content-type": "application/json" });
+      const id = path.match(/^\/mail\/([\w-]+)$/)?.[1];
+      const found = box.mail.find((each) => each.id === id);
+      if (!found) return send(404, "No such email.");
+      if (incoming.method === "DELETE") {
+        box.mail = box.mail.filter((each) => each !== found);
+        return send(204);
+      }
+      return send(200, found.raw, { "content-type": "message/rfc822", "x-to": found.to, "x-from": found.from, "x-at": String(found.at) });
     });
     this.wss = new WebSocketServer({ noServer: true });
     this.server.on("upgrade", (request, socket, head) => {
-      // The Worker lets a socket through only with the workspace's secret, as for every request.
-      if (request.headers.authorization !== `Bearer ${this.key}` || request.url !== "/socket") {
+      const box = this.boxOf(request.url ?? "", request.headers.authorization);
+      if (!box || request.url !== `/m/${box.tag}/socket`) {
         socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
         return;
       }
       this.wss!.handleUpgrade(request, socket, head, (ws) => {
-        const held: HeldSocket = { send: (message) => ws.send(message) };
-        this.sockets.add(held);
-        ws.on("message", (data) => this.mailbox.webSocketMessage(held, data.toString()));
-        ws.on("close", () => this.sockets.delete(held));
+        box.sockets.add(ws);
+        ws.on("message", (data) => {
+          if (data.toString() === "ping") ws.send("pong");
+        });
+        ws.on("close", () => box.sockets.delete(ws));
       });
     });
     await new Promise<void>((resolve) => this.server!.listen(0, "127.0.0.1", resolve));
     this.origin = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
   }
 
-  /** An email arrives at Cloudflare for an alias, which hands it to the program's email handler. */
-  async deliver(to: string, from: string, raw: string | Uint8Array): Promise<{ rejected: string | null }> {
-    const bytes = typeof raw === "string" ? new TextEncoder().encode(raw) : raw;
-    let rejected: string | null = null;
-    await this.worker.email(
-      {
-        to,
-        from,
-        rawSize: bytes.byteLength,
-        raw: new Response(bytes).body,
-        setReject: (reason: string) => {
-          rejected = reason;
-        },
-      },
-      this.env,
-    );
-    return { rejected };
+  private boxOf(url: string, authorization: string | undefined): Box | null {
+    const tag = url.match(/^\/m\/([a-z2-7]{32})(\/|$)/)?.[1];
+    const box = tag ? this.boxes.get(tag) : undefined;
+    return box && authorization === `Bearer ${box.key}` ? box : null;
   }
 
-  /** Close every socket, as when Cloudflare restarts the program. */
+  /** The mailbox of a Catervas address. */
+  box(address: string): Box | undefined {
+    return [...this.boxes.values()].find((each) => each.address === address.toLowerCase());
+  }
+
+  /** Email arrives for a Catervas address, as Cloudflare forwarded it from an alias, or as Cloudflare's own ("cloudflare"). */
+  arrive(address: string, to: string, from: string, raw: string | Uint8Array): { rejected: string | null } {
+    const box = this.box(address);
+    if (!box) return { rejected: "No such Catervas address." };
+    const mail: Waiting = { id: randomBytes(16).toString("hex"), at: Date.now(), to: to.toLowerCase(), from, raw: typeof raw === "string" ? new TextEncoder().encode(raw) : raw };
+    box.mail.push(mail);
+    const notice = JSON.stringify({ type: "new", id: mail.id, at: mail.at, to: mail.to });
+    for (const socket of box.sockets) socket.send(notice);
+    if (box.push) void fetch(box.push, { method: "POST", headers: { "content-type": "application/json" }, body: notice }).catch(() => null);
+    return { rejected: null };
+  }
+
+  /** Close every socket, as when Cloudflare restarts the Worker. */
   dropSockets(): void {
     for (const client of this.wss?.clients ?? []) client.terminate();
   }
@@ -122,7 +124,24 @@ export class FakeReceiver {
   }
 }
 
-/** A person's Cloudflare account, as far as the email service reaches it. */
+/** Cloudflare's confirmation email for a new forward address, with its link. */
+export function confirmationEmail(address: string, token: string): string {
+  return [
+    "From: Cloudflare <noreply@notify.cloudflare.com>",
+    `To: ${address}`,
+    "Subject: [Action required] Verify your Email Routing address",
+    "Content-Type: text/plain; charset=utf-8",
+    "Content-Transfer-Encoding: quoted-printable",
+    "",
+    "Verify this Email Routing address to start receiving forwarded emails",
+    "",
+    "Verify email address: https://dash.cloudflare.com/email_fwdr/verify?token=3D=",
+    `${token}`,
+    "",
+  ].join("\r\n");
+}
+
+/** A person's Cloudflare account, as far as the email service reaches it. Its forward rules lead to the mail Worker. */
 export class FakeCloudflare {
   zones = [
     { id: "zone-acme", name: "acme.com", account: { id: "acct-1", name: "Acme" } },
@@ -131,21 +150,41 @@ export class FakeCloudflare {
   /** Mail records by name. */
   mx = new Map<string, string[]>([["acme.com", ["aspmx.l.google.com"]]]);
   routingOn = new Set<string>();
-  rules = new Map<string, { zone: string; address: string; script: string }>();
-  scripts = new Map<string, { metadata: any; source: string; shown: boolean }>();
-  workersSubdomain: string | null = "acme-team";
-  /** Whether the sign-in may delete a Worker: not with "Workers Editor", which Catervas asks for. */
-  mayDeleteScripts = false;
+  /** Rules by id: the address each matches, and where it forwards ("" for a rule that does something else). */
+  rules = new Map<string, { zone: string; address: string; forwardTo: string }>();
+  /** Forward addresses by id, each with the time the person confirmed it. */
+  destinations = new Map<string, { account: string; email: string; verified: string | null; token: string; made: number }>();
+  /** Cloudflare refuses to delete a forward address made within this many milliseconds. */
+  keepNewForMs = 0;
   readonly calls: string[] = [];
   private nextRule = 1;
+  private nextDestination = 1;
+
+  constructor(readonly mailWorker: FakeMailWorker | null = null) {}
+
+  /** The person opens the confirmation link of a forward address. */
+  confirm(address: string): void {
+    for (const each of this.destinations.values()) if (each.email === address.toLowerCase()) each.verified = "2026-12-09T00:00:00Z";
+  }
+
+  /** An email arrives at Cloudflare for an alias: its rule forwards it to the mail Worker. */
+  deliver(to: string, from: string, raw: string | Uint8Array): { rejected: string | null } {
+    const rule = [...this.rules.values()].find((each) => each.address === to.toLowerCase());
+    if (!rule || !rule.forwardTo) return { rejected: "No rule for this address." };
+    return this.mailWorker!.arrive(rule.forwardTo, to, from, raw);
+  }
 
   /** The CloudflareSend Catervas uses, for one workspace. */
-  readonly send: CloudflareSend = async (method, path, body, raw) => {
+  readonly send: CloudflareSend = async (method, path, body) => {
     this.calls.push(`${method} ${path.split("?")[0]}`);
     const url = new URL(`https://api.cloudflare.com/client/v4${path}`);
     const parts = url.pathname.replace("/client/v4", "").split("/").filter(Boolean);
     const refuse = (status: number, message: string) => {
       throw Object.assign(new Error(`Cloudflare refused: ${message}`), { status, cloudflareStatus: status });
+    };
+    const shaped = (id: string) => {
+      const each = this.destinations.get(id)!;
+      return { id, email: each.email, verified: each.verified };
     };
     if (method === "GET" && parts[0] === "zones" && parts.length === 1) return this.zones;
     if (parts[0] === "zones" && parts[2] === "dns_records" && method === "GET") {
@@ -161,42 +200,42 @@ export class FakeCloudflare {
     if (parts[0] === "zones" && parts[4] === "rules" && parts.length === 5 && method === "GET") {
       return [...this.rules.entries()]
         .filter(([, rule]) => rule.zone === parts[1])
-        .map(([id, rule]) => ({ id, matchers: [{ type: "literal", field: "to", value: rule.address }], actions: [{ type: rule.script ? "worker" : "forward" }] }));
+        .map(([id, rule]) => ({ id, matchers: [{ type: "literal", field: "to", value: rule.address }], actions: [{ type: "forward", value: [rule.forwardTo] }] }));
     }
     if (parts[0] === "zones" && parts[4] === "rules" && method === "POST") {
-      const rule = body as { matchers: Array<{ value: string }>; actions: Array<{ value: string[] }> };
+      const rule = body as { matchers: Array<{ value: string }>; actions: Array<{ type: string; value: string[] }> };
+      const forwardTo = rule.actions[0]!.value[0]!;
+      // Cloudflare refuses a forward rule to an address nobody confirmed (code 2054).
+      if (rule.actions[0]!.type !== "forward" || ![...this.destinations.values()].some((each) => each.email === forwardTo && each.verified)) {
+        refuse(400, "Destination address not verified.");
+      }
       const id = `rule-${this.nextRule++}`;
-      this.rules.set(id, { zone: parts[1]!, address: rule.matchers[0]!.value, script: rule.actions[0]!.value[0]! });
+      this.rules.set(id, { zone: parts[1]!, address: rule.matchers[0]!.value, forwardTo });
       return { id };
     }
     if (parts[0] === "zones" && parts[4] === "rules" && method === "DELETE") {
       if (!this.rules.delete(parts[5]!)) refuse(404, "No such rule.");
       return null;
     }
-    if (parts[0] === "accounts" && parts[2] === "workers" && parts[3] === "subdomain" && method === "GET") {
-      if (!this.workersSubdomain) refuse(404, "No subdomain.");
-      return { subdomain: this.workersSubdomain };
-    }
-    if (parts[0] === "accounts" && parts[3] === "scripts") {
-      const name = parts[4]!;
-      if (parts[5] === "settings" && method === "GET") return this.scripts.has(name) ? {} : refuse(404, "No such script.");
-      if (parts[5] === "subdomain" && method === "POST") {
-        this.scripts.get(name)!.shown = true;
-        return {};
+    if (parts[0] === "accounts" && parts[2] === "email" && parts[3] === "routing" && parts[4] === "addresses") {
+      if (parts.length === 5 && method === "GET") return [...this.destinations.keys()].filter((id) => this.destinations.get(id)!.account === parts[1]).map(shaped);
+      if (parts.length === 5 && method === "POST") {
+        const email = (body as { email: string }).email.toLowerCase();
+        const id = `dest-${this.nextDestination++}`;
+        const token = `TOKEN${randomBytes(24).toString("hex")}`;
+        this.destinations.set(id, { account: parts[1]!, email, verified: null, token, made: Date.now() });
+        // Cloudflare sends its confirmation email to the new address at once.
+        this.mailWorker?.arrive(email, "cloudflare", "bounce@cf-bounce.notify.cloudflare.com", confirmationEmail(email, token));
+        return shaped(id);
       }
-      if (parts.length === 5 && method === "PUT") {
-        const form = raw!;
-        const metadata = JSON.parse(await (form.get("metadata") as Blob).text());
-        const source = await (form.get("receiver.js") as Blob).text();
-        this.scripts.set(name, { metadata, source, shown: this.scripts.get(name)?.shown ?? false });
-        return {};
-      }
-      if (parts.length === 5 && method === "DELETE") {
-        // "Workers Editor", the permission Catervas asks for, may not delete a Worker.
-        if (!this.mayDeleteScripts) refuse(403, "Authentication error");
-        this.scripts.delete(name);
+      const id = parts[5]!;
+      if (!this.destinations.has(id)) refuse(404, "No such address.");
+      if (method === "DELETE") {
+        if (Date.now() - this.destinations.get(id)!.made < this.keepNewForMs) refuse(429, "Destination address has been created too recently");
+        this.destinations.delete(id);
         return null;
       }
+      return shaped(id);
     }
     return refuse(404, `The stand-in does not know ${method} ${url.pathname}.`);
   };
@@ -242,16 +281,6 @@ export class FakeCloudflareRelay {
   async stop(): Promise<void> {
     await new Promise<void>((resolve) => this.server?.close(() => resolve()) ?? resolve());
   }
-}
-
-/** Open a WebSocket to a receiver's stand-in in place of its workers.dev address. */
-export function socketTo(receiver: FakeReceiver) {
-  return (url: string, key: string) => new WebSocket(url.replace(/^wss:\/\/[^/]+/, receiver.origin.replace(/^http/, "ws")), { headers: { authorization: `Bearer ${key}` } });
-}
-
-/** Reach a receiver's stand-in in place of its workers.dev address. */
-export function fetchTo(receiver: FakeReceiver) {
-  return (input: string, init?: RequestInit) => fetch(input.replace(/^https:\/\/[^/]+/, receiver.origin), init);
 }
 
 /** A plain email, as a mail program sends it. */

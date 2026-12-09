@@ -4,40 +4,50 @@ import type WebSocket from "ws";
 import { CLOUDFLARE_MAIL_HOST, CLOUDFLARE_SCOPES, CloudflareApi, cloudflareSender, type CloudflareSend, type CloudflareZone } from "./cloudflare-api.js";
 import { CatervasError } from "./errors.js";
 import { parseMail, type ParsedMail } from "./mail-parse.js";
-import { RECEIVER_VERSION, receiverScriptName, receiverUpload } from "./mail-receiver.js";
 import type { ConnectorSignIn } from "./oauth.js";
 import type { Store } from "./store.js";
-import type { DomainEmailRow, MailAliasRow, MailDomainRow, MailReceiverRow } from "./store-workspace.js";
+import type { DomainEmailRow, MailAliasRow, MailBoxRow, MailDestinationRow, MailDomainRow } from "./store-workspace.js";
 import type { Secrets } from "./vault.js";
 
 /*
- * Email with a workspace's own domains (owner, 5 December 2026). An Owner signs the workspace in to their own
- * Cloudflare account, where the DNS of the domain already is, through Catervas's sign-in relay. Catervas then:
+ * Email with a workspace's own domains (owner, 5 December 2026; changed 8 December 2026). An Owner signs the workspace
+ * in to their own Cloudflare account, where the DNS of the domain already is, through Catervas's sign-in relay.
+ * Catervas then:
  *
- * 1. places a receiving program (mail-receiver.ts) in that account, one for each workspace, with a secret only this
- *    workspace holds;
- * 2. switches on Cloudflare's email service (Email Routing) for each domain the Owner adds, which writes the
- *    domain's mail records itself; and
- * 3. makes one Email Routing rule for each alias, which hands the alias's mail to the receiving program.
+ * 1. makes the workspace's mailbox at the Catervas mail Worker (mail.catervas.com), one Worker in Catervas's own
+ *    Cloudflare account for every workspace, and gets the workspace's Catervas address, in+<tag>@in.catervas.com, with
+ *    a key only this workspace holds;
+ * 2. adds that address as a forward address of the person's account. Cloudflare sends a confirmation email to it,
+ *    which arrives in the mailbox; Catervas shows its link, and the person opens it once, because Cloudflare's check
+ *    for robots keeps a program from opening it;
+ * 3. switches on Cloudflare's email service (Email Routing) for each domain the Owner adds, which writes the domain's
+ *    mail records itself; and
+ * 4. makes one Email Routing rule for each alias, which forwards the alias's mail to the Catervas address.
  *
- * Catervas keeps a WebSocket open to each receiving program's mailbox. The mailbox tells it the moment an email
- * arrives; Catervas fetches the email, keeps it in the workspace's database, and deletes it from the mailbox. While
- * Catervas is offline the mailbox keeps the email, and Catervas collects it when it connects again. So the mail
- * never passes through a server of Catervas, and arrives within seconds.
+ * The Worker keeps each email in the workspace's mailbox, with the alias it was sent to, and tells Catervas at once
+ * over a WebSocket. Catervas fetches the email, keeps it in the workspace's database, and deletes it from the mailbox.
+ * While Catervas is offline the mailbox keeps the email, for 30 days at most. So the mail passes through Catervas's
+ * Worker, and the person's sign-in needs no permission for Workers: the owner refused "Workers Admin" for everyone,
+ * which placing a program in the person's account needed.
  *
  * The Cloudflare sign-in belongs to the workspace, as the Outlook mailbox's does: it is kept under the connector name
  * "email-cloudflare" with the workspace's id as its holder, which no agent has. Only an Owner reaches it (access.ts),
- * and no agent tool ever uses it, because it can place programs in the person's account. Mail keeps arriving when
- * the sign-in ends, because the receiving program needs only its own secret; only adding or changing domains and
- * aliases needs the sign-in.
+ * and no agent tool ever uses it. Mail keeps arriving when the sign-in ends, because the mailbox needs only its own
+ * key; only adding or changing domains and aliases needs the sign-in.
  *
  * Agents read the mail of the aliases an Owner lets them read, through the workspace connection (email-mcp.ts).
  *
- * Catervas Cloud has no part that runs all the time, so it keeps no connection open. There the receiving program sends
- * a notice of each new email to an address of the cloud instead (`push`, owner, 6 December 2026), and the cloud
- * collects the email then. It also collects what waits when a domain is added and, at most once a minute, when the
- * Email place is opened, in case a notice did not arrive.
+ * Catervas Cloud has no part that runs all the time, so it keeps no connection open. There the mailbox sends a notice
+ * of each new email to an address of the cloud instead (`push`), and the cloud collects the email then. It also
+ * collects what waits when a domain is added and, at most once a minute, when the Email place is opened, in case a
+ * notice did not arrive.
  */
+
+/** Where the Catervas mail Worker answers. CATERVAS_MAIL_URL changes it, for a test copy. */
+export const CATERVAS_MAIL_URL = process.env.CATERVAS_MAIL_URL || "https://mail.catervas.com";
+
+/** The start of every confirmation link Cloudflare sends for a new forward address. */
+const CONFIRM_LINK = /https:\/\/dash\.cloudflare\.com\/email_fwdr\/verify\?token=[A-Za-z0-9_-]{20,600}/;
 
 /** The connector name the workspace's Cloudflare sign-in is kept under. */
 export const CLOUDFLARE_CONNECTOR = "email-cloudflare";
@@ -68,8 +78,13 @@ export interface MailDomainView {
   status: MailDomainRow["status"];
   note: string | null;
   accountName: string;
-  /** True while Catervas is connected to the mailbox in this domain's Cloudflare account. */
+  /** True while Catervas is connected to the workspace's mailbox at the Catervas mail Worker. */
   live: boolean;
+  /**
+   * While the person has not confirmed the workspace's Catervas address in this domain's Cloudflare account: the
+   * address, and Cloudflare's confirmation link once it arrived. Null once confirmed.
+   */
+  confirm: { address: string; link: string | null } | null;
   aliases: DomainAliasView[];
 }
 
@@ -108,9 +123,9 @@ export interface DomainEmailList {
   next: number | null;
 }
 
-/** One live connection to a receiving program's mailbox. */
+/** One live connection to a workspace's mailbox at the Catervas mail Worker. */
 interface Link {
-  receiver: MailReceiverRow;
+  box: MailBoxRow;
   socket: WebSocket | null;
   live: boolean;
   retryMs: number;
@@ -129,18 +144,20 @@ export interface DomainMailOptions {
   offered: () => Promise<boolean>;
   /** How Catervas reaches Cloudflare's API with the workspace's sign-in; tests give a stand-in. */
   cloudflare?: (groupId: string) => CloudflareSend;
-  /** How Catervas reaches a receiving program over HTTP; tests give a stand-in. */
+  /** How Catervas reaches the Catervas mail Worker and Cloudflare over HTTP; tests give a stand-in. */
   fetch?: (input: string, init?: RequestInit) => Promise<Response>;
+  /** Where the Catervas mail Worker answers; tests give a stand-in's address. */
+  mailUrl?: string;
   /**
-   * How Catervas opens a WebSocket to a receiving program. The daemon gives the `ws` one, and tests a stand-in. Left
-   * out, as in the cloud, no connection is opened.
+   * How Catervas opens a WebSocket to the workspace's mailbox. The daemon gives the `ws` one, and tests a stand-in.
+   * Left out, as in the cloud, no connection is opened.
    */
   socket?: (url: string, key: string) => WebSocket;
   /**
-   * The address of this Catervas where a receiving program sends a notice of each new email, for one workspace and
-   * Cloudflare account. Given where Catervas keeps no connection open (the cloud); then `socket` is not used.
+   * The address of this Catervas where the mailbox sends a notice of each new email, for one workspace, with a secret
+   * token in it. Given where Catervas keeps no connection open (the cloud); then `socket` is not used.
    */
-  push?: (groupId: string, accountId: string) => string;
+  push?: (groupId: string, token: string) => string;
   /** Keep the host running until work started in the background has ended (the cloud's objects). */
   keepAlive?: (work: Promise<unknown>) => void;
   /**
@@ -153,6 +170,8 @@ export interface DomainMailOptions {
 
 /** In push mode, how long after one look at the waiting mail the Email place's opening looks again. */
 const LOOK_AGAIN_MS = 60_000;
+/** How long after one look at an unconfirmed forward address the Email place's opening looks again. */
+const CONFIRM_AGAIN_MS = 20_000;
 
 /**
  * "changed" for anything the Email place shows, and "arrived" only when new mail was kept, which wakes the jobs that
@@ -160,8 +179,13 @@ const LOOK_AGAIN_MS = 60_000;
  */
 export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arrived: [groupId: string] }> {
   private readonly links = new Map<string, Link>();
-  /** In push mode, when each receiving program's mailbox was last looked at, by `linkKey`. */
+  /** In push mode, when each workspace's mailbox was last looked at. */
   private readonly looked = new Map<string, number>();
+  /** When each workspace's unconfirmed forward addresses were last looked at in Cloudflare. */
+  private readonly confirmLooked = new Map<string, number>();
+  private readonly mailUrl: string;
+  /** The workspaces adding a domain now, whose confirmation email can arrive before its forward address is saved. */
+  private readonly adding = new Set<string>();
   private readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
   private readonly now: () => number;
   private stopped = false;
@@ -170,6 +194,7 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
     super();
     this.fetch = options.fetch ?? ((input, init) => fetch(input, init));
     this.now = options.now ?? Date.now;
+    this.mailUrl = (options.mailUrl ?? CATERVAS_MAIL_URL).replace(/\/$/, "");
   }
 
   /** True when this connector name is a workspace's Cloudflare sign-in for its email domains. */
@@ -177,9 +202,9 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
     return connector === CLOUDFLARE_CONNECTOR;
   }
 
-  /** Connect to every receiving program Catervas placed, as Catervas starts. */
+  /** Connect to every workspace's mailbox, as Catervas starts. */
   start(): void {
-    for (const receiver of this.options.store.allMailReceivers()) this.connect(receiver);
+    for (const box of this.options.store.allMailBoxes()) this.connect(box);
   }
 
   /** Close every connection, as Catervas stops. */
@@ -194,32 +219,42 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
   async view(groupId: string): Promise<DomainMailView> {
     if (this.options.push) this.lookSoon(groupId);
     const signedIn = this.options.signIn.isSignedIn(groupId, CLOUDFLARE_CONNECTOR);
-    const receivers = new Map(this.options.store.mailReceivers(groupId).map((receiver) => [receiver.accountId, receiver]));
+    if (signedIn) this.confirmSoon(groupId);
+    const box = this.options.store.mailBox(groupId);
+    const destinations = new Map(this.options.store.mailDestinations(groupId).map((each) => [each.accountId, each]));
+    const legacy = new Map(this.options.store.mailReceivers(groupId).map((each) => [each.accountId, each]));
     const counts = new Map(this.options.store.domainEmailCounts(groupId).map((each) => [each.address, each]));
     const aliases = this.options.store.mailAliases(groupId);
+    const live = box !== null && (this.options.push ? true : this.links.get(groupId)?.live === true);
     return {
       groupId,
       offered: await this.options.offered().catch(() => false),
       signedIn,
       ended: !signedIn && this.options.signIn.hasLapsed(groupId, CLOUDFLARE_CONNECTOR),
-      domains: this.options.store.mailDomains(groupId).map((domain) => ({
-        id: domain.id,
-        name: domain.name,
-        status: domain.status,
-        note: domain.note,
-        accountName: receivers.get(domain.accountId)?.accountName ?? domain.accountId,
-        // In push mode there is no connection: the receiving program reaches Catervas with each notice.
-        live: this.options.push ? receivers.has(domain.accountId) : this.links.get(linkKey(groupId, domain.accountId))?.live === true,
-        aliases: aliases
-          .filter((alias) => alias.domainId === domain.id)
-          .map((alias) => ({
-            id: alias.id,
-            address: alias.address,
-            readers: alias.readers,
-            total: counts.get(alias.address)?.total ?? 0,
-            unread: counts.get(alias.address)?.unread ?? 0,
-          })),
-      })),
+      domains: this.options.store.mailDomains(groupId).map((domain) => {
+        const destination = destinations.get(domain.accountId);
+        // A domain set up the earlier way, with a receiving program in the person's account, which Catervas no longer
+        // collects from.
+        const earlier = !destination && legacy.has(domain.accountId);
+        return {
+          id: domain.id,
+          name: domain.name,
+          status: earlier ? "problem" : domain.status,
+          note: earlier ? "This domain uses Catervas's earlier way of receiving email. Remove it and add it again." : domain.note,
+          accountName: destination?.accountName ?? legacy.get(domain.accountId)?.accountName ?? domain.accountId,
+          live,
+          confirm: destination && !destination.verifiedAt && box ? { address: box.address, link: destination.confirmLink } : null,
+          aliases: aliases
+            .filter((alias) => alias.domainId === domain.id)
+            .map((alias) => ({
+              id: alias.id,
+              address: alias.address,
+              readers: alias.readers,
+              total: counts.get(alias.address)?.total ?? 0,
+              unread: counts.get(alias.address)?.unread ?? 0,
+            })),
+        };
+      }),
     };
   }
 
@@ -278,12 +313,21 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
           `Use a subdomain instead, such as agents.${name}.`,
       );
     }
-    const receiver = await this.ensureReceiver(groupId, api, zone);
+    this.adding.add(groupId);
+    try {
+      const box = await this.ensureMailBox(groupId);
+      await this.ensureDestination(groupId, api, zone, box);
+    } finally {
+      this.adding.delete(groupId);
+    }
+    // The confirmation email can be in the mailbox already.
+    const link = this.links.get(groupId);
+    if (link) this.background(this.collect(link));
     await api.enableRouting(zone.id, name);
     const domain: MailDomainRow = {
       id: `mdom_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
       groupId,
-      accountId: receiver.accountId,
+      accountId: zone.accountId,
       zoneId: zone.id,
       name,
       status: "setting-up",
@@ -299,12 +343,42 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
   /** Look again at the mail records of the domains still setting up, and say which are ready. */
   async check(groupId: string): Promise<DomainMailView> {
     const waiting = this.options.store.mailDomains(groupId).filter((domain) => domain.status !== "ready");
-    if (waiting.length > 0) {
+    const unconfirmed = this.options.store.mailDestinations(groupId).filter((each) => !each.verifiedAt);
+    if (waiting.length > 0 || unconfirmed.length > 0) {
       const api = this.api(groupId);
       for (const domain of waiting) await this.checkDomain(api, domain);
+      await this.checkConfirmed(groupId, api);
       this.emit("changed", groupId);
     }
     return this.view(groupId);
+  }
+
+  /** Ask Cloudflare whether the person opened the confirmation link of each forward address still waiting for it. */
+  private async checkConfirmed(groupId: string, api: CloudflareApi): Promise<boolean> {
+    let changed = false;
+    for (const each of this.options.store.mailDestinations(groupId).filter((row) => !row.verifiedAt)) {
+      const found = await api.destination(each.accountId, each.destinationId);
+      if (found?.verified) {
+        this.options.store.saveMailDestination({ ...each, verifiedAt: found.verified, confirmLink: null });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** While a forward address waits for its confirmation, look in Cloudflare at most every 20 seconds, as the Email place shows. */
+  private confirmSoon(groupId: string): void {
+    if (!this.options.store.mailDestinations(groupId).some((each) => !each.verifiedAt)) return;
+    const now = this.now();
+    if (now - (this.confirmLooked.get(groupId) ?? 0) < CONFIRM_AGAIN_MS) return;
+    this.confirmLooked.set(groupId, now);
+    this.background(
+      (async () => {
+        if (await this.checkConfirmed(groupId, this.api(groupId))) this.emit("changed", groupId);
+      })().catch(() => {
+        // Looked at again at the next view.
+      }),
+    );
   }
 
   private async checkDomain(api: CloudflareApi, domain: MailDomainRow): Promise<void> {
@@ -320,9 +394,9 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
   /**
    * Remove a domain: the rules Catervas made for its aliases, and the mail kept of them. Cloudflare's email service
    * stays on for the domain, as switching it off could change records the person relies on. When no domain of the
-   * workspace uses the account any more, Catervas tries to delete the receiving program. Its permission ("Workers
-   * Editor") does not allow that, so the program usually stays, idle, and Catervas keeps it to use again when a
-   * domain of that account is added; the person can delete it in Cloudflare.
+   * workspace uses the account any more, Catervas removes the workspace's forward address from it; Cloudflare keeps an
+   * address that was added only minutes ago, which then leads nowhere. When the workspace has no domain left, its
+   * mailbox at the Catervas mail Worker goes too.
    */
   async removeDomain(groupId: string, domainId: string): Promise<DomainMailView> {
     const domain = this.domainOf(groupId, domainId);
@@ -333,16 +407,17 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
       this.options.store.deleteDomainEmailsOf(groupId, alias.address);
     }
     this.options.store.deleteMailDomain(domain.id);
-    if (!this.options.store.mailDomains(groupId).some((each) => each.accountId === domain.accountId)) {
-      const receiver = this.options.store.mailReceivers(groupId).find((each) => each.accountId === domain.accountId);
-      if (receiver) {
-        if (await api.removeScript(receiver.accountId, receiver.script)) {
-          this.disconnect(groupId, receiver.accountId);
-          this.options.store.deleteMailReceiver(groupId, receiver.accountId);
-          this.options.vault.removePrefix(keyKey(groupId, receiver.accountId));
-        }
+    const left = this.options.store.mailDomains(groupId);
+    if (!left.some((each) => each.accountId === domain.accountId)) {
+      const destination = this.options.store.mailDestinations(groupId).find((each) => each.accountId === domain.accountId);
+      if (destination) {
+        await api.removeDestination(destination.accountId, destination.destinationId);
+        this.options.store.deleteMailDestination(groupId, destination.accountId);
       }
+      // A receiving program placed the earlier way stays, idle; the person can delete it in Cloudflare.
+      this.options.store.deleteMailReceiver(groupId, domain.accountId);
     }
+    if (left.length === 0) await this.removeMailBox(groupId);
     this.emit("changed", groupId);
     return this.view(groupId);
   }
@@ -361,14 +436,18 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
     if (aliases.filter((alias) => alias.domainId === domain.id).length >= MOST_ALIASES) {
       throw new CatervasError(409, `A domain can have at most ${MOST_ALIASES} aliases, which is Cloudflare's limit of rules for each domain.`);
     }
-    const receiver = this.options.store.mailReceivers(groupId).find((each) => each.accountId === domain.accountId);
-    if (!receiver) throw new CatervasError(409, "The receiving program of this domain is missing. Remove the domain and add it again.");
+    const box = this.options.store.mailBox(groupId);
+    const destination = this.options.store.mailDestinations(groupId).find((each) => each.accountId === domain.accountId);
+    if (!box || !destination) throw new CatervasError(409, "This domain uses Catervas's earlier way of receiving email. Remove it and add it again.");
     const api = this.api(groupId);
+    if (!destination.verifiedAt && !(await this.checkConfirmed(groupId, api))) {
+      throw new CatervasError(409, `Open Cloudflare's confirmation link for ${box.address} first, on the Email place. Then add the alias.`);
+    }
     // An address the person already routes in Cloudflare, such as to their own mailbox, is never taken over.
     if ((await api.ruleAddresses(domain.zoneId)).some((rule) => rule.address === address)) {
       throw new CatervasError(409, `${address} already has a rule in Cloudflare that Catervas did not make. Catervas leaves it as it is. Remove that rule in Cloudflare first, or choose another name.`);
     }
-    const ruleId = await api.addRule(domain.zoneId, address, receiver.script);
+    const ruleId = await api.addRule(domain.zoneId, address, box.address);
     const row: MailAliasRow = {
       id: `mali_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
       groupId,
@@ -409,13 +488,9 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
     }
   }
 
-  /** A workspace was deleted: close its connections. Its rows go with it. */
+  /** A workspace was deleted: close its connection. Its rows go with it; its mailbox empties itself within 30 days. */
   forget(groupId: string): void {
-    for (const [key, link] of [...this.links.entries()]) {
-      if (link.receiver.groupId !== groupId) continue;
-      this.close(link);
-      this.links.delete(key);
-    }
+    this.disconnect(groupId);
   }
 
   /* ---------- Reading mail ---------- */
@@ -482,53 +557,83 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
     return { emails: shown.map(summary), next: more ? shown[shown.length - 1]!.receivedAt : null };
   }
 
-  /* ---------- The receiving program ---------- */
+  /* ---------- The mailbox at the Catervas mail Worker ---------- */
 
-  private async ensureReceiver(groupId: string, api: CloudflareApi, zone: CloudflareZone): Promise<MailReceiverRow> {
-    const kept = this.options.store.mailReceivers(groupId).find((each) => each.accountId === zone.accountId);
-    if (kept && kept.version === RECEIVER_VERSION) return kept;
-    const script = receiverScriptName(groupId);
-    // A Worker of the same name that Catervas did not place is never written over.
-    if (!kept && (await api.hasScript(zone.accountId, script))) {
-      throw new CatervasError(
-        409,
-        `The Cloudflare account already has a Worker named ${script}, which this workspace did not place. Catervas does not write over it. Remove it in Cloudflare, or sign in to another account.`,
-      );
+  /** The workspace's mailbox, made at its first domain. Its key and push token stay in the vault. */
+  private async ensureMailBox(groupId: string): Promise<MailBoxRow> {
+    const kept = this.options.store.mailBox(groupId);
+    if (kept && this.options.vault.get(boxKey(groupId))) return kept;
+    let token: string | null = null;
+    if (this.options.push) {
+      token = randomBytes(24).toString("base64url");
+      this.options.vault.set(pushKey(groupId), token);
     }
-    const subdomain = await api.workersSubdomain(zone.accountId);
-    if (!subdomain) {
-      throw new CatervasError(
-        409,
-        "This Cloudflare account has no workers.dev address yet. Open Workers & Pages in Cloudflare once and choose a name for it, then add the domain again.",
-      );
+    let answer: Response;
+    try {
+      answer = await this.fetch(`${this.mailUrl}/mailboxes`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(token && this.options.push ? { push: this.options.push(groupId, token) } : {}),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch {
+      throw new CatervasError(502, "Catervas could not reach its mail service. Try again in a moment.");
     }
-    let key = this.options.vault.get(keyKey(groupId, zone.accountId));
-    if (!key) {
-      key = randomBytes(32).toString("base64url");
-      this.options.vault.set(keyKey(groupId, zone.accountId), key);
+    if (!answer.ok) throw new CatervasError(502, `Catervas's mail service did not make a mailbox (status ${answer.status}). Try again in a moment.`);
+    const made = (await answer.json()) as { tag?: unknown; address?: unknown; key?: unknown };
+    if (typeof made.tag !== "string" || typeof made.address !== "string" || typeof made.key !== "string") {
+      throw new CatervasError(502, "Catervas's mail service answered without a mailbox.");
     }
-    await api.uploadScript(zone.accountId, script, receiverUpload(key, !kept, this.options.push?.(groupId, zone.accountId) ?? null));
-    await api.showScript(zone.accountId, script);
-    const receiver: MailReceiverRow = {
+    this.options.vault.set(boxKey(groupId), made.key);
+    const box: MailBoxRow = { groupId, tag: made.tag, address: made.address.toLowerCase(), createdAt: this.now() };
+    this.options.store.saveMailBox(box);
+    this.disconnect(groupId);
+    this.connect(box);
+    return box;
+  }
+
+  /** Remove the workspace's mailbox, with any email still in it. */
+  private async removeMailBox(groupId: string): Promise<void> {
+    const box = this.options.store.mailBox(groupId);
+    if (!box) return;
+    const key = this.options.vault.get(boxKey(groupId));
+    this.disconnect(groupId);
+    if (key) {
+      await this.fetch(`${this.boxUrl(box)}/`, { method: "DELETE", headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    }
+    this.options.store.deleteMailBox(groupId);
+    this.options.vault.removePrefix(`group/${groupId}/mail-box/`);
+  }
+
+  /**
+   * The workspace's Catervas address as a forward address of the domain's Cloudflare account. An address the account
+   * holds already, from an earlier domain or a removal Cloudflare refused, is used again as it is.
+   */
+  private async ensureDestination(groupId: string, api: CloudflareApi, zone: CloudflareZone, box: MailBoxRow): Promise<MailDestinationRow> {
+    const kept = this.options.store.mailDestinations(groupId).find((each) => each.accountId === zone.accountId);
+    if (kept) return kept;
+    const found = (await api.destinations(zone.accountId)).find((each) => each.email === box.address) ?? (await api.addDestination(zone.accountId, box.address));
+    const row: MailDestinationRow = {
       groupId,
       accountId: zone.accountId,
       accountName: zone.accountName,
-      script,
-      url: `https://${script}.${subdomain}.workers.dev`,
-      version: RECEIVER_VERSION,
-      createdAt: kept?.createdAt ?? this.now(),
+      destinationId: found.id,
+      verifiedAt: found.verified,
+      confirmLink: null,
+      createdAt: this.now(),
     };
-    this.options.store.saveMailReceiver(receiver);
-    this.disconnect(groupId, zone.accountId);
-    this.connect(receiver);
-    return receiver;
+    this.options.store.saveMailDestination(row);
+    return row;
   }
 
-  private connect(receiver: MailReceiverRow): void {
+  private boxUrl(box: MailBoxRow): string {
+    return `${this.mailUrl}/m/${box.tag}`;
+  }
+
+  private connect(box: MailBoxRow): void {
     if (this.stopped) return;
-    const key = linkKey(receiver.groupId, receiver.accountId);
-    const link: Link = { receiver, socket: null, live: false, retryMs: FIRST_RETRY_MS, retry: null, ping: null, collecting: null, again: false, closed: false };
-    this.links.set(key, link);
+    const link: Link = { box, socket: null, live: false, retryMs: FIRST_RETRY_MS, retry: null, ping: null, collecting: null, again: false, closed: false };
+    this.links.set(box.groupId, link);
     this.open(link);
   }
 
@@ -540,9 +645,9 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
       return;
     }
     if (!this.options.socket) return;
-    const secret = this.options.vault.get(keyKey(link.receiver.groupId, link.receiver.accountId));
+    const secret = this.options.vault.get(boxKey(link.box.groupId));
     if (!secret) return;
-    const url = `${link.receiver.url.replace(/^http/, "ws")}/socket`;
+    const url = `${this.boxUrl(link.box).replace(/^http/, "ws")}/socket`;
     let socket: WebSocket;
     try {
       socket = this.options.socket(url, secret);
@@ -562,7 +667,7 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
         }
       }, PING_MS);
       link.ping.unref?.();
-      this.emit("changed", link.receiver.groupId);
+      this.emit("changed", link.box.groupId);
       // What arrived while Catervas was away.
       void this.collect(link);
     });
@@ -584,7 +689,7 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
       link.socket = null;
       if (link.ping) clearInterval(link.ping);
       link.ping = null;
-      if (was) this.emit("changed", link.receiver.groupId);
+      if (was) this.emit("changed", link.box.groupId);
       this.again(link);
     });
   }
@@ -599,12 +704,11 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
     link.retryMs = Math.min(link.retryMs * 2, LONGEST_RETRY_MS);
   }
 
-  private disconnect(groupId: string, accountId: string): void {
-    const key = linkKey(groupId, accountId);
-    const link = this.links.get(key);
+  private disconnect(groupId: string): void {
+    const link = this.links.get(groupId);
     if (!link) return;
     this.close(link);
-    this.links.delete(key);
+    this.links.delete(groupId);
   }
 
   private close(link: Link): void {
@@ -637,41 +741,40 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
     return link.collecting;
   }
 
-  /** Collect every waiting email now. Answers how many were new. Used by the tests and after each notice. */
+  /** Collect every waiting email of a workspace now. Used by the tests and after each notice. */
   async collectNow(groupId: string): Promise<void> {
-    for (const link of this.links.values()) if (link.receiver.groupId === groupId) await this.collect(link);
+    const link = this.links.get(groupId);
+    if (link) await this.collect(link);
   }
 
   /**
-   * A receiving program's notice of a new email, sent to this Catervas's push address with the program's secret. The
-   * secret is compared in constant time; a wrong one is refused. Then the mailbox is collected.
+   * The mailbox's notice of a new email, sent to this Catervas's push address, which holds the workspace's push token.
+   * The token is compared in constant time; a wrong one is refused. Then the mailbox is collected.
    */
-  async pushed(groupId: string, accountId: string, authorization: string | null): Promise<boolean> {
-    const receiver = this.options.store.mailReceivers(groupId).find((each) => each.accountId === accountId);
-    const secret = receiver ? this.options.vault.get(keyKey(groupId, accountId)) : undefined;
-    if (!receiver || !secret || !sameText(authorization ?? "", `Bearer ${secret}`)) return false;
-    await this.collect(this.linkFor(receiver));
+  async pushed(groupId: string, token: string): Promise<boolean> {
+    const box = this.options.store.mailBox(groupId);
+    const wanted = box ? this.options.vault.get(pushKey(groupId)) : undefined;
+    if (!box || !wanted || !sameText(token, wanted)) return false;
+    await this.collect(this.linkFor(box));
     return true;
   }
 
-  /** In push mode, look at what waits for each receiving program of the workspace, at most once a minute. */
+  /** In push mode, look at what waits in the workspace's mailbox, at most once a minute. */
   private lookSoon(groupId: string): void {
+    const box = this.options.store.mailBox(groupId);
+    if (!box) return;
     const now = this.now();
-    for (const receiver of this.options.store.mailReceivers(groupId)) {
-      const key = linkKey(groupId, receiver.accountId);
-      if (now - (this.looked.get(key) ?? 0) < LOOK_AGAIN_MS) continue;
-      this.looked.set(key, now);
-      this.background(this.collect(this.linkFor(receiver)));
-    }
+    if (now - (this.looked.get(groupId) ?? 0) < LOOK_AGAIN_MS) return;
+    this.looked.set(groupId, now);
+    this.background(this.collect(this.linkFor(box)));
   }
 
-  /** The link of a receiving program, made without a connection where none is kept yet (push mode). */
-  private linkFor(receiver: MailReceiverRow): Link {
-    const key = linkKey(receiver.groupId, receiver.accountId);
-    const found = this.links.get(key);
+  /** The link of a mailbox, made without a connection where none is kept yet (push mode). */
+  private linkFor(box: MailBoxRow): Link {
+    const found = this.links.get(box.groupId);
     if (found) return found;
-    const link: Link = { receiver, socket: null, live: false, retryMs: FIRST_RETRY_MS, retry: null, ping: null, collecting: null, again: false, closed: false };
-    this.links.set(key, link);
+    const link: Link = { box, socket: null, live: false, retryMs: FIRST_RETRY_MS, retry: null, ping: null, collecting: null, again: false, closed: false };
+    this.links.set(box.groupId, link);
     return link;
   }
 
@@ -681,53 +784,81 @@ export class DomainMail extends EventEmitter<{ changed: [groupId: string]; arriv
   }
 
   private async collectOnce(link: Link): Promise<void> {
-    const { groupId, accountId, url } = link.receiver;
-    const secret = this.options.vault.get(keyKey(groupId, accountId));
+    const { groupId } = link.box;
+    const secret = this.options.vault.get(boxKey(groupId));
     if (!secret) return;
+    const url = this.boxUrl(link.box);
     const headers = { authorization: `Bearer ${secret}` };
     const listed = await this.fetch(`${url}/mail`, { headers, signal: AbortSignal.timeout(30_000) });
     if (!listed.ok) return;
     const waiting = (await listed.json()) as Array<{ id?: unknown; to?: unknown; at?: unknown }>;
+    const aliases = new Set(this.options.store.mailAliases(groupId).map((each) => each.address));
     let kept = false;
+    let confirmed = false;
     for (const entry of Array.isArray(waiting) ? waiting : []) {
       if (typeof entry.id !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(entry.id)) continue;
       const answer = await this.fetch(`${url}/mail/${entry.id}`, { headers, signal: AbortSignal.timeout(60_000) });
       if (!answer.ok) continue;
       const raw = new Uint8Array(await answer.arrayBuffer());
       const address = (answer.headers.get("x-to") ?? (typeof entry.to === "string" ? entry.to : "")).toLowerCase();
-      const at = Number(answer.headers.get("x-at") ?? entry.at);
       const parsed = readSafely(raw);
-      const most = this.options.mostRowBytes;
-      // Where rows are small, the raw form of a large email is left out (nothing reads it back yet), and the text is
-      // cut to a size that fits even when every character takes three bytes.
-      const keptRaw = most !== undefined && raw.byteLength > most / 2 ? new Uint8Array(0) : raw;
-      const room = most === undefined ? Infinity : Math.floor((most - keptRaw.byteLength) / 4);
-      const text = parsed.text.length > room ? `${parsed.text.slice(0, room)}\n\n(Catervas kept only the start of this long email.)` : parsed.text;
-      this.options.store.addDomainEmail({
-        id: `dmail_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
-        groupId,
-        remoteId: entry.id,
-        address,
-        messageId: parsed.messageId,
-        fromName: parsed.from?.name ?? null,
-        fromEmail: parsed.from?.email ?? (answer.headers.get("x-from") || null),
-        recipients: { to: parsed.to, cc: parsed.cc },
-        subject: parsed.subject,
-        sentAt: parsed.date,
-        receivedAt: Number.isFinite(at) && at > 0 ? at : this.now(),
-        text,
-        attachments: parsed.attachments,
-        unread: true,
-        raw: keptRaw,
-      });
-      kept = true;
-      // Deleted from the mailbox only once it is kept here; one kept twice is kept once, by its id.
+      if (address === "cloudflare") {
+        // Cloudflare's own email: the confirmation of a forward address. Its link is shown on the Email place, not kept
+        // as an email. It can arrive before Catervas saved the address it confirms; then it waits in the mailbox, and
+        // the next look takes it.
+        const taken = this.keepConfirmLink(groupId, parsed.text);
+        if (taken === "early") continue;
+        confirmed = confirmed || taken === "kept";
+      } else if (aliases.has(address)) {
+        this.keep(groupId, entry.id, address, raw, parsed, Number(answer.headers.get("x-at") ?? entry.at), answer.headers.get("x-from"));
+        kept = true;
+      }
+      // Email for an alias the workspace no longer has is dropped. Each email leaves the mailbox once it was read here;
+      // one kept twice is kept once, by its id.
       await this.fetch(`${url}/mail/${entry.id}`, { method: "DELETE", headers, signal: AbortSignal.timeout(30_000) }).catch(() => null);
     }
-    if (kept) {
-      this.emit("changed", groupId);
-      this.emit("arrived", groupId);
-    }
+    if (kept || confirmed) this.emit("changed", groupId);
+    if (kept) this.emit("arrived", groupId);
+  }
+
+  /**
+   * Keep the link of Cloudflare's confirmation email for the forward addresses still waiting for it. The link must be
+   * Cloudflare's own, so that nobody else's email can put another link on the Email place, and it is shown only while
+   * Cloudflare still says the address is not confirmed.
+   */
+  private keepConfirmLink(groupId: string, text: string): "kept" | "early" | "none" {
+    const link = text.match(CONFIRM_LINK)?.[0];
+    if (!link) return "none";
+    const waiting = this.options.store.mailDestinations(groupId).filter((row) => !row.verifiedAt);
+    if (waiting.length === 0) return this.adding.has(groupId) ? "early" : "none";
+    for (const each of waiting) this.options.store.saveMailDestination({ ...each, confirmLink: link });
+    return "kept";
+  }
+
+  private keep(groupId: string, remoteId: string, address: string, raw: Uint8Array, parsed: ParsedMail, at: number, from: string | null): void {
+    const most = this.options.mostRowBytes;
+    // Where rows are small, the raw form of a large email is left out (nothing reads it back yet), and the text is
+    // cut to a size that fits even when every character takes three bytes.
+    const keptRaw = most !== undefined && raw.byteLength > most / 2 ? new Uint8Array(0) : raw;
+    const room = most === undefined ? Infinity : Math.floor((most - keptRaw.byteLength) / 4);
+    const text = parsed.text.length > room ? `${parsed.text.slice(0, room)}\n\n(Catervas kept only the start of this long email.)` : parsed.text;
+    this.options.store.addDomainEmail({
+      id: `dmail_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
+      groupId,
+      remoteId,
+      address,
+      messageId: parsed.messageId,
+      fromName: parsed.from?.name ?? null,
+      fromEmail: parsed.from?.email ?? (from || null),
+      recipients: { to: parsed.to, cc: parsed.cc },
+      subject: parsed.subject,
+      sentAt: parsed.date,
+      receivedAt: Number.isFinite(at) && at > 0 ? at : this.now(),
+      text,
+      attachments: parsed.attachments,
+      unread: true,
+      raw: keptRaw,
+    });
   }
 
   /* ---------- Helpers ---------- */
@@ -786,8 +917,8 @@ function sameText(given: string, wanted: string): boolean {
   return differ === 0;
 }
 
-const linkKey = (groupId: string, accountId: string) => `${groupId}|${accountId}`;
-const keyKey = (groupId: string, accountId: string) => `group/${groupId}/mail-receiver/${accountId}/key`;
+const boxKey = (groupId: string) => `group/${groupId}/mail-box/key`;
+const pushKey = (groupId: string) => `group/${groupId}/mail-box/push`;
 
 function summary(row: DomainEmailRow): DomainEmailSummary {
   return {

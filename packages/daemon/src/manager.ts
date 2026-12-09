@@ -326,8 +326,8 @@ export interface ManagerOptions {
   catervasHome: string;
   /** Whether catervas.com offers Catervas's Cloudflare app now, for email with a workspace's own domains. */
   cloudflareOffered?: () => Promise<boolean>;
-  /** Stand-ins for Cloudflare and the receiving programs, in the tests. */
-  domainMail?: Pick<DomainMailOptions, "cloudflare" | "fetch" | "socket">;
+  /** Stand-ins for Cloudflare and the Catervas mail Worker, in the tests. */
+  domainMail?: Pick<DomainMailOptions, "cloudflare" | "fetch" | "socket" | "mailUrl">;
   /** Catervas's own app with Microsoft, which a workspace's Email place signs in to Outlook with. */
   microsoft?: MicrosoftApp;
   /** Google's Search Console service, which Visibility reads; a stand-in in the tests. */
@@ -617,7 +617,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       vault: this.vault,
       store: this.store,
       offered: options.cloudflareOffered ?? (async () => false),
-      // The daemon keeps a WebSocket open to each receiving program (domain-mail.ts); the cloud has none.
+      // The daemon keeps a WebSocket open to the workspace's mailbox at the Catervas mail Worker (domain-mail.ts); the cloud has none.
       socket: (url, key) => new WebSocket(url, { headers: { authorization: `Bearer ${key}` } }),
       ...options.domainMail,
     });

@@ -1483,6 +1483,27 @@ const MIGRATIONS: string[] = [
      added_at INTEGER NOT NULL,
      PRIMARY KEY (group_id, id)
    );`,
+  // Email with a workspace's own domains through the Catervas mail Worker (owner, 8 December 2026), in place of a
+  // receiving program in the person's account. A mailbox is the workspace's one mailbox at the Worker, with its tag
+  // (its key is in the vault). A destination is the workspace's Catervas address as a forward address of one Cloudflare
+  // account: its id there, when the person confirmed it, and the confirmation link Cloudflare sent, until then. The
+  // old mail_receivers table stays, so that Catervas can tell a domain set up the earlier way.
+  `CREATE TABLE IF NOT EXISTS mail_boxes (
+     group_id TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+     tag TEXT NOT NULL,
+     address TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS mail_destinations (
+     group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+     account_id TEXT NOT NULL,
+     account_name TEXT NOT NULL,
+     destination_id TEXT NOT NULL,
+     verified_at TEXT,
+     confirm_link TEXT,
+     created_at INTEGER NOT NULL,
+     PRIMARY KEY (group_id, account_id)
+   );`,
 ];
 
 /** The number of the step that turned each workspace's one design system into the first of a library, for its test. */
@@ -2338,6 +2359,8 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   email_job_marks: "workspace",
   email_pending_sends: "workspace",
   mail_receivers: "workspace",
+  mail_boxes: "workspace",
+  mail_destinations: "workspace",
   mail_domains: "workspace",
   mail_aliases: "workspace",
   domain_emails: "workspace",

@@ -3,21 +3,23 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WORKSPACE_CONNECTOR, type AgentView, type GroupView } from "../src/index.js";
 import type { DomainEmailList, DomainEmailView, DomainMailView } from "../src/domain-mail.js";
 import { CLOUDFLARE_SCOPES } from "../src/cloudflare-api.js";
-import { FakeCloudflare, FakeCloudflareRelay, FakeReceiver, fetchTo, plainEmail, socketTo } from "./mail-fakes.js";
+import WebSocket from "ws";
+import { FakeCloudflare, FakeCloudflareRelay, FakeMailWorker, plainEmail } from "./mail-fakes.js";
 import { Client, boot, tempHome } from "./helpers.js";
 
 /*
- * Email with a workspace's own domains (owner, 5 December 2026). An Owner signs the workspace in to their own
- * Cloudflare account through the sign-in relay; Catervas places the receiving program there, switches on Email
- * Routing for each domain, and makes a rule for each alias. Mail reaches Catervas the moment it arrives, over the
- * connection Catervas keeps to the program's mailbox, and the agents an Owner chose read it.
+ * Email with a workspace's own domains (owner, 5 December 2026; changed 8 December 2026). An Owner signs the workspace
+ * in to their own Cloudflare account through the sign-in relay. Catervas makes the workspace's mailbox at the Catervas
+ * mail Worker, adds its Catervas address as a forward address of the account, switches on Email Routing for each
+ * domain, and makes a rule for each alias that forwards to that address. Mail reaches Catervas the moment it arrives,
+ * over the connection Catervas keeps to the mailbox, and the agents an Owner chose read it.
  */
 
 let home: string;
 let client: Client;
 let relay: FakeCloudflareRelay;
 let cloudflare: FakeCloudflare;
-let receiver: FakeReceiver;
+let mailWorker: FakeMailWorker;
 let group: GroupView;
 let ada: AgentView;
 let bo: AgentView;
@@ -47,12 +49,14 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, wha
   throw new Error(`Waited too long for ${what}.`);
 }
 
-/** Wait until the mailbox is empty. Catervas deletes each email from the mailbox only after it keeps the email, so the
- *  email can show in Catervas a moment before the delete reaches the mailbox. */
+/** Wait until the workspace's mailbox is empty. Catervas deletes each email from the mailbox only after it keeps the
+ *  email, so the email can show in Catervas a moment before the delete reaches the mailbox. */
 async function mailboxEmptied(): Promise<void> {
-  const mailbox = () => fetch(`${receiver.origin}/mail`, { headers: { authorization: `Bearer ${receiver.key}` } }).then((each) => each.json() as Promise<unknown[]>);
-  await until(mailbox, (each) => each.length === 0, "the mailbox to be emptied");
+  await until(async () => [...mailWorker.boxes.values()].reduce((sum, box) => sum + box.mail.length, 0), (each) => each === 0, "the mailbox to be emptied");
 }
+
+/** The workspace's Catervas address. */
+const catervasAddress = () => [...mailWorker.boxes.values()][0]!.address;
 
 async function tool(agent: AgentView, name: string, args: Record<string, unknown> = {}) {
   const servers = (await client.connectors(agent.id)) as Array<{ name: string; url: string; headers: { name: string; value: string }[] }>;
@@ -74,16 +78,16 @@ async function tool(agent: AgentView, name: string, args: Record<string, unknown
 beforeAll(async () => {
   relay = new FakeCloudflareRelay();
   await relay.start();
-  cloudflare = new FakeCloudflare();
+  mailWorker = new FakeMailWorker();
+  await mailWorker.start();
+  cloudflare = new FakeCloudflare(mailWorker);
   home = tempHome();
-  // The receiving program's stand-in is started once Catervas has uploaded it, with the secret it was given.
-  receiver = new FakeReceiver("not-yet");
   client = await boot(home, undefined, {
     signInRelay: relay.origin,
     domainMail: {
       cloudflare: () => cloudflare.send,
-      fetch: (input, init) => fetchTo(receiver)(input, init),
-      socket: (url, key) => socketTo(receiver)(url, key),
+      mailUrl: mailWorker.origin,
+      socket: (url, key) => new WebSocket(url, { headers: { authorization: `Bearer ${key}` } }),
     },
   });
   group = await client.call<GroupView>("POST", "/api/groups", { name: "domains" });
@@ -94,7 +98,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await client.destroyAll();
   await client.daemon.close();
-  await receiver.stop();
+  await mailWorker.stop();
   await relay.stop();
   fs.rmSync(home, { recursive: true, force: true });
 });
@@ -127,7 +131,7 @@ describe("email with the workspace's own domains", () => {
     expect(refused.status).toBe(409);
     expect(await refused.text()).toMatch(/already receives mail through aspmx\.l\.google\.com.*agents\.acme\.com/s);
     expect(cloudflare.routingOn.size).toBe(0);
-    expect(cloudflare.scripts.size).toBe(0);
+    expect(mailWorker.boxes.size).toBe(0);
   });
 
   it("refuses a domain that is not in the account", async () => {
@@ -135,32 +139,43 @@ describe("email with the workspace's own domains", () => {
     expect(refused.status).toBe(404);
   });
 
-  it("adds a subdomain: places the receiving program, switches on Email Routing, and shows the domain as ready", async () => {
+  it("adds a subdomain: makes the mailbox, adds its Catervas address in Cloudflare, switches on Email Routing, and shows the confirmation link", async () => {
     const after = await client.call<DomainMailView>("POST", `${base(group.id)}/domains`, { name: "Agents.Acme.com" });
     expect(after.domains).toEqual([expect.objectContaining({ name: "agents.acme.com", status: "ready", accountName: "Acme", aliases: [] })]);
     expect([...cloudflare.routingOn]).toEqual(["agents.acme.com"]);
-    const [[script, placed]] = [...cloudflare.scripts.entries()];
-    expect(script).toMatch(/^catervas-mail-/);
-    expect(placed!.shown).toBe(true);
-    expect(placed!.metadata.migrations).toEqual({ new_tag: "v1", new_sqlite_classes: ["Mailbox"] });
-    // The program's secret went to Cloudflare once, and the stand-in now runs with it.
-    const secret = placed!.metadata.bindings.find((each: { name: string }) => each.name === "CATERVAS_KEY").text as string;
-    expect(secret.length).toBeGreaterThan(30);
-    await receiver.stop();
-    receiver = new FakeReceiver(secret);
-    await receiver.start();
+    expect(mailWorker.boxes.size).toBe(1);
+    const address = catervasAddress();
+    expect(address).toMatch(/^in\+[a-z2-7]{32}@in\.catervas\.com$/);
+    expect([...cloudflare.destinations.values()].map((each) => [each.email, each.verified])).toEqual([[address, null]]);
+    // No program is placed in the person's account.
+    expect(cloudflare.calls.some((call) => call.includes("/workers/"))).toBe(false);
+    // Cloudflare's confirmation email arrives in the mailbox, and its link shows on the Email place, not as an email.
+    const token = [...cloudflare.destinations.values()][0]!.token;
+    const shown = await until(() => view(group.id), (each) => each.domains[0]!.confirm?.link !== null, "the confirmation link");
+    expect(shown.domains[0]!.confirm).toEqual({ address, link: `https://dash.cloudflare.com/email_fwdr/verify?token=${token}` });
+    await mailboxEmptied();
+    expect((await messages(group.id, "all")).emails).toEqual([]);
   });
 
-  it("makes one Cloudflare rule for each alias, handing its mail to the receiving program", async () => {
+  it("makes an alias only once the person confirmed the Catervas address, then one forward rule for each alias", async () => {
     const domainId = (await view(group.id)).domains[0]!.id;
+    const early = await refusal("POST", `${base(group.id)}/domains/${domainId}/aliases`, { name: "support" });
+    expect(early.status).toBe(409);
+    expect(await early.text()).toMatch(/Open Cloudflare's confirmation link/);
+    expect(cloudflare.rules.size).toBe(0);
+    // The person opens the link; the next look at Cloudflare finds the address confirmed.
+    cloudflare.confirm(catervasAddress());
+    expect((await client.call<DomainMailView>("POST", `${base(group.id)}/domains/check`)).domains[0]!.confirm).toBeNull();
     await client.call("POST", `${base(group.id)}/domains/${domainId}/aliases`, { name: "support" });
     const after = await client.call<DomainMailView>("POST", `${base(group.id)}/domains/${domainId}/aliases`, { name: "billing", readers: [bo.id] });
     expect(after.domains[0]!.aliases.map((each) => [each.address, each.readers])).toEqual([
       ["billing@agents.acme.com", [bo.id]],
       ["support@agents.acme.com", null],
     ]);
-    expect([...cloudflare.rules.values()].map((rule) => rule.address).sort()).toEqual(["billing@agents.acme.com", "support@agents.acme.com"]);
-    expect(new Set([...cloudflare.rules.values()].map((rule) => rule.script))).toEqual(new Set(cloudflare.scripts.keys()));
+    expect([...cloudflare.rules.values()].map((rule) => [rule.address, rule.forwardTo]).sort()).toEqual([
+      ["billing@agents.acme.com", catervasAddress()],
+      ["support@agents.acme.com", catervasAddress()],
+    ]);
     const refused = await refusal("POST", `${base(group.id)}/domains/${domainId}/aliases`, { name: "support" });
     expect(refused.status).toBe(409);
     expect((await refusal("POST", `${base(group.id)}/domains/${domainId}/aliases`, { name: "no spaces" })).status).toBe(400);
@@ -169,12 +184,13 @@ describe("email with the workspace's own domains", () => {
   it("receives an email at once, over the connection to the mailbox, and empties the mailbox", async () => {
     // Catervas connects again after the program was placed; then an email arrives.
     await until(() => view(group.id), (each) => each.domains[0]!.live, "the connection to the mailbox");
-    await receiver.deliver("support@agents.acme.com", "dana@example.com", plainEmail());
+    expect(cloudflare.deliver("support@agents.acme.com", "dana@example.com", plainEmail())).toEqual({ rejected: null });
     const support = (await view(group.id)).domains[0]!.aliases.find((each) => each.address.startsWith("support"))!;
     const list = await until(() => messages(group.id, support.id), (each) => each.emails.length === 1, "the email");
     expect(list.emails[0]).toMatchObject({ address: "support@agents.acme.com", subject: "Invoice 4417 is late", from: { name: "Dana Reyes", email: "dana@example.com" }, unread: true });
     await mailboxEmptied();
-    expect(receiver.seen.filter((each) => each.startsWith("DELETE"))).toHaveLength(1);
+    // The confirmation email and this one left the mailbox.
+    expect(mailWorker.seen.filter((each) => each.startsWith("DELETE /m/"))).toHaveLength(2);
     expect((await view(group.id)).domains[0]!.aliases.find((each) => each.id === support.id)).toMatchObject({ total: 1, unread: 1 });
   });
 
@@ -188,8 +204,8 @@ describe("email with the workspace's own domains", () => {
 
   it("keeps an email it cannot read, so that the emails behind it still arrive", async () => {
     const bad = ["From: x@example.com", "To: support@agents.acme.com", "Subject: Odd", "Content-Type: text/html", "", "<p>&#99999999; and &#1114112;</p>"].join("\r\n");
-    await receiver.deliver("support@agents.acme.com", "x@example.com", bad);
-    await receiver.deliver("support@agents.acme.com", "y@example.com", plainEmail({ subject: "Behind it", id: "m-behind" }));
+    await cloudflare.deliver("support@agents.acme.com", "x@example.com", bad);
+    await cloudflare.deliver("support@agents.acme.com", "y@example.com", plainEmail({ subject: "Behind it", id: "m-behind" }));
     const support = (await view(group.id)).domains[0]!.aliases.find((each) => each.address.startsWith("support"))!;
     const list = await until(() => messages(group.id, support.id), (each) => each.emails.some((email) => email.subject === "Behind it"), "the email behind the odd one");
     expect(list.emails.map((each) => each.subject)).toContain("Odd");
@@ -197,7 +213,7 @@ describe("email with the workspace's own domains", () => {
   });
 
   it("never takes over an address that already has a rule in Cloudflare", async () => {
-    cloudflare.rules.set("rule-own", { zone: "zone-acme", address: "ceo@agents.acme.com", script: "" });
+    cloudflare.rules.set("rule-own", { zone: "zone-acme", address: "ceo@agents.acme.com", forwardTo: "" });
     const domainId = (await view(group.id)).domains[0]!.id;
     const refused = await refusal("POST", `${base(group.id)}/domains/${domainId}/aliases`, { name: "ceo" });
     expect(refused.status).toBe(409);
@@ -207,9 +223,9 @@ describe("email with the workspace's own domains", () => {
   });
 
   it("collects what arrived while Catervas was not connected, once it connects again", async () => {
-    receiver.dropSockets();
+    mailWorker.dropSockets();
     await until(() => view(group.id), (each) => !each.domains[0]!.live, "the dropped connection");
-    await receiver.deliver("billing@agents.acme.com", "ap@northwind.example", plainEmail({ to: "billing@agents.acme.com", subject: "Statement", id: "m2" }));
+    await cloudflare.deliver("billing@agents.acme.com", "ap@northwind.example", plainEmail({ to: "billing@agents.acme.com", subject: "Statement", id: "m2" }));
     const billing = (await view(group.id)).domains[0]!.aliases.find((each) => each.address.startsWith("billing"))!;
     const list = await until(() => messages(group.id, billing.id), (each) => each.emails.length === 1, "the waiting email");
     expect(list.emails.map((each) => each.subject)).toContain("Statement");
@@ -245,38 +261,42 @@ describe("email with the workspace's own domains", () => {
 
   it("keeps receiving after the Cloudflare sign-in ends, and needs it again only to change domains", async () => {
     await client.call("DELETE", `${base(group.id)}/domains/sign-in`);
-    await receiver.deliver("support@agents.acme.com", "sam@example.com", plainEmail({ subject: "Still here", id: "m3" }));
+    await cloudflare.deliver("support@agents.acme.com", "sam@example.com", plainEmail({ subject: "Still here", id: "m3" }));
     const support = (await view(group.id)).domains[0]!.aliases[0]!;
     await until(() => messages(group.id, support.id), (each) => each.emails.some((email) => email.subject === "Still here"), "mail after the sign-out");
     expect((await refusal("POST", `${base(group.id)}/domains/${(await view(group.id)).domains[0]!.id}/aliases`, { name: "sales" })).status).toBe(409);
   });
 
-  it("removes the last domain with its rules, and keeps the program idle when Cloudflare refuses to delete it", async () => {
+  it("drops email for an address that is no alias any more, and keeps the mailbox clean", async () => {
+    const box = [...mailWorker.boxes.values()][0]!;
+    mailWorker.arrive(box.address, "billing@agents.acme.com", "late@example.com", plainEmail({ to: "billing@agents.acme.com", subject: "Too late", id: "m-late" }));
+    await mailboxEmptied();
+    expect((await messages(group.id, "all")).emails.map((each) => each.subject)).not.toContain("Too late");
+  });
+
+  it("removes the last domain with its rules, its forward address and its mailbox; Cloudflare may keep a new address a while", async () => {
     const { url } = await client.call<{ url: string }>("POST", `${base(group.id)}/domains/sign-in`);
     await fetch((await fetch(url, { redirect: "manual" })).headers.get("location")!);
     const domainId = (await view(group.id)).domains[0]!.id;
     const after = await client.call<DomainMailView>("DELETE", `${base(group.id)}/domains/${domainId}`);
     expect(after.domains).toEqual([]);
     expect(cloudflare.rules.size).toBe(0);
-    // "Workers Editor" may not delete a Worker: the program stays, with no rule handing it mail.
-    expect(cloudflare.scripts.size).toBe(1);
-    const uploads = cloudflare.calls.filter((call) => call.startsWith("PUT /accounts/")).length;
-    // Adding a domain of the same account uses it again, without writing over it or uploading it again.
+    expect(cloudflare.destinations.size).toBe(0);
+    expect(mailWorker.boxes.size).toBe(0);
+    // Adding a domain again makes a new mailbox and a new forward address. Removing it at once leaves the address in
+    // Cloudflare, which refuses to delete it so soon; Catervas removes the domain all the same.
+    cloudflare.keepNewForMs = 60_000;
     const again = await client.call<DomainMailView>("POST", `${base(group.id)}/domains`, { name: "acme.dev" });
-    expect(again.domains.map((each) => each.name)).toEqual(["acme.dev"]);
-    expect(cloudflare.calls.filter((call) => call.startsWith("PUT /accounts/")).length).toBe(uploads);
-    // With a sign-in that may delete Workers, the last domain takes the program with it.
-    cloudflare.mayDeleteScripts = true;
-    await client.call("DELETE", `${base(group.id)}/domains/${again.domains[0]!.id}`);
-    expect(cloudflare.scripts.size).toBe(0);
-    cloudflare.mayDeleteScripts = false;
+    expect(again.domains.map((each) => [each.name, each.confirm?.address])).toEqual([["acme.dev", catervasAddress()]]);
+    const removed = await client.call<DomainMailView>("DELETE", `${base(group.id)}/domains/${again.domains[0]!.id}`);
+    expect(removed.domains).toEqual([]);
+    expect(cloudflare.destinations.size).toBe(1);
+    expect(mailWorker.boxes.size).toBe(0);
+    cloudflare.keepNewForMs = 0;
   });
 
-  it("never writes over a Worker of the same name that this workspace did not place", async () => {
-    cloudflare.scripts.set(`catervas-mail-${group.id.toLowerCase().replace(/[^a-z0-9]/g, "")}`.slice(0, 63), { metadata: {}, source: "someone else's", shown: true });
-    const refused = await refusal("POST", `${base(group.id)}/domains`, { name: "acme.dev" });
-    expect(refused.status).toBe(409);
-    expect(await refused.text()).toMatch(/did not place/);
-    expect([...cloudflare.scripts.values()][0]!.source).toBe("someone else's");
+  it("asks Cloudflare only for the email service's permissions, with none for Workers", () => {
+    expect(CLOUDFLARE_SCOPES).toContain("email-routing-address.write");
+    expect(CLOUDFLARE_SCOPES.some((scope) => scope.startsWith("workers"))).toBe(false);
   });
 });

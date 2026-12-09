@@ -2,10 +2,11 @@ import { CatervasError } from "./errors.js";
 
 /*
  * The calls Catervas makes to a person's own Cloudflare account for email with a workspace's own domains (owner,
- * 5 December 2026). The person signs Catervas in to that account through Catervas's sign-in relay, and these calls
- * use that sign-in. They list the account's domains, read a domain's mail records, switch on Cloudflare's email
- * service (Email Routing) for a domain, make one rule for each alias that hands its mail to the receiving program,
- * and place that program (a Worker with a Durable Object, mail-receiver.ts) in the account.
+ * 5 December 2026, changed 8 December 2026). The person signs Catervas in to that account through Catervas's sign-in
+ * relay, and these calls use that sign-in. They list the account's domains, read a domain's mail records, switch on
+ * Cloudflare's email service (Email Routing) for a domain, add the workspace's Catervas address as a forward address
+ * of the account, and make one rule for each alias that forwards its mail to that address. The Catervas mail Worker,
+ * in Catervas's own account, receives it there (domain-mail.ts). Catervas places no program in the person's account.
  *
  * Each call's permission is named in CLOUDFLARE_SCOPES, the only ones Catervas asks Cloudflare for.
  */
@@ -20,9 +21,8 @@ export const CLOUDFLARE_SCOPES = [
   "zone-settings.write",
   // A rule for each alias, and reading the rules already there.
   "email-routing-rule.write",
-  // The receiving program: placing, updating and publishing it ("Workers Editor"). Cloudflare's page for apps does
-  // not offer "Workers Scripts Write" (6 December 2026), so Catervas cannot delete the program; see removeScript.
-  "workers-scripts.edit",
+  // The workspace's Catervas address as a forward address of the account ("Email Routing Addresses Write").
+  "email-routing-address.write",
   // A renewal key, so that the sign-in lasts.
   "offline_access",
 ] as const;
@@ -134,13 +134,13 @@ export class CloudflareApi {
     await this.send("POST", `/zones/${enc(zoneId)}/email/routing/dns`, { name });
   }
 
-  /** Make a rule that hands the mail of one address to the receiving program. Answers with the rule's id. */
-  async addRule(zoneId: string, address: string, script: string): Promise<string> {
+  /** Make a rule that forwards the mail of one address to a forward address of the account. Answers with the rule's id. */
+  async addRule(zoneId: string, address: string, forwardTo: string): Promise<string> {
     const result = (await this.send("POST", `/zones/${enc(zoneId)}/email/routing/rules`, {
       name: `Catervas: ${address}`.slice(0, 256),
       enabled: true,
       matchers: [{ type: "literal", field: "to", value: address }],
-      actions: [{ type: "worker", value: [script] }],
+      actions: [{ type: "forward", value: [forwardTo] }],
     })) as { id?: string } | null;
     if (typeof result?.id !== "string") throw new CatervasError(502, "Cloudflare did not say which rule it made.");
     return result.id;
@@ -174,56 +174,73 @@ export class CloudflareApi {
     }
   }
 
-  /** Whether a Worker of this name is in the account. */
-  async hasScript(accountId: string, script: string): Promise<boolean> {
-    try {
-      await this.send("GET", `/accounts/${enc(accountId)}/workers/scripts/${enc(script)}/settings`);
-      return true;
-    } catch (error) {
-      if ((error as { cloudflareStatus?: number }).cloudflareStatus === 404) return false;
-      throw error;
+  /** The account's forward addresses (destination addresses), each with the time it was confirmed, or null. */
+  async destinations(accountId: string): Promise<Destination[]> {
+    const found: Destination[] = [];
+    for (let page = 1; page <= 20; page++) {
+      const result = (await this.send("GET", `/accounts/${enc(accountId)}/email/routing/addresses?per_page=50&page=${page}`)) as RawDestination[] | null;
+      const list = Array.isArray(result) ? result : [];
+      for (const each of list) {
+        const shaped = destination(each);
+        if (shaped) found.push(shaped);
+      }
+      if (list.length < 50) break;
     }
+    return found;
   }
 
-  /** The account's own name on workers.dev, or null when the person never chose one. */
-  async workersSubdomain(accountId: string): Promise<string | null> {
+  /** One forward address of the account, or null when it is gone. */
+  async destination(accountId: string, id: string): Promise<Destination | null> {
     try {
-      const result = (await this.send("GET", `/accounts/${enc(accountId)}/workers/subdomain`)) as { subdomain?: string } | null;
-      return typeof result?.subdomain === "string" && result.subdomain !== "" ? result.subdomain : null;
+      return destination((await this.send("GET", `/accounts/${enc(accountId)}/email/routing/addresses/${enc(id)}`)) as RawDestination | null);
     } catch (error) {
       if ((error as { cloudflareStatus?: number }).cloudflareStatus === 404) return null;
       throw error;
     }
   }
 
-  /** Upload the receiving program, as one module with its Durable Object and its secret. */
-  async uploadScript(accountId: string, script: string, upload: { source: string; metadata: Record<string, unknown> }): Promise<void> {
-    const form = new FormData();
-    form.append("metadata", new Blob([JSON.stringify(upload.metadata)], { type: "application/json" }));
-    form.append("receiver.js", new Blob([upload.source], { type: "application/javascript+module" }), "receiver.js");
-    await this.send("PUT", `/accounts/${enc(accountId)}/workers/scripts/${enc(script)}`, undefined, form);
-  }
-
-  /** Put the program on the account's workers.dev address, so that Catervas can reach its mailbox. */
-  async showScript(accountId: string, script: string): Promise<void> {
-    await this.send("POST", `/accounts/${enc(accountId)}/workers/scripts/${enc(script)}/subdomain`, { enabled: true, previews_enabled: false });
+  /** Add a forward address to the account. Cloudflare then sends a confirmation email to it. */
+  async addDestination(accountId: string, email: string): Promise<Destination> {
+    const made = destination((await this.send("POST", `/accounts/${enc(accountId)}/email/routing/addresses`, { email })) as RawDestination | null);
+    if (!made) throw new CatervasError(502, "Cloudflare did not say which forward address it added.");
+    return made;
   }
 
   /**
-   * Remove the receiving program and its stored mail. Answers false when Cloudflare refuses, as it does for "Workers
-   * Editor", the permission Catervas asks for: then the program stays, idle, because no rule hands it mail any more.
+   * Remove a forward address. Answers false when Cloudflare refuses: it keeps an address that was added only minutes
+   * ago (9 December 2026, "Destination address has been created too recently"). Such an address leads to no mailbox
+   * any more, so the Catervas mail Worker refuses what it forwards, and the person can remove it in Cloudflare later.
    */
-  async removeScript(accountId: string, script: string): Promise<boolean> {
+  async removeDestination(accountId: string, id: string): Promise<boolean> {
     try {
-      await this.send("DELETE", `/accounts/${enc(accountId)}/workers/scripts/${enc(script)}?force=true`);
+      await this.send("DELETE", `/accounts/${enc(accountId)}/email/routing/addresses/${enc(id)}`);
       return true;
     } catch (error) {
       const status = (error as { cloudflareStatus?: number }).cloudflareStatus;
       if (status === 404) return true;
-      if (status === 403) return false;
+      if (status === 429 || status === 409 || status === 400) return false;
       throw error;
     }
   }
+}
+
+/** A forward address of an account (Cloudflare's "destination address"). */
+export interface Destination {
+  id: string;
+  email: string;
+  /** When the person opened Cloudflare's confirmation link; null until then. */
+  verified: string | null;
+}
+
+interface RawDestination {
+  id?: string;
+  email?: string;
+  verified?: string | null;
+}
+
+function destination(raw: RawDestination | null): Destination | null {
+  if (!raw || typeof raw.id !== "string" || typeof raw.email !== "string") return null;
+  return { id: raw.id, email: raw.email.toLowerCase(), verified: typeof raw.verified === "string" && raw.verified !== "" ? raw.verified : null };
 }
 
 const enc = (value: string) => encodeURIComponent(value);

@@ -372,27 +372,28 @@ async function answer(pieces: WorkerPieces, request: Request, env: CloudEnv): Pr
 }
 
 /**
- * A notice from the receiving program in a person's Cloudflare account that a new email for one of a workspace's own
- * domains is waiting (domain-mail.ts). Cloudflare Access lets this one path through without a sign-in, so the Worker
- * answers it before asking who is calling. Only a POST to a workspace the account database knows reaches the
- * workspace's object, which checks the program's secret and collects the email. A wrong secret gets the same answer
- * as an unknown workspace, so the answer tells a stranger nothing.
+ * A notice from the Catervas mail Worker that a new email for one of a workspace's own domains is waiting
+ * (domain-mail.ts). Cloudflare Access lets this one path through without a sign-in, so the Worker answers it before
+ * asking who is calling. The path holds the workspace's id and its push token, a secret that only the workspace and its
+ * mailbox know. Only a POST to a workspace the account database knows reaches the workspace's object, which checks the
+ * token and collects the email. A wrong token gets the same answer as an unknown workspace, so the answer tells a
+ * stranger nothing.
  */
 async function mailPushed(request: Request, url: URL, env: CloudEnv): Promise<Response> {
   const parts = url.pathname.slice(MAIL_PUSH_PREFIX.length).split("/");
   const refused = Response.json({ error: "Not allowed." }, { status: 401 });
   if (request.method !== "POST" || parts.length !== 2) return refused;
   let groupId: string;
-  let accountId: string;
+  let token: string;
   try {
     groupId = decodeURIComponent(parts[0]!);
-    accountId = decodeURIComponent(parts[1]!);
+    token = decodeURIComponent(parts[1]!);
   } catch {
     return refused;
   }
-  if (!/^[\w-]{1,100}$/.test(groupId) || !/^[\w-]{1,100}$/.test(accountId)) return refused;
+  if (!/^[\w-]{1,100}$/.test(groupId) || !/^[\w-]{16,100}$/.test(token)) return refused;
   if (!(await new Accounts(env.ACCOUNTS).workspace(groupId))) return refused;
-  const taken = await env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId)).mailPushed(accountId, request.headers.get("authorization"));
+  const taken = await env.WORKSPACES.get(env.WORKSPACES.idFromName(groupId)).mailPushed(token);
   return taken ? new Response(null, { status: 204 }) : refused;
 }
 

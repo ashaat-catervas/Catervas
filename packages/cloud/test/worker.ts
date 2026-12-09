@@ -50,16 +50,20 @@ export const services = {
   relayApps: { google: false, cloudflare: false } as Record<string, boolean>,
   relayCollects: [] as { code: string; verifier: string }[],
   /**
-   * A person's Cloudflare account for email with a workspace's own domains, and the receiving program Catervas places
-   * in it: the program's secret and push address, as uploaded, and the emails waiting in its mailbox.
+   * A person's Cloudflare account for email with a workspace's own domains: its domains, mail records, forward
+   * addresses and rules.
    */
   cloudflare: {
     zones: [{ id: "zone-acme", name: "acme.com", account: { id: "acct-1", name: "Acme" } }],
     mx: new Map<string, string[]>(),
-    rules: new Map<string, { zone: string; address: string; script: string }>(),
-    scripts: new Map<string, { key: string; push: string | null }>(),
-    mailbox: new Map<string, { to: string; from: string; at: number; raw: string }>(),
+    rules: new Map<string, { zone: string; address: string; forwardTo: string }>(),
+    destinations: new Map<string, { email: string; verified: string | null }>(),
     calls: [] as string[],
+  },
+  /** The Catervas mail Worker at mail.catervas.com: each mailbox's key, push address and Catervas address, and the emails waiting. */
+  mail: {
+    boxes: new Map<string, { key: string; push: string | null; address: string }>(),
+    waiting: new Map<string, { tag: string; to: string; from: string; at: number; raw: string }>(),
   },
   /** The stand-in WordPress site's account checks, by the user name and password they carried. */
   wordpressChecks: [] as string[],
@@ -132,20 +136,34 @@ async function standInServices(input: string | URL | Request, init?: RequestInit
     return json({ access_token: "ya29.stand-in-google", refresh_token: "1//stand-in-renewal", expires_in: 3600, scope: "https://www.googleapis.com/auth/webmasters.readonly" }, 200, { "x-catervas-relay": "provider" });
   }
   if (url.host === "api.cloudflare.com") return standInCloudflare(request, url);
-  // The receiving program in the person's Cloudflare account, at its workers.dev address, with its mailbox.
-  if (url.host.endsWith(".acme-team.workers.dev")) {
-    const script = services.cloudflare.scripts.get(url.host.split(".")[0]!);
-    if (!script || request.headers.get("authorization") !== `Bearer ${script.key}`) return new Response("Not allowed.", { status: 401 });
-    const box = services.cloudflare.mailbox;
-    if (url.pathname === "/mail") return json([...box.entries()].map(([id, mail]) => ({ id, at: mail.at, to: mail.to, from: mail.from, size: mail.raw.length })));
-    const id = url.pathname.match(/^\/mail\/([\w-]+)$/)?.[1];
-    const mail = id ? box.get(id) : undefined;
-    if (!id || !mail) return new Response("No such email.", { status: 404 });
-    if (request.method === "DELETE") {
-      box.delete(id);
+  // The Catervas mail Worker, with one mailbox for each workspace.
+  if (url.host === "mail.catervas.com") {
+    const mail = services.mail;
+    if (url.pathname === "/mailboxes" && request.method === "POST") {
+      const asked = (await request.json()) as { push?: string };
+      // A tag of 32 lowercase letters, as the real Worker makes them from base32.
+      const tag = `tag${[...String(mail.boxes.size + 1)].map((digit) => "abcdefghij"[Number(digit)]).join("")}`.padEnd(32, "z");
+      const key = `key-${tag}`;
+      mail.boxes.set(tag, { key, push: asked.push ?? null, address: `in+${tag}@in.catervas.com` });
+      return json({ tag, address: `in+${tag}@in.catervas.com`, key }, 201);
+    }
+    const [, tag, ...rest] = url.pathname.match(/^\/m\/([a-z2-7]{32})(\/.*)$/) ?? [];
+    const box = tag ? mail.boxes.get(tag) : undefined;
+    if (!box || request.headers.get("authorization") !== `Bearer ${box.key}`) return new Response("Not allowed.", { status: 401 });
+    const path = rest.join("");
+    if (path === "/" && request.method === "DELETE") {
+      mail.boxes.delete(tag!);
       return new Response(null, { status: 204 });
     }
-    return new Response(mail.raw, { headers: { "content-type": "message/rfc822", "x-to": mail.to, "x-from": mail.from, "x-at": String(mail.at) } });
+    if (path === "/mail") return json([...mail.waiting.entries()].filter(([, each]) => each.tag === tag).map(([id, each]) => ({ id, at: each.at, to: each.to, from: each.from, size: each.raw.length })));
+    const id = path.match(/^\/mail\/([\w-]+)$/)?.[1];
+    const each = id ? mail.waiting.get(id) : undefined;
+    if (!id || !each || each.tag !== tag) return new Response("No such email.", { status: 404 });
+    if (request.method === "DELETE") {
+      mail.waiting.delete(id);
+      return new Response(null, { status: 204 });
+    }
+    return new Response(each.raw, { headers: { "content-type": "message/rfc822", "x-to": each.to, "x-from": each.from, "x-at": String(each.at) } });
   }
   // Google's Search Console for the stand-in Google sign-in: one site, three searches, two pages, every page indexed.
   if (url.host === "www.googleapis.com" && url.pathname.startsWith("/webmasters/v3/")) {
@@ -242,26 +260,33 @@ async function standInCloudflare(request: Request, url: URL): Promise<Response> 
     return ok([]);
   }
   if (parts[0] === "zones" && parts[4] === "rules" && parts.length === 5 && request.method === "GET") {
-    return ok([...account.rules.entries()].filter(([, rule]) => rule.zone === parts[1]).map(([id, rule]) => ({ id, matchers: [{ type: "literal", field: "to", value: rule.address }], actions: [{ type: "worker" }] })));
+    return ok([...account.rules.entries()].filter(([, rule]) => rule.zone === parts[1]).map(([id, rule]) => ({ id, matchers: [{ type: "literal", field: "to", value: rule.address }], actions: [{ type: "forward" }] })));
   }
   if (parts[0] === "zones" && parts[4] === "rules" && request.method === "POST") {
-    const rule = (await request.json()) as { matchers: Array<{ value: string }>; actions: Array<{ value: string[] }> };
+    const rule = (await request.json()) as { matchers: Array<{ value: string }>; actions: Array<{ type: string; value: string[] }> };
+    const forwardTo = rule.actions[0]!.value[0]!;
+    // Cloudflare refuses a forward rule to an address nobody confirmed (code 2054).
+    if (![...account.destinations.values()].some((each) => each.email === forwardTo && each.verified)) return refused(400, "Destination address not verified.");
     const id = `rule-${account.rules.size + 1}`;
-    account.rules.set(id, { zone: parts[1]!, address: rule.matchers[0]!.value, script: rule.actions[0]!.value[0]! });
+    account.rules.set(id, { zone: parts[1]!, address: rule.matchers[0]!.value, forwardTo });
     return ok({ id });
   }
-  if (parts[0] === "accounts" && parts[2] === "workers" && parts[3] === "subdomain") return ok({ subdomain: "acme-team" });
-  if (parts[0] === "accounts" && parts[3] === "scripts") {
-    const name = parts[4]!;
-    if (parts[5] === "settings") return account.scripts.has(name) ? ok({}) : refused(404, "No such script.");
-    if (parts[5] === "subdomain") return ok({});
-    if (parts.length === 5 && request.method === "PUT") {
-      const form = await request.formData();
-      const metadata = JSON.parse(await (form.get("metadata") as Blob).text()) as { bindings: Array<{ name: string; text?: string }> };
-      const binding = (named: string) => metadata.bindings.find((each) => each.name === named)?.text ?? null;
-      account.scripts.set(name, { key: binding("CATERVAS_KEY")!, push: binding("CATERVAS_PUSH_URL") });
-      return ok({});
+  if (parts[0] === "accounts" && parts[2] === "email" && parts[4] === "addresses") {
+    const shaped = (id: string, each: { email: string; verified: string | null }) => ({ id, email: each.email, verified: each.verified });
+    if (parts.length === 5 && request.method === "GET") return ok([...account.destinations.entries()].map(([id, each]) => shaped(id, each)));
+    if (parts.length === 5 && request.method === "POST") {
+      const { email } = (await request.json()) as { email: string };
+      const id = `dest-${account.destinations.size + 1}`;
+      account.destinations.set(id, { email, verified: null });
+      return ok(shaped(id, account.destinations.get(id)!));
     }
+    const found = account.destinations.get(parts[5]!);
+    if (!found) return refused(404, "No such address.");
+    if (request.method === "DELETE") {
+      account.destinations.delete(parts[5]!);
+      return ok(null);
+    }
+    return ok(shaped(parts[5]!, found));
   }
   return refused(404, `The stand-in does not know ${request.method} ${url.pathname}.`);
 }
