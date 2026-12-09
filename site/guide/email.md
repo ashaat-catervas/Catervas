@@ -6,7 +6,9 @@ A sidebar on the left of the Email place lists every domain of the workspace, wi
 
 ## Your own domains
 
-Your domain must use Cloudflare for its DNS, in your own Cloudflare account. Catervas signs in to that account and uses Cloudflare's email service there. Receiving mail on Cloudflare is free. The mail goes from Cloudflare to your Catervas. On your own computer, it never passes through a server of Catervas. In Catervas Cloud, your Catervas is on a server of Catervas.
+Your domain must use Cloudflare for its DNS, in your own Cloudflare account. Catervas signs in to that account and uses Cloudflare's email service there. Receiving mail on Cloudflare is free.
+
+Each alias forwards its mail to the workspace's Catervas address, such as in+…@in.catervas.com. Catervas's mail service at mail.catervas.com receives the mail there and keeps it until your Catervas collects it. Then the mail service deletes its copy. So your mail passes through a server of Catervas, also when Catervas runs on your own computer. The mail service keeps an email for 30 days at most when nobody collects it. No person and no agent of another workspace can read it.
 
 Only an Owner of the workspace can add domains and aliases, read their mail, or remove them.
 
@@ -21,9 +23,20 @@ Only an Owner of the workspace can add domains and aliases, read their mail, or 
 
 Catervas then switches on Cloudflare's email service for the domain, and Cloudflare writes the domain's mail records itself. You copy no records. The domain shows **Ready** in the sidebar after a few minutes. If it still shows **Setting up**, open the domain and press **Check again**.
 
+### Confirming the Catervas address
+
+Catervas adds the workspace's Catervas address to your Cloudflare account as a forward address. Cloudflare then sends a confirmation link for it, and you must open it one time. Cloudflare's check for robots keeps Catervas from opening the link itself.
+
+1. Open the domain in the sidebar.
+2. Press **Open the confirmation link** in the box **Confirm the Catervas address in Cloudflare**. Cloudflare's page opens in a new tab.
+3. If Cloudflare asks you to sign in, sign in to the same account.
+4. Back in Catervas, press **I opened the link**.
+
+The box goes away when Cloudflare says that the address is confirmed. You can add aliases after that. You confirm the address one time for each workspace and Cloudflare account, not for each alias.
+
 Warning: Use a subdomain, such as agents.acme.com, for a domain that already receives mail through Google Workspace, Microsoft 365 or another mail service. Cloudflare's email service replaces the mail records of the domain, and the old mailboxes stop receiving mail. Catervas refuses such a domain and names a subdomain instead.
 
-Catervas asks Cloudflare only for what this needs: to read the account's domains, to read their DNS records, to switch on the email service, to make one rule for each alias, and to place and update a small receiving program (a Worker) in the account. These permissions cover every domain and every Worker of the account that you choose. You can withdraw them at any time in Cloudflare, under your profile's connected applications. The sign-in goes through catervas.com, which keeps nothing.
+Catervas asks Cloudflare only for what this needs: to read the account's domains, to read their DNS records, to switch on the email service, to make one rule for each alias, and to add the Catervas address as a forward address. Catervas places no program in your account. These permissions cover every domain of the account that you choose. You can withdraw them at any time in Cloudflare, under your profile's connected applications. The sign-in goes through catervas.com, which keeps nothing.
 
 ### Making aliases
 
@@ -32,7 +45,7 @@ Catervas asks Cloudflare only for what this needs: to read the account's domains
 3. Choose which agents may read the alias's mail: every agent of the workspace, or only the ones that you tick.
 4. Press **Add alias**.
 
-Catervas makes one Cloudflare rule for the alias. From then on, mail to that address arrives in Catervas. Mail to a name that has no alias is refused. A domain can have up to 200 aliases, which is Cloudflare's limit of rules for each domain. To change which agents read an alias, open the domain and press **Agents** beside the alias.
+Catervas makes one Cloudflare rule for the alias, which forwards its mail to the workspace's Catervas address. From then on, mail to that address arrives in Catervas. Mail to a name that has no alias is refused. A domain can have up to 200 aliases, which is Cloudflare's limit of rules for each domain. To change which agents read an alias, open the domain and press **Agents** beside the alias.
 
 ### Reading the mail of an alias
 
@@ -42,9 +55,11 @@ The names and sizes of attachments show under the email. Catervas does not open 
 
 ### How mail arrives at once
 
-Catervas keeps a connection open to the receiving program in your Cloudflare account, and the program sends each email over it as soon as the email arrives. If your computer is off or Catervas is not running, the program keeps the email in your Cloudflare account. When Catervas starts again, it collects every waiting email, and the program then deletes its copy. A line at the top of an alias says when Catervas is not connected.
+Catervas keeps a connection open to the workspace's mailbox at Catervas's mail service, and the mail service tells Catervas about each email as soon as it arrives. If your computer is off or Catervas is not running, the mail service keeps the email. When Catervas starts again, it collects every waiting email, and the mail service then deletes its copy. A line at the top of an alias says when Catervas is not connected.
 
-Catervas Cloud keeps no connection open. Instead, the receiving program tells Catervas Cloud about each new email as soon as it arrives, and Catervas Cloud collects the email at once. If that message does not arrive, the program keeps the email. Catervas Cloud then collects it the next time someone opens the Email place.
+Catervas Cloud keeps no connection open. Instead, the mail service tells Catervas Cloud about each new email as soon as it arrives, and Catervas Cloud collects the email at once. If that message does not arrive, the mail service keeps the email. Catervas Cloud then collects it the next time someone opens the Email place.
+
+The mail service takes only mail that Cloudflare forwarded from one of your aliases. It refuses mail that someone sends straight to the Catervas address.
 
 Mail keeps arriving when the Cloudflare sign-in ends. You need to sign in again only to add or remove domains and aliases.
 
@@ -56,9 +71,11 @@ Agents only read this mail. An agent sees only the aliases that you chose for it
 
 To remove an alias, open its domain and press the bin beside the alias. Mail to that address is refused from then on, and the mail kept of it is deleted.
 
-To remove a domain, open it and press **Remove domain**. Its aliases go, with their mail. When no domain of the workspace uses a Cloudflare account any more, the receiving program stays in that account, idle, because no rule hands it mail. Catervas cannot delete Workers, so it uses the same program again if you add a domain of that account later. To remove the program, delete the Worker named catervas-mail-… in Cloudflare. Cloudflare's email service stays on for the domain, because switching it off can change records that you rely on. Switch it off in Cloudflare if you want.
+To remove a domain, open it and press **Remove domain**. Its aliases go, with their mail. When no domain of the workspace uses a Cloudflare account any more, Catervas also removes the Catervas address from that account's forward addresses. Cloudflare keeps an address that was added only minutes before. Such an address leads nowhere, and you can remove it later in Cloudflare, under **Email Routing**, **Destination addresses**. When the workspace has no domain left, its mailbox at Catervas's mail service goes too. Cloudflare's email service stays on for the domain, because switching it off can change records that you rely on. Switch it off in Cloudflare if you want.
 
-Caution: Remove the domains before you delete a workspace. Deleting the workspace does not reach Cloudflare, so its aliases keep receiving mail that nobody collects. If you deleted the workspace first, delete the Worker named catervas-mail-… and its Email Routing rules in Cloudflare.
+Caution: Remove the domains before you delete a workspace. Deleting the workspace does not reach Cloudflare, so its alias rules stay. If you deleted the workspace first, delete its Email Routing rules and the forward address in+…@in.catervas.com in Cloudflare.
+
+If a domain says that it uses Catervas's earlier way of receiving email, remove it and add it again. An earlier version of Catervas placed a receiving program, a Worker named catervas-mail-…, in your Cloudflare account. You can delete that Worker in Cloudflare.
 
 ## The Outlook mailbox
 

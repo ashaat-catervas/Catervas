@@ -501,6 +501,21 @@ export class StandInRunner {
     }
   }
 
+  /**
+   * As Claude Code does, a conversation that opens or is picked up again lists the commands the harness understands.
+   * Claude Code sends the list just after its answer; the stand-in sends it just before, so that a test which reads
+   * the events after opening a conversation never races it.
+   */
+  private listCommands(sessionId: string): void {
+    this.emit(sessionId, {
+      type: "commands.update",
+      commands: [
+        { name: "compact", description: "Clear the conversation but keep a summary", hint: null },
+        { name: "model", description: "Set the AI model", hint: "<model>" },
+      ],
+    });
+  }
+
   private emit(sessionId: string | null, event: AgentEvent): void {
     const stored: StoredEvent = { seq: ++this.seq, sessionId, ts: Date.now(), event };
     this.journal.push(stored);
@@ -546,6 +561,7 @@ export class StandInRunner {
         this.modes.set(sessionId, frame.params.settings?.mode ?? "auto");
         this.box.openedWith.push({ ...(frame.params.settings ?? {}) });
         this.box.extraWith.push([...(frame.params.extraServers ?? [])] as StandInBox["extraWith"][number]);
+        this.listCommands(sessionId);
         return { sessionId, options: StandInRunner.optionsWith(frame.params.settings ?? {}) };
       }
       case "session.load": {
@@ -554,6 +570,7 @@ export class StandInRunner {
         this.modes.set(frame.params.sessionId, frame.params.settings?.mode ?? "auto");
         this.box.openedWith.push({ ...(frame.params.settings ?? {}) });
         this.box.extraWith.push([...(frame.params.extraServers ?? [])] as StandInBox["extraWith"][number]);
+        this.listCommands(frame.params.sessionId);
         return { options: StandInRunner.optionsWith(frame.params.settings ?? {}) };
       }
       case "session.setOption": {
@@ -678,6 +695,10 @@ export class StandInRunner {
     } else if (words[0] === "askchat") {
       // "askchat <question>": ask a yes-or-no question as a card in this chat, with ask_in_chat.
       const done = await this.useTool(sessionId, "workspace", "ask_in_chat", { questions: [{ question: words.slice(1).join(" "), kind: "yes-no" }] });
+      say(done ?? "was not allowed");
+    } else if (words[0] === "asksignin") {
+      // "asksignin <connector> <reason>": ask the person to sign in to a connector, with ask_to_sign_in.
+      const done = await this.useTool(sessionId, "workspace", "ask_to_sign_in", { connector: words[1], reason: words.slice(2).join(" ") });
       say(done ?? "was not allowed");
     } else if (words[0] === "askperson") {
       // "askperson <question>": put a yes-or-no question on Waiting on you, with ask_the_person.

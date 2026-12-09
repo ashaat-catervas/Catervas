@@ -94,6 +94,8 @@ export function workspaceToolGuide(offers: { mail?: boolean; designSystem?: bool
     "  on Waiting on you. Never leave a question for the person inside a page, a report or a plan. A quick",
     "  question while they are talking with you in a chat: ask_in_chat. End your reply after asking; the",
     "  answer comes back in the same conversation.",
+    "- A connector you hold that needs a sign-in, or whose sign-in ended: ask_to_sign_in, which puts a",
+    "  Sign in button for the person in the chat. End your reply after asking.",
   ];
 }
 

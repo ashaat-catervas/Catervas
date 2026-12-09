@@ -30,12 +30,18 @@ async function workspace(name: string): Promise<string> {
   return groupId;
 }
 
+/** The person opens Cloudflare's confirmation link for a Catervas address. */
+function confirm(address: string): void {
+  for (const each of services.cloudflare.destinations.values()) if (each.email === address) each.verified = "2026-12-09T00:00:00Z";
+}
+
 const email = (subject: string) => ["From: Dana <dana@example.com>", "To: support@agents.acme.com", `Subject: ${subject}`, "Content-Type: text/plain", "", `About ${subject}.`, ""].join("\r\n");
 
 // The owner found on 6 December 2026 that the Email place was offered only on a person's own computer, and chose how
-// the cloud hears of new mail: the receiving program in the person's Cloudflare account sends a notice at once.
+// the cloud hears of new mail: the mailbox sends a notice at once. Since 8 December 2026 the mailbox is at the Catervas
+// mail Worker, and the person's alias rules forward to the workspace's Catervas address.
 describe("email with a workspace's own domains in the cloud", () => {
-  it("signs in to Cloudflare through the relay, places the program with the push address, and collects each email on its notice", async () => {
+  it("signs in to Cloudflare through the relay, makes the mailbox with the push address, and collects each email on its notice", async () => {
     services.relayApps = { google: false, cloudflare: true };
     try {
       expect((await call("ada", "GET", "/api/host")).body).toMatchObject({ email: true });
@@ -57,26 +63,34 @@ describe("email with a workspace's own domains in the cloud", () => {
       expect(done.text).toContain("Cloudflare");
       expect((await call("ada", "GET", `/api/groups/${groupId}/email/domains`)).body.signedIn).toBe(true);
 
-      // Adding a domain places the receiving program, which is told where to send its notices.
+      // Adding a domain makes the workspace's mailbox at the Catervas mail Worker, told where to send its notices, and
+      // adds its Catervas address as a forward address of the person's account, which waits for the person's confirmation.
       const added = await call("ada", "POST", `/api/groups/${groupId}/email/domains`, { name: "agents.acme.com" });
       expect(added.status).toBe(201);
-      expect(added.body.domains[0]).toMatchObject({ name: "agents.acme.com", status: "ready", live: true });
-      const [scriptName, script] = [...services.cloudflare.scripts.entries()].find(([name]) => name.includes(groupId.toLowerCase().replace(/[^a-z0-9]/g, "")))!;
-      const accountId = "acct-1";
-      expect(script.push).toBe(`https://catervas.test/api/mail-in/${groupId}/${accountId}`);
+      const box = [...services.mail.boxes.values()].find((each) => each.push?.includes(groupId))!;
+      expect(box.push).toMatch(new RegExp(`^https://catervas\\.test/api/mail-in/${groupId}/[\\w-]{16,}$`));
+      expect(added.body.domains[0]).toMatchObject({ name: "agents.acme.com", status: "ready", live: true, confirm: { address: box.address, link: null } });
+      expect([...services.cloudflare.destinations.values()]).toContainEqual({ email: box.address, verified: null });
+      // An alias waits for the confirmation.
+      const early = await call("ada", "POST", `/api/groups/${groupId}/email/domains/${added.body.domains[0].id}/aliases`, { name: "support", readers: null });
+      expect(early.status).toBe(409);
+      expect(early.text).toContain("confirmation link");
+      confirm(box.address);
       const alias = await call("ada", "POST", `/api/groups/${groupId}/email/domains/${added.body.domains[0].id}/aliases`, { name: "support", readers: null });
       expect(alias.status).toBe(201);
-      expect([...services.cloudflare.rules.values()]).toContainEqual({ zone: "zone-acme", address: "support@agents.acme.com", script: scriptName });
+      expect(alias.body.domains[0].confirm).toBeNull();
+      expect([...services.cloudflare.rules.values()]).toContainEqual({ zone: "zone-acme", address: "support@agents.acme.com", forwardTo: box.address });
 
-      // An email arrives: the program keeps it and sends its notice, with no sign-in, only the program's secret.
-      services.cloudflare.mailbox.set("m-1", { to: "support@agents.acme.com", from: "dana@example.com", at: Date.now(), raw: email("The invoice") });
-      const path = new URL(script.push!).pathname;
-      expect((await call(null, "POST", path, { type: "new", id: "m-1" }, { authorization: "Bearer wrong" })).status).toBe(401);
-      expect((await call(null, "POST", `/api/mail-in/grp_nothere/${accountId}`, {}, { authorization: `Bearer ${script.key}` })).status).toBe(401);
-      expect(services.cloudflare.mailbox.has("m-1")).toBe(true);
-      expect((await call(null, "POST", path, { type: "new", id: "m-1" }, { authorization: `Bearer ${script.key}` })).status).toBe(204);
+      // An email arrives: the mailbox keeps it and sends its notice, with no sign-in, only the push token in the path.
+      const tag = [...services.mail.boxes.entries()].find(([, each]) => each === box)![0];
+      services.mail.waiting.set("m-1", { tag, to: "support@agents.acme.com", from: "dana@example.com", at: Date.now(), raw: email("The invoice") });
+      const path = new URL(box.push!).pathname;
+      expect((await call(null, "POST", `/api/mail-in/${groupId}/wrong-token-of-enough-length`, { type: "new", id: "m-1" })).status).toBe(401);
+      expect((await call(null, "POST", path.replace(groupId, "grp_nothere"), {})).status).toBe(401);
+      expect(services.mail.waiting.has("m-1")).toBe(true);
+      expect((await call(null, "POST", path, { type: "new", id: "m-1" })).status).toBe(204);
       // Collected and deleted from the mailbox at once.
-      expect(services.cloudflare.mailbox.has("m-1")).toBe(false);
+      expect(services.mail.waiting.has("m-1")).toBe(false);
       const aliasId = (await call("ada", "GET", `/api/groups/${groupId}/email/domains`)).body.domains[0].aliases[0].id as string;
       const list = await call("ada", "GET", `/api/groups/${groupId}/email/aliases/${aliasId}/messages`);
       expect(list.body.emails).toEqual([expect.objectContaining({ subject: "The invoice", unread: true, address: "support@agents.acme.com" })]);
@@ -97,12 +111,13 @@ describe("email with a workspace's own domains in the cloud", () => {
       const start = new URL(begun.body.url);
       await call("ada", "GET", `/api/groups/${groupId}/oauth/callback?state=${start.searchParams.get("state")}&code=relay-code`);
       const added = await call("ada", "POST", `/api/groups/${groupId}/email/domains`, { name: "big.acme.com" });
+      const [tag, box] = [...services.mail.boxes.entries()].find(([, each]) => each.push?.includes(groupId))!;
+      confirm(box.address);
       await call("ada", "POST", `/api/groups/${groupId}/email/domains/${added.body.domains[0].id}/aliases`, { name: "files", readers: null });
-      const script = [...services.cloudflare.scripts.values()].find((each) => each.push?.includes(groupId))!;
       const words = "word ".repeat(700_000);
-      services.cloudflare.mailbox.set("m-big", { to: "files@big.acme.com", from: "dana@example.com", at: Date.now(), raw: email("A long one").replace("About A long one.", words) });
-      expect((await call(null, "POST", new URL(script.push!).pathname, {}, { authorization: `Bearer ${script.key}` })).status).toBe(204);
-      expect(services.cloudflare.mailbox.has("m-big")).toBe(false);
+      services.mail.waiting.set("m-big", { tag, to: "files@big.acme.com", from: "dana@example.com", at: Date.now(), raw: email("A long one").replace("About A long one.", words) });
+      expect((await call(null, "POST", new URL(box.push!).pathname, {})).status).toBe(204);
+      expect(services.mail.waiting.has("m-big")).toBe(false);
       const list = await call("ada", "GET", `/api/groups/${groupId}/email/aliases/all/messages`);
       expect(list.body.emails).toHaveLength(1);
       const read = await call("ada", "GET", `/api/groups/${groupId}/email/domain-messages/${list.body.emails[0].id}`);

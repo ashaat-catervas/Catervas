@@ -165,7 +165,7 @@ Agent programs understand short commands at the start of a message. Examples are
 
 Catervas sends a command like any other message, and the agent program does what the command says. The program's answer shows in the chat.
 
-Each program has its own commands, so the list is different for each agent. The list also includes the skills and plugins that the agent has. The list shows after the agent opens its first conversation. Codex writes its skills with a `$` in front of the name, such as `$imagegen`. The list puts them in the box in that form.
+Each program has its own commands, so the list is different for each agent. The list also includes the skills and plugins that the agent has. The list shows after the agent opens its first conversation. In Catervas Cloud, the list stays while the agent sleeps, because your next message wakes it. Codex writes its skills with a `$` in front of the name, such as `$imagegen`. The list puts them in the box in that form.
 
 Some commands are useful only in the program's own terminal window, for example commands that change its colours. They are in the list because the program lists them. In the chat, possibly they do nothing useful.
 

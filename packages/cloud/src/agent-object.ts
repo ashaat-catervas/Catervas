@@ -1,10 +1,10 @@
 import { WORKSPACE_KNOWLEDGE_GUIDE, workspaceToolGuide } from "../../daemon/src/briefing.js";
 import { DurableObject } from "cloudflare:workers";
-import type { AgentEvent, AgentSpec, GroupSpec, HarnessOption, McpServerSpec, PermissionOption, StoredEvent, ToolKind } from "@catervas/core";
+import type { AgentEvent, AgentSpec, GroupSpec, HarnessOption, McpServerSpec, PermissionOption, SlashCommand, StoredEvent, ToolKind } from "@catervas/core";
 import { attachmentBytesProblem, attachmentKind, CONVERSATION_PLACEHOLDER, DEFAULT_PR_TEMPLATE, MAX_ATTACHMENTS, PR_SIGNATURE, MAX_ATTACHMENT_BYTES, SOUL, safeAttachmentName, tooManySentence, UpdateAgentInput } from "@catervas/core";
 import { ATTACHMENTS_FOLDER, attachmentNote, UPLOAD_LIFETIME_MS, type SavedAttachment, type UploadView } from "../../daemon/src/attachments.js";
 import type { HarnessFileView, OpenChatQuestion } from "../../daemon/src/manager-shared.js";
-import { answersMessage, conversationOverview, readChatAnswers, takesWorkspaceNote, withWorkspaceNote, writesNotion, type ChatQuestion } from "@catervas/core";
+import { answersMessage, conversationOverview, readChatAnswers, signInQuestion, takesWorkspaceNote, withWorkspaceNote, writesNotion, type ChatQuestion } from "@catervas/core";
 import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
 import { CatervasError, WAITS_TO_WAKE, waitsToWake } from "../../daemon/src/errors.js";
 import { tooLarge } from "../../daemon/src/files.js";
@@ -411,7 +411,8 @@ export interface CloudAgentView {
   prTemplate: string | null;
   /** The harness's own choices, such as its model, effort and mode, as it last reported them. */
   options: HarnessOption[];
-  commands: Record<string, string>[];
+  /** The commands the harness last listed, offered in the message box after a "/". */
+  commands: SlashCommand[];
   /** A cloud agent uses its workspace's model key, so it has no sign-in of its own. */
   account: { methods: string[]; acceptsKey: boolean; hasKey: boolean; keyHelp: string | null; saved: null };
   /** Whether it thinks with the workspace's model key or with one person's own Claude subscription. */
@@ -820,7 +821,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       workspacePath: IN_BOX.project,
       prTemplate: record.spec.prTemplate ?? null,
       options: await this.choicesBeforeWake(),
-      commands: [],
+      commands: this.commands(record.spec.id),
       account: { methods: [], acceptsKey: false, hasKey: false, keyHelp: null, saved: null },
       modelAccount: this.modelAccountView(awake),
       state: record.state,
@@ -1123,6 +1124,40 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.append(sessionId, { type: "question.asked", id, questions });
       await this.tellWorkspace();
       return { ok: true as const };
+    });
+  }
+
+  /**
+   * Show a card with a Sign in button for one of the agent's connectors in one of its conversations, asked with
+   * ask_to_sign_in (owner, 8 December 2026) and called by the workspace's object, which checked the conversation.
+   * Refused, with words for the agent, when the agent holds no such connector or it has no sign-in page. Gives the
+   * connector's title for the person.
+   */
+  async signInAsked(sessionId: string, id: string, name: string, reason: unknown): Promise<Answer<{ title: string }>> {
+    return guarded(async () => {
+      if (!this.store.getSession(this.agentId(), sessionId)) throw new CatervasError(404, "There is no conversation with that id.");
+      const views = await this.connections.views();
+      const held = views.find((each) => each.name === name);
+      if (!held) {
+        const names = views.map((each) => each.name);
+        throw new CatervasError(
+          404,
+          `You hold no connector named "${name}"${names.length > 0 ? `; yours are ${names.join(", ")}` : ""}. To use a new service, ask the person to add it in your Connectors tab.`,
+        );
+      }
+      const title = CATALOG.find((entry) => entry.name === name)?.title ?? name;
+      if (held.kind !== "web" || held.open || held.keyed) {
+        throw new CatervasError(409, `${title} has no sign-in page: it uses a key or needs none. If it lacks a key, ask the person to give it in your Connectors tab.`);
+      }
+      let question: ChatQuestion;
+      try {
+        question = signInQuestion({ name, title, workspace: false }, reason);
+      } catch (error) {
+        throw new CatervasError(400, (error as Error).message);
+      }
+      this.append(sessionId, { type: "question.asked", id, questions: [question] });
+      await this.tellWorkspace();
+      return { title };
     });
   }
 
@@ -2222,6 +2257,17 @@ export class AgentObject extends DurableObject<CloudEnv> {
     this.after(stored);
   }
 
+  /**
+   * The commands the harness last listed, such as /compact or /model, which the message box offers after a "/". Unlike
+   * on a person's own computer, the list stays while the agent sleeps, because a message wakes it and the commands
+   * then work as before. An agent's harness never changes, so a list from an earlier container still holds. Until
+   * 2026-12-09 the view always said there were none, so "/" offered nothing in the cloud.
+   */
+  private commands(agentId: string): SlashCommand[] {
+    const last = this.store.recentEventsOfType(agentId, "commands.update", 1)[0]?.event;
+    return last?.type === "commands.update" ? last.commands : [];
+  }
+
   /** Add an event of Catervas's own making to the record, ahead of the runner's own numbers. */
   private append(sessionId: string | null, event: AgentEvent): void {
     const agentId = this.agentId();
@@ -2245,6 +2291,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
     this.kv(K.lastEvent, stored.ts);
     this.kv(K.idleSince, null);
     if (event.type === "permission.request") this.ctx.waitUntil(this.onRequest(stored, event));
+    // The harness listed the commands it understands, so the message box offers them from now on.
+    if (event.type === "commands.update") this.ctx.waitUntil(this.tellWorkspace());
     // The harness changed an option by itself, such as the effort levels on offer after a model change.
     if (event.type === "options.update" && stored.sessionId !== null) this.ctx.waitUntil(this.keepOptions(event.options as HarnessOption[]));
     if (event.type === "permission.resolved") {

@@ -71,6 +71,18 @@ As with GitHub, the service signs in the account that your browser uses at that 
 
 A new connection reaches a running agent by itself. Catervas restarts the agent as soon as the connection works. If the agent was in the middle of a task, it continues from where it stopped.
 
+### When the agent asks you to sign in
+
+An agent can ask you to sign in to one of its connectors from the chat. It does so when the connector has no sign-in yet, or when the service ended the sign-in. A card then shows in the chat, with the service's logo, the agent's reason and a **Sign in to** button. The same card also shows on **Waiting on you**.
+
+1. Press **Sign in to** and the name of the service. The service's own sign-in page opens in a new tab.
+2. Approve there.
+3. Go back to the chat. The card tells the agent by itself that you signed in, and the agent continues.
+
+If the card does not change, press **I signed in**. Press **Not now** to tell the agent that you do not want to sign in yet. In the cloud, only an Owner of the workspace can sign in. Other people see the card without the button.
+
+The agent can only ask about a connector that it already holds. For a new service, add the connector first, as the steps above show.
+
 ### Calendars
 
 The workspace's own **Calendar** is coming soon. On that Calendar, you connect Outlook and Google calendars for the whole workspace. Catervas still offers the Cal.com connector here to agents, so that an agent can book, move and cancel meetings in Cal.com. An agent that was connected to Google Calendar or Outlook Calendar here before keeps that connection.
