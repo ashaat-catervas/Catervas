@@ -97,6 +97,17 @@ A card can hold smaller cards inside it, called **sub-cards**, for the steps of 
 
 A sub-card can hold sub-cards of its own, so cards go three levels deep: a card, its sub-cards and their sub-cards. Open a sub-card and add sub-cards to it in the same way. A card cannot go inside one of its own sub-cards. Catervas keeps every sub-card together with its card, so they always stay in the same workspace. When you delete or move a card, every card under it goes with it.
 
+## Cards that wait for other cards
+
+A card can wait for other cards, when its work needs their result first. For example, a booking page waits for the card that makes the database.
+
+- **To make a card wait**, open it and choose a card under **Waits for**. Choose again to add more.
+- **To stop waiting for a card**, press the cross beside its name.
+
+The card shows a tick beside each card it waits for that is done. When every one is in Done, the card says it is ready. On the board, a card that still waits shows **Waiting**.
+
+A card cannot wait for itself, for the card it sits inside, or for its own sub-cards. Cards cannot wait for each other in a circle, such as A waits for B and B waits for A. When you delete a card, the cards that waited for it stop waiting, and their history says so.
+
 A board holds up to 10,000 cards, sub-cards included.
 
 ## Moving cards to another workspace

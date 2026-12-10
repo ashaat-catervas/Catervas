@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   Check,
+  Hourglass,
   ChevronDown,
   ChevronUp,
   CornerLeftUp,
@@ -19,7 +20,7 @@ import type { AgentView, GroupView, KanbanBoard, KanbanCardDetail, KanbanCardVie
 import type { CardWork } from "@catervas/core";
 import { askLabel } from "./AnswerCard";
 import { cardWorkHint, cardWorkStatus, pullRequestName, stepsDone } from "./cardWork";
-import { CARD_LEVELS, cardLevel, cardsIn, cardsUnder, dueWords, finishedColumnOf, insideChoices, subCardsOf, timeline, today, type ShownPlace, type TimelineEntry } from "./kanbanBoard";
+import { CARD_LEVELS, cardLevel, cardsIn, cardsUnder, dueWords, finishedColumnOf, insideChoices, subCardsOf, timeline, waitChoices, today, type ShownPlace, type TimelineEntry } from "./kanbanBoard";
 import { MoveCards } from "./MoveCards";
 import { PersonMark } from "./PersonMark";
 import { boardPeople, holderWords } from "./people";
@@ -362,6 +363,10 @@ export function CardWindow({
               <Field label={parent ? "Inside" : "Put inside"}>
                 <InsidePicker board={board} card={card} onChange={(parentId) => change({ parentId })} />
               </Field>
+
+              <Field label="Waits for">
+                <WaitsPicker board={board} card={detail ?? card} onOpen={onOpen} onChange={(waitsFor) => change({ waitsFor })} />
+              </Field>
             </dl>
 
             {agent && detail?.work && <CardWorkBox work={detail.work} />}
@@ -523,6 +528,59 @@ function InsidePicker({ board, card, onChange }: { board: KanbanBoard; card: Kan
         </option>
       ))}
     </select>
+  );
+}
+
+/**
+ * The cards a card waits for: each with a tick when it is done, a link that opens it and a button that takes it off,
+ * and a list to add another. The card is ready when every card it waits for is done.
+ */
+function WaitsPicker({
+  board,
+  card,
+  onOpen,
+  onChange,
+}: {
+  board: KanbanBoard;
+  card: KanbanCardView;
+  onOpen: (cardId: string) => void;
+  onChange: (waitsFor: string[]) => void;
+}) {
+  const ids = card.waitsFor.map((wait) => wait.id);
+  const choices = waitChoices(board, card);
+  const open = card.waitsFor.filter((wait) => !wait.done).length;
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      {card.waitsFor.length > 0 && (
+        <span className={`flex items-center gap-1 text-[12px] ${open > 0 ? "text-ink-2" : "text-run-ink"}`}>
+          {open > 0 ? <Hourglass size={12} aria-hidden /> : <Check size={12} aria-hidden />}
+          {open > 0 ? `Waiting for ${open} of ${card.waitsFor.length}` : "Ready to start"}
+        </span>
+      )}
+      {card.waitsFor.map((wait) => (
+        <span key={wait.id} className="flex min-w-0 items-center gap-1.5 text-[13px]">
+          <span className={`flex size-4 shrink-0 items-center justify-center rounded-full border ${wait.done ? "border-run bg-run text-canvas" : "border-line-strong text-transparent"}`} aria-label={wait.done ? "Done" : "Not done"}>
+            <Check size={10} aria-hidden />
+          </span>
+          <button className="min-w-0 truncate text-left underline-offset-2 hover:underline" onClick={() => onOpen(wait.id)}>
+            {wait.title}
+          </button>
+          <button className="ml-auto shrink-0 rounded p-0.5 text-ink-3 hover:bg-hover hover:text-ink" aria-label={`Stop waiting for ${wait.title}`} onClick={() => onChange(ids.filter((id) => id !== wait.id))}>
+            <X size={12} aria-hidden />
+          </button>
+        </span>
+      ))}
+      {choices.length > 0 && (
+        <select aria-label="Make it wait for another card" className={`${FIELD} h-8 w-full`} value="" onChange={(event) => event.target.value && onChange([...ids, event.target.value])}>
+          <option value="">{card.waitsFor.length > 0 ? "Wait for another card" : "Nothing"}</option>
+          {choices.map((each) => (
+            <option key={each.id} value={each.id}>
+              {each.title}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
   );
 }
 

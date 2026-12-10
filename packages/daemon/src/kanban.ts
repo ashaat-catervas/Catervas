@@ -104,6 +104,11 @@ export interface KanbanCardView {
   /** How many files are attached to it. */
   fileCount: number;
   /**
+   * The cards it waits for, each with whether it is in the board's finished column (owner, 9 December 2026, for
+   * epics). The card is ready when every one is done. Empty when it waits for none.
+   */
+  waitsFor: { id: string; title: string; done: boolean }[];
+  /**
    * The question on the card for the person, when an agent asked one with ask_the_person, or the record that the
    * person marked an ordinary card done on Waiting on you (kind "none"); null for neither.
    */
@@ -288,6 +293,8 @@ export interface NewKanbanCard {
   parentId?: string | null;
   startDate?: string | null;
   priority?: KanbanPriority | null;
+  /** The cards it waits for, by id. */
+  waitsFor?: string[];
 }
 
 /** A change to a card's own fields. Fields left out stay as they are. */
@@ -301,6 +308,8 @@ export interface KanbanCardChange {
   priority?: KanbanPriority | null;
   /** The card to put it inside, or null to make a sub-card a card of the board. */
   parentId?: string | null;
+  /** The cards it waits for, by id; the list replaces the old one, and an empty list waits for none. */
+  waitsFor?: string[];
 }
 
 /** The limits of one board, so that a runaway agent cannot fill the database. */
@@ -310,6 +319,8 @@ export const KANBAN_LIMITS = {
   cards: 10_000,
   /** How deep cards go: a card of the board, its sub-cards and their sub-cards (owner, 9 December 2026, for epics). */
   levels: 3,
+  /** How many cards one card can wait for. */
+  waits: 50,
   columnName: 60,
   title: 200,
   description: 20_000,
@@ -425,8 +436,10 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     const names = this.memberNames(groupId);
     const asks = this.store.listKanbanAsks(groupId);
     const counts = subCardCounts(records, columns);
-    const cards = inBoardOrder(records, columns)
-      .map((record) => this.withHearer(groupId, view(record, comments.get(record.id) ?? 0, names, asks.get(record.id), counts.get(record.id), files.get(record.id) ?? 0)));
+    const cards = this.withWaits(
+      columns,
+      inBoardOrder(records, columns).map((record) => this.withHearer(groupId, view(record, comments.get(record.id) ?? 0, names, asks.get(record.id), counts.get(record.id), files.get(record.id) ?? 0))),
+    );
     return {
       groupId,
       rules: this.rules(groupId),
@@ -490,9 +503,9 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
         updatedAt: column.updatedAt,
         updatedBy: column.updatedBy,
       })),
-      cards: inBoardOrder([...top, ...subs], columns).map(toView),
+      cards: this.withWaits(columns, inBoardOrder([...top, ...subs], columns).map(toView)),
       pages: { size: KANBAN_PAGE_SIZE, columns: pages },
-      waiting: waiting.map(toView),
+      waiting: this.withWaits(columns, waiting.map(toView)),
     };
   }
 
@@ -507,12 +520,16 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     const parent = record.parentId ? this.store.getKanbanCard(record.parentId) : undefined;
     const subs = this.store.listKanbanSubCardsOf([record.id]);
     const facts = this.store.kanbanCardFacts([record.id, ...subs.map((sub) => sub.id)], finishedColumn(columns)?.id ?? null);
+    const [own, ...subViews] = this.withWaits(columns, [
+      this.withHearer(groupId, view(record, comments.length, names, facts.asks.get(record.id), facts.subCards.get(record.id), files.length)),
+      ...subs.map((sub) => this.withHearer(groupId, view(sub, facts.comments.get(sub.id) ?? 0, names, facts.asks.get(sub.id), facts.subCards.get(sub.id), facts.files.get(sub.id) ?? 0))),
+    ]);
     return {
-      ...this.withHearer(groupId, view(record, comments.length, names, facts.asks.get(record.id), facts.subCards.get(record.id), files.length)),
+      ...own!,
       comments: comments.map(commentView),
       parent: parent ? { id: parent.id, title: parent.title } : null,
       level: this.store.kanbanCardLevel(record.id),
-      subCardList: subs.map((sub) => this.withHearer(groupId, view(sub, facts.comments.get(sub.id) ?? 0, names, facts.asks.get(sub.id), facts.subCards.get(sub.id), facts.files.get(sub.id) ?? 0))),
+      subCardList: subViews,
       history: this.store.listKanbanHistory(record.id).map((line) => historyView(line, names)),
       files: files.map(fileView),
     };
@@ -595,6 +612,11 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
       throw new CatervasError(400, `A board can hold at most ${KANBAN_LIMITS.cards.toLocaleString("en-US")} cards, sub-cards included. Delete finished ones to make room.`);
     }
     const parent = input.parentId ? this.parentFor(groupId, input.parentId, null) : null;
+    const waits = input.waitsFor && input.waitsFor.length > 0 ? this.waitsFor(groupId, input.waitsFor, null) : [];
+    // A new card can wait for neither its parent nor a card above it.
+    for (let at = parent; at; at = at.parentId ? (this.store.getKanbanCard(at.parentId) ?? null) : null) {
+      if (waits.some((wait) => wait.id === at!.id)) throw new CatervasError(400, `A card cannot wait for "${at.title}", the card it sits inside: "${at.title}" is done only when the cards inside it are.`);
+    }
     const columnId = input.columnId === undefined ? columns[0]!.id : this.column(groupId, input.columnId).id;
     const given = this.assignee(groupId, input.assignee ?? null);
     this.mayHandOut(groupId, given, by);
@@ -620,6 +642,10 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     );
     this.store.noteKanbanPerson(id, by === null ? person : null, true);
     if (parent) this.store.addKanbanHistory(parent.id, `added the sub-card "${title(input.title)}"`, by, by === null ? person : null);
+    if (waits.length > 0) {
+      guarded(() => this.store.setKanbanWaits(id, waits.map((wait) => wait.id)));
+      this.store.addKanbanHistory(id, `made it wait for ${waits.map((wait) => `"${wait.title}"`).join(", ")}`, by, by === null ? person : null);
+    }
     this.changed(groupId);
     const made = this.card(groupId, id);
     this.tellAboutGiving(groupId, made, null, by, true, continues, person);
@@ -650,6 +676,8 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     if (continues !== null) this.cardRecord(groupId, continues);
     const parentBefore = record.parentId ?? null;
     const parent = change.parentId === undefined ? undefined : change.parentId === null || change.parentId === "" ? null : this.parentFor(groupId, change.parentId, record);
+    const waitsBefore = this.store.listKanbanWaits([record.id]).get(record.id) ?? [];
+    const waits = change.waitsFor === undefined ? undefined : this.waitsFor(groupId, change.waitsFor, record);
     const next = {
       title: change.title === undefined ? record.title : title(change.title),
       description: change.description === undefined ? record.description : description(change.description),
@@ -663,10 +691,17 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     guarded(() => {
       this.store.updateKanbanCard(record.id, next, by);
       if (parent !== undefined && (parent?.id ?? null) !== parentBefore) this.store.setKanbanParent(record.id, parent?.id ?? null, by);
+      if (waits !== undefined) this.store.setKanbanWaits(record.id, waits.map((wait) => wait.id));
     });
     this.store.noteKanbanPerson(record.id, who);
     const names = this.memberNames(groupId);
     for (const line of changeLines(record, next, names)) this.store.addKanbanHistory(record.id, line, by, who);
+    if (waits !== undefined) {
+      const added = waits.filter((wait) => !waitsBefore.some((before) => before.id === wait.id));
+      const dropped = waitsBefore.filter((before) => !waits.some((wait) => wait.id === before.id));
+      if (added.length > 0) this.store.addKanbanHistory(record.id, `made it wait for ${added.map((wait) => `"${wait.title}"`).join(", ")}`, by, who);
+      if (dropped.length > 0) this.store.addKanbanHistory(record.id, `made it no longer wait for ${dropped.map((wait) => `"${wait.title}"`).join(", ")}`, by, who);
+    }
     if (parent !== undefined && (parent?.id ?? null) !== parentBefore) {
       const before = parentBefore ? this.store.getKanbanCard(parentBefore) : undefined;
       if (parent) {
@@ -720,8 +755,13 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
   /** Delete a card, with its sub-cards. The dashboard says first how many sub-cards go with it. */
   removeCard(groupId: string, cardId: string, by: string | null = null, person: string | null = null): KanbanBoard {
     const record = this.cardRecord(groupId, cardId);
+    // The cards outside it that waited for it, or for a card under it, lose that wait, and their history says so.
+    const going = new Set([record.id, ...this.store.kanbanCardsUnder(record.id)]);
+    const lost = this.store.listKanbanWaiters([...going]).filter((wait) => !going.has(wait.cardId));
+    const titles = new Map([...going].map((id) => [id, this.store.getKanbanCard(id)?.title ?? id]));
     this.store.deleteKanbanCard(record.id);
     if (record.parentId) this.store.addKanbanHistory(record.parentId, `deleted the sub-card "${record.title}"`, by, by === null ? person : null);
+    for (const wait of lost) this.store.addKanbanHistory(wait.cardId, `deleted "${titles.get(wait.waitsFor)}", which it waited for`, by, by === null ? person : null);
     this.changed(groupId);
     return this.boardPage(groupId);
   }
@@ -1109,6 +1149,38 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
    * agent asked or made has one: that agent while it is in the workspace, or else the workspace's agent, so that an
    * answer never goes to nobody because the agent that asked has left.
    */
+  /** Cards with the cards each waits for, and whether each of those is in the board's finished column. */
+  private withWaits<T extends KanbanCardView>(columns: KanbanColumnRecord[], cards: T[]): T[] {
+    const waits = this.store.listKanbanWaits(cards.map((card) => card.id));
+    if (waits.size === 0) return cards;
+    const finished = finishedColumn(columns)?.id ?? null;
+    return cards.map((card) => {
+      const list = waits.get(card.id);
+      return list ? { ...card, waitsFor: list.map((wait) => ({ id: wait.id, title: wait.title, done: wait.columnId === finished })) } : card;
+    });
+  }
+
+  /**
+   * The cards a card is to wait for, checked in plain words: cards of this workspace, not the card itself, not a card
+   * above or under it (a card's parent is done only when the card is, so the wait could never end), and no circle.
+   * The database checks the workspace, the card itself and the circle again.
+   */
+  private waitsFor(groupId: string, ids: string[], card: KanbanCardRecord | null): KanbanCardRecord[] {
+    const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+    if (unique.length > KANBAN_LIMITS.waits) throw new CatervasError(400, `A card can wait for at most ${KANBAN_LIMITS.waits} cards.`);
+    const above = new Set<string>();
+    const under = new Set<string>(card ? this.store.kanbanCardsUnder(card.id) : []);
+    for (let at = card; at?.parentId; at = this.store.getKanbanCard(at.parentId) ?? null) above.add(at.parentId);
+    return unique.map((id) => {
+      const other = this.store.getKanbanCard(id);
+      if (!other || other.groupId !== groupId) throw new CatervasError(404, `There is no card with the id "${id}" on this board to wait for.`);
+      if (card && other.id === card.id) throw new CatervasError(400, "A card cannot wait for itself.");
+      if (above.has(other.id)) throw new CatervasError(400, `"${card!.title}" sits inside "${other.title}", so it cannot wait for it: "${other.title}" is done only when the cards inside it are.`);
+      if (under.has(other.id)) throw new CatervasError(400, `"${other.title}" sits inside "${card!.title}", so "${card!.title}" cannot wait for it. Its sub-cards are part of its own work.`);
+      return other;
+    });
+  }
+
   private withHearer<T extends KanbanCardView>(groupId: string, card: T): T {
     if (card.assignee?.kind === "agent") return card;
     const asked = card.ask?.askedBy ?? null;
@@ -1327,6 +1399,7 @@ function view(
     startDate: record.startDate ?? null,
     priority: record.priority ?? null,
     subCards: subCards ?? null,
+    waitsFor: [],
     fileCount,
     ask: ask ? askView(ask) : null,
     answerGoesTo: null,
@@ -1400,7 +1473,7 @@ function guarded(work: () => void): void {
     work();
   } catch (error) {
     const message = (error as Error).message ?? "";
-    const rule = ["A sub-card must sit inside", "A sub-card cannot hold", "A card cannot sit inside", "A card that holds sub-cards", "Cards go three levels deep"].find((words) => message.includes(words));
+    const rule = ["A sub-card must sit inside", "A sub-card cannot hold", "A card cannot sit inside", "A card that holds sub-cards", "Cards go three levels deep", "A card cannot wait", "A card can only wait", "Cards cannot wait"].find((words) => message.includes(words));
     if (rule) throw new CatervasError(400, message.slice(message.indexOf(rule)));
     throw error;
   }
