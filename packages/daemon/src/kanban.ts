@@ -791,7 +791,8 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
       card.areas.length > 0 ? `Change only these areas, so that you do not get in the way of the other tasks: ${card.areas.join(", ")}.` : "",
       ...noteLines,
       "",
-      "When the task is done and its \"Done when\" checks pass, call finish_task with a hand-over note for the tasks after it: what you built, where it is, how to use it, what they must call and must not change, and the small choices you made. If you cannot finish it, write why on the card with comment_on_board_card and give it to the person.",
+      "When the task is done and its \"Done when\" checks pass, call finish_task with a hand-over note for the tasks after it: what you built, where it is, how to use it, what they must call and must not change, and the small choices you made.",
+      "If you cannot finish it, for example because a check needs the work of a task that is not done yet, do not leave the card in Doing, where it keeps a place the epic needs: write why with comment_on_board_card, then give the card to the person with change_board_card.",
     ].filter((line, index, all) => line !== "" || all[index - 1] !== "");
   }
 
@@ -1361,12 +1362,16 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     const giver = by === null ? personWords : by;
     if (card.assignee?.kind === "agent" && card.assignee.id !== before && card.assignee.name !== by) {
       if (!rules.tellAssignee) return;
+      // A task of an epic is finished with finish_task, which its own lines say, so the usual last step is left out.
+      const epicWords = this.epicTaskWords(groupId, card);
       const words = [
         `${giver} gave you a card on the workspace's board: ${facts}`,
         ...description,
         "",
-        "Read it in full with read_board_card. Move it to Doing with move_board_card when you start, write what you did or what you need on it with comment_on_board_card, and move it to Done when it is finished.",
-        ...this.epicTaskWords(groupId, card),
+        epicWords.length > 0
+          ? "Read it in full with read_board_card. Move it to Doing with move_board_card when you start, and write what you did or what you need on it with comment_on_board_card."
+          : "Read it in full with read_board_card. Move it to Doing with move_board_card when you start, write what you did or what you need on it with comment_on_board_card, and move it to Done when it is finished.",
+        ...epicWords,
       ];
       this.notices.tellAboutCard(groupId, card.assignee.id, words.join("\n"), `Card "${card.title}" was given to ${card.assignee.name}.`, {
         cardId: card.id,

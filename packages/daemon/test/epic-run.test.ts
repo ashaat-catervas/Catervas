@@ -86,6 +86,8 @@ describe("the run of an epic", () => {
     expect(words).toContain(`Hand-over note of "Task A"`);
     expect(words).toContain("Built src/a. Call a() to use it.");
     expect(words).not.toContain("Built src/b.");
+    // A task that cannot finish is given back, so that it does not keep a place the epic needs.
+    expect(words).toContain("give the card to the person with change_board_card");
   });
 
   it("never runs two tasks that share an area at the same time", async () => {

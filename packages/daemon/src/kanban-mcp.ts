@@ -88,7 +88,7 @@ export const KANBAN_TOOLS = [
     description: [
       "Make an epic: one card that holds a whole project, with its parts and tasks inside it, so that when every card is done the product works. Use it to build a project or product from scratch, after you wrote its spec as a page (see spec_page).",
       "An epic has three levels: the epic, its parts (cards with no \"parent\", such as \"Payments\"), and the tasks in each part (cards whose \"parent\" is a part's key). A task is small enough for one agent to finish in one conversation: about one pull request, page or check. A part with no tasks is a task itself. Give each piece of setup, such as a database, a task of its own.",
-      "Every card that holds no cards needs \"done_when\": one to three checks anyone can test, with at least one failure case. A part with tasks needs none: Catervas moves it to Done when its tasks are, and the epic when its parts are.",
+      "Every card that holds no cards needs \"done_when\": one to three checks anyone can test, with at least one failure case, that pass with only this card and the cards it waits for done. If a check needs another card's work, make this card wait for it. A part with tasks needs none: Catervas moves it to Done when its tasks are, and the epic when its parts are.",
       "\"waits_for\": keys of cards that must be in Done first. Use it only where the work needs their result. A wait for a part is a wait for every task in it. No wait for itself, its own part or its own tasks, and no circle.",
       "Catervas adds the last part, \"Check the whole product\", which waits for every other part. Leave it out.",
       "Nothing is saved if a rule fails; the answer says what to change. The epic starts as a draft. When the person starts it, Catervas gives the ready tasks to the agent they chose, two at most at the same time, each in its own conversation.",
@@ -100,7 +100,7 @@ export const KANBAN_TOOLS = [
         spec_page: {
           type: "string",
           description:
-            'The spec page, by its id, name or path. A spec page has these parts, in this order: Goal (what the finished product does, for whom); Users and their main tasks; In scope, and a list "Not in this epic"; How it is built (the parts, the technology, where data is kept); Decisions (each choice a task depends on, which you asked the person about with ask_the_person); The finished check (the steps a person follows to see the product work from start to end).',
+            'The spec page, by its id, name or path. A spec page has these parts, in this order: Goal (what the finished product does, for whom); Users and their main tasks; In scope, and a list "Not in this epic"; How it is built (the parts, the technology, where data is kept, and every name that tasks share, such as files, element ids, class names, routes and function names, so that tasks running at the same time match); Decisions (each choice a task depends on, which you asked the person about with ask_the_person); The finished check (the steps a person follows to see the product work from start to end).',
         },
         description: { type: "string", description: "One or two sentences on the goal. Markdown is kept as written." },
         cards: {
