@@ -19,10 +19,10 @@ import { DESIGN_SYSTEM_TOOL_NAMES, VISIBILITY_TOOL_NAMES, WORKSPACE_CONNECTOR } 
 import { WHITEBOARD_CONNECTOR } from "../../daemon/src/whiteboard-mcp.js";
 import { BOX_KEY_ENV, CloudflareBox, nextSize, SIZES, START_SIZE, type AgentBox, type BoxSize } from "./agent-box.js";
 import { AgentSaves, type SaveKind } from "./agent-files.js";
-import { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
+import { CloudflareDriver, IN_BOX, MEMORY_FULL_SHARE, type BoxStats } from "./cloudflare-driver.js";
 import { cappedNextSize } from "./agent-box.js";
 import { RunnerLink, RunnerRefused } from "./runner-link.js";
-import { applyOutbound, chatContainersOn, conversationContainerId, RemoteBox, type ConversationWake, type OutboundRoute } from "./conversation-box.js";
+import { applyOutbound, chatContainersOn, conversationContainerId, RemoteBox, type ConversationLook, type ConversationWake, type OutboundRoute } from "./conversation-box.js";
 import type { CloudLimits } from "./sockets.js";
 import { modelHeaders, PROXIED, STAND_INS, standInFor, TOOLS_HOST, type ProxyProps } from "./proxy.js";
 import { objectSql } from "./sql-object.js";
@@ -174,13 +174,7 @@ export const LONGEST_AWAKE_MS = 4 * 60 * 60 * 1000;
  */
 export const BOX_CALL_MS = 20_000;
 export const BOX_SAVE_MS = 180_000;
-/**
- * The share of the container's memory that its programs hold when it counts as full. A container whose programs hold
- * this much for `memoryFullMs` moves up a size, though no program was killed: on 9 December 2026 an agent's tests held
- * the whole 1 GiB of the smallest size for more than 45 minutes, the container grew too slow to answer, and nothing was
- * ever killed, so the agent never moved up.
- */
-export const MEMORY_FULL_SHARE = 0.85;
+export { MEMORY_FULL_SHARE };
 export const MEMORY_FULL_MS = 120_000;
 /** The longest one look may take, saves included, so that a look never holds the queue until the object is reset. */
 const LOOK_MS = 600_000;
@@ -568,6 +562,8 @@ const K = {
   chatBoxes: "agent.chat-boxes",
   /** What the agent's object keeps of each conversation's own runner (`ChatState`), by Catervas's id for the conversation. */
   chats: "agent.chats",
+  /** What the looks at each conversation's own container keep (`ChatLooks`), by Catervas's id for the conversation. */
+  chatLooks: "agent.chat-looks",
   watchedTimes: "agent.watched-times",
 } as const;
 
@@ -581,11 +577,35 @@ interface ChatState {
   cursor: number;
 }
 
+/**
+ * What the agent's object keeps between the looks at a conversation's own container (`conversationLooked`): the
+ * rules of `look` for one conversation. Kept apart from `ChatState`, which exists only once a runner started there.
+ */
+interface ChatLooks {
+  /** Since when the conversation's container has been idle. */
+  idleSince?: number | null;
+  /** When the conversation was last given a message, for the longest awake time. */
+  lastMessage?: number;
+  /** The conversation's own size, once it moved up from the agent's. */
+  size?: BoxSize;
+  /** A move up a size waiting for the conversation's reply to end, or at once when its memory stayed full. */
+  raise?: { to: BoxSize; why?: "memory-full" };
+  /** How many sleeps in a row failed to save its files. */
+  failedSaves?: number;
+}
+
 /** A conversation's own container as the agent's object holds it while it runs: the box, its driver and its runner. */
 interface Chat {
   box: RemoteBox;
   driver: CloudflareDriver;
   link: RunnerLink | null;
+}
+
+/** What the agent is told after its container moved up a size: because its memory stayed full, or after a kill. */
+function raisedWords(full: boolean): string {
+  return full
+    ? "Your container's memory stayed full, so it became too slow to work, and what was running in it stopped. Your container now has more memory. If a command you ran is still needed, run it again, then carry on with your task."
+    : "A command you ran was stopped because your container ran out of memory. Your container now has more memory. If that command is still needed, run it again, then carry on with your task.";
 }
 
 /** How long the agent gathers new events before it sends them to its workspace together, in milliseconds. */
@@ -1457,8 +1477,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
   //
   // Card 1 of "A computer for each conversation": the conversation's own object starts, sleeps and stops its
   // container and keeps its places in the counts. A conversation's messages, and a job's steps, go to its own
-  // container (`wakeChat`), for an agent on the workspace's key or OpenRouter (`perConversation`). Putting it to
-  // sleep when idle, and steering, cancelling and the terminal in it, come in the next steps.
+  // container (`wakeChat`), for an agent on the workspace's key or OpenRouter (`perConversation`). The conversation's
+  // object looks at its container, and `conversationLooked` puts it to sleep when idle. Steering, cancelling and the
+  // terminal in it come in the next steps.
 
   /** Whether this deployment gives each conversation a container of its own. Off unless it binds and switches it on. */
   protected chatContainers(): boolean {
@@ -1553,7 +1574,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       await chat.box.refresh().catch(() => false);
       throw new CatervasError(502, `This conversation's container could not be woken: ${(error as Error).message}`);
     }
-    this.note("raw", { harness: "catervas", payload: { kind: "woke", why, ms: Date.now() - began, from: woke.from, size: this.size() } }, sessionId);
+    this.note("raw", { harness: "catervas", payload: { kind: "woke", why, ms: Date.now() - began, from: woke.from, size: this.chatSize(sessionId) } }, sessionId);
     return chat;
   }
 
@@ -1618,6 +1639,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
       return;
     }
     this.keepChatState(sessionId, { ...state, cursor: raw.seq });
+    // An event of the conversation ends its idle time, as `after` does for the agent's own.
+    if (this.chatLooks(sessionId).idleSince != null) this.keepChatLooks(sessionId, { idleSince: null });
     if (raw.event.type === "permission.answered") {
       link.ack(raw.seq);
       this.note("raw", { harness: "catervas", payload: { kind: "made-up-answer-refused", id: raw.event.id } });
@@ -1670,7 +1693,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       agentId,
       sessionId,
       groupId: this.get<string | null>(K.groupId) ?? null,
-      size: this.size(),
+      size: this.chatSize(sessionId),
       env: { ...(await this.startEnv(record.spec)), CATERVAS_IMAGE: this.made.imageVersion },
       internet: !(await this.internet()).locked,
       outbound: await this.outboundRoutes(),
@@ -1678,14 +1701,185 @@ export class AgentObject extends DurableObject<CloudEnv> {
     return "refused" in woke ? { refused: { ...woke.refused } } : { woke: true, from: woke.from, ms: woke.ms };
   }
 
-  /** Save the conversation's container into its own saves and stop it. */
-  async sleepConversation(sessionId: string): Promise<{ slept: boolean; problem?: string }> {
+  /**
+   * Save the conversation's container into its own saves and stop it. A reply left going, as one that waits only for
+   * a person, is ended in the record, as `sleep` ends the agent's own; the request stays open.
+   */
+  async sleepConversation(sessionId: string, saveMs?: number): Promise<{ slept: boolean; problem?: string }> {
     const stub = this.conversationBoxOf(this.agentId(), sessionId);
     if (!stub) return { slept: true };
-    const slept = await stub.sleep();
-    // Its runner is gone: the link is dropped now, not when the other object's close arrives, so the next message wakes it.
-    if (slept.slept) this.dropChatLink(sessionId);
+    const slept = await stub.sleep(saveMs);
+    if (slept.slept) {
+      // Its runner is gone: the link is dropped now, not when the other object's close arrives, so the next message wakes it.
+      this.dropChatLink(sessionId);
+      this.closeChatTurns(sessionId, "cancelled");
+    }
     return { slept: slept.slept, ...(slept.problem !== undefined && { problem: slept.problem }) };
+  }
+
+  /** A reply the record holds as going in a conversation whose container is gone is ended there. */
+  private closeChatTurns(sessionId: string, reason: "cancelled" | "error"): void {
+    if (this.busy().includes(sessionId)) this.append(sessionId, { type: "turn.end", reason });
+  }
+
+  private chatLooks(sessionId: string): ChatLooks {
+    return this.get<Record<string, ChatLooks>>(K.chatLooks)?.[sessionId] ?? {};
+  }
+
+  private keepChatLooks(sessionId: string, change: Partial<ChatLooks>): void {
+    const all = this.get<Record<string, ChatLooks>>(K.chatLooks) ?? {};
+    this.kv(K.chatLooks, { ...all, [sessionId]: { ...all[sessionId], ...change } });
+  }
+
+  /** The size a conversation's own container starts at: its own, once it moved up, or else the agent's. */
+  private chatSize(sessionId: string): BoxSize {
+    return this.chatLooks(sessionId).size ?? this.size();
+  }
+
+  /** The conversations whose look is queued or running, so that looks do not pile up behind a slow one. */
+  private readonly chatsLooked = new Set<string>();
+
+  /**
+   * A conversation's own container was looked at (`ConversationBoxObject.alarm`). The rules of `look`, for that
+   * conversation alone: it sleeps once it has been idle for the idle time, or was given no message for the longest
+   * awake time, or stopped answering; it moves up a size, alone, after a program inside ran out of memory or while its
+   * memory stays full.
+   */
+  async conversationLooked(sessionId: string, facts: ConversationLook): Promise<void> {
+    if (!this.agentIdOrNull() || this.chatsLooked.has(sessionId)) return;
+    this.chatsLooked.add(sessionId);
+    try {
+      await this.serial(() => withLimit(this.lookAtChat(sessionId, facts), LOOK_MS, "while it was looked at"));
+    } catch (error) {
+      this.note("error", { message: (error as Error).message }, sessionId);
+    } finally {
+      this.chatsLooked.delete(sessionId);
+    }
+  }
+
+  private async lookAtChat(sessionId: string, facts: ConversationLook): Promise<void> {
+    const agentId = this.agentIdOrNull();
+    if (!agentId) return;
+    // A conversation that is gone, or a container the conversation no longer uses (the agent changed to a sign-in
+    // that keeps one container), only sleeps.
+    if (!this.store.getSession(agentId, sessionId)) {
+      await this.sleepConversation(sessionId);
+      return;
+    }
+    const now = Date.now();
+    const { stats } = facts;
+    if (facts.saveProblem) this.note("error", { message: `The project folder could not be saved: ${facts.saveProblem}` }, sessionId);
+    if (!stats) {
+      // A container that does not answer is looked at again next time. One whose memory was full when it last
+      // answered moves up a size once its memory has been full for the memory time; one that has not answered for
+      // the idle time is put to sleep, since nothing inside can be reached or given a message.
+      const since = facts.unansweredSince ?? now;
+      const next = cappedNextSize(this.chatSize(sessionId), this.env.AGENT_SIZE_CAP);
+      if (facts.memoryFullSince != null && next && now - Math.min(facts.memoryFullSince, since) >= this.memoryFullMs()) {
+        this.keepChatLooks(sessionId, { raise: { to: next, why: "memory-full" } });
+        await this.raiseChat(sessionId, this.boxCallMs());
+        return;
+      }
+      if (now - since >= Math.max(await this.idleTime(), this.made.timings.lookMs * 3)) {
+        this.note("error", { message: "Catervas put this conversation's container to sleep, because it stopped answering. What was running inside stopped. A new message wakes it." }, sessionId);
+        await this.sleepChat(sessionId, "its container stopped answering", this.boxCallMs());
+        return;
+      }
+    }
+    // The link to the runner was lost, as when this object started again while the container ran.
+    if (stats?.runner && this.perConversation() && this.chatState(sessionId) && !this.chatLinked(sessionId)) {
+      try {
+        // Asked again, because a container that slept since the look must not be woken by it.
+        if (!(await this.conversationBoxOf(agentId, sessionId)?.containerAwake())) return;
+        await withLimit(this.wakeChat(sessionId, "its runner was reached again"), this.boxCallMs(), "when its runner was reached again");
+      } catch (error) {
+        this.note("raw", { harness: "catervas", payload: { kind: "runner-not-reached", message: (error as Error).message } }, sessionId);
+      }
+    }
+    const busy = this.busy().includes(sessionId);
+    const asking = this.requests().some((each) => each.sessionId === sessionId && each.epoch === this.epochOf(sessionId));
+    const onlyWaiting = busy && asking && this.get<boolean>(K.canResume) === true;
+    const waitingMessages = this.inbox().some((each) => each.sessionId === sessionId);
+    if (stats) {
+      const next = cappedNextSize(this.chatSize(sessionId), this.env.AGENT_SIZE_CAP);
+      if (facts.ranOutOfMemory) {
+        this.note("raw", { harness: "catervas", payload: { kind: "ran-out-of-memory", size: this.chatSize(sessionId), next, during: sessionId } }, sessionId);
+        if (next) this.keepChatLooks(sessionId, { raise: { to: next } });
+      }
+      if (facts.memoryFullSince != null && next && now - facts.memoryFullSince >= this.memoryFullMs() && !this.chatLooks(sessionId).raise) {
+        this.note("raw", { harness: "catervas", payload: { kind: "memory-full", size: this.chatSize(sessionId), next, ...stats.memory } }, sessionId);
+        this.keepChatLooks(sessionId, { raise: { to: next, why: "memory-full" } });
+      }
+    }
+    // A command running, or a container that did not say how it stands, keeps it awake.
+    const idle = stats !== null && !waitingMessages && stats.commands.length === 0 && (!busy || onlyWaiting);
+    const raise = this.chatLooks(sessionId).raise;
+    // After a kill, it moves up once its reply has ended; with its memory full, it moves up now.
+    if (raise && (raise.why === "memory-full" || (!busy && !waitingMessages))) {
+      await this.raiseChat(sessionId);
+      return;
+    }
+    // However busy, it sleeps once its conversation was given no message for the longest awake time.
+    const longest = this.made.timings.longestAwakeMs ?? LONGEST_AWAKE_MS;
+    const asked = Math.max(this.chatLooks(sessionId).lastMessage ?? 0, facts.awakeSince ?? now);
+    if (!waitingMessages && now - asked >= longest) {
+      const hours = Math.round((longest / 3_600_000) * 10) / 10;
+      this.note("error", { message: `Catervas put this conversation's container to sleep, because nobody gave it a message for ${hours} hours. What was running inside stopped. A new message wakes it.` }, sessionId);
+      await this.sleepChat(sessionId, "longest awake time");
+      return;
+    }
+    const idleSince = this.chatLooks(sessionId).idleSince ?? null;
+    if (!idle) {
+      if (idleSince !== null) this.keepChatLooks(sessionId, { idleSince: null });
+      return;
+    }
+    if (idleSince === null) {
+      this.keepChatLooks(sessionId, { idleSince: now });
+      return;
+    }
+    if (now - idleSince >= (await this.idleTime())) await this.sleepChat(sessionId, onlyWaiting ? "waiting for a person" : "idle");
+  }
+
+  /**
+   * Put a conversation's container to sleep for a look. A container whose files cannot be saved is kept awake,
+   * rather than lose them, a few times at most, as `sleep` does for the agent's own; then it is stopped. Says whether
+   * it no longer runs.
+   */
+  private async sleepChat(sessionId: string, why: string, saveMs?: number): Promise<boolean> {
+    const started = Date.now();
+    const slept = await this.sleepConversation(sessionId, saveMs);
+    if (!slept.slept) {
+      const failed = (this.chatLooks(sessionId).failedSaves ?? 0) + 1;
+      this.keepChatLooks(sessionId, { failedSaves: failed });
+      if (failed < 3) throw new Error(slept.problem ?? "This conversation's container could not be put to sleep.");
+      this.note("error", { message: `This conversation's files could not be saved before its container went to sleep: ${slept.problem ?? "no answer"}` }, sessionId);
+      await this.conversationBoxOf(this.agentId(), sessionId)?.stop();
+      this.dropChatLink(sessionId);
+      this.closeChatTurns(sessionId, "cancelled");
+    }
+    this.keepChatLooks(sessionId, { failedSaves: 0, idleSince: null });
+    this.note("raw", { harness: "catervas", payload: { kind: "slept", why, saveMs: Date.now() - started, saved: slept.slept } }, sessionId);
+    return true;
+  }
+
+  /** Move one conversation's container up a size: save, sleep, and wake it at the next size with a message to carry on. */
+  private async raiseChat(sessionId: string, saveMs?: number): Promise<void> {
+    const raise = this.chatLooks(sessionId).raise;
+    if (!raise) return;
+    const from = this.chatSize(sessionId);
+    const full = raise.why === "memory-full";
+    this.keepChatLooks(sessionId, { raise: undefined });
+    try {
+      await this.sleepChat(sessionId, "moving up a size", saveMs);
+    } catch (error) {
+      // Kept, so that the next look tries the move again.
+      this.keepChatLooks(sessionId, { raise });
+      throw error;
+    }
+    this.keepChatLooks(sessionId, { size: raise.to });
+    this.note("raw", { harness: "catervas", payload: { kind: "size-raised", from, to: raise.to, why: full ? "the container's memory stayed full" : "a program in the container ran out of memory" } }, sessionId);
+    this.kv(K.inbox, [...this.inbox(), { id: newId("msg"), sessionId, text: raisedWords(full), author: null, at: Date.now() } satisfies Waiting]);
+    await this.deliver();
   }
 
   /** The conversations with a container of their own, and whether each is awake now. */
@@ -1711,6 +1905,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
       },
       sessionId,
     );
+    // Its reply ended with it, so the conversation takes messages again.
+    this.closeChatTurns(sessionId, "error");
   }
 
   /** A container started before it had Catervas's own tools sleeps and wakes with them. */
@@ -2382,6 +2578,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
       this.stillWorkingTries = 0;
       this.kv(K.inbox, this.inbox().filter((each) => each.id !== next.id));
       this.kv(K.lastMessage, Date.now());
+      if (this.perConversation()) this.keepChatLooks(next.sessionId, { lastMessage: Date.now() });
     }
   }
 
@@ -2669,6 +2866,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
     if (event.type === "turn.end" && this.box?.running) {
       // The home folder holds the harness's own history and memory; it is small, and saved after every reply.
       this.ctx.waitUntil(this.serial(() => this.save("home")).catch(() => undefined));
+    } else if (event.type === "turn.end" && stored.sessionId && this.perConversation() && this.chatLinked(stored.sessionId)) {
+      // In a conversation's own container, into that conversation's own saves.
+      const sessionId = stored.sessionId;
+      this.ctx.waitUntil(this.serial(() => this.save("home", false, undefined, sessionId)).catch(() => undefined));
     }
   }
 
@@ -3062,7 +3263,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
     return this.made.timings.boxCallMs ?? BOX_CALL_MS;
   }
 
-  private async save(kind: SaveKind, ifChanged = false, ms = this.made.timings.boxSaveMs ?? BOX_SAVE_MS): Promise<void> {
+  private async save(kind: SaveKind, ifChanged = false, ms = this.made.timings.boxSaveMs ?? BOX_SAVE_MS, sessionId?: string): Promise<void> {
+    if (sessionId !== undefined) {
+      // A conversation's own container saves into that conversation's saves (`AgentFiles` is told whose they are).
+      const driver = this.chatLinked(sessionId) ? this.driverFor(sessionId) : null;
+      if (!driver) return;
+      await withLimit(driver.post(`/save?kind=${kind}${ifChanged ? "&ifChanged=1" : ""}`), ms, `the save of ${kind}`);
+      await new AgentSaves(this.env.FILES, this.agentId(), sessionId).prune(this.made.keepSaves).catch(() => undefined);
+      return;
+    }
     if (!this.box?.running) return;
     const answer = (await withLimit(this.boxCall(`/save?kind=${kind}${ifChanged ? "&ifChanged=1" : ""}`), ms, `the save of ${kind}`)) as { skipped?: boolean };
     if (answer.skipped) return;
@@ -3667,9 +3876,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
         {
           id: newId("msg"),
           sessionId: raise.sessionId,
-          text: full
-            ? "Your container's memory stayed full, so it became too slow to work, and what was running in it stopped. Your container now has more memory. If a command you ran is still needed, run it again, then carry on with your task."
-            : "A command you ran was stopped because your container ran out of memory. Your container now has more memory. If that command is still needed, run it again, then carry on with your task.",
+          text: raisedWords(full),
           author: null,
           at: Date.now(),
         } satisfies Waiting,
