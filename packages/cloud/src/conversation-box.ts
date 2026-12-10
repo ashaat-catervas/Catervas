@@ -260,7 +260,9 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
       const start: BoxStart = {
         size: given.size,
         env: { ...given.env, CATERVAS_AGENT: given.agentId, CATERVAS_CONVERSATION: given.sessionId, [BOX_KEY_ENV]: boxKey },
-        labels: { "catervas-agent": given.agentId, "catervas-conversation": given.sessionId },
+        // Cloudflare refuses a label name longer than 16 bytes ("Label names cannot exceed 16 bytes", test copy,
+        // 10 December 2026), so the conversation's label is "catervas-chat".
+        labels: { "catervas-agent": given.agentId, "catervas-chat": given.sessionId },
         internet: given.internet,
       };
       await this.box.start(start);

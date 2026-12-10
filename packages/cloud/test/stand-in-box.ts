@@ -106,6 +106,11 @@ export class StandInBox implements AgentBox {
     // "Failed to resolve provider and model: Configuration value not found: GOOSE_MODEL" (production, 7 December
     // 2026). The stand-in refuses such a start, so that no path of Catervas can leave the model out again.
     if (options.env.GOOSE_PROVIDER && !options.env.GOOSE_MODEL) throw new Error("Configuration value not found: GOOSE_MODEL");
+    // Cloudflare refuses a container whose label name is longer than 16 bytes, with "Label names cannot exceed 16 bytes
+    // (index 1)" (test copy, 10 December 2026). The stand-in refuses it too.
+    Object.keys(options.labels ?? {}).forEach((name, index) => {
+      if (new TextEncoder().encode(name).length > 16) throw new Error(`Label names cannot exceed 16 bytes (index ${index})`);
+    });
     this.starts.push(options);
     this.startedFor = { agentId: options.env.CATERVAS_AGENT ?? null, sessionId: options.env.CATERVAS_CONVERSATION ?? null };
     this.startKey = options.env[BOX_KEY_ENV] ?? "";
