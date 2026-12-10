@@ -13,7 +13,7 @@ import { agentSettings } from "./worker.js";
  * containers number their approval requests apart, so Catervas makes each id its own.
  */
 type Answer = { status: number; body: any };
-type Event = { seq: number; sessionId: string | null; event: { type: string; id?: string; role?: string; text?: string; steer?: boolean; reason?: string; payload?: { kind?: string } } };
+type Event = { seq: number; sessionId: string | null; event: { type: string; id?: string; name?: string; role?: string; text?: string; steer?: boolean; reason?: string; payload?: { kind?: string } } };
 type Pending = { id: string; tool: string; sessionId: string | null; options: { id: string }[] };
 const worker = (exports as unknown as { default: Fetcher }).default;
 const proxyFor = (props: ProxyProps) => (exports as unknown as { TestAgentProxy: (options: { props: ProxyProps }) => Fetcher }).TestAgentProxy({ props });
@@ -210,6 +210,39 @@ describe("everything else reaches the conversation's container", () => {
       expect(mine.filter((each) => each.event.type === "raw" && each.event.payload?.kind === "approval-reused")).toHaveLength(1);
     }
     expect(ownBox(id).starts).toHaveLength(0);
+    await call("ada", "POST", `/api/agents/${id}/stop`);
+  });
+
+  it("keeps one request when a conversation's new runner asks again under the same id", async () => {
+    const { id, sessions, agent } = await agentWithConversations(1);
+    const [session] = sessions as [string];
+    agentSettings.idleMs = 60_000;
+    await send(id, session, "ask one.md");
+    const before = await askedIn(id, session);
+    expect(await agent.sleepConversation(session)).toEqual({ slept: true });
+    // Not answered: a new message wakes a new runner, which asks again as "perm-1".
+    await send(id, session, "ask one.md");
+    const after = await until(async () => (await pending(id)).find((each) => each.id !== before.id));
+    expect(after.id.endsWith("-perm-1")).toBe(true);
+    expect((await pending(id)).map((each) => each.id)).toEqual([after.id]);
+    await call("ada", "POST", `/api/agents/${id}/stop`);
+  });
+
+  it("reads a file the agent gives from the container of the conversation that asked", async () => {
+    const { id, sessions } = await agentWithConversations(2);
+    const [first, second] = sessions as [string, string];
+    agentSettings.idleMs = 60_000;
+    await send(id, first, "write notes.txt hello");
+    await until(async () => (await said(id, first)).includes("wrote notes.txt"));
+    // The second conversation's container has no such file, so it cannot give it.
+    await send(id, second, "give notes.txt");
+    await answer(id, (await askedIn(id, second)).id, "allow");
+    await until(async () => (await events(id, second)).some((each) => each.event.type === "turn.end"));
+    expect((await events(id, second)).some((each) => each.event.type === "file.given")).toBe(false);
+    await send(id, first, "give notes.txt");
+    await answer(id, (await askedIn(id, first)).id, "allow");
+    const given = await until(async () => (await events(id, first)).find((each) => each.event.type === "file.given"));
+    expect(given.event).toMatchObject({ name: "notes.txt" });
     await call("ada", "POST", `/api/agents/${id}/stop`);
   });
 

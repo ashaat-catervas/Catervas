@@ -1524,7 +1524,7 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         groupId: groupId(),
         agentId,
         agentName: found.name,
-        folder: folderOf(agentId, known ? conversation : undefined),
+        folder: folderOf(agentId, conversation),
         handOver:
           known && agents
             ? (file, note) => {

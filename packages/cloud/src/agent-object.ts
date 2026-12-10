@@ -2886,7 +2886,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
       at: stored.ts,
       askedOf: this.askedOf(stored.sessionId),
     };
-    this.kv(K.requests, [...this.requests().filter((each) => each.id !== open.id), open]);
+    // A request a conversation's new runner asks again under the same id of its own takes the place of the old one,
+    // as the same id does for the agent's own container.
+    const replaced = (each: OpenRequest) =>
+      each.id === open.id || (perChat && !each.own && each.sessionId === stored.sessionId && this.runnerRequestId(each.sessionId, each.id) === asked);
+    this.kv(K.requests, [...this.requests().filter((each) => !replaced(each)), open]);
     await this.tellWorkspace();
   }
 
