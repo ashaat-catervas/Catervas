@@ -1502,8 +1502,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
   // Card 1 of "A computer for each conversation": the conversation's own object starts, sleeps and stops its
   // container and keeps its places in the counts. A conversation's messages, and a job's steps, go to its own
   // container (`wakeChat`), for an agent on the workspace's key or OpenRouter (`perConversation`). The conversation's
-  // object looks at its container, and `conversationLooked` puts it to sleep when idle. Steering, cancelling and the
-  // terminal in it come in the next steps.
+  // object looks at its container, and `conversationLooked` puts it to sleep when idle. Steering, cancelling,
+  // approvals, option changes, files and the terminal reach the conversation's own container too. Request ids from a
+  // conversation's runner carry its epoch (`chatRequestId`), because each harness numbers its own.
 
   /** Whether this deployment gives each conversation a container of its own. Off unless it binds and switches it on. */
   protected chatContainers(): boolean {
