@@ -51,7 +51,7 @@ In the sidebar, a workspace keeps each kind of thing in a list of its own:
 - **Whiteboards**
 - **Sheets and slides**, with the folders that hold them.
 
-When you open a page, a spreadsheet or slides from this sidebar, the sidebar stays as it is. Your agents stay in the list beside the page. To go back to an agent, press its name. A page that you open from a chat, a card or Waiting on you also keeps the sidebar that you had. Only **Pages** and **Sheets and slides** on the dark bar open their own screens and lists.
+When you open a page, a spreadsheet or slides from this sidebar, the sidebar stays as it is. Your agents stay in the list beside the page. To go back to an agent, press its name. A page that you open from a chat, a card or Waiting on you also keeps the sidebar that you had. The **Deleted** list does the same. A page that you open from a bookmark or in a new tab shows the workspace's sidebar, with your agents. Only **Pages** and **Sheets and slides** on the dark bar open their own screens and lists.
 
 **Sheets and slides** is on the dark bar on the left, just under **Pages**. It keeps the workspace's spreadsheets, slides and creatives apart from its pages, on a screen laid out like the Pages screen. At the top are the ones that you pinned, then the six changed most recently. Then all of them follow, newest change first. Each one shows its folder, who changed it last and when.
 

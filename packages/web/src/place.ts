@@ -23,7 +23,8 @@ export type Place =
    */
   | { page: "item"; groupId: string; itemId: string; from?: RailPlace }
   | { page: "board"; boardId: string }
-  | { page: "deleted"; groupId?: string }
+  /** `from` is kept as an item's is, so that the Deleted list opened beside an agent keeps that sidebar on a reload. */
+  | { page: "deleted"; groupId?: string; from?: RailPlace }
   | { page: "settings"; section?: GlobalSection }
   /** The first-use question: the first project's name, then its kind. */
   | { page: "start" }
@@ -85,7 +86,10 @@ export function shownPlace(state: Whereabouts): Place | null {
     return { page: "item", ...state.selectedItem, ...(state.itemPlace && { from: state.itemPlace }) };
   }
   if (state.page === "board") return state.selectedBoardId ? { page: "board", boardId: state.selectedBoardId } : null;
-  if (state.page === "deleted") return state.selectedGroupId ? { page: "deleted", groupId: state.selectedGroupId } : { page: "deleted" };
+  if (state.page === "deleted") {
+    const from = state.itemPlace ? { from: state.itemPlace } : {};
+    return state.selectedGroupId ? { page: "deleted", groupId: state.selectedGroupId, ...from } : { page: "deleted", ...from };
+  }
   if (state.page === "settings") {
     const section = state.globalSection;
     return { page: "settings", ...(section && section !== "appearance" && { section }) };
@@ -161,8 +165,9 @@ export function placeToOpen(
     }
     case "deleted": {
       // A place kept before 25 November 2026 has no workspace, and opens on the workspace that was last on screen.
-      if (place.groupId === undefined) return { page: "deleted" };
-      return known.groups.some((group) => group.id === place.groupId) ? { page: "deleted", selectedGroupId: place.groupId } : null;
+      const from = typeof place.from === "string" ? { itemPlace: place.from } : {};
+      if (place.groupId === undefined) return { page: "deleted", ...from };
+      return known.groups.some((group) => group.id === place.groupId) ? { page: "deleted", selectedGroupId: place.groupId, ...from } : null;
     }
     case "settings":
       if (!known.offers.settings) return null;
@@ -175,11 +180,13 @@ export function placeToOpen(
 }
 
 /**
- * The place to open when the dashboard is loaded at an address. The address wins, but when it names the item kept for
- * this tab, the kept place also says which place on the rail the item was opened from, which the address does not.
+ * The place to open when the dashboard is loaded at an address. The address wins, but when it names the item or the
+ * Deleted list kept for this tab, the kept place also says which place on the rail it was opened from, which the
+ * address does not.
  */
 export function namedOrKept(named: Place | null, kept: Place | null): Place | null {
   if (named?.page === "item" && kept?.page === "item" && kept.groupId === named.groupId && kept.itemId === named.itemId) return kept;
+  if (named?.page === "deleted" && kept?.page === "deleted" && kept.groupId === named.groupId) return kept;
   return named;
 }
 
