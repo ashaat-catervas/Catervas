@@ -356,8 +356,8 @@ export class TestAgentObject extends AgentObject {
   }
 }
 
-/** What the tests change for each conversation's own container: how often its project folder is saved. */
-export const conversationBoxSettings = { projectSaveMs: 60_000 };
+/** What the tests change for each conversation's own container: how often its project folder is saved, and looked at. */
+export const conversationBoxSettings = { projectSaveMs: 60_000, lookMs: 150 };
 
 /** A conversation's own container, as the tests run it: a stand-in box kept by the object's id, looked at often. */
 export class TestConversationBoxObject extends ConversationBoxObject {
@@ -367,7 +367,9 @@ export class TestConversationBoxObject extends ConversationBoxObject {
       bootMs: 2_000,
       saveMs: 3_000,
       keepSaves: 2,
-      lookMs: 150,
+      get lookMs() {
+        return conversationBoxSettings.lookMs;
+      },
       callMs: 1_000,
       get projectSaveMs() {
         return conversationBoxSettings.projectSaveMs;
