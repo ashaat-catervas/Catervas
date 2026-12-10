@@ -22,6 +22,7 @@ import { AgentSaves, type SaveKind } from "./agent-files.js";
 import { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
 import { cappedNextSize } from "./agent-box.js";
 import { RunnerLink, RunnerRefused } from "./runner-link.js";
+import { applyOutbound, chatContainersOn, conversationContainerId, type ConversationWake, type OutboundRoute } from "./conversation-box.js";
 import type { CloudLimits } from "./sockets.js";
 import { modelHeaders, PROXIED, STAND_INS, standInFor, TOOLS_HOST, type ProxyProps } from "./proxy.js";
 import { objectSql } from "./sql-object.js";
@@ -563,6 +564,8 @@ const K = {
    * each time one starts to follow. New events go to the workspace only while one follows (scaling study, step 3).
    */
   watched: "agent.watched",
+  /** The conversations that were given a container of their own (`CHAT_CONTAINERS`), so that deleting the agent stops and forgets each. */
+  chatBoxes: "agent.chat-boxes",
   watchedTimes: "agent.watched-times",
 } as const;
 
@@ -879,6 +882,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
     this.link?.close();
     this.kv(K.destroying, true);
     await this.endBox();
+    for (const sessionId of this.get<string[]>(K.chatBoxes) ?? []) {
+      const stub = id ? this.conversationBoxOf(id, sessionId) : null;
+      await stub?.forget().catch(() => undefined);
+    }
     if (id) await new AgentSaves(this.env.FILES, id).forget();
     if (id) await this.workspace()?.containerSlept(id).catch(() => undefined);
     await this.ctx.storage.deleteAlarm();
@@ -1420,6 +1427,75 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // Not checked here: a waking refused a moment ago writes that it waits only once the refusal reaches it, and
     // `tryWaiting` runs after that waking, in turn, so a place freed between the two is not missed.
     this.ctx.waitUntil(this.serial(() => this.tryWaiting()).catch(() => undefined));
+  }
+
+  // ---- A container for each conversation (CHAT_CONTAINERS) -----------------------------------------------
+  //
+  // Card 1 of "A computer for each conversation": the conversation's own object starts, sleeps and stops its
+  // container and keeps its places in the counts. Sending a conversation's messages to its own container, and
+  // putting it to sleep when idle, come in the next steps; until then nothing calls these but the tests.
+
+  /** The object of a conversation's own container, where the deployment has them. */
+  private conversationBoxOf(agentId: string, sessionId: string) {
+    const boxes = this.env.CONVERSATION_BOXES;
+    return boxes ? boxes.get(boxes.idFromName(conversationContainerId(agentId, sessionId))) : null;
+  }
+
+  /**
+   * Start the conversation's own container, from its own saves, with the agent's settings and its calls handed out
+   * as for the agent's own container. A cap that refuses is given back as `refused`.
+   */
+  async wakeConversation(sessionId: string): Promise<ConversationWake> {
+    if (!chatContainersOn(this.env)) throw new CatervasError(409, "This deployment gives conversations no containers of their own.");
+    const record = this.record();
+    const agentId = record.spec.id;
+    if (!this.store.getSession(agentId, sessionId)) throw new CatervasError(404, "There is no such conversation.");
+    const stub = this.conversationBoxOf(agentId, sessionId)!;
+    const known = this.get<string[]>(K.chatBoxes) ?? [];
+    if (!known.includes(sessionId)) this.kv(K.chatBoxes, [...known, sessionId]);
+    // Awaited and copied here: an RPC result handed straight on keeps the call open in the caller until disposed.
+    const woke = await stub.wake({
+      agentId,
+      sessionId,
+      groupId: this.get<string | null>(K.groupId) ?? null,
+      size: this.size(),
+      env: { ...(await this.startEnv(record.spec)), CATERVAS_IMAGE: this.made.imageVersion },
+      internet: !(await this.internet()).locked,
+      outbound: await this.outboundRoutes(),
+    });
+    return "refused" in woke ? { refused: { ...woke.refused } } : { woke: true, from: woke.from, ms: woke.ms };
+  }
+
+  /** Save the conversation's container into its own saves and stop it. */
+  async sleepConversation(sessionId: string): Promise<{ slept: boolean; problem?: string }> {
+    const stub = this.conversationBoxOf(this.agentId(), sessionId);
+    if (!stub) return { slept: true };
+    const slept = await stub.sleep();
+    return { slept: slept.slept, ...(slept.problem !== undefined && { problem: slept.problem }) };
+  }
+
+  /** The conversations with a container of their own, and whether each is awake now. */
+  async conversationBoxes(): Promise<{ sessionId: string; awake: boolean }[]> {
+    const agentId = this.agentIdOrNull();
+    if (!agentId) return [];
+    return Promise.all(
+      (this.get<string[]>(K.chatBoxes) ?? []).map(async (sessionId) => ({ sessionId, awake: (await this.conversationBoxOf(agentId, sessionId)?.containerAwake().catch(() => false)) ?? false })),
+    );
+  }
+
+  /** A count that refused a conversation's container freed a place. Waking it again comes with the next step. */
+  async conversationPlaceFreed(_sessionId: string): Promise<void> {}
+
+  /** A conversation's container stopped without being asked: the conversation is told, as the agent's own would be. */
+  async conversationBoxEnded(sessionId: string, how: { exitCode: number | null; error: string | null }): Promise<void> {
+    if (!this.agentIdOrNull()) return;
+    this.note(
+      "error",
+      {
+        message: `This conversation's container stopped without warning${how.exitCode === null ? "" : ` (exit code ${how.exitCode})`}${how.error ? `: ${how.error}` : ""}. It is woken with its files as they were last saved when it is next needed.`,
+      },
+      sessionId,
+    );
   }
 
   /** A container started before it had Catervas's own tools sleeps and wakes with them. */
@@ -2453,30 +2529,39 @@ export class AgentObject extends DurableObject<CloudEnv> {
    * Then whatever else the deployment hands out.
    */
   private async handOutbound(): Promise<void> {
-    const container = this.ctx.container;
+    const agentId = this.agentId();
+    const groupId = this.get<string | null>(K.groupId) ?? null;
+    await applyOutbound(this.ctx.container, this.exports(), await this.outboundRoutes());
+    await this.made.outbound({ agentId, groupId });
+  }
+
+  /**
+   * The hand-overs of a container's outgoing calls, as data, so that a conversation's own container is given the
+   * same ones by its object (`conversation-box.ts`). Saves go first, to the files code; then, where the deployment
+   * has the proxy, the model provider, GitHub, OpenRouter, Catervas's own tools, each connector program's service, and
+   * the addresses an Owner let a locked agent reach.
+   */
+  private async outboundRoutes(): Promise<OutboundRoute[]> {
     const exports = this.exports();
     const agentId = this.agentId();
     const groupId = this.get<string | null>(K.groupId) ?? null;
-    if (container && exports?.AgentFiles) await container.interceptOutboundHttp("files.internal", exports.AgentFiles({ props: { agentId } }));
-    if (container && exports?.AgentProxy) {
-      const to = (route: ProxyProps["to"]) => exports.AgentProxy!({ props: { agentId, groupId, to: route } satisfies ProxyProps });
+    const routes: OutboundRoute[] = [];
+    if (exports?.AgentFiles) routes.push({ host: "files.internal", scheme: "http", to: { entry: "AgentFiles", props: { agentId } } });
+    if (exports?.AgentProxy) {
+      const to = (route: ProxyProps["to"], secret?: string): OutboundRoute["to"] => ({ entry: "AgentProxy", props: { agentId, groupId, to: route, ...(secret && { secret }) } satisfies ProxyProps });
       // An agent on a person's own Claude subscription calls Anthropic straight from its container: Catervas does
       // not see, add or pass on that sign-in.
-      if (!this.subscription()) for (const host of PROXIED.model) await container.interceptOutboundHttps(host, to("model"));
-      for (const host of PROXIED.github) await container.interceptOutboundHttps(host, to("github"));
+      if (!this.subscription()) for (const host of PROXIED.model) routes.push({ host, scheme: "https", to: to("model") });
+      for (const host of PROXIED.github) routes.push({ host, scheme: "https", to: to("github") });
       // A person's OpenRouter account: its key goes in on the way out, as a connector program's does.
-      if (this.openRouter()) {
-        await container.interceptOutboundHttps(OPENROUTER_HOST, exports.AgentProxy({ props: { agentId, groupId, to: "keyed", secret: OPENROUTER_SECRET } satisfies ProxyProps }));
-      }
-      await container.interceptOutboundHttp(TOOLS_HOST, to("tools"));
+      if (this.openRouter()) routes.push({ host: OPENROUTER_HOST, scheme: "https", to: to("keyed", OPENROUTER_SECRET) });
+      routes.push({ host: TOOLS_HOST, scheme: "http", to: to("tools") });
       // A connector program's service: its stand-in key is swapped for the real one on the way out.
-      for (const { host, secret } of this.connections.keyed()) {
-        await container.interceptOutboundHttps(host, exports.AgentProxy({ props: { agentId, groupId, to: "keyed", secret } satisfies ProxyProps }));
-      }
+      for (const { host, secret } of this.connections.keyed()) routes.push({ host, scheme: "https", to: to("keyed", secret) });
       const internet = await this.internet();
-      if (internet.locked) for (const host of internet.allow) await container.interceptOutboundHttps(host, to("open"));
+      if (internet.locked) for (const host of internet.allow) routes.push({ host, scheme: "https", to: to("open") });
     }
-    await this.made.outbound({ agentId, groupId });
+    return routes;
   }
 
   private exports() {

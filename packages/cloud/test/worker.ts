@@ -8,6 +8,7 @@ import { AgentObject, AGENT_TIMINGS, type AgentPieces } from "../src/agent-objec
 import { StandInBox } from "./stand-in-box.js";
 export { AgentFiles } from "../src/agent-files.js";
 export { ContainerCountObject } from "../src/container-count.js";
+import { ConversationBoxObject, type ConversationBoxPieces } from "../src/conversation-box.js";
 import { AgentProxy } from "../src/proxy.js";
 
 /** The calls the test proxy sent on, and the answer the stand-in internet gives the next one. */
@@ -332,6 +333,13 @@ export class TestAgentObject extends AgentObject {
         },
       },
     };
+  }
+}
+
+/** A conversation's own container, as the tests run it: a stand-in box kept by the object's id. */
+export class TestConversationBoxObject extends ConversationBoxObject {
+  protected override pieces(): ConversationBoxPieces {
+    return { box: StandInBox.for(this.ctx.id.toString(), this.env.FILES), bootMs: 2_000, saveMs: 3_000 };
   }
 }
 

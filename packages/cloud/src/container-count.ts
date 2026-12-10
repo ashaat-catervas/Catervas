@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { AgentObject } from "./agent-object.js";
+import { holderOf, type ConversationBoxObject } from "./conversation-box.js";
 
 const RUNNING = "running";
 /** The agents refused a place because the count was full, oldest first. Each is told when a place frees. */
@@ -10,6 +11,8 @@ export const TOLD_OF_A_PLACE = 3;
 /** What the count needs of the deployment: the agents' objects, to ask whether a counted container still runs. */
 interface CountEnv {
   AGENTS?: DurableObjectNamespace<AgentObject>;
+  /** The conversations' own objects, for a container counted by a conversation's id (`conversationContainerId`). */
+  CONVERSATION_BOXES?: DurableObjectNamespace<ConversationBoxObject>;
 }
 
 /**
@@ -74,10 +77,9 @@ export class ContainerCountObject extends DurableObject<CountEnv> {
 
   /** Tell the first waiting agents that a place is free. Each tries to wake; the one that wins leaves the list. */
   private tellWaiting(): void {
-    const agents = this.env.AGENTS;
-    if (!agents) return;
     for (const id of this.waitingList().slice(0, TOLD_OF_A_PLACE)) {
-      this.ctx.waitUntil(agents.get(agents.idFromName(id)).placeFreed().catch(() => undefined));
+      const holder = holderOf(this.env, id);
+      if (holder) this.ctx.waitUntil(holder.placeFreed().catch(() => undefined));
     }
   }
 
@@ -90,15 +92,11 @@ export class ContainerCountObject extends DurableObject<CountEnv> {
    * slot, so that a fault in asking never lets more containers wake than the ceiling allows.
    */
   private async heal(running: string[]): Promise<string[]> {
-    const agents = this.env.AGENTS;
-    if (!agents) return running;
     const asleep = new Set<string>();
     await Promise.all(
       running.map(async (id) => {
-        const awake = await agents
-          .get(agents.idFromName(id))
-          .containerAwake()
-          .catch(() => true);
+        const holder = holderOf(this.env, id);
+        const awake = holder ? await holder.containerAwake().catch(() => true) : true;
         if (!awake) asleep.add(id);
       }),
     );

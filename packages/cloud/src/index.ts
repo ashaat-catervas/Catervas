@@ -15,7 +15,9 @@
  * ```
  *
  * Agents also need their image built from `container/`, a container application for the agent class, and the
- * bindings `AGENTS` and `CONTAINER_COUNT`.
+ * bindings `AGENTS` and `CONTAINER_COUNT`. To give every conversation a container of its own, a deployment also
+ * exports a subclass of `ConversationBoxObject`, binds it as `CONVERSATION_BOXES` with a container application of
+ * its own on the same image, and sets the var `CHAT_CONTAINERS` to "on".
  */
 export { Accounts, type PlaceKind, type WorkspaceEntry } from "./accounts.js";
 export { AgentConnections, connectorFrom, type CloudConnector, type ConnectorView, type GitHubSignInConfig } from "./agent-connections.js";
@@ -25,6 +27,7 @@ export { CloudflareBox, SIZES, instanceOf, nextSize, type AgentBox, type BoxSize
 export { AgentFiles, AgentSaves, type SaveEntry, type SaveKind } from "./agent-files.js";
 export { CloudflareDriver, IN_BOX, type BoxStats } from "./cloudflare-driver.js";
 export { ContainerCountObject } from "./container-count.js";
+export { ConversationBoxObject, RemoteBox, applyOutbound, chatContainersOn, containerOwner, conversationContainerId, holderOf, type ConversationBoxPieces, type ConversationStart, type ConversationWake, type OutboundRoute } from "./conversation-box.js";
 export { RunnerLink, RunnerRefused } from "./runner-link.js";
 export { agentsFromMirror, noAgentsYet, type AgentMirror, type AgentsDoor } from "./agents-door.js";
 export { AlarmWakeups } from "./alarm-wakeups.js";
