@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { AgentObject } from "./agent-object.js";
 import { BOX_KEY_ENV, CloudflareBox, type AgentBox, type BoxSize, type BoxStart } from "./agent-box.js";
 import { AgentSaves, type AgentFilesProps, type SaveKind } from "./agent-files.js";
-import { CloudflareDriver } from "./cloudflare-driver.js";
+import { CloudflareDriver, memoryIsFull, type BoxStats } from "./cloudflare-driver.js";
 import type { ProxyProps } from "./proxy.js";
 import type { Verdict } from "../../daemon/src/sockets.js";
 
@@ -106,7 +106,8 @@ export interface ConversationStart {
   outbound: OutboundRoute[];
 }
 
-export type ConversationWake = { woke: true; from: "saves" | "empty"; ms: number } | { refused: { reason: string; full?: string } };
+/** How a wake went: started from the conversation's saves or empty, or found already "running", with its runner. */
+export type ConversationWake = { woke: true; from: "saves" | "empty" | "running"; ms: number } | { refused: { reason: string; full?: string } };
 
 /** The pieces a deployment can change. The built-in ones use the object's own container. */
 export interface ConversationBoxPieces {
@@ -117,6 +118,31 @@ export interface ConversationBoxPieces {
   saveMs: number;
   /** How many saves of each kind are kept; older ones are deleted after each sleep. */
   keepSaves: number;
+  /** How often the container is looked at while it runs: 30 seconds if left out. Each look also keeps it awake. */
+  lookMs?: number;
+  /** How long one call to the container may take in a look: 20 seconds if left out. */
+  callMs?: number;
+  /** How often the project folder is saved while it changes: 10 minutes if left out. */
+  projectSaveMs?: number;
+}
+
+/**
+ * What one look at a conversation's container found, which its object sends to the agent's object. The agent's
+ * object decides from it, and from the conversation's record, whether the container sleeps or moves up a size.
+ */
+export interface ConversationLook {
+  /** How the container stands, or null when it did not answer. */
+  stats: BoxStats | null;
+  /** Since when the container runs. */
+  awakeSince: number | null;
+  /** Since when the container has not answered, while it runs. */
+  unansweredSince: number | null;
+  /** Since when its programs hold nearly all its memory. */
+  memoryFullSince: number | null;
+  /** Whether a program inside ran out of memory since the last look. */
+  ranOutOfMemory: boolean;
+  /** Why the timed save of the project failed, when it did. */
+  saveProblem?: string;
 }
 
 /** Wait for some work, but no longer than `ms`: a container that stopped answering must not hold the object for good. */
@@ -134,6 +160,11 @@ const KEY = {
   /** Set while the object itself stops the container, so that its end is not taken for a fault. */
   stopping: "box.stopping",
   awakeSince: "box.awake-since",
+  /** The clocks of the looks (`ConversationLook`), and the container's own count of programs that ran out of memory. */
+  unanswered: "box.unanswered",
+  memoryFull: "box.memory-full",
+  oomSeen: "box.oom-seen",
+  projectSaved: "box.project-saved",
 } as const;
 
 interface Owner {
@@ -176,6 +207,10 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
     return { box: container ? new CloudflareBox(container) : null, bootMs: 90_000, saveMs: 180_000, keepSaves: 3 };
   }
 
+  private get lookMs(): number {
+    return this.made.lookMs ?? 30_000;
+  }
+
   /** Whether the container runs now, asked by the counts when they are full. */
   async containerAwake(): Promise<boolean> {
     return this.box?.running === true;
@@ -190,24 +225,30 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
 
   /**
    * Take a place in the counts and start the container, from the conversation's own saves when it has some. A refusal
-   * for a cap is given back as `refused`, and the container stays asleep.
+   * for a cap is given back as `refused`, and the container stays asleep. With `wait`, something waits for this
+   * container, such as a message or a job's step, so a refusal for a full cap keeps it on the list of the count that
+   * refused it, and that count tells it when a place frees (`placeFreed`). Without, it leaves the list at once.
    */
-  async wake(given: ConversationStart): Promise<ConversationWake> {
-    return this.serial(() => this.wakeNow(given));
+  async wake(given: ConversationStart, options: { wait?: boolean } = {}): Promise<ConversationWake> {
+    return this.serial(() => this.wakeNow(given, options.wait === true));
   }
 
-  private async wakeNow(given: ConversationStart): Promise<ConversationWake> {
+  private async wakeNow(given: ConversationStart, wait: boolean): Promise<ConversationWake> {
     if (!this.box) throw new Error("This deployment gives conversations no containers.");
     const owner: Owner = { agentId: given.agentId, sessionId: given.sessionId, groupId: given.groupId };
     this.ctx.storage.kv.put(KEY.owner, owner);
-    if (this.box.running) return { woke: true, from: "saves", ms: 0 };
+    if (this.box.running) {
+      // A container woken before its object looked at it is looked at from now on.
+      if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + this.lookMs);
+      return { woke: true, from: "running", ms: 0 };
+    }
     const id = conversationContainerId(given.agentId, given.sessionId);
     const counts = this.counts(owner);
     const verdict = counts ? await counts.mayWake(id) : { allowed: true as const };
     if (!verdict.allowed) {
-      // Nothing waits for this container yet, so it leaves the lists the refusal put it on. Kept there, it was told of
-      // every freed place and never took one. Waiting for a place comes with the step that sends it messages.
-      if (verdict.full) await counts?.stopWaiting(id).catch(() => undefined);
+      // Nothing waits for this container, as for a terminal, so it leaves the lists the refusal put it on. Kept there,
+      // it was told of every freed place and never took one.
+      if (verdict.full && !wait) await counts?.stopWaiting(id).catch(() => undefined);
       return { refused: { reason: verdict.reason, ...(verdict.full && { full: verdict.full }) } };
     }
     const started = Date.now();
@@ -229,6 +270,12 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
       const restored = await new AgentSaves(this.env.FILES, given.agentId, given.sessionId).toRestore();
       if (restored.length > 0) await limited(this.post("/restore", { names: restored }), this.made.saveMs, "bring its saves back");
       this.ctx.storage.kv.put(KEY.awakeSince, Date.now());
+      // A new container counts its programs that ran out of memory from nought, and its clocks start again.
+      this.ctx.storage.kv.put(KEY.oomSeen, 0);
+      this.ctx.storage.kv.delete(KEY.unanswered);
+      this.ctx.storage.kv.delete(KEY.memoryFull);
+      this.ctx.storage.kv.put(KEY.projectSaved, Date.now());
+      await this.ctx.storage.setAlarm(Date.now() + this.lookMs);
       this.watch();
       return { woke: true, from: restored.length > 0 ? "saves" : "empty", ms: Date.now() - started };
     } catch (error) {
@@ -244,18 +291,18 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
    * Save the home folder and the whole project into the conversation's own saves, then stop the container and give
    * its place back. When a save fails, the container keeps running and `slept` is false, so that nothing is lost.
    */
-  async sleep(): Promise<{ slept: boolean; problem?: string }> {
-    return this.serial(() => this.sleepNow());
+  async sleep(saveMs?: number): Promise<{ slept: boolean; problem?: string }> {
+    return this.serial(() => this.sleepNow(saveMs));
   }
 
-  private async sleepNow(): Promise<{ slept: boolean; problem?: string }> {
+  private async sleepNow(saveMs = this.made.saveMs): Promise<{ slept: boolean; problem?: string }> {
     if (!this.box?.running) {
       await this.gone(false);
       return { slept: true };
     }
     for (const kind of ["home", "project-full"] satisfies SaveKind[]) {
       try {
-        await limited(this.post(`/save?kind=${kind}`), this.made.saveMs, "save");
+        await limited(this.post(`/save?kind=${kind}`), saveMs, "save");
       } catch (error) {
         return { slept: false, problem: `The conversation's ${kind === "home" ? "home folder" : "project"} could not be saved: ${(error as Error).message}` };
       }
@@ -306,6 +353,64 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
     return this.box?.running && since ? Date.now() - since : null;
   }
 
+  /**
+   * Every look while the container runs (`lookMs`): how it stands, which also keeps it awake, its clocks, and the
+   * project folder saved on a timer while it changes. What the look found goes to the agent's object, which is not
+   * waited for: it may ask this object to sleep, which waits for this look in the queue.
+   */
+  override async alarm(): Promise<void> {
+    try {
+      await this.serial(() => this.look());
+    } catch {
+      // Looked at again shortly, while the container runs.
+      if (this.box?.running && this.owner()) await this.ctx.storage.setAlarm(Date.now() + this.lookMs);
+    }
+  }
+
+  private async look(): Promise<void> {
+    const owner = this.owner();
+    if (!this.box?.running || !owner) return;
+    const kv = this.ctx.storage.kv;
+    const now = Date.now();
+    const callMs = this.made.callMs ?? 20_000;
+    let stats: BoxStats | null = null;
+    try {
+      stats = (await limited(this.get("/stats"), callMs, "say how it stands")) as BoxStats;
+      kv.delete(KEY.unanswered);
+    } catch {
+      kv.put(KEY.unanswered, kv.get<number>(KEY.unanswered) ?? now);
+    }
+    let ranOutOfMemory = false;
+    let saveProblem: string | undefined;
+    if (stats) {
+      const seen = kv.get<number>(KEY.oomSeen) ?? 0;
+      ranOutOfMemory = stats.oomKills > seen;
+      kv.put(KEY.oomSeen, stats.oomKills);
+      if (memoryIsFull(stats)) kv.put(KEY.memoryFull, kv.get<number>(KEY.memoryFull) ?? now);
+      else kv.delete(KEY.memoryFull);
+      if (now - (kv.get<number>(KEY.projectSaved) ?? now) >= (this.made.projectSaveMs ?? 600_000)) {
+        try {
+          const saved = (await limited(this.post("/save?kind=project-light&ifChanged=1"), this.made.saveMs, "save")) as { skipped?: boolean };
+          if (!saved.skipped) await new AgentSaves(this.env.FILES, owner.agentId, owner.sessionId).prune(this.made.keepSaves).catch(() => undefined);
+        } catch (error) {
+          saveProblem = (error as Error).message;
+        }
+        kv.put(KEY.projectSaved, Date.now());
+      }
+    }
+    await this.ctx.storage.setAlarm(now + this.lookMs);
+    const facts: ConversationLook = {
+      stats,
+      awakeSince: kv.get<number>(KEY.awakeSince) ?? null,
+      unansweredSince: kv.get<number>(KEY.unanswered) ?? null,
+      memoryFullSince: kv.get<number>(KEY.memoryFull) ?? null,
+      ranOutOfMemory,
+      ...(saveProblem !== undefined && { saveProblem }),
+    };
+    const agents = this.env.AGENTS;
+    if (agents) this.ctx.waitUntil(agents.get(agents.idFromName(owner.agentId)).conversationLooked(owner.sessionId, facts).catch(() => undefined));
+  }
+
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (!this.box?.running) return Response.json({ error: "The conversation's container is not running." }, { status: 409 });
@@ -351,6 +456,8 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
     const owner = this.owner();
     const was = this.ctx.storage.kv.get<number>(KEY.awakeSince);
     this.ctx.storage.kv.delete(KEY.awakeSince);
+    // Nothing runs to look at.
+    await this.ctx.storage.deleteAlarm();
     if (!owner) return;
     await this.counts(owner)
       ?.containerSlept(conversationContainerId(owner.agentId, owner.sessionId))
@@ -375,6 +482,13 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
 
   private exports(): Exports {
     return (this.ctx as unknown as { exports?: Exports }).exports;
+  }
+
+  private async get(path: string): Promise<unknown> {
+    const answer = await this.box!.call(path);
+    const read = (await answer.json().catch(() => ({}))) as { error?: string };
+    if (!answer.ok) throw new Error(read.error ?? `The container answered ${answer.status}.`);
+    return read;
   }
 
   private async post(path: string, body?: unknown): Promise<unknown> {

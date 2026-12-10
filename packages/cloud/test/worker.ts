@@ -385,10 +385,25 @@ export class TestAgentObject extends AgentObject {
   }
 }
 
-/** A conversation's own container, as the tests run it: a stand-in box kept by the object's id. */
+/** What the tests change for each conversation's own container: how often its project folder is saved, and looked at. */
+export const conversationBoxSettings = { projectSaveMs: 60_000, lookMs: 150 };
+
+/** A conversation's own container, as the tests run it: a stand-in box kept by the object's id, looked at often. */
 export class TestConversationBoxObject extends ConversationBoxObject {
   protected override pieces(): ConversationBoxPieces {
-    return { box: StandInBox.for(this.ctx.id.toString(), this.env.FILES), bootMs: 2_000, saveMs: 3_000, keepSaves: 2 };
+    return {
+      box: StandInBox.for(this.ctx.id.toString(), this.env.FILES),
+      bootMs: 2_000,
+      saveMs: 3_000,
+      keepSaves: 2,
+      get lookMs() {
+        return conversationBoxSettings.lookMs;
+      },
+      callMs: 1_000,
+      get projectSaveMs() {
+        return conversationBoxSettings.projectSaveMs;
+      },
+    };
   }
 }
 
