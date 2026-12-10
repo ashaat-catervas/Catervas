@@ -787,7 +787,7 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
       "",
       `This card is a task of the epic "${top.title}" (card ${top.id}). You do the epic's work, and other tasks of it may run at the same time in other conversations.`,
       epic.specName ? `Read its spec first, the page "${epic.specName}", with read_page. Ask the person only about choices the spec's Decisions leave open; make small choices yourself and write them in your hand-over note.` : "",
-      `If the work is code, it goes on the epic's branch, ${epicBranch(top.title, top.id)}. Make that branch from the repository's main branch if it does not exist yet. Make your own branch from it, open a pull request into it, and merge it when its checks pass, before you finish the task.`,
+      `If the work is code, it goes on the epic's branch, ${epicBranch(top.title, top.id)}. Make that branch from the repository's main branch if it does not exist yet. Work in a git worktree of your own, never in a folder another task may use at the same time: make it from the epic's branch with a branch of your own, open a pull request into the epic's branch, and merge it when its checks pass, before you finish the task.`,
       card.areas.length > 0 ? `Change only these areas, so that you do not get in the way of the other tasks: ${card.areas.join(", ")}.` : "",
       ...noteLines,
       "",
@@ -1039,9 +1039,9 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     if (column.id !== record.columnId) {
       const from = this.store.getKanbanColumn(record.columnId)?.name ?? "another column";
       this.store.addKanbanHistory(record.id, `moved it from ${from} to ${column.name}`, by, by === null ? person : null);
+      // Sub-cards, the tasks and parts of epics included, start no job: an epic moves many cards, and each run of a job
+      // spends the person's model.
       if (!record.parentId) this.emit("landed", { groupId, cardId: record.id, title: record.title, columnId: column.id, columnName: column.name, parentId: null, by });
-      // A task of an epic lands too, so that jobs that wake on a column hear of the epic's work.
-      else if (this.epicOf(groupId, record.id)) this.emit("landed", { groupId, cardId: record.id, title: record.title, columnId: column.id, columnName: column.name, parentId: record.parentId, by });
     }
     // An ordinary card the person marked done, moved back out of the finished column, waits on them again.
     const marked = this.store.getKanbanAsk(record.id);
