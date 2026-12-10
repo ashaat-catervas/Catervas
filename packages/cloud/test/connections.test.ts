@@ -94,6 +94,31 @@ describe("an agent's connectors, of the three kinds", () => {
     expect(services.seen.at(-1)!.userAgent).toBe("claude-code/2");
   });
 
+  it("signs in with Catervas's published description when the service refuses to register Catervas, as Vercel does", async () => {
+    const { id, groupId } = await agent();
+    await call("ada", "POST", `/api/agents/${id}/connectors`, { name: "vercel", kind: "web", url: "https://described.test/mcp" });
+    const begun = await call("ada", "POST", `/api/agents/${id}/connectors/vercel/sign-in`);
+    expect(begun.status).toBe(200);
+    const page = new URL(begun.body.url);
+    expect(page.searchParams.get("client_id")).toBe("https://catervas.com/oauth/client.json");
+    // The description lists one return address for the cloud, so the state names the agent instead of the address.
+    expect(page.searchParams.get("redirect_uri")).toBe("https://catervas.test/api/oauth/return");
+    const state = page.searchParams.get("state")!;
+    expect(state.startsWith(`${id}.`)).toBe(true);
+    // Only someone who may manage the agent's connections finishes it, as at the agent's own address.
+    expect((await call("bo", "GET", `/api/oauth/return?state=${encodeURIComponent(state)}&code=one-time-code`)).status).toBe(403);
+    expect((await call("ada", "GET", `/api/oauth/return?state=made-up&code=one-time-code`)).status).toBe(400);
+    expect((await call("ada", "GET", `/api/oauth/return?state=ag_none.x&code=one-time-code`)).status).toBe(404);
+    const back = await call("ada", "GET", `/api/oauth/return?state=${encodeURIComponent(state)}&code=one-time-code`);
+    expect(back.status).toBe(200);
+    expect(back.text).toContain("vercel is connected");
+    expect((await call("bo", "GET", `/api/agents/${id}/connectors`)).body[0]).toMatchObject({ name: "vercel", signedIn: true });
+    const proxy = proxyFor({ agentId: id, groupId, to: "tools" });
+    const used = await proxy.fetch("http://catervas.internal/mcp/vercel", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    expect(used.status).toBe(200);
+    expect(((await used.json()) as { result: { tools: { name: string }[] } }).result.tools[0]!.name).toBe("deployments");
+  });
+
   it("keeps a program connector's key outside, giving the program a stand-in, and says where an inside one's key is", async () => {
     const { id } = await agent();
     const program = await call("ada", "POST", `/api/agents/${id}/connectors`, {
