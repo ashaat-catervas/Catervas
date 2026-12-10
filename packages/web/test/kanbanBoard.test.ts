@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KanbanBoard, KanbanCardView } from "@catervas/daemon";
-import { cardMatches, cardsIn, dropIndex, dueWords, finishedColumnOf, heldWords, moveCardLocally, pageOf, placeToSend, subCardsOf, timeline } from "../src/kanbanBoard";
+import { cardDepth, cardLevel, cardMatches, cardsIn, cardsUnder, insideChoices, dropIndex, dueWords, finishedColumnOf, heldWords, moveCardLocally, pageOf, placeToSend, subCardsOf, timeline } from "../src/kanbanBoard";
 
 function card(id: string, columnId: string, position: number, extra: Partial<KanbanCardView> = {}): KanbanCardView {
   return {
@@ -142,6 +142,17 @@ describe("sub-cards on the page", () => {
     expect(cardsIn(withSubs, "done")).toEqual([]);
     expect(subCardsOf(withSubs, "a").map((each) => each.id)).toEqual(["s1", "s2"]);
     expect(finishedColumnOf(withSubs)?.id).toBe("done");
+  });
+
+  it("knows each card's level, the cards under it, and where it can go within three levels", () => {
+    const deep: KanbanBoard = { ...withSubs, cards: [...withSubs.cards, card("t1", "todo", 0, { parentId: "s1" })] };
+    const byId = (id: string) => deep.cards.find((each) => each.id === id)!;
+    expect([cardLevel(deep, byId("a")), cardLevel(deep, byId("s1")), cardLevel(deep, byId("t1"))]).toEqual([1, 2, 3]);
+    expect(cardsUnder(deep, "a").map((each) => each.id).sort()).toEqual(["s1", "s2", "t1"]);
+    expect([cardDepth(deep, "a"), cardDepth(deep, "s1"), cardDepth(deep, "b")]).toEqual([3, 2, 1]);
+    // "a" has two levels under it, so it fits nowhere; "b" fits anywhere but the third level.
+    expect(insideChoices(deep, byId("a"))).toEqual([]);
+    expect(insideChoices(deep, byId("b")).map((each) => each.id).sort()).toEqual(["a", "c", "d", "s1", "s2"]);
   });
 
   it("counts only the cards of the board in a column after a move", () => {

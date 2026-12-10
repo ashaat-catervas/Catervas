@@ -19,7 +19,7 @@ import type { AgentView, GroupView, KanbanBoard, KanbanCardDetail, KanbanCardVie
 import type { CardWork } from "@catervas/core";
 import { askLabel } from "./AnswerCard";
 import { cardWorkHint, cardWorkStatus, pullRequestName, stepsDone } from "./cardWork";
-import { cardsIn, dueWords, finishedColumnOf, subCardsOf, timeline, today, type ShownPlace, type TimelineEntry } from "./kanbanBoard";
+import { CARD_LEVELS, cardLevel, cardsIn, cardsUnder, dueWords, finishedColumnOf, insideChoices, subCardsOf, timeline, today, type ShownPlace, type TimelineEntry } from "./kanbanBoard";
 import { MoveCards } from "./MoveCards";
 import { PersonMark } from "./PersonMark";
 import { boardPeople, holderWords } from "./people";
@@ -64,9 +64,9 @@ function sizeWords(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** The words of a delete question: what goes with the card. */
-export function deleteWords(card: KanbanCardView): string {
-  const subs = card.subCards?.total ?? 0;
+/** The words of a delete question: what goes with the card, every card under it included when the board is given. */
+export function deleteWords(card: KanbanCardView, board?: KanbanBoard): string {
+  const subs = Math.max(card.subCards?.total ?? 0, board ? cardsUnder(board, card.id).length : 0);
   if (subs === 0) return "Its comments go with it.";
   return `Its ${subs === 1 ? "sub-card" : `${subs} sub-cards`} and all their comments go with it.`;
 }
@@ -105,6 +105,9 @@ export function CardWindow({
   const last = board.columns[board.columns.length - 1]!;
   const finished = finishedColumnOf(board) ?? last;
   const parent = card.parentId ? board.cards.find((each) => each.id === card.parentId) : undefined;
+  const grandparent = parent?.parentId ? board.cards.find((each) => each.id === parent.parentId) : undefined;
+  // Cards go three levels deep, so a card on the third level holds no sub-cards.
+  const level = detail?.level ?? cardLevel(board, card);
   // The cards the arrows step through: the card's column on the board, or its parent's sub-cards.
   const siblings = parent ? subCardsOf(board, parent.id) : cardsIn(board, card.columnId);
   const place = siblings.findIndex((each) => each.id === card.id);
@@ -152,6 +155,14 @@ export function CardWindow({
             <span>Board</span>
             <span aria-hidden>/</span>
             <span className="truncate">{column?.name}</span>
+            {grandparent && (
+              <>
+                <span aria-hidden>/</span>
+                <button className="truncate rounded px-1 text-ink-2 underline-offset-2 hover:bg-hover hover:underline" onClick={() => onOpen(grandparent.id)}>
+                  {grandparent.title}
+                </button>
+              </>
+            )}
             {parent && (
               <>
                 <span aria-hidden>/</span>
@@ -196,7 +207,7 @@ export function CardWindow({
           </Button>
           <ConfirmButton
             confirmLabel={parent ? "Delete sub-card" : "Delete card"}
-            question={deleteWords(card)}
+            question={deleteWords(card, board)}
             onConfirm={() => {
               if (parent) onOpen(parent.id);
               else onClose();
@@ -371,7 +382,7 @@ export function CardWindow({
 
             <Description groupId={group.id} card={card} onSave={(description) => change({ description })} />
 
-            {!parent && <SubCards group={group} board={board} card={card} finishedId={finished.id} onOpen={onOpen} onMove={onMove} youId={youId} />}
+            {level < CARD_LEVELS && <SubCards group={group} board={board} card={card} finishedId={finished.id} onOpen={onOpen} onMove={onMove} youId={youId} />}
 
             <Files groupId={group.id} card={card} detail={detail} onRead={setDetail} />
           </div>
@@ -491,7 +502,7 @@ function Labels({ labels, onChange }: { labels: string[]; onChange: (labels: str
 
 /**
  * The card a card sits inside. A sub-card names its card, with a way to make it a card of the board again. A card
- * with no sub-cards of its own can be put inside another card of the board; one that holds sub-cards cannot.
+ * of the board can be put inside another card, as long as it and the cards under it stay within three levels.
  */
 function InsidePicker({ board, card, onChange }: { board: KanbanBoard; card: KanbanCardView; onChange: (parentId: string | null) => void }) {
   if (card.parentId) {
@@ -501,8 +512,8 @@ function InsidePicker({ board, card, onChange }: { board: KanbanBoard; card: Kan
       </Button>
     );
   }
-  if (card.subCards) return <span className="text-[12px] text-ink-3">It holds sub-cards, so it stays on the board.</span>;
-  const choices = board.cards.filter((each) => each.parentId === null && each.id !== card.id);
+  const choices = insideChoices(board, card);
+  if (choices.length === 0 && card.subCards) return <span className="text-[12px] text-ink-3">Its sub-cards hold sub-cards of their own, so it stays on the board.</span>;
   return (
     <select aria-label="Put it inside another card" className={`${FIELD} h-8 w-full`} value="" onChange={(event) => event.target.value && onChange(event.target.value)}>
       <option value="">On the board</option>

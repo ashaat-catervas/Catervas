@@ -30,9 +30,11 @@ export const KANBAN_PRIORITIES: readonly KanbanPriority[] = ["urgent", "high", "
  * description, labels, a start day and a due day, a priority, comments, files,
  * and someone it is given to: the owner, one agent of the workspace, or nobody.
  *
- * A card may hold sub-cards, one level deep. A sub-card is a card like any
- * other, with its own column, person and comments, but it sits inside its
- * parent rather than in a column of the board. The database itself guards the
+ * A card may hold sub-cards, and a sub-card may hold sub-cards of its own:
+ * three levels at most (KANBAN_LIMITS.levels), for epics. A sub-card is a card
+ * like any other, with its own column, person and comments, but it sits inside
+ * its parent rather than in a column of the board. Each card stores only its
+ * parent. The database itself guards the
  * rules of sub-cards (store.ts); this module checks them first, so that the
  * words of a refusal are plain.
  *
@@ -192,6 +194,8 @@ export interface KanbanCardDetail extends KanbanCardView {
   comments: KanbanComment[];
   /** The card it sits inside, for a sub-card. */
   parent: { id: string; title: string } | null;
+  /** Its level: 1 for a card of the board, 2 for its sub-card, 3 for a sub-card of that (KANBAN_LIMITS.levels at most). */
+  level: number;
   /** Its sub-cards, in order. */
   subCardList: KanbanCardView[];
   /** What changed on it, oldest first. */
@@ -304,6 +308,8 @@ export const KANBAN_LIMITS = {
   columns: 20,
   /** Every card of the board, sub-cards included. */
   cards: 10_000,
+  /** How deep cards go: a card of the board, its sub-cards and their sub-cards (owner, 9 December 2026, for epics). */
+  levels: 3,
   columnName: 60,
   title: 200,
   description: 20_000,
@@ -461,7 +467,13 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
       pages[column.id] = { offset, matching: count };
       if (count > 0) top.push(...this.store.listKanbanColumnPage(column.id, offset, KANBAN_PAGE_SIZE, match));
     }
-    const subs = this.store.listKanbanSubCardsOf(top.filter((card) => !card.parentId).map((card) => card.id));
+    // Each card of a page comes with the cards under it, at every level.
+    const subs: KanbanCardRecord[] = [];
+    for (let level = top.filter((card) => !card.parentId).map((card) => card.id); level.length > 0 && subs.length < KANBAN_LIMITS.cards; ) {
+      const found = this.store.listKanbanSubCardsOf(level);
+      subs.push(...found);
+      level = found.map((card) => card.id);
+    }
     const waiting = this.store.listKanbanCardsForPeople(groupId, finished);
     const ids = [...new Set([...top, ...subs, ...waiting].map((card) => card.id))];
     const facts = this.store.kanbanCardFacts(ids, finished);
@@ -499,7 +511,8 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
       ...this.withHearer(groupId, view(record, comments.length, names, facts.asks.get(record.id), facts.subCards.get(record.id), files.length)),
       comments: comments.map(commentView),
       parent: parent ? { id: parent.id, title: parent.title } : null,
-      subCardList: subs.map((sub) => this.withHearer(groupId, view(sub, facts.comments.get(sub.id) ?? 0, names, facts.asks.get(sub.id), undefined, facts.files.get(sub.id) ?? 0))),
+      level: this.store.kanbanCardLevel(record.id),
+      subCardList: subs.map((sub) => this.withHearer(groupId, view(sub, facts.comments.get(sub.id) ?? 0, names, facts.asks.get(sub.id), facts.subCards.get(sub.id), facts.files.get(sub.id) ?? 0))),
       history: this.store.listKanbanHistory(record.id).map((line) => historyView(line, names)),
       files: files.map(fileView),
     };
@@ -1165,16 +1178,30 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
 
   /**
    * The card a card is to sit inside, checked against the rules of sub-cards, in plain words: it is a card of this
-   * workspace, not a sub-card itself, not the card itself, and the card going in holds no sub-cards of its own. The
-   * database checks the same again.
+   * workspace, not the card itself and not one of the card's own sub-cards, and the deepest card under the card
+   * stays within KANBAN_LIMITS.levels. The database checks the same again.
    */
   private parentFor(groupId: string, parentId: string, card: KanbanCardRecord | null): KanbanCardRecord {
     const parent = this.store.getKanbanCard(parentId);
     if (!parent || parent.groupId !== groupId) throw new CatervasError(404, `There is no card with the id "${parentId}" on this board to put it inside.`);
     if (card && parent.id === card.id) throw new CatervasError(400, "A card cannot sit inside itself.");
-    if (parent.parentId) throw new CatervasError(400, `"${parent.title}" is itself a sub-card, and sub-cards cannot hold sub-cards of their own. Put it inside "${this.store.getKanbanCard(parent.parentId)?.title ?? "its card"}" instead.`);
-    if (card && this.store.kanbanHasSubCards(card.id)) {
-      throw new CatervasError(400, `"${card.title}" holds sub-cards, so it cannot go inside another card. Take its sub-cards out first.`);
+    if (card && this.store.kanbanCardsUnder(card.id).includes(parent.id)) {
+      throw new CatervasError(400, `"${parent.title}" sits inside "${card.title}", so "${card.title}" cannot go inside it. A card cannot sit inside one of its own sub-cards.`);
+    }
+    const level = this.store.kanbanCardLevel(parent.id);
+    const depth = card ? this.store.kanbanCardDepth(card.id) : 1;
+    if (level + depth > KANBAN_LIMITS.levels) {
+      if (level >= KANBAN_LIMITS.levels) {
+        const above = parent.parentId ? this.store.getKanbanCard(parent.parentId) : undefined;
+        throw new CatervasError(
+          400,
+          `"${parent.title}" is already on the third level, and cards go three levels deep at most: a card, its sub-cards and their sub-cards. Put it inside "${above?.title ?? "its card"}" instead.`,
+        );
+      }
+      throw new CatervasError(
+        400,
+        `"${card!.title}" holds sub-cards, and inside "${parent.title}" they would sit deeper than the third level. Cards go three levels deep at most: a card, its sub-cards and their sub-cards.`,
+      );
     }
     return parent;
   }
@@ -1219,14 +1246,26 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
 /** Cards in the board's order: by column, then from the top of each column; each card's sub-cards right after it, in their own order. */
 function inBoardOrder(records: KanbanCardRecord[], columns: KanbanColumnRecord[]): KanbanCardRecord[] {
   const place = new Map(columns.map((column) => [column.id, column.position]));
-  const parentPlace = new Map(records.map((record) => [record.id, record]));
-  const key = (record: KanbanCardRecord) => {
-    const top = record.parentId ? (parentPlace.get(record.parentId) ?? record) : record;
-    return [place.get(top.columnId) ?? 0, top.position, record.parentId ? 1 : 0, record.parentId ? record.position : 0] as const;
+  const byId = new Map(records.map((record) => [record.id, record]));
+  // A card's place is the path from its card of the board down to it: the column, then each card's place and id on
+  // the way. A card therefore comes right before its sub-cards, and each sub-card right before its own.
+  const key = (record: KanbanCardRecord): (number | string)[] => {
+    const chain = [record];
+    for (let at = record; at.parentId && byId.has(at.parentId) && chain.length < 8; ) {
+      at = byId.get(at.parentId)!;
+      chain.unshift(at);
+    }
+    return [place.get(chain[0]!.columnId) ?? 0, ...chain.flatMap((card) => [card.position, card.id])];
   };
+  const keys = new Map(records.map((record) => [record.id, key(record)]));
   return [...records].sort((a, b) => {
-    const [ka, kb] = [key(a), key(b)];
-    return ka[0] - kb[0] || ka[1] - kb[1] || (ka[1] === kb[1] && a.parentId !== b.parentId ? (a.parentId ?? a.id).localeCompare(b.parentId ?? b.id) : 0) || ka[2] - kb[2] || ka[3] - kb[3];
+    const [ka, kb] = [keys.get(a.id)!, keys.get(b.id)!];
+    for (let i = 0; i < Math.min(ka.length, kb.length); i++) {
+      const [x, y] = [ka[i]!, kb[i]!];
+      const order = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
+      if (order !== 0) return order;
+    }
+    return ka.length - kb.length;
   });
 }
 
@@ -1361,7 +1400,7 @@ function guarded(work: () => void): void {
     work();
   } catch (error) {
     const message = (error as Error).message ?? "";
-    const rule = ["A sub-card must sit inside", "A sub-card cannot hold", "A card cannot sit inside itself", "A card that holds sub-cards"].find((words) => message.includes(words));
+    const rule = ["A sub-card must sit inside", "A sub-card cannot hold", "A card cannot sit inside", "A card that holds sub-cards", "Cards go three levels deep"].find((words) => message.includes(words));
     if (rule) throw new CatervasError(400, message.slice(message.indexOf(rule)));
     throw error;
   }

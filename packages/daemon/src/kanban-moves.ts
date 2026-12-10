@@ -77,8 +77,16 @@ export class CardMoves {
     if (chosen.length === 0) throw new CatervasError(400, wholeBoard ? "This board has no cards to move." : "Choose the cards to move.");
     for (const id of chosen) if (!known.has(id)) throw new CatervasError(404, `There is no card with the id "${id}" on this board.`);
     const ids = new Set(chosen);
-    // A card goes with its sub-cards.
-    for (const card of all) if (card.parentId && ids.has(card.parentId)) ids.add(card.id);
+    // A card goes with its sub-cards, at every level: each pass adds the sub-cards of the cards found so far.
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const card of all) {
+        if (card.parentId && ids.has(card.parentId) && !ids.has(card.id)) {
+          ids.add(card.id);
+          grew = true;
+        }
+      }
+    }
     const list = [...ids];
     // An export only copies the cards, so a waiting change does not hold it back.
     const waiting = forExport ? [] : list.filter((id) => this.store.kanbanCardWaitsToAct(id));
