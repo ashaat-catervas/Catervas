@@ -1435,6 +1435,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
   // container and keeps its places in the counts. Sending a conversation's messages to its own container, and
   // putting it to sleep when idle, come in the next steps; until then nothing calls these but the tests.
 
+  /** Whether this deployment gives each conversation a container of its own. Off unless it binds and switches it on. */
+  protected chatContainers(): boolean {
+    return chatContainersOn(this.env);
+  }
+
   /** The object of a conversation's own container, where the deployment has them. */
   private conversationBoxOf(agentId: string, sessionId: string) {
     const boxes = this.env.CONVERSATION_BOXES;
@@ -1446,7 +1451,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
    * as for the agent's own container. A cap that refuses is given back as `refused`.
    */
   async wakeConversation(sessionId: string): Promise<ConversationWake> {
-    if (!chatContainersOn(this.env)) throw new CatervasError(409, "This deployment gives conversations no containers of their own.");
+    if (!this.chatContainers()) throw new CatervasError(409, "This deployment gives conversations no containers of their own.");
     const record = this.record();
     const agentId = record.spec.id;
     if (!this.store.getSession(agentId, sessionId)) throw new CatervasError(404, "There is no such conversation.");

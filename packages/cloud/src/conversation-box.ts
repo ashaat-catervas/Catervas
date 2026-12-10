@@ -23,7 +23,7 @@ export interface ConversationBoxEnv {
   CONVERSATION_BOXES?: DurableObjectNamespace<ConversationBoxObject>;
   /** "on" to give every new conversation a container of its own. Left out, an agent's conversations share its container. */
   CHAT_CONTAINERS?: string;
-  WORKSPACES?: DurableObjectNamespace<{ mayWake(id: string): Promise<Verdict>; containerSlept(id: string): Promise<void> } & Rpc.DurableObjectBranded>;
+  WORKSPACES?: DurableObjectNamespace<{ mayWake(id: string): Promise<Verdict>; containerSlept(id: string): Promise<void>; stopWaiting(id: string): Promise<void> } & Rpc.DurableObjectBranded>;
   AGENTS?: DurableObjectNamespace<AgentObject>;
   FILES: R2Bucket;
 }
@@ -85,9 +85,9 @@ type Exports = Record<string, ((options: { props: unknown }) => Fetcher) | undef
 export async function applyOutbound(container: Container | undefined, exports: Exports, routes: OutboundRoute[]): Promise<void> {
   if (!container) return;
   for (const route of routes) {
-    const entry = exports?.[route.to.entry];
-    if (!entry) continue;
-    const fetcher = entry({ props: route.to.props });
+    if (!exports?.[route.to.entry]) continue;
+    // Called on `exports`, as the agent's object always called it, never taken out and called bare.
+    const fetcher = exports[route.to.entry]!({ props: route.to.props });
     if (route.scheme === "https") await container.interceptOutboundHttps(route.host, fetcher);
     else await container.interceptOutboundHttp(route.host, fetcher);
   }
@@ -113,8 +113,19 @@ export interface ConversationBoxPieces {
   box: AgentBox | null;
   /** How long the container may take to answer after it starts. */
   bootMs: number;
-  /** How long a save may take. */
+  /** How long a save, or bringing the saves back, may take. */
   saveMs: number;
+  /** How many saves of each kind are kept; older ones are deleted after each sleep. */
+  keepSaves: number;
+}
+
+/** Wait for some work, but no longer than `ms`: a container that stopped answering must not hold the object for good. */
+function limited<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`The conversation's container did not ${what} within ${Math.round(ms / 1000)} s.`)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
 const KEY = {
@@ -141,6 +152,14 @@ interface Owner {
 export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
   private readonly made: ConversationBoxPieces;
   private readonly box: AgentBox | null;
+  /** One change of the container at a time: two wakes at once would give it two keys, and it would refuse the first. */
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(work, work);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
 
   constructor(ctx: DurableObjectState, env: ConversationBoxEnv) {
     super(ctx, env);
@@ -154,7 +173,7 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
 
   protected pieces(): ConversationBoxPieces {
     const container = this.ctx.container;
-    return { box: container ? new CloudflareBox(container) : null, bootMs: 90_000, saveMs: 180_000 };
+    return { box: container ? new CloudflareBox(container) : null, bootMs: 90_000, saveMs: 180_000, keepSaves: 3 };
   }
 
   /** Whether the container runs now, asked by the counts when they are full. */
@@ -174,6 +193,10 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
    * for a cap is given back as `refused`, and the container stays asleep.
    */
   async wake(given: ConversationStart): Promise<ConversationWake> {
+    return this.serial(() => this.wakeNow(given));
+  }
+
+  private async wakeNow(given: ConversationStart): Promise<ConversationWake> {
     if (!this.box) throw new Error("This deployment gives conversations no containers.");
     const owner: Owner = { agentId: given.agentId, sessionId: given.sessionId, groupId: given.groupId };
     this.ctx.storage.kv.put(KEY.owner, owner);
@@ -181,7 +204,12 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
     const id = conversationContainerId(given.agentId, given.sessionId);
     const counts = this.counts(owner);
     const verdict = counts ? await counts.mayWake(id) : { allowed: true as const };
-    if (!verdict.allowed) return { refused: { reason: verdict.reason, ...(verdict.full && { full: verdict.full }) } };
+    if (!verdict.allowed) {
+      // Nothing waits for this container yet, so it leaves the lists the refusal put it on. Kept there, it was told of
+      // every freed place and never took one. Waiting for a place comes with the step that sends it messages.
+      if (verdict.full) await counts?.stopWaiting(id).catch(() => undefined);
+      return { refused: { reason: verdict.reason, ...(verdict.full && { full: verdict.full }) } };
+    }
     const started = Date.now();
     try {
       const boxKey = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "");
@@ -199,7 +227,7 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
       await applyOutbound(this.ctx.container, this.exports(), [saves, ...given.outbound.filter((route) => route.host !== "files.internal")]);
       await new CloudflareDriver(this.box, this.made.bootMs).boot({ size: given.size, env: {}, labels: {} });
       const restored = await new AgentSaves(this.env.FILES, given.agentId, given.sessionId).toRestore();
-      if (restored.length > 0) await this.post("/restore", { names: restored });
+      if (restored.length > 0) await limited(this.post("/restore", { names: restored }), this.made.saveMs, "bring its saves back");
       this.ctx.storage.kv.put(KEY.awakeSince, Date.now());
       this.watch();
       return { woke: true, from: restored.length > 0 ? "saves" : "empty", ms: Date.now() - started };
@@ -217,23 +245,33 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
    * its place back. When a save fails, the container keeps running and `slept` is false, so that nothing is lost.
    */
   async sleep(): Promise<{ slept: boolean; problem?: string }> {
+    return this.serial(() => this.sleepNow());
+  }
+
+  private async sleepNow(): Promise<{ slept: boolean; problem?: string }> {
     if (!this.box?.running) {
       await this.gone(false);
       return { slept: true };
     }
     for (const kind of ["home", "project-full"] satisfies SaveKind[]) {
       try {
-        await this.post(`/save?kind=${kind}`);
+        await limited(this.post(`/save?kind=${kind}`), this.made.saveMs, "save");
       } catch (error) {
         return { slept: false, problem: `The conversation's ${kind === "home" ? "home folder" : "project"} could not be saved: ${(error as Error).message}` };
       }
     }
-    await this.stop();
+    await this.stopNow();
+    const owner = this.owner();
+    if (owner) await new AgentSaves(this.env.FILES, owner.agentId, owner.sessionId).prune(this.made.keepSaves).catch(() => undefined);
     return { slept: true };
   }
 
   /** Stop the container at once, without saving, and give its place back. */
   async stop(): Promise<void> {
+    return this.serial(() => this.stopNow());
+  }
+
+  private async stopNow(): Promise<void> {
     this.ctx.storage.kv.put(KEY.stopping, true);
     await this.box?.destroy();
     await this.gone(false);
@@ -241,8 +279,12 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
 
   /** Stop the container and forget the conversation's saves, as when the conversation or its agent is deleted. */
   async forget(): Promise<void> {
+    return this.serial(() => this.forgetNow());
+  }
+
+  private async forgetNow(): Promise<void> {
     const owner = this.owner();
-    await this.stop();
+    await this.stopNow();
     if (owner) await new AgentSaves(this.env.FILES, owner.agentId, owner.sessionId).forget();
     this.ctx.storage.kv.delete(KEY.owner);
     this.ctx.storage.kv.delete(KEY.boxKey);

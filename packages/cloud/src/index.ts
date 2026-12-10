@@ -15,9 +15,10 @@
  * ```
  *
  * Agents also need their image built from `container/`, a container application for the agent class, and the
- * bindings `AGENTS` and `CONTAINER_COUNT`. To give every conversation a container of its own, a deployment also
- * exports a subclass of `ConversationBoxObject`, binds it as `CONVERSATION_BOXES` with a container application of
- * its own on the same image, and sets the var `CHAT_CONTAINERS` to "on".
+ * bindings `AGENTS` and `CONTAINER_COUNT`. Containers for each conversation are being built: a deployment that tries
+ * them exports a subclass of `ConversationBoxObject`, binds it as `CONVERSATION_BOXES` with a container application of
+ * its own on the same image, and sets the var `CHAT_CONTAINERS` to "on". So far that only lets the agent's object
+ * start and sleep a conversation's container; messages still go to the agent's own container.
  */
 export { Accounts, type PlaceKind, type WorkspaceEntry } from "./accounts.js";
 export { AgentConnections, connectorFrom, type CloudConnector, type ConnectorView, type GitHubSignInConfig } from "./agent-connections.js";

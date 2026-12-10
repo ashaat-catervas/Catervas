@@ -27,7 +27,7 @@ export class TestAgentProxy extends AgentProxy {
 }
 
 /** What the tests change for every agent's object: the image's version, as after a release, and the idle time. */
-export const agentSettings = { imageVersion: "v1", idleMs: 1_000 as number | undefined, subscriptions: true, waitRetryMs: 60_000, waitLimitMs: 3_600_000, longestAwakeMs: undefined as number | undefined };
+export const agentSettings = { chatContainers: false, imageVersion: "v1", idleMs: 1_000 as number | undefined, subscriptions: true, waitRetryMs: 60_000, waitLimitMs: 3_600_000, longestAwakeMs: undefined as number | undefined };
 
 /** The cap on agents awake in each workspace of `WorkspaceObject`, the binding agents use. None unless a test sets one. */
 export const workspaceCaps: { workspace?: number; organisation?: number } = {};
@@ -294,6 +294,26 @@ async function standInCloudflare(request: Request, url: URL): Promise<Response> 
 
 /** An agent's object with a stand-in container in the same process, and its times made short for the tests. */
 export class TestAgentObject extends AgentObject {
+  /** Off, as in every deployment that does not switch it on, unless a test turns it on. */
+  protected override chatContainers(): boolean {
+    return agentSettings.chatContainers && this.env.CONVERSATION_BOXES !== undefined;
+  }
+
+  /** The hand-overs of the container's outgoing calls, for the test that compares them with the old code. */
+  async outboundForTest() {
+    const self = this as unknown as { outboundRoutes(): Promise<unknown>; exports(): unknown };
+    // The tests' Worker exports no entrypoint named AgentProxy, so a deployment's exports are stood in for here.
+    const stand = { AgentFiles: () => ({}), AgentProxy: () => ({}) };
+    const own = Object.getOwnPropertyDescriptor(self, "exports");
+    Object.defineProperty(self, "exports", { value: () => stand, configurable: true });
+    try {
+      return await self.outboundRoutes();
+    } finally {
+      if (own) Object.defineProperty(self, "exports", own);
+      else delete (self as { exports?: unknown }).exports;
+    }
+  }
+
   protected override pieces(): AgentPieces {
     return {
       ...super.pieces(),
@@ -339,7 +359,7 @@ export class TestAgentObject extends AgentObject {
 /** A conversation's own container, as the tests run it: a stand-in box kept by the object's id. */
 export class TestConversationBoxObject extends ConversationBoxObject {
   protected override pieces(): ConversationBoxPieces {
-    return { box: StandInBox.for(this.ctx.id.toString(), this.env.FILES), bootMs: 2_000, saveMs: 3_000 };
+    return { box: StandInBox.for(this.ctx.id.toString(), this.env.FILES), bootMs: 2_000, saveMs: 3_000, keepSaves: 2 };
   }
 }
 

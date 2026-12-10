@@ -9,7 +9,6 @@ declare namespace Cloudflare {
     CONTAINER_COUNT: DurableObjectNamespace<import("../src/container-count.js").ContainerCountObject>;
     CONTAINER_CEILING: string;
     CONVERSATION_BOXES: DurableObjectNamespace<import("./worker.js").TestConversationBoxObject>;
-    CHAT_CONTAINERS: string;
     VAULT_KEY: string;
     CAPPED_WORKSPACES: DurableObjectNamespace<import("./worker.js").CappedWorkspaceObject>;
     CEILING_WORKSPACES: DurableObjectNamespace<import("./worker.js").CeilingWorkspaceObject>;
