@@ -46,6 +46,11 @@ export class FakeService {
   constructor(
     private readonly options: {
       describedClient?: string;
+      /**
+       * The service offers registration but refuses it, as Vercel does for an address it has not approved. With
+       * `describedClient` it also takes the published description, as Vercel does.
+       */
+      refusesRegistration?: boolean;
       tools?: Record<string, { inputs: string[]; answer: (args: Record<string, unknown>, account: string) => unknown }>;
       stream?: boolean;
       /**
@@ -194,12 +199,14 @@ export class FakeService {
           issuer: this.origin,
           authorization_endpoint: `${this.origin}/authorize`,
           token_endpoint: `${this.origin}/token`,
-          ...(this.options.describedClient
-            ? { client_id_metadata_document_supported: true }
-            : { registration_endpoint: `${this.origin}/register` }),
+          ...(this.options.describedClient && { client_id_metadata_document_supported: true }),
+          ...((!this.options.describedClient || this.options.refusesRegistration) && { registration_endpoint: `${this.origin}/register` }),
           ...(this.options.sendsIssuer && { authorization_response_iss_parameter_supported: true }),
         });
       case "/register": {
+        if (this.options.refusesRegistration) {
+          return json(400, { error: "invalid_redirect_uri", error_description: "The provided redirect URIs are not approved for use by this authorization server." });
+        }
         if (this.options.describedClient) return json(404, { error: "not found" });
         const client = `client-${++this.registrations}`;
         this.clients.add(client);

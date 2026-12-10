@@ -30,6 +30,7 @@ import type { Call, Identity, Person } from "../../daemon/src/sockets.js";
 import { Accounts, type PlaceKind } from "./accounts.js";
 import { connectorFrom } from "./agent-connections.js";
 import { CATALOG } from "../../daemon/src/catalog.js";
+import { DESCRIBED_RETURN_PATH, holderOfState } from "../../daemon/src/oauth.js";
 import { CLOUD_SKILL_CATALOG, cloudEcosystems, cloudLibraryNotHere } from "./ecosystems.js";
 import { asksYou, firstReader, withFirstReaders } from "./inbox.js";
 import { newTurnId, trace, TURN_HEADER } from "./trace.js";
@@ -945,6 +946,21 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     const done = await stubOf(call.params.id).completeWorkspaceSignIn(query.state, query.code, query.iss);
     if ("refused" in done) return backPage(reply, "Not connected", done.refused.message, done.refused.status);
     return backPage(reply, "Connected", `${done.value.connector} is now signed in. You can close this tab.`);
+  });
+  // The one return address of an agent's sign-in made with Catervas's published description
+  // (catervas.com/oauth/client.json), used when a service such as Vercel refuses to register Catervas for the agent's
+  // own address above (10 December 2026). The state starts with the agent's id, and the caller needs the same right as
+  // at the agent's own address. A workspace's sign-ins go through the relay or Google, never this way.
+  table.get(DESCRIBED_RETURN_PATH, async (call: RouteRequest, reply) => {
+    const query = (call.query ?? {}) as Record<string, string>;
+    const agentId = query.state ? holderOfState(query.state) : null;
+    if (!agentId || !query.code) return backPage(reply, "Not connected", "The sign-in was not completed. You can close this tab and press Connect again.", 400);
+    const groupId = env.AGENTS ? await accounts.workspaceOfAgent(agentId) : null;
+    if (!groupId) return backPage(reply, "Not connected", "There is no such agent.", 404);
+    await role(groupId, "manage-connections");
+    const done = await env.AGENTS!.get(env.AGENTS!.idFromName(agentId)).completeConnectorSignIn(query.state!, query.code, query.iss);
+    if ("refused" in done) return backPage(reply, "Not connected", done.refused.message, done.refused.status);
+    return backPage(reply, "Connected", `${done.value.connector} is connected. The agent uses it from its next waking.`);
   });
   table.get<{ Params: { id: string; state: string } }>("/api/groups/:id/visibility/openrouter/back/:state", async (call, reply) => {
     await role(call.params.id, "manage-connections");

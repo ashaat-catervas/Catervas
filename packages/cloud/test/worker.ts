@@ -224,6 +224,35 @@ async function standInServices(input: string | URL | Request, init?: RequestInit
     if (given !== "keyed-service-key" && given !== "Bearer keyed-service-key") return json({ error: "no key" }, 401);
     return json({ jsonrpc: "2.0", id: 1, result: { tools: [{ name: "lookup" }] } });
   }
+  // A service that registers only programs coming back to an address it approved, and takes Catervas's published
+  // description instead, as Vercel does (10 December 2026). Its code is good only for the description's own return.
+  if (url.host === "described.test") {
+    if (url.pathname === "/mcp") {
+      if (request.headers.get("authorization") !== "Bearer described-token") {
+        return json({ error: "signed out" }, 401, { "www-authenticate": 'Bearer resource_metadata="https://described.test/.well-known/oauth-protected-resource"' });
+      }
+      return json({ jsonrpc: "2.0", id: 1, result: { tools: [{ name: "deployments" }] } });
+    }
+    if (url.pathname === "/.well-known/oauth-protected-resource") return json({ authorization_servers: ["https://described.test"] });
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      return json({
+        authorization_endpoint: "https://described.test/authorize",
+        token_endpoint: "https://described.test/token",
+        registration_endpoint: "https://described.test/register",
+        client_id_metadata_document_supported: true,
+      });
+    }
+    if (url.pathname === "/register") {
+      return json({ error: "invalid_redirect_uri", error_description: "The provided redirect URIs are not approved for use by this authorization server." }, 400);
+    }
+    if (url.pathname === "/token") {
+      const form = await request.formData();
+      if (form.get("client_id") !== "https://catervas.com/oauth/client.json" || form.get("redirect_uri") !== "https://catervas.test/api/oauth/return") {
+        return json({ error: "invalid_grant" }, 400);
+      }
+      return json({ access_token: "described-token", expires_in: 3600 });
+    }
+  }
   if (url.host === "mcp.test") {
     if (url.pathname === "/mcp") {
       if (request.headers.get("authorization") !== "Bearer service-token-1") {
