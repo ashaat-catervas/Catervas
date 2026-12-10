@@ -89,10 +89,10 @@ describe("an epic made by an agent", () => {
 
   it("moves each part to Done when its tasks are, and finishes the epic when its parts are", async () => {
     const made = await tool("create_epic", { title: "Tiny epic", spec_page: "Booking site: spec", cards: [{ key: "a", title: "Only task", done_when: ["it works"] }] });
-    await tool("move_board_card", { card: made.keys.a, column: "Done" });
+    await tool("finish_task", { card: made.keys.a, note: "It works." });
     let read = await tool("read_epic", { card: made.id });
     expect(read.readyNow.map((card: { title: string }) => card.title)).toEqual([EPIC_FINAL_CHECK]);
-    await tool("move_board_card", { card: made.keys["check-the-whole-product"], column: "Done" });
+    await tool("finish_task", { card: made.keys["check-the-whole-product"], note: "Every step passed." });
     read = await tool("read_epic", { card: made.id });
     expect(read).toMatchObject({ state: "done", column: "Done", tasksDone: "2 of 2" });
     expect((await readCard(shop.id, made.id)).history.map((line) => line.what)).toContain("finished the epic: every card inside it is done");

@@ -1595,6 +1595,21 @@ const MIGRATIONS: string[] = [
    BEGIN
      SELECT RAISE(ABORT, 'An epic is a card of the board, not a sub-card.') WHERE EXISTS (SELECT 1 FROM kanban_epics WHERE card_id = NEW.card_id);
    END;`,
+  // The run of an epic (owner, 9 December 2026). Areas are the folders, files or named pieces of the product a task
+  // changes: two tasks of an epic that share an area never run at the same time. A hand-over note is what an agent
+  // wrote when it finished a task: what it built, where, how to use it, and the small choices it made. The tasks that
+  // waited for it read the note in their first message.
+  `CREATE TABLE IF NOT EXISTS kanban_card_areas (
+     card_id TEXT NOT NULL REFERENCES kanban_cards(id) ON DELETE CASCADE,
+     area TEXT NOT NULL,
+     PRIMARY KEY (card_id, area)
+   );
+   CREATE TABLE IF NOT EXISTS kanban_card_handovers (
+     card_id TEXT PRIMARY KEY REFERENCES kanban_cards(id) ON DELETE CASCADE,
+     note TEXT NOT NULL,
+     by_name TEXT,
+     at INTEGER NOT NULL
+   );`,
 ];
 
 /** The number of the step that turned each workspace's one design system into the first of a library, for its test. */
@@ -2517,6 +2532,8 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   kanban_sub_cards: "workspace",
   kanban_card_waits: "workspace",
   kanban_epics: "workspace",
+  kanban_card_areas: "workspace",
+  kanban_card_handovers: "workspace",
   page_blocks: "workspace",
   page_deleted: "workspace",
   page_filed: "workspace",

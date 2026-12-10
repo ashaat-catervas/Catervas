@@ -116,8 +116,23 @@ An **epic** is one card that holds a whole project, so that when every card insi
 2. Answer the questions the agent asks on **Waiting on you**.
 3. Read the spec page that the agent writes, and change it if you want.
 4. Read the epic on the board. It shows a mountain symbol and **Draft**.
+5. Start the epic, as the next section says.
 
 Inside the epic are its **parts**, such as "Sign-in" or "Payments", and inside each part are its **tasks**. Each task says how to check that it is done, under **Done when**. Cards wait for the cards whose result they need. The last part, **Check the whole product**, waits for every other part and follows the check at the end of the spec.
+
+### Starting an epic
+
+Nothing happens while the epic is a draft. To start it:
+
+1. Open the epic.
+2. Choose the agent that does its work, at the top of the window.
+3. Press **Start**.
+
+One agent does all the work of an epic. Catervas gives that agent each task that is ready, which opens a conversation for the task. The agent works on two tasks at most at the same time, and never on two tasks that change the same area, such as the same folder. When a task is done, the next ready task starts.
+
+When an agent finishes a task, it writes a **hand-over note**: what it built, where it is and how to use it. The note shows on the task's card, and the tasks that waited for it read it first. If the work is code, every task goes on the epic's own branch, and the last part checks the whole product there.
+
+To stop the epic for a while, press **Pause**. The tasks that run finish, and no new task starts until you press **Start again**. A question from a task waits for you on **Waiting on you**, and only the tasks that wait for that task stop.
 
 When every task of a part is in Done, Catervas moves the part to Done. When every part is in Done, the epic is done too. The card window of an epic has a link to its spec page.
 

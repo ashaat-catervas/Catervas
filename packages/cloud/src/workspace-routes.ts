@@ -367,6 +367,11 @@ export function workspaceRoutes(workspace: Workspace): RouteTable {
     const body = KanbanMoveBody.parse(request.body);
     return kanban.moveCard(mine(request.params.id), request.params.card!, body.columnId, placeOf(body), null, personOf(request).id);
   });
+  // An epic is started and paused only by a person (owner, 9 December 2026): the person chooses its one agent.
+  routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/epic/start", async (request) =>
+    kanban.startEpic(mine(request.params.id), request.params.card!, z.object({ agentId: z.string().max(100) }).parse(request.body).agentId, personOf(request).id),
+  );
+  routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/epic/pause", async (request) => kanban.pauseEpic(mine(request.params.id), request.params.card!, personOf(request).id));
   routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/comments", async (request, reply) =>
     reply
       .code(201)
