@@ -16,6 +16,74 @@ export function subCardsOf(board: KanbanBoard, cardId: string): KanbanCardView[]
   return board.cards.filter((card) => card.parentId === cardId).sort((a, b) => a.position - b.position);
 }
 
+/** How deep cards go: a card of the board, its sub-cards and their sub-cards (KANBAN_LIMITS.levels in the daemon). */
+export const CARD_LEVELS = 3;
+
+/** A card's level among the cards the board shows: 1 for a card of the board, 2 for its sub-card, 3 for a sub-card of that. */
+export function cardLevel(board: KanbanBoard, card: KanbanCardView): number {
+  let level = 1;
+  for (let at = card; at.parentId && level < 8; level++) {
+    const up = board.cards.find((each) => each.id === at.parentId);
+    if (!up) return level + 1;
+    at = up;
+  }
+  return level;
+}
+
+/** Every card under a card that the board shows, at every level. */
+export function cardsUnder(board: KanbanBoard, cardId: string): KanbanCardView[] {
+  const found: KanbanCardView[] = [];
+  for (let level = [cardId]; level.length > 0 && found.length < board.cards.length; ) {
+    const next = board.cards.filter((each) => each.parentId !== null && level.includes(each.parentId));
+    found.push(...next);
+    level = next.map((each) => each.id);
+  }
+  return found;
+}
+
+/** How many levels a card and the cards under it take: 1 for a card with no sub-cards, 2 when its sub-cards hold none. */
+export function cardDepth(board: KanbanBoard, cardId: string): number {
+  const subs = subCardsOf(board, cardId);
+  return 1 + (subs.length === 0 ? 0 : Math.max(...subs.map((sub) => cardDepth(board, sub.id))));
+}
+
+/**
+ * The cards a card of the board can be put inside: not the card itself, not a card under it, and one where the card
+ * and everything under it stay within CARD_LEVELS.
+ */
+export function insideChoices(board: KanbanBoard, card: KanbanCardView): KanbanCardView[] {
+  const under = new Set(cardsUnder(board, card.id).map((each) => each.id));
+  const depth = cardDepth(board, card.id);
+  return board.cards.filter((each) => each.id !== card.id && !under.has(each.id) && cardLevel(board, each) + depth <= CARD_LEVELS);
+}
+
+/** An epic's state in the words the board shows. */
+export function epicStateWords(state: NonNullable<KanbanCardView["epic"]>["state"]): string {
+  return { draft: "Draft", running: "Running", paused: "Paused", done: "Done" }[state];
+}
+
+/** Whether a card waits for a card that is not done yet. */
+export function isWaiting(card: KanbanCardView): boolean {
+  return card.waitsFor.some((wait) => !wait.done);
+}
+
+/**
+ * The cards a card can be made to wait for: not the card itself, not a card above or under it, and not one it waits
+ * for already. A circle of waits is refused by Catervas when it is saved.
+ */
+export function waitChoices(board: KanbanBoard, card: KanbanCardView): KanbanCardView[] {
+  const under = new Set(cardsUnder(board, card.id).map((each) => each.id));
+  const above = new Set<string>();
+  for (let at = card; at.parentId && above.size < 8; ) {
+    above.add(at.parentId);
+    const up = board.cards.find((each) => each.id === at.parentId);
+    if (!up) break;
+    at = up;
+  }
+  const taken = new Set(card.waitsFor.map((wait) => wait.id));
+  return board.cards.filter((each) => each.id !== card.id && !under.has(each.id) && !above.has(each.id) && !taken.has(each.id));
+}
+
 /** The column a finished card goes to, as Catervas finds it: the first called "Done", "Finished" or "Complete(d)". */
 export function finishedColumnOf(board: KanbanBoard): KanbanBoard["columns"][number] | null {
   return board.columns.find((column) => /^(done|finished|complete(d)?)$/i.test(column.name.trim())) ?? null;

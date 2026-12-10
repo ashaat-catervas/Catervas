@@ -14,7 +14,7 @@ import type {
   KanbanPriority,
   Store,
 } from "./store.js";
-import { NO_KANBAN_MATCH, type KanbanMatch } from "./store-workspace.js";
+import { NO_KANBAN_MATCH, type KanbanEpicRecord, type KanbanEpicState, type KanbanMatch } from "./store-workspace.js";
 
 export type { KanbanPriority } from "./store.js";
 
@@ -30,9 +30,11 @@ export const KANBAN_PRIORITIES: readonly KanbanPriority[] = ["urgent", "high", "
  * description, labels, a start day and a due day, a priority, comments, files,
  * and someone it is given to: the owner, one agent of the workspace, or nobody.
  *
- * A card may hold sub-cards, one level deep. A sub-card is a card like any
- * other, with its own column, person and comments, but it sits inside its
- * parent rather than in a column of the board. The database itself guards the
+ * A card may hold sub-cards, and a sub-card may hold sub-cards of its own:
+ * three levels at most (KANBAN_LIMITS.levels), for epics. A sub-card is a card
+ * like any other, with its own column, person and comments, but it sits inside
+ * its parent rather than in a column of the board. Each card stores only its
+ * parent. The database itself guards the
  * rules of sub-cards (store.ts); this module checks them first, so that the
  * words of a refusal are plain.
  *
@@ -102,6 +104,13 @@ export interface KanbanCardView {
   /** How many files are attached to it. */
   fileCount: number;
   /**
+   * The cards it waits for, each with whether it is in the board's finished column (owner, 9 December 2026, for
+   * epics). The card is ready when every one is done. Empty when it waits for none.
+   */
+  waitsFor: { id: string; title: string; done: boolean }[];
+  /** For an epic: its state and the page of its spec. Null for any other card. */
+  epic: KanbanEpicView | null;
+  /**
    * The question on the card for the person, when an agent asked one with ask_the_person, or the record that the
    * person marked an ordinary card done on Waiting on you (kind "none"); null for neither.
    */
@@ -112,6 +121,56 @@ export interface KanbanCardView {
    * workspace's agent ("agent"). Null when no agent made the card, or the workspace has no agent left.
    */
   answerGoesTo: { id: string; name: string; because: "asked" | "made" | "agent" } | null;
+}
+
+/** An epic as a card shows it (owner, 9 December 2026). */
+export interface KanbanEpicView {
+  state: KanbanEpicState;
+  /** The page of its spec: its id, and its name as it was when the epic was made. Null for none. */
+  specPage: { id: string; name: string } | null;
+  /** The one agent that does its work, once the person chose it. */
+  agentId: string | null;
+}
+
+/** One card of a new epic, as an agent gives it to create_epic. */
+export interface NewEpicCard {
+  /** A short name of the agent's own, unique in the epic, that other cards use for "parent" and "waitsFor". */
+  key: string;
+  title: string;
+  /** The key of its part; left out for a part. */
+  parent?: string;
+  description?: string;
+  /** One to three checks anyone can test, needed on every card that holds no cards. */
+  doneWhen?: string[];
+  /** The keys of the cards it waits for. */
+  waitsFor?: string[];
+  /** The folders, files or named pieces of the product it changes. */
+  areas?: string[];
+}
+
+/** A new epic: its title, the page of its spec, what it is, and its parts and tasks. */
+export interface NewEpic {
+  title: string;
+  description?: string;
+  specPage?: { id: string; name: string } | null;
+  cards: NewEpicCard[];
+}
+
+/** An epic as read_epic gives it: its tree, how far it has come, and the tasks that can start now. */
+export interface KanbanEpicTree {
+  card: KanbanCardView;
+  tasks: { total: number; done: number };
+  tree: KanbanEpicNode[];
+  readyNow: KanbanCardView[];
+}
+
+/** One card in an epic's tree, with the cards inside it. */
+export interface KanbanEpicNode {
+  card: KanbanCardView;
+  done: boolean;
+  /** Whether every card it waits for, and every card its part waits for, is done. */
+  ready: boolean;
+  children: KanbanEpicNode[];
 }
 
 /** A question on a card for the person, and its answer once given. */
@@ -192,8 +251,14 @@ export interface KanbanCardDetail extends KanbanCardView {
   comments: KanbanComment[];
   /** The card it sits inside, for a sub-card. */
   parent: { id: string; title: string } | null;
+  /** Its level: 1 for a card of the board, 2 for its sub-card, 3 for a sub-card of that (KANBAN_LIMITS.levels at most). */
+  level: number;
   /** Its sub-cards, in order. */
   subCardList: KanbanCardView[];
+  /** The areas it changes, such as folders, for a task of an epic: two tasks that share one never run at the same time. */
+  areas: string[];
+  /** What the agent that finished it wrote for the tasks after it; null until then. */
+  handover: { note: string; by: string | null; at: number } | null;
   /** What changed on it, oldest first. */
   history: KanbanHistoryLine[];
   files: KanbanCardFile[];
@@ -284,6 +349,8 @@ export interface NewKanbanCard {
   parentId?: string | null;
   startDate?: string | null;
   priority?: KanbanPriority | null;
+  /** The cards it waits for, by id. */
+  waitsFor?: string[];
 }
 
 /** A change to a card's own fields. Fields left out stay as they are. */
@@ -297,6 +364,8 @@ export interface KanbanCardChange {
   priority?: KanbanPriority | null;
   /** The card to put it inside, or null to make a sub-card a card of the board. */
   parentId?: string | null;
+  /** The cards it waits for, by id; the list replaces the old one, and an empty list waits for none. */
+  waitsFor?: string[];
 }
 
 /** The limits of one board, so that a runaway agent cannot fill the database. */
@@ -304,6 +373,16 @@ export const KANBAN_LIMITS = {
   columns: 20,
   /** Every card of the board, sub-cards included. */
   cards: 10_000,
+  /** How deep cards go: a card of the board, its sub-cards and their sub-cards (owner, 9 December 2026, for epics). */
+  levels: 3,
+  /** How many cards one card can wait for. */
+  waits: 50,
+  /** How many cards one epic can be made with, its parts and tasks included. */
+  epicCards: 100,
+  /** How many tasks of an epic its agent works on at the same time (owner, 9 December 2026). */
+  epicAtOnce: 2,
+  /** A hand-over note, in characters. */
+  handover: 4000,
   columnName: 60,
   title: 200,
   description: 20_000,
@@ -419,8 +498,10 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     const names = this.memberNames(groupId);
     const asks = this.store.listKanbanAsks(groupId);
     const counts = subCardCounts(records, columns);
-    const cards = inBoardOrder(records, columns)
-      .map((record) => this.withHearer(groupId, view(record, comments.get(record.id) ?? 0, names, asks.get(record.id), counts.get(record.id), files.get(record.id) ?? 0)));
+    const cards = this.withWaits(
+      columns,
+      inBoardOrder(records, columns).map((record) => this.withHearer(groupId, view(record, comments.get(record.id) ?? 0, names, asks.get(record.id), counts.get(record.id), files.get(record.id) ?? 0))),
+    );
     return {
       groupId,
       rules: this.rules(groupId),
@@ -461,7 +542,13 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
       pages[column.id] = { offset, matching: count };
       if (count > 0) top.push(...this.store.listKanbanColumnPage(column.id, offset, KANBAN_PAGE_SIZE, match));
     }
-    const subs = this.store.listKanbanSubCardsOf(top.filter((card) => !card.parentId).map((card) => card.id));
+    // Each card of a page comes with the cards under it, at every level.
+    const subs: KanbanCardRecord[] = [];
+    for (let level = top.filter((card) => !card.parentId).map((card) => card.id); level.length > 0 && subs.length < KANBAN_LIMITS.cards; ) {
+      const found = this.store.listKanbanSubCardsOf(level);
+      subs.push(...found);
+      level = found.map((card) => card.id);
+    }
     const waiting = this.store.listKanbanCardsForPeople(groupId, finished);
     const ids = [...new Set([...top, ...subs, ...waiting].map((card) => card.id))];
     const facts = this.store.kanbanCardFacts(ids, finished);
@@ -478,9 +565,9 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
         updatedAt: column.updatedAt,
         updatedBy: column.updatedBy,
       })),
-      cards: inBoardOrder([...top, ...subs], columns).map(toView),
+      cards: this.withWaits(columns, inBoardOrder([...top, ...subs], columns).map(toView)),
       pages: { size: KANBAN_PAGE_SIZE, columns: pages },
-      waiting: waiting.map(toView),
+      waiting: this.withWaits(columns, waiting.map(toView)),
     };
   }
 
@@ -495,13 +582,244 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     const parent = record.parentId ? this.store.getKanbanCard(record.parentId) : undefined;
     const subs = this.store.listKanbanSubCardsOf([record.id]);
     const facts = this.store.kanbanCardFacts([record.id, ...subs.map((sub) => sub.id)], finishedColumn(columns)?.id ?? null);
+    const [own, ...subViews] = this.withWaits(columns, [
+      this.withHearer(groupId, view(record, comments.length, names, facts.asks.get(record.id), facts.subCards.get(record.id), files.length)),
+      ...subs.map((sub) => this.withHearer(groupId, view(sub, facts.comments.get(sub.id) ?? 0, names, facts.asks.get(sub.id), facts.subCards.get(sub.id), facts.files.get(sub.id) ?? 0))),
+    ]);
     return {
-      ...this.withHearer(groupId, view(record, comments.length, names, facts.asks.get(record.id), facts.subCards.get(record.id), files.length)),
+      ...own!,
       comments: comments.map(commentView),
       parent: parent ? { id: parent.id, title: parent.title } : null,
-      subCardList: subs.map((sub) => this.withHearer(groupId, view(sub, facts.comments.get(sub.id) ?? 0, names, facts.asks.get(sub.id), undefined, facts.files.get(sub.id) ?? 0))),
+      level: this.store.kanbanCardLevel(record.id),
+      areas: this.store.listKanbanAreas([record.id]).get(record.id) ?? [],
+      handover: this.store.listKanbanHandovers([record.id]).get(record.id) ?? null,
+      subCardList: subViews,
       history: this.store.listKanbanHistory(record.id).map((line) => historyView(line, names)),
       files: files.map(fileView),
+    };
+  }
+
+  /* ---------- Epics ---------- */
+
+  /** The epic a card belongs to: the card itself or the card of the board above it, when that is an epic. */
+  epicOf(groupId: string, cardId: string): KanbanEpicRecord | null {
+    let at = this.cardRecord(groupId, cardId);
+    for (let steps = 0; at.parentId && steps < 8; steps++) at = this.store.getKanbanCard(at.parentId) ?? at;
+    return this.store.listKanbanEpics([at.id]).get(at.id) ?? null;
+  }
+
+  /**
+   * Inside an epic, a card that holds cards is done when all of them are: when a sub-card lands in the finished
+   * column and every card beside it is there too, its card follows, and so on up to the epic, which is then done.
+   */
+  private finishPartsOf(groupId: string, parentId: string, columnId: string): void {
+    const finished = finishedColumn(this.columns(groupId));
+    if (!finished || columnId !== finished.id) return;
+    const parent = this.store.getKanbanCard(parentId);
+    if (!parent || parent.columnId === finished.id || !this.epicOf(groupId, parent.id)) return;
+    const subs = this.store.listKanbanSubCardsOf([parent.id]);
+    if (subs.length === 0 || subs.some((sub) => sub.columnId !== finished.id)) return;
+    this.moveCard(groupId, parent.id, finished.id, null, "Catervas");
+    if (!parent.parentId) {
+      const epic = this.store.listKanbanEpics([parent.id]).get(parent.id);
+      if (epic && epic.state !== "done") {
+        this.store.setKanbanEpicState(parent.id, "done");
+        this.store.addKanbanHistory(parent.id, "finished the epic: every card inside it is done", "Catervas", null);
+        this.changed(groupId);
+      }
+    }
+  }
+
+  /**
+   * Make an epic in one go: the epic, its parts and their tasks, the cards each waits for, and a last part "Check the
+   * whole product" that waits for every other part. Every rule is checked first, and nothing is saved when one fails.
+   * The epic starts as a draft: no card is given to anyone until the person starts it.
+   */
+  createEpic(groupId: string, input: NewEpic, by: string | null, person: string | null = null): { epic: KanbanCardDetail; keys: Record<string, string> } {
+    const cards = input.cards.map((card) => ({ ...card, key: (card.key ?? "").trim(), parent: card.parent?.trim() || undefined }));
+    const plan = checkEpicPlan(cards);
+    if (this.store.countKanbanCards(groupId) + plan.length + 1 > KANBAN_LIMITS.cards) {
+      throw new CatervasError(400, `This board has no room for ${plan.length + 1} more cards: a board holds at most ${KANBAN_LIMITS.cards.toLocaleString("en-US")}.`);
+    }
+    const ids: Record<string, string> = {};
+    const epic = this.store.inTransaction(() => {
+      const made = this.addCard(
+        groupId,
+        { title: input.title, description: input.description?.trim() ?? "" },
+        by,
+        null,
+        person,
+      );
+      this.store.insertKanbanEpic(made.id, input.specPage?.id ?? null, input.specPage?.name ?? null);
+      for (const card of plan) {
+        const checks = (card.doneWhen ?? []).map((check) => check.trim()).filter(Boolean);
+        const text = [card.description?.trim() ?? "", checks.length > 0 ? `## Done when\n\n${checks.map((check) => `- [ ] ${check}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
+        ids[card.key] = this.addCard(groupId, { title: card.title, description: text, parentId: card.parent ? ids[card.parent]! : made.id }, by, null, person).id;
+      }
+      for (const card of plan) {
+        if (card.waitsFor && card.waitsFor.length > 0) guarded(() => this.store.setKanbanWaits(ids[card.key]!, card.waitsFor!.map((key) => ids[key]!)));
+        const areas = (card.areas ?? []).map(cleanArea).filter(Boolean).slice(0, 20);
+        if (areas.length > 0) this.store.setKanbanAreas(ids[card.key]!, areas);
+      }
+      this.store.addKanbanHistory(made.id, `made it an epic of ${plan.length} cards`, by, by === null ? person : null);
+      return made;
+    });
+    this.changed(groupId);
+    return { epic: this.card(groupId, epic.id), keys: ids };
+  }
+
+  /**
+   * Start an epic, or start it again after a pause: the person chose the one agent that does all its work. Each
+   * ready task is then given to that agent in the person's name, which opens a conversation for it, at most
+   * KANBAN_LIMITS.epicAtOnce at the same time. Only a person starts an epic.
+   */
+  startEpic(groupId: string, cardId: string, agentId: string, person: string | null = null): KanbanCardDetail {
+    const record = this.cardRecord(groupId, cardId);
+    const epic = this.store.listKanbanEpics([record.id]).get(record.id);
+    if (!epic) throw new CatervasError(400, `"${record.title}" is not an epic.`);
+    if (epic.state === "done") throw new CatervasError(400, `"${record.title}" is finished, so there is nothing to start.`);
+    if (epic.state === "running") throw new CatervasError(400, `"${record.title}" is running already.`);
+    const agent = this.members(groupId).find((member) => member.id === agentId);
+    if (!agent) throw new CatervasError(404, "There is no such agent in this workspace.");
+    if (agent.jobsOnly) throw new CatervasError(400, `${agent.name} only runs jobs, so it cannot work on an epic. Choose an agent you talk to.`);
+    this.store.setKanbanEpicState(record.id, "running", agent.id);
+    this.store.addKanbanHistory(record.id, `started the epic, with ${agent.name} doing its work`, null, person);
+    this.changed(groupId);
+    this.fillEpic(groupId, record.id, person);
+    return this.card(groupId, record.id);
+  }
+
+  /** Pause an epic: the tasks that run finish, and no new task starts until the person starts it again. */
+  pauseEpic(groupId: string, cardId: string, person: string | null = null): KanbanCardDetail {
+    const record = this.cardRecord(groupId, cardId);
+    const epic = this.store.listKanbanEpics([record.id]).get(record.id);
+    if (!epic || epic.state !== "running") throw new CatervasError(400, `"${record.title}" is not running, so it cannot be paused.`);
+    this.store.setKanbanEpicState(record.id, "paused");
+    this.store.addKanbanHistory(record.id, "paused the epic", null, person);
+    this.changed(groupId);
+    return this.card(groupId, record.id);
+  }
+
+  /** Write a task's hand-over note and move it to the finished column, in one step. */
+  finishTask(groupId: string, cardId: string, note: string, by: string | null, person: string | null = null): KanbanCardDetail {
+    const record = this.cardRecord(groupId, cardId);
+    const clean = note.trim();
+    if (clean.length === 0) throw new CatervasError(400, "Write the hand-over note: what you built, where it is, how to use it, and the small choices you made.");
+    if (clean.length > KANBAN_LIMITS.handover) throw new CatervasError(400, `A hand-over note can be at most ${KANBAN_LIMITS.handover} characters. Put longer detail in a page or a pull request, and name it.`);
+    const finished = finishedColumn(this.columns(groupId));
+    if (!finished) throw new CatervasError(400, "This board has no finished column, such as Done.");
+    this.store.setKanbanHandover(record.id, clean, by);
+    this.store.addKanbanHistory(record.id, "wrote the hand-over note", by, by === null ? person : null);
+    return this.moveCard(groupId, record.id, finished.id, null, by, person);
+  }
+
+  /** The epic a card belongs to, by the id of its card of the board, when that epic runs. */
+  private fillEpicOf(groupId: string, cardId: string): void {
+    let at = this.store.getKanbanCard(cardId);
+    for (let steps = 0; at?.parentId && steps < 8; steps++) at = this.store.getKanbanCard(at.parentId);
+    if (at && this.store.listKanbanEpics([at.id]).get(at.id)?.state === "running") this.fillEpic(groupId, at.id, null);
+  }
+
+  /** Set while an epic hands out tasks, so that giving a task does not start another round inside it. */
+  private filling = new Set<string>();
+
+  /**
+   * Give the ready tasks of a running epic to its agent, up to KANBAN_LIMITS.epicAtOnce running at the same time. A
+   * task runs while it is given to the agent and not done. A ready task waits while a running task shares an area
+   * with it.
+   */
+  private fillEpic(groupId: string, epicId: string, person: string | null): void {
+    if (this.filling.has(epicId)) return;
+    const epic = this.store.listKanbanEpics([epicId]).get(epicId);
+    if (!epic || epic.state !== "running" || !epic.agentId) return;
+    this.filling.add(epicId);
+    try {
+      const read = this.readEpic(groupId, epicId);
+      const leaves: KanbanEpicNode[] = [];
+      const walk = (each: KanbanEpicNode) => (each.children.length === 0 ? leaves.push(each) : each.children.forEach(walk));
+      read.tree.forEach(walk);
+      const running = leaves.filter((leaf) => !leaf.done && leaf.card.assignee?.kind === "agent" && leaf.card.assignee.id === epic.agentId).map((leaf) => leaf.card.id);
+      let room = KANBAN_LIMITS.epicAtOnce - running.length;
+      if (room <= 0) return;
+      const areas = this.store.listKanbanAreas([...running, ...read.readyNow.map((card) => card.id)]);
+      const held = running.flatMap((id) => areas.get(id) ?? []);
+      for (const task of read.readyNow) {
+        if (room <= 0) break;
+        const mine = areas.get(task.id) ?? [];
+        if (mine.some((area) => held.some((other) => areasOverlap(area, other)))) continue;
+        this.changeCard(groupId, task.id, { assignee: epic.agentId }, null, undefined, null, person);
+        held.push(...mine);
+        room--;
+      }
+    } finally {
+      this.filling.delete(epicId);
+    }
+  }
+
+  /**
+   * What the agent reads first when it is given a task of an epic: the spec page, the epic's branch, the areas it may
+   * change, the hand-over notes of the cards it waited for, and how to finish. Empty for a card outside an epic.
+   */
+  epicTaskWords(groupId: string, card: KanbanCardDetail): string[] {
+    if (!card.parentId) return [];
+    let top = this.store.getKanbanCard(card.id);
+    for (let steps = 0; top?.parentId && steps < 8; steps++) top = this.store.getKanbanCard(top.parentId);
+    const epic = top ? this.store.listKanbanEpics([top.id]).get(top.id) : undefined;
+    if (!top || !epic) return [];
+    // The cards it waited for: its own waits and its part's, each part counted as its tasks.
+    const waited = new Set<string>();
+    const chain: string[] = [card.id];
+    for (let at = this.store.getKanbanCard(card.id); at?.parentId && at.parentId !== top.id; at = this.store.getKanbanCard(at.parentId)) chain.push(at.parentId);
+    for (const [, list] of this.store.listKanbanWaits(chain)) {
+      for (const wait of list) {
+        const under = this.store.kanbanCardsUnder(wait.id);
+        const tasks = under.filter((id) => this.store.listKanbanSubCardsOf([id]).length === 0);
+        for (const id of tasks.length > 0 ? tasks : [wait.id]) waited.add(id);
+      }
+    }
+    const notes = this.store.listKanbanHandovers([...waited]);
+    const noteLines = [...waited].flatMap((id) => {
+      const note = notes.get(id);
+      const title = this.store.getKanbanCard(id)?.title ?? id;
+      return note ? ["", `Hand-over note of "${title}" (card ${id}):`, note.note] : [];
+    });
+    return [
+      "",
+      `This card is a task of the epic "${top.title}" (card ${top.id}). You do the epic's work, and other tasks of it may run at the same time in other conversations.`,
+      epic.specName ? `Read its spec first, the page "${epic.specName}", with read_page. Ask the person only about choices the spec's Decisions leave open; make small choices yourself and write them in your hand-over note.` : "",
+      `If the work is code, it goes on the epic's branch, ${epicBranch(top.title, top.id)}. Make that branch from the repository's main branch if it does not exist yet. Work in a git worktree of your own, never in a folder another task may use at the same time: make it from the epic's branch with a branch of your own, open a pull request into the epic's branch, and merge it when its checks pass, before you finish the task.`,
+      card.areas.length > 0 ? `Change only these areas, so that you do not get in the way of the other tasks: ${card.areas.join(", ")}.` : "",
+      ...noteLines,
+      "",
+      "When the task is done and its \"Done when\" checks pass, call finish_task with a hand-over note for the tasks after it: what you built, where it is, how to use it, what they must call and must not change, and the small choices you made.",
+      "If you cannot finish it, for example because a check needs the work of a task that is not done yet, do not leave the card in Doing, where it keeps a place the epic needs: write why with comment_on_board_card, then give the card to the person with change_board_card.",
+    ].filter((line, index, all) => line !== "" || all[index - 1] !== "");
+  }
+
+  /** An epic's tree of cards, how many of its tasks are done, and the tasks that can start now. */
+  readEpic(groupId: string, cardId: string): KanbanEpicTree {
+    const top = this.cardRecord(groupId, cardId);
+    const epic = this.store.listKanbanEpics([top.id]).get(top.id);
+    if (!epic) throw new CatervasError(400, `"${top.title}" is not an epic. Make one with create_epic.`);
+    const board = this.board(groupId);
+    const byId = new Map(board.cards.map((card) => [card.id, card]));
+    const finished = finishedColumn(this.columns(groupId))?.id ?? null;
+    const done = (card: KanbanCardView) => card.columnId === finished;
+    const childrenOf = (id: string) => board.cards.filter((card) => card.parentId === id);
+    const waitsDone = (card: KanbanCardView) => card.waitsFor.every((wait) => wait.done);
+    const node = (card: KanbanCardView, aboveReady: boolean): KanbanEpicNode => {
+      const ready = aboveReady && waitsDone(card);
+      return { card, done: done(card), ready, children: childrenOf(card.id).map((child) => node(child, ready)) };
+    };
+    const tree = childrenOf(top.id).map((card) => node(card, true));
+    const leaves: KanbanEpicNode[] = [];
+    const walk = (each: KanbanEpicNode) => (each.children.length === 0 ? leaves.push(each) : each.children.forEach(walk));
+    tree.forEach(walk);
+    return {
+      card: byId.get(top.id)!,
+      tasks: { total: leaves.length, done: leaves.filter((leaf) => leaf.done).length },
+      tree,
+      readyNow: leaves.filter((leaf) => !leaf.done && leaf.ready && leaf.card.assignee === null).map((leaf) => leaf.card),
     };
   }
 
@@ -582,6 +900,11 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
       throw new CatervasError(400, `A board can hold at most ${KANBAN_LIMITS.cards.toLocaleString("en-US")} cards, sub-cards included. Delete finished ones to make room.`);
     }
     const parent = input.parentId ? this.parentFor(groupId, input.parentId, null) : null;
+    const waits = input.waitsFor && input.waitsFor.length > 0 ? this.waitsFor(groupId, input.waitsFor, null) : [];
+    // A new card can wait for neither its parent nor a card above it.
+    for (let at = parent; at; at = at.parentId ? (this.store.getKanbanCard(at.parentId) ?? null) : null) {
+      if (waits.some((wait) => wait.id === at!.id)) throw new CatervasError(400, `A card cannot wait for "${at.title}", the card it sits inside: "${at.title}" is done only when the cards inside it are.`);
+    }
     const columnId = input.columnId === undefined ? columns[0]!.id : this.column(groupId, input.columnId).id;
     const given = this.assignee(groupId, input.assignee ?? null);
     this.mayHandOut(groupId, given, by);
@@ -607,6 +930,10 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     );
     this.store.noteKanbanPerson(id, by === null ? person : null, true);
     if (parent) this.store.addKanbanHistory(parent.id, `added the sub-card "${title(input.title)}"`, by, by === null ? person : null);
+    if (waits.length > 0) {
+      guarded(() => this.store.setKanbanWaits(id, waits.map((wait) => wait.id)));
+      this.store.addKanbanHistory(id, `made it wait for ${waits.map((wait) => `"${wait.title}"`).join(", ")}`, by, by === null ? person : null);
+    }
     this.changed(groupId);
     const made = this.card(groupId, id);
     this.tellAboutGiving(groupId, made, null, by, true, continues, person);
@@ -637,6 +964,8 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     if (continues !== null) this.cardRecord(groupId, continues);
     const parentBefore = record.parentId ?? null;
     const parent = change.parentId === undefined ? undefined : change.parentId === null || change.parentId === "" ? null : this.parentFor(groupId, change.parentId, record);
+    const waitsBefore = this.store.listKanbanWaits([record.id]).get(record.id) ?? [];
+    const waits = change.waitsFor === undefined ? undefined : this.waitsFor(groupId, change.waitsFor, record);
     const next = {
       title: change.title === undefined ? record.title : title(change.title),
       description: change.description === undefined ? record.description : description(change.description),
@@ -650,10 +979,17 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     guarded(() => {
       this.store.updateKanbanCard(record.id, next, by);
       if (parent !== undefined && (parent?.id ?? null) !== parentBefore) this.store.setKanbanParent(record.id, parent?.id ?? null, by);
+      if (waits !== undefined) this.store.setKanbanWaits(record.id, waits.map((wait) => wait.id));
     });
     this.store.noteKanbanPerson(record.id, who);
     const names = this.memberNames(groupId);
     for (const line of changeLines(record, next, names)) this.store.addKanbanHistory(record.id, line, by, who);
+    if (waits !== undefined) {
+      const added = waits.filter((wait) => !waitsBefore.some((before) => before.id === wait.id));
+      const dropped = waitsBefore.filter((before) => !waits.some((wait) => wait.id === before.id));
+      if (added.length > 0) this.store.addKanbanHistory(record.id, `made it wait for ${added.map((wait) => `"${wait.title}"`).join(", ")}`, by, who);
+      if (dropped.length > 0) this.store.addKanbanHistory(record.id, `made it no longer wait for ${dropped.map((wait) => `"${wait.title}"`).join(", ")}`, by, who);
+    }
     if (parent !== undefined && (parent?.id ?? null) !== parentBefore) {
       const before = parentBefore ? this.store.getKanbanCard(parentBefore) : undefined;
       if (parent) {
@@ -667,6 +1003,8 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     this.changed(groupId);
     const changed = this.card(groupId, record.id);
     if (given !== record.assignee) this.tellAboutGiving(groupId, changed, record.assignee, by, false, continues, person);
+    // A task of a running epic given back frees its place for the next one.
+    if (given !== record.assignee && record.parentId) this.fillEpicOf(groupId, record.id);
     return changed;
   }
 
@@ -678,6 +1016,12 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
   moveCard(groupId: string, cardId: string, columnId: string, place: KanbanPlace | null, by: string | null, person: string | null = null): KanbanCardDetail {
     const record = this.cardRecord(groupId, cardId);
     const column = this.column(groupId, columnId);
+    // An agent finishes a task of an epic with a hand-over note, so that the tasks after it know what it built.
+    if (by !== null && by !== "Catervas" && record.parentId && column.id !== record.columnId && column.id === finishedColumn(this.columns(groupId))?.id) {
+      if (this.store.listKanbanSubCardsOf([record.id]).length === 0 && this.epicOf(groupId, record.id) && !this.store.listKanbanHandovers([record.id]).has(record.id)) {
+        throw new CatervasError(400, `"${record.title}" is a task of an epic. Finish it with finish_task and a hand-over note: what you built, where it is, how to use it, and the small choices you made.`);
+      }
+    }
     const size = (this.store.countKanbanTopCards(groupId).get(column.id) ?? 0) - (record.columnId === column.id && !record.parentId ? 1 : 0);
     let index: number;
     if (place === null) index = size;
@@ -695,20 +1039,29 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     if (column.id !== record.columnId) {
       const from = this.store.getKanbanColumn(record.columnId)?.name ?? "another column";
       this.store.addKanbanHistory(record.id, `moved it from ${from} to ${column.name}`, by, by === null ? person : null);
+      // Sub-cards, the tasks and parts of epics included, start no job: an epic moves many cards, and each run of a job
+      // spends the person's model.
       if (!record.parentId) this.emit("landed", { groupId, cardId: record.id, title: record.title, columnId: column.id, columnName: column.name, parentId: null, by });
     }
     // An ordinary card the person marked done, moved back out of the finished column, waits on them again.
     const marked = this.store.getKanbanAsk(record.id);
     if (marked?.kind === "none" && column.id !== record.columnId && finishedColumn(this.columns(groupId))?.id !== column.id) this.store.deleteKanbanAsk(record.id);
     this.changed(groupId);
+    if (column.id !== record.columnId && record.parentId) this.finishPartsOf(groupId, record.parentId, column.id);
+    if (column.id !== record.columnId && record.parentId) this.fillEpicOf(groupId, record.id);
     return this.card(groupId, record.id);
   }
 
   /** Delete a card, with its sub-cards. The dashboard says first how many sub-cards go with it. */
   removeCard(groupId: string, cardId: string, by: string | null = null, person: string | null = null): KanbanBoard {
     const record = this.cardRecord(groupId, cardId);
+    // The cards outside it that waited for it, or for a card under it, lose that wait, and their history says so.
+    const going = new Set([record.id, ...this.store.kanbanCardsUnder(record.id)]);
+    const lost = this.store.listKanbanWaiters([...going]).filter((wait) => !going.has(wait.cardId));
+    const titles = new Map([...going].map((id) => [id, this.store.getKanbanCard(id)?.title ?? id]));
     this.store.deleteKanbanCard(record.id);
     if (record.parentId) this.store.addKanbanHistory(record.parentId, `deleted the sub-card "${record.title}"`, by, by === null ? person : null);
+    for (const wait of lost) this.store.addKanbanHistory(wait.cardId, `deleted "${titles.get(wait.waitsFor)}", which it waited for`, by, by === null ? person : null);
     this.changed(groupId);
     return this.boardPage(groupId);
   }
@@ -1009,11 +1362,16 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
     const giver = by === null ? personWords : by;
     if (card.assignee?.kind === "agent" && card.assignee.id !== before && card.assignee.name !== by) {
       if (!rules.tellAssignee) return;
+      // A task of an epic is finished with finish_task, which its own lines say, so the usual last step is left out.
+      const epicWords = this.epicTaskWords(groupId, card);
       const words = [
         `${giver} gave you a card on the workspace's board: ${facts}`,
         ...description,
         "",
-        "Read it in full with read_board_card. Move it to Doing with move_board_card when you start, write what you did or what you need on it with comment_on_board_card, and move it to Done when it is finished.",
+        epicWords.length > 0
+          ? "Read it in full with read_board_card. Move it to Doing with move_board_card when you start, and write what you did or what you need on it with comment_on_board_card."
+          : "Read it in full with read_board_card. Move it to Doing with move_board_card when you start, write what you did or what you need on it with comment_on_board_card, and move it to Done when it is finished.",
+        ...epicWords,
       ];
       this.notices.tellAboutCard(groupId, card.assignee.id, words.join("\n"), `Card "${card.title}" was given to ${card.assignee.name}.`, {
         cardId: card.id,
@@ -1096,6 +1454,47 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
    * agent asked or made has one: that agent while it is in the workspace, or else the workspace's agent, so that an
    * answer never goes to nobody because the agent that asked has left.
    */
+  /** Cards with the cards each waits for, and whether each of those is in the board's finished column. */
+  private withWaits<T extends KanbanCardView>(columns: KanbanColumnRecord[], cards: T[]): T[] {
+    const ids = cards.map((card) => card.id);
+    const waits = this.store.listKanbanWaits(ids);
+    // Epics are cards of the board, so only those are looked up.
+    const epics = this.store.listKanbanEpics(cards.filter((card) => !card.parentId).map((card) => card.id));
+    if (waits.size === 0 && epics.size === 0) return cards;
+    const finished = finishedColumn(columns)?.id ?? null;
+    return cards.map((card) => {
+      const list = waits.get(card.id);
+      const epic = epics.get(card.id);
+      if (!list && !epic) return card;
+      return {
+        ...card,
+        ...(list && { waitsFor: list.map((wait) => ({ id: wait.id, title: wait.title, done: wait.columnId === finished })) }),
+        ...(epic && { epic: epicView(epic) }),
+      };
+    });
+  }
+
+  /**
+   * The cards a card is to wait for, checked in plain words: cards of this workspace, not the card itself, not a card
+   * above or under it (a card's parent is done only when the card is, so the wait could never end), and no circle.
+   * The database checks the workspace, the card itself and the circle again.
+   */
+  private waitsFor(groupId: string, ids: string[], card: KanbanCardRecord | null): KanbanCardRecord[] {
+    const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+    if (unique.length > KANBAN_LIMITS.waits) throw new CatervasError(400, `A card can wait for at most ${KANBAN_LIMITS.waits} cards.`);
+    const above = new Set<string>();
+    const under = new Set<string>(card ? this.store.kanbanCardsUnder(card.id) : []);
+    for (let at = card; at?.parentId; at = this.store.getKanbanCard(at.parentId) ?? null) above.add(at.parentId);
+    return unique.map((id) => {
+      const other = this.store.getKanbanCard(id);
+      if (!other || other.groupId !== groupId) throw new CatervasError(404, `There is no card with the id "${id}" on this board to wait for.`);
+      if (card && other.id === card.id) throw new CatervasError(400, "A card cannot wait for itself.");
+      if (above.has(other.id)) throw new CatervasError(400, `"${card!.title}" sits inside "${other.title}", so it cannot wait for it: "${other.title}" is done only when the cards inside it are.`);
+      if (under.has(other.id)) throw new CatervasError(400, `"${other.title}" sits inside "${card!.title}", so "${card!.title}" cannot wait for it. Its sub-cards are part of its own work.`);
+      return other;
+    });
+  }
+
   private withHearer<T extends KanbanCardView>(groupId: string, card: T): T {
     if (card.assignee?.kind === "agent") return card;
     const asked = card.ask?.askedBy ?? null;
@@ -1165,16 +1564,31 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
 
   /**
    * The card a card is to sit inside, checked against the rules of sub-cards, in plain words: it is a card of this
-   * workspace, not a sub-card itself, not the card itself, and the card going in holds no sub-cards of its own. The
-   * database checks the same again.
+   * workspace, not the card itself and not one of the card's own sub-cards, and the deepest card under the card
+   * stays within KANBAN_LIMITS.levels. The database checks the same again.
    */
   private parentFor(groupId: string, parentId: string, card: KanbanCardRecord | null): KanbanCardRecord {
     const parent = this.store.getKanbanCard(parentId);
     if (!parent || parent.groupId !== groupId) throw new CatervasError(404, `There is no card with the id "${parentId}" on this board to put it inside.`);
     if (card && parent.id === card.id) throw new CatervasError(400, "A card cannot sit inside itself.");
-    if (parent.parentId) throw new CatervasError(400, `"${parent.title}" is itself a sub-card, and sub-cards cannot hold sub-cards of their own. Put it inside "${this.store.getKanbanCard(parent.parentId)?.title ?? "its card"}" instead.`);
-    if (card && this.store.kanbanHasSubCards(card.id)) {
-      throw new CatervasError(400, `"${card.title}" holds sub-cards, so it cannot go inside another card. Take its sub-cards out first.`);
+    if (card && this.store.listKanbanEpics([card.id]).has(card.id)) throw new CatervasError(400, `"${card.title}" is an epic, and an epic is always a card of the board.`);
+    if (card && this.store.kanbanCardsUnder(card.id).includes(parent.id)) {
+      throw new CatervasError(400, `"${parent.title}" sits inside "${card.title}", so "${card.title}" cannot go inside it. A card cannot sit inside one of its own sub-cards.`);
+    }
+    const level = this.store.kanbanCardLevel(parent.id);
+    const depth = card ? this.store.kanbanCardDepth(card.id) : 1;
+    if (level + depth > KANBAN_LIMITS.levels) {
+      if (level >= KANBAN_LIMITS.levels) {
+        const above = parent.parentId ? this.store.getKanbanCard(parent.parentId) : undefined;
+        throw new CatervasError(
+          400,
+          `"${parent.title}" is already on the third level, and cards go three levels deep at most: a card, its sub-cards and their sub-cards. Put it inside "${above?.title ?? "its card"}" instead.`,
+        );
+      }
+      throw new CatervasError(
+        400,
+        `"${card!.title}" holds sub-cards, and inside "${parent.title}" they would sit deeper than the third level. Cards go three levels deep at most: a card, its sub-cards and their sub-cards.`,
+      );
     }
     return parent;
   }
@@ -1219,14 +1633,26 @@ export class Kanban extends EventEmitter<{ changed: [groupId: string]; landed: [
 /** Cards in the board's order: by column, then from the top of each column; each card's sub-cards right after it, in their own order. */
 function inBoardOrder(records: KanbanCardRecord[], columns: KanbanColumnRecord[]): KanbanCardRecord[] {
   const place = new Map(columns.map((column) => [column.id, column.position]));
-  const parentPlace = new Map(records.map((record) => [record.id, record]));
-  const key = (record: KanbanCardRecord) => {
-    const top = record.parentId ? (parentPlace.get(record.parentId) ?? record) : record;
-    return [place.get(top.columnId) ?? 0, top.position, record.parentId ? 1 : 0, record.parentId ? record.position : 0] as const;
+  const byId = new Map(records.map((record) => [record.id, record]));
+  // A card's place is the path from its card of the board down to it: the column, then each card's place and id on
+  // the way. A card therefore comes right before its sub-cards, and each sub-card right before its own.
+  const key = (record: KanbanCardRecord): (number | string)[] => {
+    const chain = [record];
+    for (let at = record; at.parentId && byId.has(at.parentId) && chain.length < 8; ) {
+      at = byId.get(at.parentId)!;
+      chain.unshift(at);
+    }
+    return [place.get(chain[0]!.columnId) ?? 0, ...chain.flatMap((card) => [card.position, card.id])];
   };
+  const keys = new Map(records.map((record) => [record.id, key(record)]));
   return [...records].sort((a, b) => {
-    const [ka, kb] = [key(a), key(b)];
-    return ka[0] - kb[0] || ka[1] - kb[1] || (ka[1] === kb[1] && a.parentId !== b.parentId ? (a.parentId ?? a.id).localeCompare(b.parentId ?? b.id) : 0) || ka[2] - kb[2] || ka[3] - kb[3];
+    const [ka, kb] = [keys.get(a.id)!, keys.get(b.id)!];
+    for (let i = 0; i < Math.min(ka.length, kb.length); i++) {
+      const [x, y] = [ka[i]!, kb[i]!];
+      const order = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
+      if (order !== 0) return order;
+    }
+    return ka.length - kb.length;
   });
 }
 
@@ -1288,6 +1714,8 @@ function view(
     startDate: record.startDate ?? null,
     priority: record.priority ?? null,
     subCards: subCards ?? null,
+    waitsFor: [],
+    epic: null,
     fileCount,
     ask: ask ? askView(ask) : null,
     answerGoesTo: null,
@@ -1361,7 +1789,7 @@ function guarded(work: () => void): void {
     work();
   } catch (error) {
     const message = (error as Error).message ?? "";
-    const rule = ["A sub-card must sit inside", "A sub-card cannot hold", "A card cannot sit inside itself", "A card that holds sub-cards"].find((words) => message.includes(words));
+    const rule = ["A sub-card must sit inside", "A sub-card cannot hold", "A card cannot sit inside", "A card that holds sub-cards", "Cards go three levels deep", "A card cannot wait", "A card can only wait", "Cards cannot wait", "An epic is a card"].find((words) => message.includes(words));
     if (rule) throw new CatervasError(400, message.slice(message.indexOf(rule)));
     throw error;
   }
@@ -1474,4 +1902,108 @@ function labels(values: string[]): string[] {
   }
   if (clean.length > KANBAN_LIMITS.labels) throw new CatervasError(400, `A card can have at most ${KANBAN_LIMITS.labels} labels.`);
   return clean;
+}
+
+function epicView(epic: KanbanEpicRecord): KanbanEpicView {
+  return { state: epic.state, specPage: epic.specPage ? { id: epic.specPage, name: epic.specName ?? "" } : null, agentId: epic.agentId };
+}
+
+/** The title of the last part of every epic. */
+export const EPIC_FINAL_CHECK = "Check the whole product";
+
+/**
+ * The cards of a new epic, checked against its rules in plain words, in the order they are to be made, parts first,
+ * with the part "Check the whole product" added at the end when the agent left it out. A part sits directly in the
+ * epic; a task sits in a part. Every card that holds no cards needs "done when" checks. Waits name keys of the same
+ * epic, never the card itself or a card above or under it, and never form a circle, counting that a wait for a part
+ * is a wait for every task inside it.
+ */
+export function checkEpicPlan(cards: NewEpicCard[]): NewEpicCard[] {
+  if (cards.length === 0) throw new CatervasError(400, "An epic needs its parts and tasks in \"cards\".");
+  if (cards.length > KANBAN_LIMITS.epicCards) throw new CatervasError(400, `An epic can be made with at most ${KANBAN_LIMITS.epicCards} cards. Make a smaller epic, or a second one.`);
+  const byKey = new Map<string, NewEpicCard>();
+  for (const card of cards) {
+    if (!card.key) throw new CatervasError(400, `The card "${card.title}" has no "key". Give every card a short key of your own, such as "db-schema".`);
+    if (byKey.has(card.key)) throw new CatervasError(400, `Two cards have the key "${card.key}". Each key must be different.`);
+    if (!card.title?.trim()) throw new CatervasError(400, `The card "${card.key}" has no title.`);
+    byKey.set(card.key, card);
+  }
+  for (const card of cards) {
+    if (!card.parent) continue;
+    const parent = byKey.get(card.parent);
+    if (!parent) throw new CatervasError(400, `The card "${card.key}" names the part "${card.parent}", but no card has that key.`);
+    if (parent.parent) {
+      throw new CatervasError(400, `The card "${card.key}" sits in "${card.parent}", which is itself a task. An epic has three levels: the epic, its parts and their tasks. Put "${card.key}" in "${parent.parent}" instead.`);
+    }
+  }
+  const hasChildren = new Set(cards.filter((card) => card.parent).map((card) => card.parent!));
+  for (const card of cards) {
+    if (hasChildren.has(card.key)) continue;
+    if (!(card.doneWhen ?? []).some((check) => check.trim())) {
+      throw new CatervasError(400, `The card "${card.key}" holds no tasks, so it is a task itself and needs "done_when": one to three checks anyone can test, such as "npm test passes and /signup saves a user".`);
+    }
+  }
+  const above = (card: NewEpicCard) => (card.parent ? [card.parent] : []);
+  for (const card of cards) {
+    for (const key of card.waitsFor ?? []) {
+      const other = byKey.get(key);
+      if (!other) throw new CatervasError(400, `The card "${card.key}" waits for "${key}", but no card has that key. A card can only wait for cards of the same epic.`);
+      if (key === card.key) throw new CatervasError(400, `The card "${card.key}" waits for itself.`);
+      if (above(card).includes(key)) throw new CatervasError(400, `The card "${card.key}" waits for "${key}", the part it sits in. A part is done only when its tasks are, so that wait could never end.`);
+      if (other.parent === card.key) throw new CatervasError(400, `The part "${card.key}" waits for "${key}", one of its own tasks. Its tasks are part of its own work.`);
+    }
+  }
+  // A circle of waits, with each part counted as all of its tasks.
+  const tasksOf = (key: string): string[] => (hasChildren.has(key) ? cards.filter((card) => card.parent === key).map((card) => card.key) : [key]);
+  const leaves = cards.filter((card) => !hasChildren.has(card.key));
+  const edges = new Map<string, string[]>();
+  for (const leaf of leaves) {
+    const waits = [...(leaf.waitsFor ?? []), ...(leaf.parent ? (byKey.get(leaf.parent)!.waitsFor ?? []) : [])];
+    edges.set(leaf.key, [...new Set(waits.flatMap(tasksOf))]);
+  }
+  const state = new Map<string, "open" | "closed">();
+  const visit = (key: string, path: string[]): void => {
+    state.set(key, "open");
+    for (const next of edges.get(key) ?? []) {
+      if (state.get(next) === "open") {
+        const circle = [...path.slice(path.indexOf(next)), key, next];
+        throw new CatervasError(400, `These cards wait for each other in a circle, so none of them could ever start: ${circle.join(" waits for ")}. Remove one of the waits.`);
+      }
+      if (!state.has(next)) visit(next, [...path, key]);
+    }
+    state.set(key, "closed");
+  };
+  for (const leaf of leaves) if (!state.has(leaf.key)) visit(leaf.key, []);
+  // Parts first, then tasks, each in the order given; then the final check, when the agent left it out.
+  const parts = cards.filter((card) => !card.parent);
+  const ordered = [...parts, ...cards.filter((card) => card.parent)];
+  if (!parts.some((card) => card.title.trim().toLowerCase() === EPIC_FINAL_CHECK.toLowerCase())) {
+    let key = "check-the-whole-product";
+    while (byKey.has(key)) key += "-1";
+    ordered.push({
+      key,
+      title: EPIC_FINAL_CHECK,
+      description: "Follow the finished check on the spec page from start to end, on the newest version of the product. Write on this card each step and whether it passed.",
+      doneWhen: ["Every step of the finished check on the spec page passes", "A comment on this card lists each step and whether it passed"],
+      waitsFor: parts.map((card) => card.key),
+    });
+  }
+  return ordered;
+}
+
+/** An area as Catervas compares it: trimmed, with no "./" before it and no "/" after it. */
+function cleanArea(area: string): string {
+  return area.trim().replace(/^\.\//, "").replace(/\/+$/, "").slice(0, 200);
+}
+
+/** Whether two areas overlap: the same, or one a folder that holds the other. */
+export function areasOverlap(a: string, b: string): boolean {
+  const [x, y] = [cleanArea(a).toLowerCase(), cleanArea(b).toLowerCase()];
+  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+}
+
+/** The name of an epic's branch: "epic-", a short form of its title, and the end of its id. */
+export function epicBranch(title: string, cardId: string): string {
+  const words = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40).replace(/-$/, "");
+  return `epic-${words || "work"}-${cardId.slice(-6)}`;
 }

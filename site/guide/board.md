@@ -95,7 +95,46 @@ A card can hold smaller cards inside it, called **sub-cards**, for the steps of 
 - **To open a sub-card**, press its title. It opens in the same window, and the path at the top names the card that holds it.
 - **To put an existing card inside another**, open it and choose the card under **Put inside**. This list shows the cards on the pages that the board shows. To remove a sub-card from its card, open it and press **Make it a card of the board**. Its comments and history stay with it.
 
-Sub-cards go one level deep. A sub-card cannot hold sub-cards of its own, and a card that holds sub-cards cannot go inside another card. Catervas keeps every sub-card together with its card, so the two always stay in the same workspace.
+A sub-card can hold sub-cards of its own, so cards go three levels deep: a card, its sub-cards and their sub-cards. Open a sub-card and add sub-cards to it in the same way. A card cannot go inside one of its own sub-cards. Catervas keeps every sub-card together with its card, so they always stay in the same workspace. When you delete or move a card, every card under it goes with it.
+
+## Cards that wait for other cards
+
+A card can wait for other cards, when its work needs their result first. For example, a booking page waits for the card that makes the database.
+
+- **To make a card wait**, open it and choose a card under **Waits for**. Choose again to add more.
+- **To stop waiting for a card**, press the cross beside its name.
+
+The card shows a tick beside each card it waits for that is done. When every one is in Done, the card says it is ready. On the board, a card that still waits shows **Waiting**.
+
+A card cannot wait for itself, for the card it sits inside, or for its own sub-cards. Cards cannot wait for each other in a circle, such as A waits for B and B waits for A. When you delete a card, the cards that waited for it stop waiting, and their history says so.
+
+## Epics: a whole project on one card
+
+An **epic** is one card that holds a whole project, so that when every card inside it is done, the product works. Ask an agent to build a project from scratch, and it makes the epic for you:
+
+1. Describe what you want in a few sentences.
+2. Answer the questions the agent asks on **Waiting on you**.
+3. Read the spec page that the agent writes, and change it if you want.
+4. Read the epic on the board. It shows a mountain symbol and **Draft**.
+5. Start the epic, as the next section says.
+
+Inside the epic are its **parts**, such as "Sign-in" or "Payments", and inside each part are its **tasks**. Each task says how to check that it is done, under **Done when**. Cards wait for the cards whose result they need. The last part, **Check the whole product**, waits for every other part and follows the check at the end of the spec.
+
+### Starting an epic
+
+Nothing happens while the epic is a draft. To start it:
+
+1. Open the epic.
+2. Choose the agent that does its work, at the top of the window.
+3. Press **Start**.
+
+One agent does all the work of an epic. Catervas gives that agent each task that is ready, which opens a conversation for the task. The agent works on two tasks at most at the same time, and never on two tasks that change the same area, such as the same folder. When a task is done, the next ready task starts.
+
+When an agent finishes a task, it writes a **hand-over note**: what it built, where it is and how to use it. The note shows on the task's card, and the tasks that waited for it read it first. If the work is code, every task goes on the epic's own branch, and the last part checks the whole product there.
+
+To stop the epic for a while, press **Pause**. The tasks that run finish, and no new task starts until you press **Start again**. A question from a task waits for you on **Waiting on you**, and only the tasks that wait for that task stop.
+
+When every task of a part is in Done, Catervas moves the part to Done. When every part is in Done, the epic is done too. The card window of an epic has a link to its spec page.
 
 A board holds up to 10,000 cards, sub-cards included.
 

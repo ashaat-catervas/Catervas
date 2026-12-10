@@ -76,8 +76,10 @@ describe("a workspace's object", () => {
     const read = (await call("GET", `/api/groups/${id}/kanban/cards/${parent.id}`)).body!;
     expect(read.subCardList.map((each: { title: string }) => each.title)).toEqual(["Write the post"]);
     expect(read.history.map((line: { what: string }) => line.what)).toEqual([`added the sub-card "Write the post"`]);
-    // No second level.
-    expect((await call("POST", `/api/groups/${id}/kanban/cards`, { title: "Too deep", parentId: sub.body!.id })).status).toBe(400);
+    // A third level, but no fourth.
+    const third = await call("POST", `/api/groups/${id}/kanban/cards`, { title: "Pick the photo", parentId: sub.body!.id });
+    expect(third.status).toBe(201);
+    expect((await call("POST", `/api/groups/${id}/kanban/cards`, { title: "Too deep", parentId: third.body!.id })).status).toBe(400);
     // The object's own database refuses what the code would have refused, written to it directly.
     const refusals = await runInDurableObject(stub, async (_instance, state) => {
       const tried = (sql: string, ...values: (string | number)[]) => {
@@ -92,15 +94,30 @@ describe("a workspace's object", () => {
       const inside = `INSERT INTO kanban_sub_cards (card_id, parent_id) VALUES (?, ?)`;
       tried(card, "kcard_raw1", "grp_elsewhere", parent.columnId);
       tried(card, "kcard_raw2", id, parent.columnId);
-      return {
+      tried(card, "kcard_raw3", id, parent.columnId);
+      tried(card, "kcard_raw4", id, parent.columnId);
+      tried(inside, "kcard_raw4", "kcard_raw3");
+      const wait = `INSERT INTO kanban_card_waits (card_id, waits_for) VALUES (?, ?)`;
+      tried(wait, "kcard_raw2", parent.id);
+      const waitCircle = tried(wait, parent.id, "kcard_raw2");
+      const refused = {
+        waitCircle,
         otherWorkspace: tried(inside, "kcard_raw1", parent.id),
-        secondLevel: tried(inside, "kcard_raw2", sub.body!.id),
+        fourthLevel: tried(inside, "kcard_raw2", third.body!.id),
         itself: tried(inside, parent.id, parent.id),
+        circle: tried(inside, parent.id, third.body!.id),
       };
+      // Deleting a card deletes the cards under it at every level, in the cloud's own storage too.
+      tried(`DELETE FROM kanban_cards WHERE id = ?`, "kcard_raw3");
+      const left = state.storage.sql.exec(`SELECT COUNT(*) AS n FROM kanban_cards WHERE id IN ('kcard_raw3', 'kcard_raw4')`).one().n;
+      return { ...refused, left };
     });
     expect(refusals.otherWorkspace).toContain("same workspace");
-    expect(refusals.secondLevel).toContain("cannot hold sub-cards");
+    expect(refusals.fourthLevel).toContain("three levels deep");
     expect(refusals.itself).toContain("inside itself");
+    expect(refusals.circle).toContain("one of its own sub-cards");
+    expect(refusals.left).toBe(0);
+    expect(refusals.waitCircle).toContain("in a circle");
     // A file attached to a card, sent as it is.
     const attached = await stub.fetch(`https://workspace/api/groups/${id}/kanban/cards/${parent.id}/files?name=notes.txt`, {
       method: "POST",

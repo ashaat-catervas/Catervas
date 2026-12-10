@@ -3435,6 +3435,8 @@ class Store {
       priority?: "urgent" | "high" | "normal" | "low" | null;
       /** The card to put it inside, or null to make a sub-card a card of the board. */
       parentId?: string | null;
+      /** The cards it waits for, by id; the list replaces the old one. */
+      waitsFor?: string[];
     },
   ): Promise<KanbanCardDetail | undefined> {
     const changed = await this.attempt(() => call<KanbanCardDetail>("PATCH", `/api/groups/${groupId}/kanban/cards/${cardId}`, change));
@@ -3447,6 +3449,20 @@ class Store {
    * shows it in its new place at once, and the board Catervas answers with replaces that guess a moment later.
    * Catervas is told the place beside a card shown, because the column on the disk holds cards this page never read.
    */
+  /** Start an epic, or start it again after a pause, with the one agent that does all its work. */
+  async startEpic(groupId: string, cardId: string, agentId: string): Promise<KanbanCardDetail | undefined> {
+    const started = await this.attempt(() => call<KanbanCardDetail>("POST", `/api/groups/${groupId}/kanban/cards/${cardId}/epic/start`, { agentId }));
+    if (started) await this.loadKanban(groupId);
+    return started;
+  }
+
+  /** Pause an epic: the tasks that run finish, and no new task starts. */
+  async pauseEpic(groupId: string, cardId: string): Promise<KanbanCardDetail | undefined> {
+    const paused = await this.attempt(() => call<KanbanCardDetail>("POST", `/api/groups/${groupId}/kanban/cards/${cardId}/epic/pause`, {}));
+    if (paused) await this.loadKanban(groupId);
+    return paused;
+  }
+
   async moveKanbanCard(groupId: string, cardId: string, columnId: string, place: ShownPlace): Promise<KanbanCardDetail | undefined> {
     const board = this.state.kanban[groupId];
     const where = board ? placeToSend(board, cardId, columnId, place) : place === "top" ? { index: 0 } : {};

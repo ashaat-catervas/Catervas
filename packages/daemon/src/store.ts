@@ -1504,6 +1504,112 @@ const MIGRATIONS: string[] = [
      created_at INTEGER NOT NULL,
      PRIMARY KEY (group_id, account_id)
    );`,
+  // Sub-cards inside sub-cards, for epics (owner, 9 December 2026): a card, its sub-cards and their sub-cards, three
+  // levels at most. Each card still stores only its parent. The rules of the step for sub-cards are made again:
+  // a parent may now be a sub-card, but the card must not end up inside one of its own sub-cards, and the deepest
+  // card under it must stay on the third level or above. Deleting a card and moving it to another workspace must
+  // reach every level. SQLite does not run a trigger again from inside itself while `recursive_triggers` is off, as it
+  // is here, so the old triggers reached one level only and left a third level behind. A delete now finds every card
+  // under the card with one recursive query. A move runs one level at a time, sub-cards and then theirs, because the
+  // rule `kanban_sub_card_stays` checks each sub-card against its parent, which must have moved first. Each trigger is
+  // dropped and made again, so that the step can be applied twice safely.
+  `DROP TRIGGER IF EXISTS kanban_sub_card_made;
+   CREATE TRIGGER kanban_sub_card_made BEFORE INSERT ON kanban_sub_cards
+   BEGIN
+     SELECT RAISE(ABORT, 'A card cannot sit inside itself.') WHERE NEW.parent_id = NEW.card_id;
+     SELECT RAISE(ABORT, 'A sub-card must sit inside a card of the same workspace.')
+       WHERE NOT EXISTS (SELECT 1 FROM kanban_cards c JOIN kanban_cards p ON p.group_id = c.group_id WHERE c.id = NEW.card_id AND p.id = NEW.parent_id);
+     SELECT RAISE(ABORT, 'A card cannot sit inside one of its own sub-cards.')
+       WHERE NEW.card_id IN (WITH RECURSIVE up(id) AS (SELECT NEW.parent_id UNION SELECT s.parent_id FROM kanban_sub_cards s JOIN up ON s.card_id = up.id) SELECT id FROM up);
+     SELECT RAISE(ABORT, 'Cards go three levels deep at most: a card, its sub-cards and their sub-cards.')
+       WHERE (WITH RECURSIVE up(id, n) AS (SELECT NEW.parent_id, 1 UNION ALL SELECT s.parent_id, up.n + 1 FROM kanban_sub_cards s JOIN up ON s.card_id = up.id WHERE up.n < 8) SELECT MAX(n) FROM up)
+           + (WITH RECURSIVE down(id, n) AS (SELECT NEW.card_id, 1 UNION ALL SELECT s.card_id, down.n + 1 FROM kanban_sub_cards s JOIN down ON s.parent_id = down.id WHERE down.n < 8) SELECT MAX(n) FROM down) > 3;
+   END;
+   DROP TRIGGER IF EXISTS kanban_sub_card_changed;
+   CREATE TRIGGER kanban_sub_card_changed BEFORE UPDATE ON kanban_sub_cards
+   BEGIN
+     SELECT RAISE(ABORT, 'A card cannot sit inside itself.') WHERE NEW.parent_id = NEW.card_id;
+     SELECT RAISE(ABORT, 'A sub-card must sit inside a card of the same workspace.')
+       WHERE NOT EXISTS (SELECT 1 FROM kanban_cards c JOIN kanban_cards p ON p.group_id = c.group_id WHERE c.id = NEW.card_id AND p.id = NEW.parent_id);
+     SELECT RAISE(ABORT, 'A card cannot sit inside one of its own sub-cards.')
+       WHERE NEW.card_id IN (WITH RECURSIVE up(id) AS (SELECT NEW.parent_id UNION SELECT s.parent_id FROM kanban_sub_cards s JOIN up ON s.card_id = up.id) SELECT id FROM up);
+     SELECT RAISE(ABORT, 'Cards go three levels deep at most: a card, its sub-cards and their sub-cards.')
+       WHERE (WITH RECURSIVE up(id, n) AS (SELECT NEW.parent_id, 1 UNION ALL SELECT s.parent_id, up.n + 1 FROM kanban_sub_cards s JOIN up ON s.card_id = up.id WHERE up.n < 8) SELECT MAX(n) FROM up)
+           + (WITH RECURSIVE down(id, n) AS (SELECT NEW.card_id, 1 UNION ALL SELECT s.card_id, down.n + 1 FROM kanban_sub_cards s JOIN down ON s.parent_id = down.id WHERE down.n < 8) SELECT MAX(n) FROM down) > 3;
+   END;
+   DROP TRIGGER IF EXISTS kanban_sub_cards_deleted;
+   CREATE TRIGGER kanban_sub_cards_deleted BEFORE DELETE ON kanban_cards
+   BEGIN
+     DELETE FROM kanban_cards WHERE id IN (
+       WITH RECURSIVE down(id) AS (SELECT card_id FROM kanban_sub_cards WHERE parent_id = OLD.id UNION SELECT s.card_id FROM kanban_sub_cards s JOIN down ON s.parent_id = down.id)
+       SELECT id FROM down
+     );
+   END;
+   DROP TRIGGER IF EXISTS kanban_sub_cards_follow;
+   CREATE TRIGGER kanban_sub_cards_follow AFTER UPDATE OF group_id ON kanban_cards WHEN NEW.group_id <> OLD.group_id
+   BEGIN
+     UPDATE kanban_cards SET group_id = NEW.group_id WHERE id IN (SELECT card_id FROM kanban_sub_cards WHERE parent_id = NEW.id);
+     UPDATE kanban_cards SET group_id = NEW.group_id
+       WHERE id IN (SELECT b.card_id FROM kanban_sub_cards a JOIN kanban_sub_cards b ON b.parent_id = a.card_id WHERE a.parent_id = NEW.id);
+   END;`,
+  // Cards that wait for other cards, for epics (owner, 9 December 2026): one row for each card a card waits for. A
+  // card is ready when every card it waits for is in the board's finished column. The database refuses a wait for
+  // the card itself, a wait for a card of another workspace and a circle of waits, such as A waits for B and B for
+  // A. Deleting either card deletes the row.
+  `CREATE TABLE IF NOT EXISTS kanban_card_waits (
+     card_id TEXT NOT NULL REFERENCES kanban_cards(id) ON DELETE CASCADE,
+     waits_for TEXT NOT NULL REFERENCES kanban_cards(id) ON DELETE CASCADE,
+     PRIMARY KEY (card_id, waits_for)
+   );
+   CREATE INDEX IF NOT EXISTS kanban_card_waits_for ON kanban_card_waits(waits_for);
+   CREATE TRIGGER IF NOT EXISTS kanban_card_wait_made BEFORE INSERT ON kanban_card_waits
+   BEGIN
+     SELECT RAISE(ABORT, 'A card cannot wait for itself.') WHERE NEW.waits_for = NEW.card_id;
+     SELECT RAISE(ABORT, 'A card can only wait for a card of the same workspace.')
+       WHERE NOT EXISTS (SELECT 1 FROM kanban_cards c JOIN kanban_cards w ON w.group_id = c.group_id WHERE c.id = NEW.card_id AND w.id = NEW.waits_for);
+     SELECT RAISE(ABORT, 'Cards cannot wait for each other in a circle.')
+       WHERE NEW.card_id IN (WITH RECURSIVE ahead(id) AS (SELECT NEW.waits_for UNION SELECT w.waits_for FROM kanban_card_waits w JOIN ahead ON w.card_id = ahead.id) SELECT id FROM ahead);
+   END;`,
+  // Epics (owner, 9 December 2026): a card of the board that holds a whole project, its parts and their tasks, linked
+  // to the page of its spec. Its state is draft until the person starts it, then running, paused or done. One agent
+  // does all its work (owner, 9 December 2026); agent_id is that agent once the person chose it. spec_name keeps the
+  // page's name, so the card can still say it if the page is deleted. An epic is always a card of the board: the
+  // database refuses one that is a sub-card, and refuses to put an epic inside another card.
+  `CREATE TABLE IF NOT EXISTS kanban_epics (
+     card_id TEXT PRIMARY KEY REFERENCES kanban_cards(id) ON DELETE CASCADE,
+     spec_page TEXT,
+     spec_name TEXT,
+     state TEXT NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'running', 'paused', 'done')),
+     agent_id TEXT,
+     created_at INTEGER NOT NULL
+   );
+   CREATE TRIGGER IF NOT EXISTS kanban_epic_made BEFORE INSERT ON kanban_epics
+   BEGIN
+     SELECT RAISE(ABORT, 'An epic is a card of the board, not a sub-card.') WHERE EXISTS (SELECT 1 FROM kanban_sub_cards WHERE card_id = NEW.card_id);
+   END;
+   CREATE TRIGGER IF NOT EXISTS kanban_epic_stays BEFORE INSERT ON kanban_sub_cards
+   BEGIN
+     SELECT RAISE(ABORT, 'An epic is a card of the board, not a sub-card.') WHERE EXISTS (SELECT 1 FROM kanban_epics WHERE card_id = NEW.card_id);
+   END;
+   CREATE TRIGGER IF NOT EXISTS kanban_epic_stays_changed BEFORE UPDATE ON kanban_sub_cards
+   BEGIN
+     SELECT RAISE(ABORT, 'An epic is a card of the board, not a sub-card.') WHERE EXISTS (SELECT 1 FROM kanban_epics WHERE card_id = NEW.card_id);
+   END;`,
+  // The run of an epic (owner, 9 December 2026). Areas are the folders, files or named pieces of the product a task
+  // changes: two tasks of an epic that share an area never run at the same time. A hand-over note is what an agent
+  // wrote when it finished a task: what it built, where, how to use it, and the small choices it made. The tasks that
+  // waited for it read the note in their first message.
+  `CREATE TABLE IF NOT EXISTS kanban_card_areas (
+     card_id TEXT NOT NULL REFERENCES kanban_cards(id) ON DELETE CASCADE,
+     area TEXT NOT NULL,
+     PRIMARY KEY (card_id, area)
+   );
+   CREATE TABLE IF NOT EXISTS kanban_card_handovers (
+     card_id TEXT PRIMARY KEY REFERENCES kanban_cards(id) ON DELETE CASCADE,
+     note TEXT NOT NULL,
+     by_name TEXT,
+     at INTEGER NOT NULL
+   );`,
 ];
 
 /** The number of the step that turned each workspace's one design system into the first of a library, for its test. */
@@ -2424,6 +2530,10 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   design_systems_entries: "workspace",
   design_systems_comments: "workspace",
   kanban_sub_cards: "workspace",
+  kanban_card_waits: "workspace",
+  kanban_epics: "workspace",
+  kanban_card_areas: "workspace",
+  kanban_card_handovers: "workspace",
   page_blocks: "workspace",
   page_deleted: "workspace",
   page_filed: "workspace",

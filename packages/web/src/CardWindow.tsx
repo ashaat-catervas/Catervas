@@ -1,6 +1,10 @@
 import {
   ArrowRight,
   Check,
+  Hourglass,
+  Mountain,
+  Pause,
+  Play,
   ChevronDown,
   ChevronUp,
   CornerLeftUp,
@@ -19,7 +23,7 @@ import type { AgentView, GroupView, KanbanBoard, KanbanCardDetail, KanbanCardVie
 import type { CardWork } from "@catervas/core";
 import { askLabel } from "./AnswerCard";
 import { cardWorkHint, cardWorkStatus, pullRequestName, stepsDone } from "./cardWork";
-import { cardsIn, dueWords, finishedColumnOf, subCardsOf, timeline, today, type ShownPlace, type TimelineEntry } from "./kanbanBoard";
+import { CARD_LEVELS, cardLevel, cardsIn, cardsUnder, dueWords, finishedColumnOf, insideChoices, subCardsOf, timeline, waitChoices, epicStateWords, today, type ShownPlace, type TimelineEntry } from "./kanbanBoard";
 import { MoveCards } from "./MoveCards";
 import { PersonMark } from "./PersonMark";
 import { boardPeople, holderWords } from "./people";
@@ -64,9 +68,9 @@ function sizeWords(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** The words of a delete question: what goes with the card. */
-export function deleteWords(card: KanbanCardView): string {
-  const subs = card.subCards?.total ?? 0;
+/** The words of a delete question: what goes with the card, every card under it included when the board is given. */
+export function deleteWords(card: KanbanCardView, board?: KanbanBoard): string {
+  const subs = Math.max(card.subCards?.total ?? 0, board ? cardsUnder(board, card.id).length : 0);
   if (subs === 0) return "Its comments go with it.";
   return `Its ${subs === 1 ? "sub-card" : `${subs} sub-cards`} and all their comments go with it.`;
 }
@@ -105,6 +109,9 @@ export function CardWindow({
   const last = board.columns[board.columns.length - 1]!;
   const finished = finishedColumnOf(board) ?? last;
   const parent = card.parentId ? board.cards.find((each) => each.id === card.parentId) : undefined;
+  const grandparent = parent?.parentId ? board.cards.find((each) => each.id === parent.parentId) : undefined;
+  // Cards go three levels deep, so a card on the third level holds no sub-cards.
+  const level = detail?.level ?? cardLevel(board, card);
   // The cards the arrows step through: the card's column on the board, or its parent's sub-cards.
   const siblings = parent ? subCardsOf(board, parent.id) : cardsIn(board, card.columnId);
   const place = siblings.findIndex((each) => each.id === card.id);
@@ -140,7 +147,7 @@ export function CardWindow({
         ref={dialog}
         role="dialog"
         aria-modal="true"
-        aria-label={`${parent ? "Sub-card" : "Card"}: ${card.title}`}
+        aria-label={`${card.epic ? "Epic" : parent ? "Sub-card" : "Card"}: ${card.title}`}
         tabIndex={-1}
         className="sheet-in relative flex h-full w-full max-w-[1120px] flex-col overflow-hidden bg-panel shadow-[var(--shadow-pop)] focus:outline-none md:h-[min(90vh,880px)] md:rounded-xl md:border md:border-line"
       >
@@ -152,6 +159,14 @@ export function CardWindow({
             <span>Board</span>
             <span aria-hidden>/</span>
             <span className="truncate">{column?.name}</span>
+            {grandparent && (
+              <>
+                <span aria-hidden>/</span>
+                <button className="truncate rounded px-1 text-ink-2 underline-offset-2 hover:bg-hover hover:underline" onClick={() => onOpen(grandparent.id)}>
+                  {grandparent.title}
+                </button>
+              </>
+            )}
             {parent && (
               <>
                 <span aria-hidden>/</span>
@@ -196,7 +211,7 @@ export function CardWindow({
           </Button>
           <ConfirmButton
             confirmLabel={parent ? "Delete sub-card" : "Delete card"}
-            question={deleteWords(card)}
+            question={deleteWords(card, board)}
             onConfirm={() => {
               if (parent) onOpen(parent.id);
               else onClose();
@@ -231,7 +246,23 @@ export function CardWindow({
           {/* The card itself. */}
           <div className="min-h-0 space-y-5 px-5 py-4 md:overflow-y-auto md:px-8 md:py-6">
             <p className="flex items-center gap-2 text-[12px] text-ink-3">
-              <span className="rounded border border-line px-1.5 py-0.5 font-medium text-ink-2">{parent ? "Sub-card" : "Card"}</span>
+              {card.epic ? (
+                <>
+                  <span className="flex items-center gap-1 rounded border border-line px-1.5 py-0.5 font-medium text-ink-2">
+                    <Mountain size={12} aria-hidden />
+                    Epic
+                  </span>
+                  <span title="Where the epic stands">{epicStateWords(card.epic.state)}</span>
+                  {card.epic.specPage && (
+                    <button className="truncate rounded px-1 text-ink-2 underline underline-offset-2 hover:bg-hover" onClick={() => store.showItem(group.id, card.epic!.specPage!.id)}>
+                      Open spec: {card.epic.specPage.name}
+                    </button>
+                  )}
+                  <EpicRun group={group} card={card} members={members} onRead={setDetail} />
+                </>
+              ) : (
+                <span className="rounded border border-line px-1.5 py-0.5 font-medium text-ink-2">{parent ? "Sub-card" : "Card"}</span>
+              )}
               {card.subCards && (
                 <span className="flex items-center gap-1" title="Sub-cards">
                   <ListChecks size={13} aria-hidden />
@@ -351,6 +382,10 @@ export function CardWindow({
               <Field label={parent ? "Inside" : "Put inside"}>
                 <InsidePicker board={board} card={card} onChange={(parentId) => change({ parentId })} />
               </Field>
+
+              <Field label="Waits for">
+                <WaitsPicker board={board} card={detail ?? card} onOpen={onOpen} onChange={(waitsFor) => change({ waitsFor })} />
+              </Field>
             </dl>
 
             {agent && detail?.work && <CardWorkBox work={detail.work} />}
@@ -371,7 +406,14 @@ export function CardWindow({
 
             <Description groupId={group.id} card={card} onSave={(description) => change({ description })} />
 
-            {!parent && <SubCards group={group} board={board} card={card} finishedId={finished.id} onOpen={onOpen} onMove={onMove} youId={youId} />}
+            {detail?.handover && (
+              <section aria-label="Hand-over note" className="rounded-lg border border-line px-3 py-2.5 text-[13px]">
+                <h3 className="mb-1 text-[12px] font-semibold text-ink-2">Hand-over note{detail.handover.by ? ` from ${detail.handover.by}` : ""}</h3>
+                <p className="whitespace-pre-wrap">{detail.handover.note}</p>
+              </section>
+            )}
+
+            {level < CARD_LEVELS && <SubCards group={group} board={board} card={card} finishedId={finished.id} onOpen={onOpen} onMove={onMove} youId={youId} />}
 
             <Files groupId={group.id} card={card} detail={detail} onRead={setDetail} />
           </div>
@@ -491,7 +533,7 @@ function Labels({ labels, onChange }: { labels: string[]; onChange: (labels: str
 
 /**
  * The card a card sits inside. A sub-card names its card, with a way to make it a card of the board again. A card
- * with no sub-cards of its own can be put inside another card of the board; one that holds sub-cards cannot.
+ * of the board can be put inside another card, as long as it and the cards under it stay within three levels.
  */
 function InsidePicker({ board, card, onChange }: { board: KanbanBoard; card: KanbanCardView; onChange: (parentId: string | null) => void }) {
   if (card.parentId) {
@@ -501,8 +543,9 @@ function InsidePicker({ board, card, onChange }: { board: KanbanBoard; card: Kan
       </Button>
     );
   }
-  if (card.subCards) return <span className="text-[12px] text-ink-3">It holds sub-cards, so it stays on the board.</span>;
-  const choices = board.cards.filter((each) => each.parentId === null && each.id !== card.id);
+  if (card.epic) return <span className="text-[12px] text-ink-3">An epic always stays on the board.</span>;
+  const choices = insideChoices(board, card);
+  if (choices.length === 0 && card.subCards) return <span className="text-[12px] text-ink-3">Its sub-cards hold sub-cards of their own, so it stays on the board.</span>;
   return (
     <select aria-label="Put it inside another card" className={`${FIELD} h-8 w-full`} value="" onChange={(event) => event.target.value && onChange(event.target.value)}>
       <option value="">On the board</option>
@@ -512,6 +555,97 @@ function InsidePicker({ board, card, onChange }: { board: KanbanBoard; card: Kan
         </option>
       ))}
     </select>
+  );
+}
+
+/**
+ * Start and Pause for an epic. Start asks which one agent does all its work (owner, 9 December 2026), then gives it
+ * the ready tasks, at most two at the same time. Pause lets the tasks that run finish and starts no new one.
+ */
+function EpicRun({ group, card, members, onRead }: { group: GroupView; card: KanbanCardView; members: AgentView[]; onRead: (detail: KanbanCardDetail) => void }) {
+  const choices = members.filter((member) => !member.jobsOnly);
+  const [agentId, setAgentId] = useState(card.epic?.agentId ?? choices[0]?.id ?? "");
+  const state = card.epic?.state;
+  if (state === "running") {
+    const agent = members.find((member) => member.id === card.epic?.agentId);
+    return (
+      <span className="ml-auto flex items-center gap-2">
+        {agent && <span className="text-ink-2">{agent.name} does its work</span>}
+        <Button dense icon={<Pause size={13} aria-hidden />} onClick={() => void store.pauseEpic(group.id, card.id).then((read) => read && onRead(read))}>
+          Pause
+        </Button>
+      </span>
+    );
+  }
+  if (state !== "draft" && state !== "paused") return null;
+  if (choices.length === 0) return <span className="ml-auto text-ink-3">Add an agent to this workspace to start the epic.</span>;
+  return (
+    <span className="ml-auto flex items-center gap-2">
+      <select aria-label="The agent that does the epic's work" className={`${FIELD} h-7`} value={agentId} onChange={(event) => setAgentId(event.target.value)}>
+        {choices.map((member) => (
+          <option key={member.id} value={member.id}>
+            {member.name}
+          </option>
+        ))}
+      </select>
+      <Button dense icon={<Play size={13} aria-hidden />} onClick={() => agentId && void store.startEpic(group.id, card.id, agentId).then((read) => read && onRead(read))}>
+        {state === "paused" ? "Start again" : "Start"}
+      </Button>
+    </span>
+  );
+}
+
+/**
+ * The cards a card waits for: each with a tick when it is done, a link that opens it and a button that takes it off,
+ * and a list to add another. The card is ready when every card it waits for is done.
+ */
+function WaitsPicker({
+  board,
+  card,
+  onOpen,
+  onChange,
+}: {
+  board: KanbanBoard;
+  card: KanbanCardView;
+  onOpen: (cardId: string) => void;
+  onChange: (waitsFor: string[]) => void;
+}) {
+  const ids = card.waitsFor.map((wait) => wait.id);
+  const choices = waitChoices(board, card);
+  const open = card.waitsFor.filter((wait) => !wait.done).length;
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      {card.waitsFor.length > 0 && (
+        <span className={`flex items-center gap-1 text-[12px] ${open > 0 ? "text-ink-2" : "text-run-ink"}`}>
+          {open > 0 ? <Hourglass size={12} aria-hidden /> : <Check size={12} aria-hidden />}
+          {open > 0 ? `Waiting for ${open} of ${card.waitsFor.length}` : "Ready to start"}
+        </span>
+      )}
+      {card.waitsFor.map((wait) => (
+        <span key={wait.id} className="flex min-w-0 items-center gap-1.5 text-[13px]">
+          <span className={`flex size-4 shrink-0 items-center justify-center rounded-full border ${wait.done ? "border-run bg-run text-canvas" : "border-line-strong text-transparent"}`} aria-label={wait.done ? "Done" : "Not done"}>
+            <Check size={10} aria-hidden />
+          </span>
+          <button className="min-w-0 truncate text-left underline-offset-2 hover:underline" onClick={() => onOpen(wait.id)}>
+            {wait.title}
+          </button>
+          <button className="ml-auto shrink-0 rounded p-0.5 text-ink-3 hover:bg-hover hover:text-ink" aria-label={`Stop waiting for ${wait.title}`} onClick={() => onChange(ids.filter((id) => id !== wait.id))}>
+            <X size={12} aria-hidden />
+          </button>
+        </span>
+      ))}
+      {choices.length === 0 && card.waitsFor.length === 0 && <span className="text-[12px] text-ink-3">Nothing</span>}
+      {choices.length > 0 && (
+        <select aria-label="Make it wait for another card" className={`${FIELD} h-8 w-full`} value="" onChange={(event) => event.target.value && onChange([...ids, event.target.value])}>
+          <option value="">{card.waitsFor.length > 0 ? "Wait for another card" : "Nothing"}</option>
+          {choices.map((each) => (
+            <option key={each.id} value={each.id}>
+              {each.title}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
   );
 }
 

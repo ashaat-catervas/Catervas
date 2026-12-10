@@ -1,7 +1,7 @@
 import type { McpServerSpec } from "@catervas/core";
 import { CatervasError } from "../../daemon/src/errors.js";
 import { newId } from "../../daemon/src/names.js";
-import { ConnectorSignIn, type PendingSignIn, type PendingSignIns } from "../../daemon/src/oauth.js";
+import { ConnectorSignIn, DESCRIBED_RETURN_PATH, type PendingSignIn, type PendingSignIns } from "../../daemon/src/oauth.js";
 import { TOOLS_HOST, standInFor } from "./proxy.js";
 import { ObjectSecrets, ObjectVault } from "./vault.js";
 
@@ -442,7 +442,13 @@ export class AgentConnections {
         return entry ? [[name.slice(PENDING.length), entry] as [string, PendingSignIn]] : [];
       }),
     };
-    this.signIns = new ConnectorSignIn(secrets, () => this.redirect, { pending, fetch: this.send });
+    // A service that refuses to register Catervas for this agent's own address comes back to the one address listed
+    // in Catervas's published description instead (DESCRIBED_RETURN_PATH), as Vercel does.
+    this.signIns = new ConnectorSignIn(secrets, () => this.redirect, {
+      pending,
+      fetch: this.send,
+      describedReturn: () => new URL(DESCRIBED_RETURN_PATH, this.redirect).href,
+    });
     return this.signIns;
   }
 

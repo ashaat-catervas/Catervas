@@ -77,8 +77,16 @@ export class CardMoves {
     if (chosen.length === 0) throw new CatervasError(400, wholeBoard ? "This board has no cards to move." : "Choose the cards to move.");
     for (const id of chosen) if (!known.has(id)) throw new CatervasError(404, `There is no card with the id "${id}" on this board.`);
     const ids = new Set(chosen);
-    // A card goes with its sub-cards.
-    for (const card of all) if (card.parentId && ids.has(card.parentId)) ids.add(card.id);
+    // A card goes with its sub-cards, at every level: each pass adds the sub-cards of the cards found so far.
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const card of all) {
+        if (card.parentId && ids.has(card.parentId) && !ids.has(card.id)) {
+          ids.add(card.id);
+          grew = true;
+        }
+      }
+    }
     const list = [...ids];
     // An export only copies the cards, so a waiting change does not hold it back.
     const waiting = forExport ? [] : list.filter((id) => this.store.kanbanCardWaitsToAct(id));
@@ -101,6 +109,8 @@ export class CardMoves {
     const rows = this.store.packKanbanRows(list);
     // A sub-card moved without its card becomes an ordinary card, so its row naming the card is left out.
     rows.kanban_sub_cards = (rows.kanban_sub_cards ?? []).filter((row) => ids.has(row.parent_id as string));
+    // A wait for a card that stays behind is left out too, so a moved card waits only for cards that move with it.
+    rows.kanban_card_waits = (rows.kanban_card_waits ?? []).filter((row) => ids.has(row.waits_for as string));
     const used = new Set(records.map((card) => columnName.get(card.columnId)!));
     return {
       version: 1,

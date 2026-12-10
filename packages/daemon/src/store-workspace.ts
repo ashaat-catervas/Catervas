@@ -283,10 +283,32 @@ function inChunks<T>(ids: string[], query: (ids: string[], marks: string) => T[]
  * The tables that hold something of one card, by its id in "card_id", apart from its comments and files, which are
  * packed on their own. A card whose row in calendar_pending_writes or email_pending_sends waits is never moved.
  */
-export const KANBAN_CARD_TABLES = ["kanban_card_people", "kanban_card_asks", "kanban_card_extras", "kanban_card_history", "kanban_sub_cards"] as const;
+export const KANBAN_CARD_TABLES = ["kanban_card_people", "kanban_card_asks", "kanban_card_extras", "kanban_card_history", "kanban_sub_cards", "kanban_card_waits", "kanban_epics", "kanban_card_areas", "kanban_card_handovers"] as const;
 
 /** Every table a packed card's rows are written into. */
 const KANBAN_PACK_TABLES: ReadonlySet<string> = new Set<string>(["kanban_cards", "kanban_comments", "kanban_comment_people", "kanban_card_files", ...KANBAN_CARD_TABLES]);
+
+/** Where an epic stands: made and not started, running, paused by the person, or finished. */
+export type KanbanEpicState = "draft" | "running" | "paused" | "done";
+
+/** A card that is an epic: the page of its spec, its state and the one agent that does its work. */
+export interface KanbanEpicRecord {
+  cardId: string;
+  specPage: string | null;
+  specName: string | null;
+  state: KanbanEpicState;
+  agentId: string | null;
+  createdAt: number;
+}
+
+interface KanbanEpicRow {
+  card_id: string;
+  spec_page: string | null;
+  spec_name: string | null;
+  state: string;
+  agent_id: string | null;
+  created_at: number;
+}
 
 interface KanbanAskRow {
   card_id: string;
@@ -1480,6 +1502,123 @@ export class WorkspaceData {
     return this.db.prepare(`SELECT 1 AS one FROM kanban_sub_cards WHERE parent_id = ? LIMIT 1`).get(cardId) !== undefined;
   }
 
+  /** A card's level: 1 for a card of the board, 2 for its sub-card, 3 for a sub-card of that. */
+  kanbanCardLevel(cardId: string): number {
+    const row = this.db
+      .prepare(
+        `WITH RECURSIVE up(id, n) AS (SELECT ?, 1 UNION ALL SELECT s.parent_id, up.n + 1 FROM kanban_sub_cards s JOIN up ON s.card_id = up.id WHERE up.n < 8)
+         SELECT MAX(n) AS n FROM up`,
+      )
+      .get(cardId) as { n: number };
+    return row.n;
+  }
+
+  /** Every card under a card, at every level, its sub-cards first. */
+  kanbanCardsUnder(cardId: string): string[] {
+    return (
+      this.db
+        .prepare(
+          `WITH RECURSIVE down(id, n) AS (SELECT card_id, 1 FROM kanban_sub_cards WHERE parent_id = ? UNION ALL SELECT s.card_id, down.n + 1 FROM kanban_sub_cards s JOIN down ON s.parent_id = down.id WHERE down.n < 8)
+           SELECT id FROM down ORDER BY n`,
+        )
+        .all(cardId) as { id: string }[]
+    ).map((row) => row.id);
+  }
+
+  /** How many levels a card and the cards under it take: 1 for a card with no sub-cards, 2 when its sub-cards hold none, and so on. */
+  kanbanCardDepth(cardId: string): number {
+    const row = this.db
+      .prepare(
+        `WITH RECURSIVE down(id, n) AS (SELECT ?, 1 UNION ALL SELECT s.card_id, down.n + 1 FROM kanban_sub_cards s JOIN down ON s.parent_id = down.id WHERE down.n < 8)
+         SELECT MAX(n) AS n FROM down`,
+      )
+      .get(cardId) as { n: number };
+    return row.n;
+  }
+
+  /** Make a card an epic, in its first state, draft. */
+  insertKanbanEpic(cardId: string, specPage: string | null, specName: string | null): void {
+    this.db.prepare(`INSERT INTO kanban_epics (card_id, spec_page, spec_name, state, agent_id, created_at) VALUES (?, ?, ?, 'draft', NULL, ?)`).run(cardId, specPage, specName, Date.now());
+  }
+
+  /** For some cards, the epic each is, when it is one. */
+  listKanbanEpics(cardIds: string[]): Map<string, KanbanEpicRecord> {
+    const epics = new Map<string, KanbanEpicRecord>();
+    for (const row of inChunks(cardIds, (ids, marks) => this.db.prepare(`SELECT * FROM kanban_epics WHERE card_id IN (${marks})`).all(...ids) as KanbanEpicRow[])) {
+      epics.set(row.card_id, { cardId: row.card_id, specPage: row.spec_page, specName: row.spec_name, state: row.state as KanbanEpicState, agentId: row.agent_id, createdAt: row.created_at });
+    }
+    return epics;
+  }
+
+  /** Change an epic's state, and with `agentId`, the agent that does its work. */
+  setKanbanEpicState(cardId: string, state: KanbanEpicState, agentId?: string | null): void {
+    if (agentId === undefined) this.db.prepare(`UPDATE kanban_epics SET state = ? WHERE card_id = ?`).run(state, cardId);
+    else this.db.prepare(`UPDATE kanban_epics SET state = ?, agent_id = ? WHERE card_id = ?`).run(state, agentId, cardId);
+  }
+
+  /** For some cards, the areas each changes, in their order. */
+  listKanbanAreas(cardIds: string[]): Map<string, string[]> {
+    const areas = new Map<string, string[]>();
+    for (const row of inChunks(cardIds, (ids, marks) => this.db.prepare(`SELECT card_id, area FROM kanban_card_areas WHERE card_id IN (${marks}) ORDER BY rowid`).all(...ids) as { card_id: string; area: string }[])) {
+      areas.set(row.card_id, [...(areas.get(row.card_id) ?? []), row.area]);
+    }
+    return areas;
+  }
+
+  /** Replace the areas a card changes. */
+  setKanbanAreas(cardId: string, areas: string[]): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM kanban_card_areas WHERE card_id = ?`).run(cardId);
+      for (const area of areas) this.db.prepare(`INSERT OR IGNORE INTO kanban_card_areas (card_id, area) VALUES (?, ?)`).run(cardId, area);
+    });
+  }
+
+  /** For some cards, the hand-over note each has. */
+  listKanbanHandovers(cardIds: string[]): Map<string, { note: string; by: string | null; at: number }> {
+    const notes = new Map<string, { note: string; by: string | null; at: number }>();
+    for (const row of inChunks(cardIds, (ids, marks) => this.db.prepare(`SELECT * FROM kanban_card_handovers WHERE card_id IN (${marks})`).all(...ids) as { card_id: string; note: string; by_name: string | null; at: number }[])) {
+      notes.set(row.card_id, { note: row.note, by: row.by_name, at: row.at });
+    }
+    return notes;
+  }
+
+  /** Keep a card's hand-over note, in place of an earlier one. */
+  setKanbanHandover(cardId: string, note: string, by: string | null): void {
+    this.db
+      .prepare(`INSERT INTO kanban_card_handovers (card_id, note, by_name, at) VALUES (?, ?, ?, ?) ON CONFLICT(card_id) DO UPDATE SET note = excluded.note, by_name = excluded.by_name, at = excluded.at`)
+      .run(cardId, note, by, Date.now());
+  }
+
+  /** For some cards, the cards each waits for, with their title and column, in the order they were added. */
+  listKanbanWaits(cardIds: string[]): Map<string, { id: string; title: string; columnId: string }[]> {
+    const waits = new Map<string, { id: string; title: string; columnId: string }[]>();
+    for (const row of inChunks(cardIds, (ids, marks) =>
+      this.db
+        .prepare(`SELECT w.card_id AS card, k.id, k.title, k.column_id AS col FROM kanban_card_waits w JOIN kanban_cards k ON k.id = w.waits_for WHERE w.card_id IN (${marks}) ORDER BY w.rowid`)
+        .all(...ids) as { card: string; id: string; title: string; col: string }[],
+    )) {
+      const list = waits.get(row.card) ?? [];
+      list.push({ id: row.id, title: row.title, columnId: row.col });
+      waits.set(row.card, list);
+    }
+    return waits;
+  }
+
+  /** The cards that wait for any of some cards. */
+  listKanbanWaiters(cardIds: string[]): { cardId: string; waitsFor: string }[] {
+    return inChunks(cardIds, (ids, marks) =>
+      this.db.prepare(`SELECT card_id AS cardId, waits_for AS waitsFor FROM kanban_card_waits WHERE waits_for IN (${marks})`).all(...ids) as { cardId: string; waitsFor: string }[],
+    );
+  }
+
+  /** Replace the cards a card waits for. */
+  setKanbanWaits(cardId: string, waitsFor: string[]): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM kanban_card_waits WHERE card_id = ?`).run(cardId);
+      for (const id of waitsFor) this.db.prepare(`INSERT INTO kanban_card_waits (card_id, waits_for) VALUES (?, ?)`).run(cardId, id);
+    });
+  }
+
   /** The sub-cards of some cards, in their order. */
   listKanbanSubCardsOf(parentIds: string[]): KanbanCardRecord[] {
     return inChunks(parentIds, (ids, marks) =>
@@ -1897,16 +2036,21 @@ export class WorkspaceData {
       for (const person of rows.commentPeople) if (fresh.has(commentCards.get(person.comment_id as string) ?? "")) this.insertRow("kanban_comment_people", person);
       for (const table of KANBAN_CARD_TABLES) {
         const list = rows[table] ?? [];
-        // The sub-card rows go last, once every card they name is written.
-        if (table === "kanban_sub_cards") continue;
+        // The sub-card and wait rows go last, once every card they name is written.
+        if (table === "kanban_sub_cards" || table === "kanban_card_waits") continue;
         for (const row of list) {
           if (!fresh.has(row.card_id as string)) continue;
           const { id: _id, ...rest } = row;
-          this.insertRow(table, table === "kanban_card_history" ? rest : row);
+          // An epic's agent stays in its own workspace, so a moved epic has none, and one that ran waits paused.
+          const epic = table === "kanban_epics" ? { ...row, agent_id: null, state: row.state === "running" ? "paused" : row.state } : row;
+          this.insertRow(table, table === "kanban_card_history" ? rest : epic);
         }
       }
       for (const row of rows.kanban_sub_cards ?? []) {
         if (fresh.has(row.card_id as string) && fresh.has(row.parent_id as string)) this.insertRow("kanban_sub_cards", row);
+      }
+      for (const row of rows.kanban_card_waits ?? []) {
+        if (fresh.has(row.card_id as string) && fresh.has(row.waits_for as string)) this.insertRow("kanban_card_waits", row);
       }
       for (const row of rows.files) {
         const file = fileIds.get(row.file_id as string);

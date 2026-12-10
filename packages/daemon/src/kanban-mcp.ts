@@ -1,5 +1,5 @@
 import { CatervasError } from "./errors.js";
-import { KANBAN_LIMITS, priorityName, type Kanban, type KanbanAssignee, type KanbanCardDetail, type KanbanCardView, type KanbanPriority } from "./kanban.js";
+import { KANBAN_LIMITS, priorityName, type Kanban, type KanbanAssignee, type KanbanCardDetail, type KanbanCardView, type KanbanEpicNode, type KanbanPriority } from "./kanban.js";
 
 /*
  * The tools an agent uses on its workspace's board of cards. They are part of
@@ -32,6 +32,13 @@ const labels = {
   type: "array",
   items: { type: "string" },
   description: 'Short labels, such as ["Bug", "Website"]. At most 10, each at most 32 characters.',
+};
+
+const waitsFor = {
+  type: "array",
+  items: { type: "string" },
+  description:
+    "The cards this one waits for, each by id or exact title: it is ready to start when every one of them is in the board's finished column, such as Done. Use it only where the work needs the other card's result. A card cannot wait for itself, for the card it sits inside or for its own sub-cards, and waits cannot form a circle.",
 };
 
 export const KANBAN_TOOLS = [
@@ -73,8 +80,69 @@ export const KANBAN_TOOLS = [
   {
     name: "read_task_board",
     description:
-      "Read the workspace's board of cards: its columns from left to right, and in each column its cards from top to bottom, with each card's id, title, who it is given to, due day, priority, labels and number of comments. A card that holds sub-cards lists them under it, with how many are done. A new board has the columns To do, Doing and Done. The board is not a whiteboard; whiteboards are in the catervas-whiteboard connection. When the person gives you a card, Catervas tells you in a message that opens a new conversation named after the card, and what others write on the card later comes to that conversation. Make a new column with create_board_column. Only the person can delete a card or a column.",
+      "Read the workspace's board of cards: its columns from left to right, and in each column its cards from top to bottom, with each card's id, title, who it is given to, due day, priority, labels and number of comments. A card that holds sub-cards lists them under it, with how many are done, and a sub-card lists its own sub-cards the same way. A new board has the columns To do, Doing and Done. The board is not a whiteboard; whiteboards are in the catervas-whiteboard connection. When the person gives you a card, Catervas tells you in a message that opens a new conversation named after the card, and what others write on the card later comes to that conversation. Make a new column with create_board_column. Only the person can delete a card or a column.",
     inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "create_epic",
+    description: [
+      "Make an epic: one card that holds a whole project, with its parts and tasks inside it, so that when every card is done the product works. Use it to build a project or product from scratch, after you wrote its spec as a page (see spec_page).",
+      "An epic has three levels: the epic, its parts (cards with no \"parent\", such as \"Payments\"), and the tasks in each part (cards whose \"parent\" is a part's key). A task is small enough for one agent to finish in one conversation: about one pull request, page or check. A part with no tasks is a task itself. Give each piece of setup, such as a database, a task of its own.",
+      "Every card that holds no cards needs \"done_when\": one to three checks anyone can test, with at least one failure case, that pass with only this card and the cards it waits for done. If a check needs another card's work, make this card wait for it. A part with tasks needs none: Catervas moves it to Done when its tasks are, and the epic when its parts are.",
+      "\"waits_for\": keys of cards that must be in Done first. Use it only where the work needs their result. A wait for a part is a wait for every task in it. No wait for itself, its own part or its own tasks, and no circle.",
+      "Catervas adds the last part, \"Check the whole product\", which waits for every other part. Leave it out.",
+      "Nothing is saved if a rule fails; the answer says what to change. The epic starts as a draft. When the person starts it, Catervas gives the ready tasks to the agent they chose, two at most at the same time, each in its own conversation.",
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "What the finished product is, in a few words, such as \"Booking website for the grooming shop\"." },
+        spec_page: {
+          type: "string",
+          description:
+            'The spec page, by its id, name or path. A spec page has these parts, in this order: Goal (what the finished product does, for whom); Users and their main tasks; In scope, and a list "Not in this epic"; How it is built (the parts, the technology, where data is kept, and every name that tasks share, such as files, element ids, class names, routes and function names, so that tasks running at the same time match); Decisions (each choice a task depends on, which you asked the person about with ask_the_person); The finished check (the steps a person follows to see the product work from start to end).',
+        },
+        description: { type: "string", description: "One or two sentences on the goal. Markdown is kept as written." },
+        cards: {
+          type: "array",
+          description: `The parts and tasks, at most ${KANBAN_LIMITS.epicCards}.`,
+          items: {
+            type: "object",
+            properties: {
+              key: { type: "string", description: 'A short name of your own, different for each card, such as "db-schema".' },
+              title: { type: "string" },
+              parent: { type: "string", description: "The key of the part it sits in. Left out, it is a part." },
+              description: { type: "string", description: "What to do, with the files, pages or links it needs." },
+              done_when: { type: "array", items: { type: "string" }, description: "One to three checks anyone can test, needed on every card that holds no cards." },
+              waits_for: { type: "array", items: { type: "string" }, description: "The keys of the cards that must be done first." },
+              areas: {
+                type: "array",
+                items: { type: "string" },
+                description: 'The folders, files or named pieces of the product it changes, such as "src/storage/" or "database tables". Two tasks that share an area never run at the same time, so give tasks separate areas where you can.',
+              },
+            },
+            required: ["key", "title"],
+          },
+        },
+      },
+      required: ["title", "spec_page", "cards"],
+    },
+  },
+  {
+    name: "finish_task",
+    description:
+      'Finish a task of an epic: write its hand-over note and move it to Done, in one step. The tasks that waited for it read the note in their first message, so say what you built, where it is, how to use it, what they must call and must not change, and the small choices you made. A task of an epic can only reach Done this way. Use it when the task\'s "Done when" checks pass.',
+    inputSchema: {
+      type: "object",
+      properties: { card, note: { type: "string", description: "The hand-over note, in plain words, at most 4,000 characters." } },
+      required: ["card", "note"],
+    },
+  },
+  {
+    name: "read_epic",
+    description:
+      'Read an epic: its state, its spec page, how many of its tasks are done, its tree of parts and tasks with what each still waits for, and "readyNow": the tasks whose waits are all done and that nobody has yet.',
+    inputSchema: { type: "object", properties: { card: { ...card, description: `The epic: ${card.description}` } }, required: ["card"] },
   },
   {
     name: "read_board_card",
@@ -85,7 +153,7 @@ export const KANBAN_TOOLS = [
   {
     name: "create_board_card",
     description:
-      `Make a card on the board, for a piece of work to track. It goes at the bottom of the column you name, or of the first column (usually To do). Use it when the person asks you to track work, add a task or note something to do, rather than a list on a page. With "inside", it is a sub-card of that card instead: a smaller piece of its work, one level deep, listed at the end of its sub-cards and not in the board's columns. Only the title is needed. Answers with the card as it was saved, including its id. Example: {"title": "Send the December invoices", "column": "To do", "given_to": "me", "due": "2026-12-05"}.`,
+      `Make a card on the board, for a piece of work to track. It goes at the bottom of the column you name, or of the first column (usually To do). Use it when the person asks you to track work, add a task or note something to do, rather than a list on a page. With "inside", it is a sub-card of that card instead: a smaller piece of its work, listed at the end of its sub-cards and not in the board's columns. A sub-card can hold sub-cards of its own, so cards go three levels deep at most: a card, its sub-cards and their sub-cards. Only the title is needed. For a whole project or product built from scratch, use create_epic instead. Answers with the card as it was saved, including its id. Example: {"title": "Send the December invoices", "column": "To do", "given_to": "me", "due": "2026-12-05"}.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -97,7 +165,8 @@ export const KANBAN_TOOLS = [
         start,
         priority,
         labels,
-        inside: { ...card, description: `The card this one is a sub-card of: ${card.description} A sub-card cannot hold sub-cards of its own. Left out, a card of the board.` },
+        inside: { ...card, description: `The card this one is a sub-card of: ${card.description} It can be a sub-card itself, but not one of the third level. Left out, a card of the board.` },
+        waits_for: waitsFor,
       },
       required: ["title"],
     },
@@ -117,10 +186,11 @@ export const KANBAN_TOOLS = [
         start,
         priority,
         labels: { ...labels, description: `${labels.description} The list replaces the card's labels.` },
+        waits_for: { ...waitsFor, description: `${waitsFor.description} The list replaces the cards it waited for; an empty list makes it wait for none.` },
         inside: {
           type: "string",
           description:
-            'The card to put it inside, by id or exact title, which makes it a sub-card; or "the board" to take a sub-card out and make it a card of the board again. A card that holds sub-cards cannot go inside another.',
+            'The card to put it inside, by id or exact title, which makes it a sub-card; or "the board" to take a sub-card out and make it a card of the board again. A card cannot go inside one of its own sub-cards, and the cards under it must stay within three levels.',
         },
       },
       required: ["card"],
@@ -213,12 +283,36 @@ function cardSummary(card: KanbanCardView, self: string) {
     labels: card.labels,
     comments: card.commentCount,
     ...(card.ask && card.ask.kind !== "none" && { question: card.ask.answer ? "answered" : "waiting for the person's answer" }),
+    ...waitWords(card),
   };
 }
 
-/** A sub-card in a list under its card: enough to name it and see where it stands. */
-function subCardSummary(card: KanbanCardView, self: string, columnName: (id: string) => string | null) {
-  return { id: card.id, title: card.title, column: columnName(card.columnId), givenTo: givenToWords(card.assignee, self), due: card.dueDate, ...(card.priority && { priority: priorityName(card.priority) }) };
+/** What a card waits for, in the words an agent reads: the cards not done yet, or that it is ready. Nothing when it waits for none. */
+function waitWords(card: KanbanCardView): { waitsFor?: string[]; ready?: boolean } {
+  if (card.waitsFor.length === 0) return {};
+  const open = card.waitsFor.filter((wait) => !wait.done);
+  return open.length === 0 ? { ready: true } : { waitsFor: open.map((wait) => `${wait.title} (${wait.id})`), ready: false };
+}
+
+/**
+ * A sub-card in a list under its card: enough to name it and see where it stands. Given `subsOf`, a sub-card that
+ * holds sub-cards of its own lists them under it in the same way.
+ */
+function subCardSummary(card: KanbanCardView, self: string, columnName: (id: string) => string | null, subsOf?: (id: string) => KanbanCardView[]): Record<string, unknown> {
+  return {
+    id: card.id,
+    title: card.title,
+    column: columnName(card.columnId),
+    givenTo: givenToWords(card.assignee, self),
+    due: card.dueDate,
+    ...(card.priority && { priority: priorityName(card.priority) }),
+    ...waitWords(card),
+    ...(card.subCards && {
+      subCards: subsOf
+        ? { done: `${card.subCards.done} of ${card.subCards.total}`, cards: subsOf(card.id).map((sub) => subCardSummary(sub, self, columnName, subsOf)) }
+        : { done: `${card.subCards.done} of ${card.subCards.total}` },
+    }),
+  };
 }
 
 /** A priority from an agent's words; "none" or empty for none. */
@@ -257,6 +351,32 @@ function askWords(card: KanbanCardView) {
   };
 }
 
+/** An epic in the words an agent reads: its state, spec page, progress, tree and the tasks that can start now. */
+function epicInFull(kanban: Kanban, caller: KanbanCaller, cardId: string) {
+  const read = kanban.readEpic(caller.groupId, cardId);
+  const columns = kanban.board(caller.groupId).columns;
+  const columnName = (id: string) => columns.find((each) => each.id === id)?.name ?? null;
+  const node = (each: KanbanEpicNode): Record<string, unknown> => ({
+    id: each.card.id,
+    title: each.card.title,
+    column: columnName(each.card.columnId),
+    givenTo: givenToWords(each.card.assignee, caller.agentId),
+    ...(each.card.waitsFor.some((wait) => !wait.done) && { waitsFor: each.card.waitsFor.filter((wait) => !wait.done).map((wait) => `${wait.title} (${wait.id})`) }),
+    ...(each.children.length === 0 && !each.done && { ready: each.ready }),
+    ...(each.children.length > 0 && { cards: each.children.map(node) }),
+  });
+  return {
+    id: read.card.id,
+    title: read.card.title,
+    state: read.card.epic?.state ?? null,
+    specPage: read.card.epic?.specPage?.name ?? null,
+    column: columnName(read.card.columnId),
+    tasksDone: `${read.tasks.done} of ${read.tasks.total}`,
+    parts: read.tree.map(node),
+    readyNow: read.readyNow.map((card) => ({ id: card.id, title: card.title })),
+  };
+}
+
 function cardInFull(kanban: Kanban, caller: KanbanCaller, detail: KanbanCardDetail) {
   const columns = kanban.board(caller.groupId).columns;
   const columnName = (id: string) => columns.find((each) => each.id === id)?.name ?? null;
@@ -272,6 +392,10 @@ function cardInFull(kanban: Kanban, caller: KanbanCaller, detail: KanbanCardDeta
     priority: detail.priority ? priorityName(detail.priority) : null,
     labels: detail.labels,
     ...(detail.parent && { insideCard: { id: detail.parent.id, title: detail.parent.title } }),
+    ...(detail.waitsFor.length > 0 && {
+      waitsFor: detail.waitsFor.map((wait) => ({ id: wait.id, title: wait.title, done: wait.done })),
+      ready: detail.waitsFor.every((wait) => wait.done),
+    }),
     ...(detail.subCardList.length > 0 && {
       subCards: {
         done: `${detail.subCards?.done ?? 0} of ${detail.subCardList.length}`,
@@ -279,6 +403,8 @@ function cardInFull(kanban: Kanban, caller: KanbanCaller, detail: KanbanCardDeta
       },
     }),
     ...(detail.files.length > 0 && { files: detail.files.map((file) => ({ id: file.id, name: file.name, type: file.type, bytes: file.bytes })) }),
+    ...(detail.areas.length > 0 && { areas: detail.areas }),
+    ...(detail.handover && { handoverNote: detail.handover.note }),
     ...askWords(detail),
     comments: detail.comments.map((comment) => ({
       by: comment.author === null ? (comment.person?.name ?? "the person") : comment.author.id === caller.agentId ? "you" : comment.author.name,
@@ -310,6 +436,11 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
     const value = text(args, name, true);
     return value === undefined ? undefined : value.trim() === "" ? null : value;
   };
+  /** The cards named in "waits_for", by id, or undefined when left out. */
+  const waits = () => {
+    const list = textList(args, "waits_for");
+    return list === undefined ? undefined : list.map((words) => kanban.findCard(groupId, words).id);
+  };
   /** The card named in "inside": its id, null for "the board", or undefined when left out. */
   const inside = () => {
     const words = text(args, "inside", true);
@@ -336,11 +467,52 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
             .map((card) => ({
               ...cardSummary(card, agentId),
               ...(card.subCards && {
-                subCards: { done: `${card.subCards.done} of ${card.subCards.total}`, cards: subsOf(card.id).map((sub) => subCardSummary(sub, agentId, columnName)) },
+                subCards: { done: `${card.subCards.done} of ${card.subCards.total}`, cards: subsOf(card.id).map((sub) => subCardSummary(sub, agentId, columnName, subsOf)) },
               }),
             })),
         })),
       };
+    }
+    case "create_epic": {
+      const list = args.cards;
+      if (!Array.isArray(list) || list.some((each) => typeof each !== "object" || each === null)) throw new CatervasError(400, '"cards" must be a list of cards, each with a "key" and a "title".');
+      const words = (value: unknown, field: string): string[] | undefined => {
+        if (value === undefined) return undefined;
+        if (!Array.isArray(value) || value.some((each) => typeof each !== "string")) throw new CatervasError(400, `"${field}" must be a list of text.`);
+        return value as string[];
+      };
+      const spec = args.spec_page_id && typeof args.spec_page_id === "string" ? { id: args.spec_page_id, name: String(args.spec_page_name ?? text(args, "spec_page")) } : null;
+      const { epic, keys } = kanban.createEpic(
+        groupId,
+        {
+          title: text(args, "title")!,
+          description: text(args, "description", true),
+          specPage: spec,
+          cards: (list as Record<string, unknown>[]).map((each) => ({
+            key: typeof each.key === "string" ? each.key : "",
+            title: typeof each.title === "string" ? each.title : "",
+            parent: typeof each.parent === "string" ? each.parent : undefined,
+            description: typeof each.description === "string" ? each.description : undefined,
+            doneWhen: words(each.done_when, "done_when"),
+            waitsFor: words(each.waits_for, "waits_for"),
+            areas: words(each.areas, "areas"),
+          })),
+        },
+        agentName,
+      );
+      return {
+        ...epicInFull(kanban, caller, epic.id),
+        keys,
+        next: "The epic is a draft. Tell the person it is ready for them to read on the board, and that nothing starts until they start it.",
+      };
+    }
+    case "finish_task": {
+      const found = kanban.findCard(groupId, text(args, "card")!);
+      return cardInFull(kanban, caller, kanban.finishTask(groupId, found.id, text(args, "note")!, agentName));
+    }
+    case "read_epic": {
+      const found = kanban.findCard(groupId, text(args, "card")!);
+      return epicInFull(kanban, caller, found.id);
     }
     case "read_board_card": {
       const found = kanban.findCard(groupId, text(args, "card")!);
@@ -360,6 +532,7 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
           priority: priorityWords(args) ?? null,
           labels: textList(args, "labels"),
           parentId: inside() ?? null,
+          waitsFor: waits(),
         },
         agentName,
         earlier(),
@@ -419,6 +592,7 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
           priority: priorityWords(args),
           labels: textList(args, "labels"),
           parentId: inside(),
+          waitsFor: waits(),
         },
         agentName,
         undefined,

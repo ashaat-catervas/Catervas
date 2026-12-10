@@ -7,7 +7,8 @@ import { openSqliteFile } from "../src/sql.js";
 import { Client, tempHome } from "./helpers.js";
 
 /*
- * Sub-cards: a card of the board may hold smaller cards, one level deep. Every sub-card has a parent of the same
+ * Sub-cards: a card of the board may hold smaller cards, and a sub-card may hold its own, three levels deep at most
+ * (owner, 9 December 2026, for epics). Every sub-card has a parent of the same
  * workspace, and the database itself refuses one that does not, so that a card and everything under it can travel
  * as one piece. Also the card's new fields that came with the card window: a start day, a priority, its history
  * and its files.
@@ -92,16 +93,30 @@ describe("sub-cards, from the dashboard", () => {
     expect((await board(shop.id)).columns.find((each) => each.name === "Done")!.count).toBe(0);
   });
 
-  it("refuses a sub-card inside a sub-card, inside itself, or a card with sub-cards inside another, in plain words", async () => {
+  it("holds a third level, and refuses a fourth, a card inside itself or inside its own sub-card, in plain words", async () => {
     const parent = await addCard(shop.id, { title: "Redo the shop window" });
     const sub = await addCard(shop.id, { title: "Buy paint", parentId: parent.id });
-    await expect(addCard(shop.id, { title: "Too deep", parentId: sub.id })).rejects.toMatchObject({
+    const third = await addCard(shop.id, { title: "Pick a colour", parentId: sub.id });
+    expect(third.parentId).toBe(sub.id);
+    expect(third.level).toBe(3);
+    expect((await readCard(shop.id, sub.id)).subCardList.map((each) => each.id)).toEqual([third.id]);
+    expect((await readCard(shop.id, parent.id)).subCardList[0]!.subCards).toEqual({ total: 1, done: 0 });
+    // The board's page brings every level under its cards.
+    expect((await board(shop.id)).cards.map((each) => each.id)).toEqual(expect.arrayContaining([parent.id, sub.id, third.id]));
+    await expect(addCard(shop.id, { title: "Too deep", parentId: third.id })).rejects.toMatchObject({
       status: 400,
-      message: expect.stringContaining("sub-cards cannot hold sub-cards"),
+      message: expect.stringContaining(`already on the third level`),
     });
     const lone = await addCard(shop.id, { title: "A card alone" });
     await expect(change(shop.id, lone.id, { parentId: lone.id })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("inside itself") });
-    await expect(change(shop.id, parent.id, { parentId: lone.id })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("holds sub-cards") });
+    // A card cannot go inside a card under it.
+    await expect(change(shop.id, parent.id, { parentId: third.id })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("one of its own sub-cards") });
+    // A card with two levels under it would reach a fourth level inside another card.
+    await expect(change(shop.id, parent.id, { parentId: lone.id })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("deeper than the third level") });
+    // A card with one level under it fits inside a card of the board.
+    const box = await addCard(shop.id, { title: "A box" });
+    await addCard(shop.id, { title: "In the box", parentId: box.id });
+    expect((await change(shop.id, box.id, { parentId: lone.id })).parentId).toBe(lone.id);
     // A parent from another workspace is not found on this board.
     const elsewhere = await addCard(other.id, { title: "Another workspace's card" });
     await expect(addCard(shop.id, { title: "Wrong workspace", parentId: elsewhere.id })).rejects.toMatchObject({ status: 404 });
@@ -218,13 +233,16 @@ describe("the database's own rules for sub-cards", () => {
   const inside = (db: ReturnType<typeof openSqliteFile>, cardId: string, parentId: string) =>
     db.prepare(`INSERT INTO kanban_sub_cards (card_id, parent_id) VALUES (?, ?)`).run(cardId, parentId);
 
-  it("deletes a card's sub-cards with it, even when the card is deleted directly", async () => {
+  it("deletes a card's sub-cards with it, at every level, even when the card is deleted directly", async () => {
     const parent = await addCard(shop.id, { title: "Deleted directly" });
     const sub = await addCard(shop.id, { title: "Goes too", parentId: parent.id });
+    const third = await addCard(shop.id, { title: "Goes as well", parentId: sub.id });
     raw((db) => {
       db.prepare(`DELETE FROM kanban_cards WHERE id = ?`).run(parent.id);
-      expect(db.prepare(`SELECT COUNT(*) AS n FROM kanban_cards WHERE id = ?`).get(sub.id)).toEqual({ n: 0 });
-      expect(db.prepare(`SELECT COUNT(*) AS n FROM kanban_sub_cards WHERE card_id = ?`).get(sub.id)).toEqual({ n: 0 });
+      for (const id of [sub.id, third.id]) {
+        expect(db.prepare(`SELECT COUNT(*) AS n FROM kanban_cards WHERE id = ?`).get(id)).toEqual({ n: 0 });
+        expect(db.prepare(`SELECT COUNT(*) AS n FROM kanban_sub_cards WHERE card_id = ?`).get(id)).toEqual({ n: 0 });
+      }
     });
   });
 
@@ -238,26 +256,34 @@ describe("the database's own rules for sub-cards", () => {
     });
   });
 
-  it("refuses a second level, a card inside itself, and a card with sub-cards put inside another", async () => {
+  it("allows a third level, and refuses a fourth, a card inside itself and a circle", async () => {
     const parent = await addCard(shop.id, { title: "Level one" });
     const sub = await addCard(shop.id, { title: "Level two", parentId: parent.id });
     const lone = await addCard(shop.id, { title: "On its own" });
     raw((db) => {
-      expect(() => insert(db, "kcard_level3", shop.id, parent.columnId, sub.id)).toThrow(/cannot hold sub-cards/);
+      insert(db, "kcard_level3", shop.id, parent.columnId, sub.id);
+      expect(() => insert(db, "kcard_level4", shop.id, parent.columnId, "kcard_level3")).toThrow(/three levels deep/);
       expect(() => inside(db, lone.id, lone.id)).toThrow(/inside itself/);
-      expect(() => inside(db, parent.id, lone.id)).toThrow(/holds sub-cards/);
+      // The card with two levels under it would put its deepest card on the fourth level.
+      expect(() => inside(db, parent.id, lone.id)).toThrow(/three levels deep/);
+      // A card put inside a card under it would make a circle.
+      expect(() => inside(db, parent.id, "kcard_level3")).toThrow(/one of its own sub-cards/);
       // A sub-card moved to another parent by changing its row is checked the same way.
       expect(() => db.prepare(`UPDATE kanban_sub_cards SET parent_id = card_id WHERE card_id = ?`).run(sub.id)).toThrow(/inside itself/);
+      expect(() => db.prepare(`UPDATE kanban_sub_cards SET parent_id = 'kcard_level3' WHERE card_id = ?`).run(sub.id)).toThrow(/one of its own sub-cards/);
+      db.prepare(`DELETE FROM kanban_cards WHERE id = 'kcard_level3'`).run();
     });
   });
 
-  it("takes a card's sub-cards along when the card moves to another workspace", async () => {
+  it("takes a card's sub-cards along when the card moves to another workspace, at every level", async () => {
     const parent = await addCard(shop.id, { title: "Travelling card" });
     const sub = await addCard(shop.id, { title: "Travelling sub-card", parentId: parent.id });
+    const third = await addCard(shop.id, { title: "Travelling third level", parentId: sub.id });
     raw((db) => {
       db.prepare(`UPDATE kanban_cards SET group_id = ? WHERE id = ?`).run(other.id, parent.id);
       const row = db.prepare(`SELECT k.group_id, s.parent_id FROM kanban_cards k JOIN kanban_sub_cards s ON s.card_id = k.id WHERE k.id = ?`).get(sub.id) as { group_id: string; parent_id: string };
       expect(row).toEqual({ group_id: other.id, parent_id: parent.id });
+      expect(db.prepare(`SELECT group_id FROM kanban_cards WHERE id = ?`).get(third.id)).toEqual({ group_id: other.id });
       // A sub-card on its own cannot be moved away from its parent.
       expect(() => db.prepare(`UPDATE kanban_cards SET group_id = ? WHERE id = ?`).run(shop.id, sub.id)).toThrow(/same workspace/);
       // Put back as it was, so that the board's own column of this workspace still holds it.
@@ -289,10 +315,17 @@ describe("sub-cards, through an agent's board tools", () => {
     expect(out.insideCard).toBeUndefined();
   });
 
-  it("refuses a sub-card inside a sub-card, with what to do instead", async () => {
+  it("makes a sub-card inside a sub-card, lists it under both, and refuses a fourth level with what to do instead", async () => {
     const parent = await tool("create_board_card", { title: "Hold a workshop" });
     const sub = await tool("create_board_card", { title: "Find a room", inside: parent.id });
-    const refused = await tool("create_board_card", { title: "Call the hotel", inside: sub.id });
-    expect(refused.error).toContain(`Put it inside "Hold a workshop" instead`);
+    const third = await tool("create_board_card", { title: "Call the hotel", inside: sub.id });
+    expect(third.insideCard).toEqual({ id: sub.id, title: "Find a room" });
+    const read = await tool("read_board_card", { card: parent.id });
+    expect(read.subCards.cards).toEqual([{ id: sub.id, title: "Find a room", column: "To do", givenTo: null, due: null, subCards: { done: "0 of 1" } }]);
+    const all = await tool("read_task_board", {});
+    const listed = all.columns.flatMap((each: { cards: { id: string }[] }) => each.cards).find((each: { id: string }) => each.id === parent.id);
+    expect(listed.subCards.cards[0].subCards).toEqual({ done: "0 of 1", cards: [{ id: third.id, title: "Call the hotel", column: "To do", givenTo: null, due: null }] });
+    const refused = await tool("create_board_card", { title: "Ask for a quote", inside: third.id });
+    expect(refused.error).toContain(`Put it inside "Find a room" instead`);
   });
 });

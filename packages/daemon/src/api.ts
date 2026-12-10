@@ -194,6 +194,8 @@ const KanbanNewCardBody = z.object({
   parentId: z.string().max(100).nullable().optional(),
   startDate: z.string().max(40).nullable().optional(),
   priority: z.enum(["urgent", "high", "normal", "low"]).nullable().optional(),
+  /** The cards it waits for, by id: it is ready when every one of them is in the finished column. The list replaces the old one. */
+  waitsFor: z.array(z.string().max(100)).max(50).optional(),
   index: z.number().int().min(0).optional(),
 });
 const KanbanCardChangeBody = z.object({
@@ -206,6 +208,8 @@ const KanbanCardChangeBody = z.object({
   parentId: z.string().max(100).nullable().optional(),
   startDate: z.string().max(40).nullable().optional(),
   priority: z.enum(["urgent", "high", "normal", "low"]).nullable().optional(),
+  /** The cards it waits for, by id: it is ready when every one of them is in the finished column. The list replaces the old one. */
+  waitsFor: z.array(z.string().max(100)).max(50).optional(),
   /** The revision the change was made on, so that a change made on an old copy is refused. */
   revision: z.number().int().min(1).optional(),
 });
@@ -1298,6 +1302,18 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
     manager.group(id);
     return manager.kanban.moveCard(id, card, body.columnId, placeOf(body), null, personOf(request).id);
+  });
+  // An epic is started and paused only by a person (owner, 9 December 2026): the person chooses its one agent.
+  routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/epic/start", async (request) => {
+    const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
+    manager.group(id);
+    const body = z.object({ agentId: z.string().max(100) }).parse(request.body);
+    return manager.kanban.startEpic(id, card, body.agentId, personOf(request).id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/epic/pause", async (request) => {
+    const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
+    manager.group(id);
+    return manager.kanban.pauseEpic(id, card, personOf(request).id);
   });
   routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/comments", async (request, reply) => {
     const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;

@@ -70,6 +70,8 @@ const KanbanNewCardBody = z.object({
   parentId: z.string().max(100).nullable().optional(),
   startDate: z.string().max(40).nullable().optional(),
   priority: z.enum(["urgent", "high", "normal", "low"]).nullable().optional(),
+  /** The cards it waits for, by id: it is ready when every one of them is in the finished column. The list replaces the old one. */
+  waitsFor: z.array(z.string().max(100)).max(50).optional(),
   index: z.number().int().min(0).optional(),
 });
 const KanbanCardChangeBody = z.object({
@@ -82,6 +84,8 @@ const KanbanCardChangeBody = z.object({
   parentId: z.string().max(100).nullable().optional(),
   startDate: z.string().max(40).nullable().optional(),
   priority: z.enum(["urgent", "high", "normal", "low"]).nullable().optional(),
+  /** The cards it waits for, by id: it is ready when every one of them is in the finished column. The list replaces the old one. */
+  waitsFor: z.array(z.string().max(100)).max(50).optional(),
   revision: z.number().int().min(1).optional(),
 });
 /** Where a moved card goes: a place from the top, or beside another card of the column, which is how a column shown a page at a time says it. */
@@ -363,6 +367,11 @@ export function workspaceRoutes(workspace: Workspace): RouteTable {
     const body = KanbanMoveBody.parse(request.body);
     return kanban.moveCard(mine(request.params.id), request.params.card!, body.columnId, placeOf(body), null, personOf(request).id);
   });
+  // An epic is started and paused only by a person (owner, 9 December 2026): the person chooses its one agent.
+  routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/epic/start", async (request) =>
+    kanban.startEpic(mine(request.params.id), request.params.card!, z.object({ agentId: z.string().max(100) }).parse(request.body).agentId, personOf(request).id),
+  );
+  routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/epic/pause", async (request) => kanban.pauseEpic(mine(request.params.id), request.params.card!, personOf(request).id));
   routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/comments", async (request, reply) =>
     reply
       .code(201)

@@ -19,6 +19,12 @@ import type { Secrets } from "./vault.js";
  * addresses the browser may come back to. Catervas publishes one at CLIENT_METADATA_URL and uses it for such a
  * service. Shopify, MongoDB and Zendesk offer this; Shopify accepts only programs it has approved.
  *
+ * Some services offer both, and register only programs that come back to an address they approved, such as the same
+ * computer. Vercel refuses Catervas Cloud's address this way (10 December 2026). When such a service refuses the
+ * registration, Catervas uses its published description instead. The description lists Catervas Cloud's one fixed
+ * return address (`DESCRIBED_RETURN_PATH`), and the state of such a sign-in starts with the id of the agent or
+ * workspace that holds it, so that the cloud knows where to take the code (`holderOfState`).
+ *
  * Google is the exception. It publishes no way for a program to introduce
  * itself, so a Google connector signs in with a Google app the person registered
  * (see google.ts and own-apps.ts), at Google's fixed addresses, asking for the
@@ -30,6 +36,20 @@ import type { Secrets } from "./vault.js";
 
 /** Where Catervas's published description of itself is kept, used as its ID by services that accept one. */
 export const CLIENT_METADATA_URL = "https://catervas.com/oauth/client.json";
+
+/** Catervas Cloud's one return address for a sign-in made with the published description, under its own origin. */
+export const DESCRIBED_RETURN_PATH = "/api/oauth/return";
+
+/**
+ * The id of the agent or workspace that holds a sign-in made with the published description, read from the start of
+ * its state, or null for a state that does not carry one.
+ */
+export function holderOfState(state: string): string | null {
+  const dot = state.lastIndexOf(".");
+  if (dot <= 0) return null;
+  const holder = state.slice(0, dot);
+  return /^[A-Za-z0-9_-]{1,64}$/.test(holder) ? holder : null;
+}
 
 /**
  * The address a service with an app sends the browser back to after a sign-in, given Catervas's own return address.
@@ -74,6 +94,8 @@ interface Discovery {
   scope: string | null;
   /** The service's own name for itself, as its sign-in details give it, to compare with the one it sends back. */
   namedIssuer?: string | null;
+  /** True when the service also takes Catervas's published description, for when it refuses to register Catervas. */
+  takesDescription?: boolean;
   /** True when the service says it sends its name back with the code (RFC 9207), so that it must. */
   sendsIssuer?: boolean;
 }
@@ -208,6 +230,7 @@ async function discover(serverUrl: string, fetch: Send): Promise<Discovery> {
     scope,
     namedIssuer: typeof metadata.issuer === "string" ? metadata.issuer : null,
     sendsIssuer: metadata.authorization_response_iss_parameter_supported === true,
+    takesDescription: metadata.client_id_metadata_document_supported === true,
   };
 }
 
@@ -228,6 +251,8 @@ export class ConnectorSignIn {
   private readonly pending: PendingSignIns;
   private readonly fetch: Send;
   private readonly clientMetadataUrl: string;
+  /** The return address listed in the published description, when it differs from `redirectUri`. */
+  private readonly describedReturn?: () => string;
   /** Renewals under way, so that two requests for one sign-in share a single renewal. */
   private readonly renewing = new Map<string, Promise<string | null>>();
   /**
@@ -251,6 +276,12 @@ export class ConnectorSignIn {
       pending?: PendingSignIns;
       fetch?: Send;
       clientMetadataUrl?: string;
+      /**
+       * The one return address that Catervas's published description lists for this host, for a host whose own return
+       * address differs for each agent or workspace, as Catervas Cloud's does. A sign-in made with the description
+       * comes back there, and its state starts with the holder's id. Left out, such a sign-in uses `redirectUri`.
+       */
+      describedReturn?: () => string;
       google?: GoogleApp;
       microsoft?: MicrosoftApp;
       slack?: SlackApp;
@@ -260,6 +291,7 @@ export class ConnectorSignIn {
   ) {
     this.pending = options.pending ?? new Map<string, Pending>();
     this.clientMetadataUrl = options.clientMetadataUrl ?? CLIENT_METADATA_URL;
+    this.describedReturn = options.describedReturn;
     this.fetch = options.fetch ?? ((input, init) => fetch(input, init));
     this.google = options.google;
     this.microsoft = options.microsoft;
@@ -383,12 +415,22 @@ export class ConnectorSignIn {
    * which removes only the sign-in itself. Sign-ins made before that day carry their own copy of the shared
    * introduction, so they still renew; the shared records, under `oauth-client/`, are no longer read or written.
    */
-  private async client(discovery: Discovery, redirectUri: string, holderId: string, connector: string): Promise<Client> {
+  private async client(
+    discovery: Discovery,
+    redirectUri: string,
+    holderId: string,
+    connector: string,
+  ): Promise<{ client: Client; returnTo: string; described: boolean }> {
     // A service that takes Catervas's published description needs no introduction: the description's address is the ID.
-    if (!discovery.registrationEndpoint) return { clientId: this.clientMetadataUrl };
+    const described = () => ({
+      client: { clientId: this.clientMetadataUrl },
+      returnTo: this.describedReturn?.() ?? redirectUri,
+      described: this.describedReturn !== undefined,
+    });
+    if (!discovery.registrationEndpoint) return described();
     const key = `agent/${holderId}/connector/${connector}/client/${discovery.issuer}|${redirectUri}`;
     const saved = this.vault.get(key);
-    if (saved) return JSON.parse(saved) as Client;
+    if (saved) return { client: JSON.parse(saved) as Client, returnTo: redirectUri, described: false };
     let registered: any;
     try {
       const response = await this.fetch(discovery.registrationEndpoint, {
@@ -408,6 +450,8 @@ export class ConnectorSignIn {
       registered = null;
     }
     if (!registered?.client_id) {
+      // Vercel registers only programs that come back to an address it approved, and takes the description instead.
+      if (discovery.takesDescription) return described();
       throw new CatervasError(502, "The service refused to let Catervas introduce itself.");
     }
     const client: Client = {
@@ -415,7 +459,7 @@ export class ConnectorSignIn {
       ...(registered.client_secret && { clientSecret: registered.client_secret }),
     };
     this.vault.set(key, JSON.stringify(client));
-    return client;
+    return { client, returnTo: redirectUri, described: false };
   }
 
   /** Start a sign-in. Returns the page to open in the browser. */
@@ -434,9 +478,9 @@ export class ConnectorSignIn {
     }
     const serverUrl = target.url;
     const discovery = await discover(serverUrl, this.fetch);
-    const redirectUri = this.redirectUri();
-    const client = await this.client(discovery, redirectUri, agentId, connector);
-    const state = base64url(randomBytes(24));
+    const { client, returnTo: redirectUri, described } = await this.client(discovery, this.redirectUri(), agentId, connector);
+    // A sign-in that comes back to the description's one address names its holder, so the host can find it.
+    const state = (described ? `${agentId}.` : "") + base64url(randomBytes(24));
     const verifier = base64url(randomBytes(32));
     this.pending.set(state, {
       agentId,
