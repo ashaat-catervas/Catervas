@@ -106,7 +106,8 @@ export interface ConversationStart {
   outbound: OutboundRoute[];
 }
 
-export type ConversationWake = { woke: true; from: "saves" | "empty"; ms: number } | { refused: { reason: string; full?: string } };
+/** How a wake went: started from the conversation's saves or empty, or found already "running", with its runner. */
+export type ConversationWake = { woke: true; from: "saves" | "empty" | "running"; ms: number } | { refused: { reason: string; full?: string } };
 
 /** The pieces a deployment can change. The built-in ones use the object's own container. */
 export interface ConversationBoxPieces {
@@ -200,7 +201,7 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
     if (!this.box) throw new Error("This deployment gives conversations no containers.");
     const owner: Owner = { agentId: given.agentId, sessionId: given.sessionId, groupId: given.groupId };
     this.ctx.storage.kv.put(KEY.owner, owner);
-    if (this.box.running) return { woke: true, from: "saves", ms: 0 };
+    if (this.box.running) return { woke: true, from: "running", ms: 0 };
     const id = conversationContainerId(given.agentId, given.sessionId);
     const counts = this.counts(owner);
     const verdict = counts ? await counts.mayWake(id) : { allowed: true as const };

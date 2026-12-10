@@ -90,8 +90,12 @@ export class StandInBox implements AgentBox {
     this.usedKey = key;
   }
 
+  /** Set by a test to make the next starts fail with these words, as a container that cannot be started. */
+  startFails: string | null = null;
+
   async start(options: BoxStart): Promise<void> {
     if (this.running) return;
+    if (this.startFails) throw new Error(this.startFails);
     // The real goose-acp 1.62.0 refuses every conversation when GOOSE_PROVIDER is set and GOOSE_MODEL is not, with
     // "Failed to resolve provider and model: Configuration value not found: GOOSE_MODEL" (production, 7 December
     // 2026). The stand-in refuses such a start, so that no path of Catervas can leave the model out again.
@@ -132,7 +136,9 @@ export class StandInBox implements AgentBox {
       this.refusedForKey += 1;
       return Response.json({ error: "This call does not carry the box key." }, { status: 403 });
     }
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+    // A call that came through a conversation's own object (`ConversationBoxObject.fetch`) carries its body as bytes.
+    const json = new Headers(init?.headers).get("content-type")?.startsWith("application/json") === true;
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : json && init?.body instanceof ArrayBuffer ? JSON.parse(new TextDecoder().decode(init.body)) : {};
     switch (url.pathname) {
       case "/attach": {
         // As the box program does: the bytes at attachments/<folder>/<name>, never over a file already there.
