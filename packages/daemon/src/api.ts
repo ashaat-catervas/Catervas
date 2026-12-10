@@ -1303,6 +1303,18 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
     manager.group(id);
     return manager.kanban.moveCard(id, card, body.columnId, placeOf(body), null, personOf(request).id);
   });
+  // An epic is started and paused only by a person (owner, 9 December 2026): the person chooses its one agent.
+  routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/epic/start", async (request) => {
+    const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
+    manager.group(id);
+    const body = z.object({ agentId: z.string().max(100) }).parse(request.body);
+    return manager.kanban.startEpic(id, card, body.agentId, personOf(request).id);
+  });
+  routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/epic/pause", async (request) => {
+    const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
+    manager.group(id);
+    return manager.kanban.pauseEpic(id, card, personOf(request).id);
+  });
   routes.post<{ Params: Params }>("/api/groups/:id/kanban/cards/:card/comments", async (request, reply) => {
     const { id, card } = request.params as Required<Pick<Params, "id" | "card">>;
     manager.group(id);

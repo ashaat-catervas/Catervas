@@ -88,10 +88,10 @@ export const KANBAN_TOOLS = [
     description: [
       "Make an epic: one card that holds a whole project, with its parts and tasks inside it, so that when every card is done the product works. Use it to build a project or product from scratch, after you wrote its spec as a page (see spec_page).",
       "An epic has three levels: the epic, its parts (cards with no \"parent\", such as \"Payments\"), and the tasks in each part (cards whose \"parent\" is a part's key). A task is small enough for one agent to finish in one conversation: about one pull request, page or check. A part with no tasks is a task itself. Give each piece of setup, such as a database, a task of its own.",
-      "Every card that holds no cards needs \"done_when\": one to three checks anyone can test, with at least one failure case. A part with tasks needs none: Catervas moves it to Done when its tasks are, and the epic when its parts are.",
+      "Every card that holds no cards needs \"done_when\": one to three checks anyone can test, with at least one failure case, that pass with only this card and the cards it waits for done. If a check needs another card's work, make this card wait for it. A part with tasks needs none: Catervas moves it to Done when its tasks are, and the epic when its parts are.",
       "\"waits_for\": keys of cards that must be in Done first. Use it only where the work needs their result. A wait for a part is a wait for every task in it. No wait for itself, its own part or its own tasks, and no circle.",
       "Catervas adds the last part, \"Check the whole product\", which waits for every other part. Leave it out.",
-      "Nothing is saved if a rule fails; the answer says what to change. The epic starts as a draft, and nothing starts until the person starts it.",
+      "Nothing is saved if a rule fails; the answer says what to change. The epic starts as a draft. When the person starts it, Catervas gives the ready tasks to the agent they chose, two at most at the same time, each in its own conversation.",
     ].join(" "),
     inputSchema: {
       type: "object",
@@ -100,7 +100,7 @@ export const KANBAN_TOOLS = [
         spec_page: {
           type: "string",
           description:
-            'The spec page, by its id, name or path. A spec page has these parts, in this order: Goal (what the finished product does, for whom); Users and their main tasks; In scope, and a list "Not in this epic"; How it is built (the parts, the technology, where data is kept); Decisions (each choice a task depends on, which you asked the person about with ask_the_person); The finished check (the steps a person follows to see the product work from start to end).',
+            'The spec page, by its id, name or path. A spec page has these parts, in this order: Goal (what the finished product does, for whom); Users and their main tasks; In scope, and a list "Not in this epic"; How it is built (the parts, the technology, where data is kept, and every name that tasks share, such as files, element ids, class names, routes and function names, so that tasks running at the same time match); Decisions (each choice a task depends on, which you asked the person about with ask_the_person); The finished check (the steps a person follows to see the product work from start to end).',
         },
         description: { type: "string", description: "One or two sentences on the goal. Markdown is kept as written." },
         cards: {
@@ -115,12 +115,27 @@ export const KANBAN_TOOLS = [
               description: { type: "string", description: "What to do, with the files, pages or links it needs." },
               done_when: { type: "array", items: { type: "string" }, description: "One to three checks anyone can test, needed on every card that holds no cards." },
               waits_for: { type: "array", items: { type: "string" }, description: "The keys of the cards that must be done first." },
+              areas: {
+                type: "array",
+                items: { type: "string" },
+                description: 'The folders, files or named pieces of the product it changes, such as "src/storage/" or "database tables". Two tasks that share an area never run at the same time, so give tasks separate areas where you can.',
+              },
             },
             required: ["key", "title"],
           },
         },
       },
       required: ["title", "spec_page", "cards"],
+    },
+  },
+  {
+    name: "finish_task",
+    description:
+      'Finish a task of an epic: write its hand-over note and move it to Done, in one step. The tasks that waited for it read the note in their first message, so say what you built, where it is, how to use it, what they must call and must not change, and the small choices you made. A task of an epic can only reach Done this way. Use it when the task\'s "Done when" checks pass.',
+    inputSchema: {
+      type: "object",
+      properties: { card, note: { type: "string", description: "The hand-over note, in plain words, at most 4,000 characters." } },
+      required: ["card", "note"],
     },
   },
   {
@@ -388,6 +403,8 @@ function cardInFull(kanban: Kanban, caller: KanbanCaller, detail: KanbanCardDeta
       },
     }),
     ...(detail.files.length > 0 && { files: detail.files.map((file) => ({ id: file.id, name: file.name, type: file.type, bytes: file.bytes })) }),
+    ...(detail.areas.length > 0 && { areas: detail.areas }),
+    ...(detail.handover && { handoverNote: detail.handover.note }),
     ...askWords(detail),
     comments: detail.comments.map((comment) => ({
       by: comment.author === null ? (comment.person?.name ?? "the person") : comment.author.id === caller.agentId ? "you" : comment.author.name,
@@ -478,6 +495,7 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
             description: typeof each.description === "string" ? each.description : undefined,
             doneWhen: words(each.done_when, "done_when"),
             waitsFor: words(each.waits_for, "waits_for"),
+            areas: words(each.areas, "areas"),
           })),
         },
         agentName,
@@ -487,6 +505,10 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
         keys,
         next: "The epic is a draft. Tell the person it is ready for them to read on the board, and that nothing starts until they start it.",
       };
+    }
+    case "finish_task": {
+      const found = kanban.findCard(groupId, text(args, "card")!);
+      return cardInFull(kanban, caller, kanban.finishTask(groupId, found.id, text(args, "note")!, agentName));
     }
     case "read_epic": {
       const found = kanban.findCard(groupId, text(args, "card")!);

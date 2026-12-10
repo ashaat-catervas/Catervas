@@ -283,7 +283,7 @@ function inChunks<T>(ids: string[], query: (ids: string[], marks: string) => T[]
  * The tables that hold something of one card, by its id in "card_id", apart from its comments and files, which are
  * packed on their own. A card whose row in calendar_pending_writes or email_pending_sends waits is never moved.
  */
-export const KANBAN_CARD_TABLES = ["kanban_card_people", "kanban_card_asks", "kanban_card_extras", "kanban_card_history", "kanban_sub_cards", "kanban_card_waits", "kanban_epics"] as const;
+export const KANBAN_CARD_TABLES = ["kanban_card_people", "kanban_card_asks", "kanban_card_extras", "kanban_card_history", "kanban_sub_cards", "kanban_card_waits", "kanban_epics", "kanban_card_areas", "kanban_card_handovers"] as const;
 
 /** Every table a packed card's rows are written into. */
 const KANBAN_PACK_TABLES: ReadonlySet<string> = new Set<string>(["kanban_cards", "kanban_comments", "kanban_comment_people", "kanban_card_files", ...KANBAN_CARD_TABLES]);
@@ -1554,6 +1554,39 @@ export class WorkspaceData {
   setKanbanEpicState(cardId: string, state: KanbanEpicState, agentId?: string | null): void {
     if (agentId === undefined) this.db.prepare(`UPDATE kanban_epics SET state = ? WHERE card_id = ?`).run(state, cardId);
     else this.db.prepare(`UPDATE kanban_epics SET state = ?, agent_id = ? WHERE card_id = ?`).run(state, agentId, cardId);
+  }
+
+  /** For some cards, the areas each changes, in their order. */
+  listKanbanAreas(cardIds: string[]): Map<string, string[]> {
+    const areas = new Map<string, string[]>();
+    for (const row of inChunks(cardIds, (ids, marks) => this.db.prepare(`SELECT card_id, area FROM kanban_card_areas WHERE card_id IN (${marks}) ORDER BY rowid`).all(...ids) as { card_id: string; area: string }[])) {
+      areas.set(row.card_id, [...(areas.get(row.card_id) ?? []), row.area]);
+    }
+    return areas;
+  }
+
+  /** Replace the areas a card changes. */
+  setKanbanAreas(cardId: string, areas: string[]): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM kanban_card_areas WHERE card_id = ?`).run(cardId);
+      for (const area of areas) this.db.prepare(`INSERT OR IGNORE INTO kanban_card_areas (card_id, area) VALUES (?, ?)`).run(cardId, area);
+    });
+  }
+
+  /** For some cards, the hand-over note each has. */
+  listKanbanHandovers(cardIds: string[]): Map<string, { note: string; by: string | null; at: number }> {
+    const notes = new Map<string, { note: string; by: string | null; at: number }>();
+    for (const row of inChunks(cardIds, (ids, marks) => this.db.prepare(`SELECT * FROM kanban_card_handovers WHERE card_id IN (${marks})`).all(...ids) as { card_id: string; note: string; by_name: string | null; at: number }[])) {
+      notes.set(row.card_id, { note: row.note, by: row.by_name, at: row.at });
+    }
+    return notes;
+  }
+
+  /** Keep a card's hand-over note, in place of an earlier one. */
+  setKanbanHandover(cardId: string, note: string, by: string | null): void {
+    this.db
+      .prepare(`INSERT INTO kanban_card_handovers (card_id, note, by_name, at) VALUES (?, ?, ?, ?) ON CONFLICT(card_id) DO UPDATE SET note = excluded.note, by_name = excluded.by_name, at = excluded.at`)
+      .run(cardId, note, by, Date.now());
   }
 
   /** For some cards, the cards each waits for, with their title and column, in the order they were added. */

@@ -3,6 +3,8 @@ import {
   Check,
   Hourglass,
   Mountain,
+  Pause,
+  Play,
   ChevronDown,
   ChevronUp,
   CornerLeftUp,
@@ -256,6 +258,7 @@ export function CardWindow({
                       Open spec: {card.epic.specPage.name}
                     </button>
                   )}
+                  <EpicRun group={group} card={card} members={members} onRead={setDetail} />
                 </>
               ) : (
                 <span className="rounded border border-line px-1.5 py-0.5 font-medium text-ink-2">{parent ? "Sub-card" : "Card"}</span>
@@ -403,6 +406,13 @@ export function CardWindow({
 
             <Description groupId={group.id} card={card} onSave={(description) => change({ description })} />
 
+            {detail?.handover && (
+              <section aria-label="Hand-over note" className="rounded-lg border border-line px-3 py-2.5 text-[13px]">
+                <h3 className="mb-1 text-[12px] font-semibold text-ink-2">Hand-over note{detail.handover.by ? ` from ${detail.handover.by}` : ""}</h3>
+                <p className="whitespace-pre-wrap">{detail.handover.note}</p>
+              </section>
+            )}
+
             {level < CARD_LEVELS && <SubCards group={group} board={board} card={card} finishedId={finished.id} onOpen={onOpen} onMove={onMove} youId={youId} />}
 
             <Files groupId={group.id} card={card} detail={detail} onRead={setDetail} />
@@ -545,6 +555,43 @@ function InsidePicker({ board, card, onChange }: { board: KanbanBoard; card: Kan
         </option>
       ))}
     </select>
+  );
+}
+
+/**
+ * Start and Pause for an epic. Start asks which one agent does all its work (owner, 9 December 2026), then gives it
+ * the ready tasks, at most two at the same time. Pause lets the tasks that run finish and starts no new one.
+ */
+function EpicRun({ group, card, members, onRead }: { group: GroupView; card: KanbanCardView; members: AgentView[]; onRead: (detail: KanbanCardDetail) => void }) {
+  const choices = members.filter((member) => !member.jobsOnly);
+  const [agentId, setAgentId] = useState(card.epic?.agentId ?? choices[0]?.id ?? "");
+  const state = card.epic?.state;
+  if (state === "running") {
+    const agent = members.find((member) => member.id === card.epic?.agentId);
+    return (
+      <span className="ml-auto flex items-center gap-2">
+        {agent && <span className="text-ink-2">{agent.name} does its work</span>}
+        <Button dense icon={<Pause size={13} aria-hidden />} onClick={() => void store.pauseEpic(group.id, card.id).then((read) => read && onRead(read))}>
+          Pause
+        </Button>
+      </span>
+    );
+  }
+  if (state !== "draft" && state !== "paused") return null;
+  if (choices.length === 0) return <span className="ml-auto text-ink-3">Add an agent to this workspace to start the epic.</span>;
+  return (
+    <span className="ml-auto flex items-center gap-2">
+      <select aria-label="The agent that does the epic's work" className={`${FIELD} h-7`} value={agentId} onChange={(event) => setAgentId(event.target.value)}>
+        {choices.map((member) => (
+          <option key={member.id} value={member.id}>
+            {member.name}
+          </option>
+        ))}
+      </select>
+      <Button dense icon={<Play size={13} aria-hidden />} onClick={() => agentId && void store.startEpic(group.id, card.id, agentId).then((read) => read && onRead(read))}>
+        {state === "paused" ? "Start again" : "Start"}
+      </Button>
+    </span>
   );
 }
 
