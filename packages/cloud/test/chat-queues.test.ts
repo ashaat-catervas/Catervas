@@ -152,17 +152,22 @@ describe("one queue for each conversation", () => {
       await release(id, session);
       await until(async () => (await said(id, session)).includes("done slowly"));
       expect(box.starts).toHaveLength(2);
-      // The message first, then Sleep: the sleep waits behind the message's delivery in the conversation's queue.
+      // The message first, then Sleep: the sleep waits behind the message's delivery in the conversation's queue, and
+      // then finds the conversation busy, so its container stays awake until the reply ends.
       await until(() => box.saving === 0);
       await agent.sleepConversation(session);
       expect(box.running).toBe(false);
       box.bootDelayMs = 300;
-      expect((await send(id, session, "before the sleep")).status).toBe(202);
+      expect((await send(id, session, "slow manual")).status).toBe(202);
       expect((await call("ada", "POST", `/api/agents/${id}/stop`)).status).toBe(200);
-      await until(async () => (await said(id, session)).includes("echo: before the sleep"));
+      expect(box.running).toBe(true);
+      await until(() => box.runner?.release);
+      await release(id, session);
+      await until(async () => (await said(id, session)).split("done slowly").length === 3);
+      expect(box.starts).toHaveLength(3);
       expect(await errors(id, session)).toEqual([]);
       const mine = await events(id, session);
-      expect(mine.filter((each) => each.event.type === "message.delta" && each.event.role === "user" && each.event.text?.startsWith("before the sleep"))).toHaveLength(1);
+      expect(mine.filter((each) => each.event.type === "message.delta" && each.event.role === "user" && each.event.text?.startsWith("slow manual"))).toHaveLength(2);
       expect(mine.filter((each) => each.event.type === "turn.end" && each.event.reason === "cancelled")).toEqual([]);
       // Nothing is left saved for the agent.
       await until(async () => (await call("ada", "GET", `/api/agents/${id}`)).body.waiting === 0);
