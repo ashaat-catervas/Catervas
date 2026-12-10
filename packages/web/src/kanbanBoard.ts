@@ -57,6 +57,11 @@ export function insideChoices(board: KanbanBoard, card: KanbanCardView): KanbanC
   return board.cards.filter((each) => each.id !== card.id && !under.has(each.id) && cardLevel(board, each) + depth <= CARD_LEVELS);
 }
 
+/** An epic's state in the words the board shows. */
+export function epicStateWords(state: NonNullable<KanbanCardView["epic"]>["state"]): string {
+  return { draft: "Draft", running: "Running", paused: "Paused", done: "Done" }[state];
+}
+
 /** Whether a card waits for a card that is not done yet. */
 export function isWaiting(card: KanbanCardView): boolean {
   return card.waitsFor.some((wait) => !wait.done);

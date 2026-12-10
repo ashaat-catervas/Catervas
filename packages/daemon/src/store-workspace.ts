@@ -283,10 +283,32 @@ function inChunks<T>(ids: string[], query: (ids: string[], marks: string) => T[]
  * The tables that hold something of one card, by its id in "card_id", apart from its comments and files, which are
  * packed on their own. A card whose row in calendar_pending_writes or email_pending_sends waits is never moved.
  */
-export const KANBAN_CARD_TABLES = ["kanban_card_people", "kanban_card_asks", "kanban_card_extras", "kanban_card_history", "kanban_sub_cards", "kanban_card_waits"] as const;
+export const KANBAN_CARD_TABLES = ["kanban_card_people", "kanban_card_asks", "kanban_card_extras", "kanban_card_history", "kanban_sub_cards", "kanban_card_waits", "kanban_epics"] as const;
 
 /** Every table a packed card's rows are written into. */
 const KANBAN_PACK_TABLES: ReadonlySet<string> = new Set<string>(["kanban_cards", "kanban_comments", "kanban_comment_people", "kanban_card_files", ...KANBAN_CARD_TABLES]);
+
+/** Where an epic stands: made and not started, running, paused by the person, or finished. */
+export type KanbanEpicState = "draft" | "running" | "paused" | "done";
+
+/** A card that is an epic: the page of its spec, its state and the one agent that does its work. */
+export interface KanbanEpicRecord {
+  cardId: string;
+  specPage: string | null;
+  specName: string | null;
+  state: KanbanEpicState;
+  agentId: string | null;
+  createdAt: number;
+}
+
+interface KanbanEpicRow {
+  card_id: string;
+  spec_page: string | null;
+  spec_name: string | null;
+  state: string;
+  agent_id: string | null;
+  created_at: number;
+}
 
 interface KanbanAskRow {
   card_id: string;
@@ -1514,6 +1536,26 @@ export class WorkspaceData {
     return row.n;
   }
 
+  /** Make a card an epic, in its first state, draft. */
+  insertKanbanEpic(cardId: string, specPage: string | null, specName: string | null): void {
+    this.db.prepare(`INSERT INTO kanban_epics (card_id, spec_page, spec_name, state, agent_id, created_at) VALUES (?, ?, ?, 'draft', NULL, ?)`).run(cardId, specPage, specName, Date.now());
+  }
+
+  /** For some cards, the epic each is, when it is one. */
+  listKanbanEpics(cardIds: string[]): Map<string, KanbanEpicRecord> {
+    const epics = new Map<string, KanbanEpicRecord>();
+    for (const row of inChunks(cardIds, (ids, marks) => this.db.prepare(`SELECT * FROM kanban_epics WHERE card_id IN (${marks})`).all(...ids) as KanbanEpicRow[])) {
+      epics.set(row.card_id, { cardId: row.card_id, specPage: row.spec_page, specName: row.spec_name, state: row.state as KanbanEpicState, agentId: row.agent_id, createdAt: row.created_at });
+    }
+    return epics;
+  }
+
+  /** Change an epic's state, and with `agentId`, the agent that does its work. */
+  setKanbanEpicState(cardId: string, state: KanbanEpicState, agentId?: string | null): void {
+    if (agentId === undefined) this.db.prepare(`UPDATE kanban_epics SET state = ? WHERE card_id = ?`).run(state, cardId);
+    else this.db.prepare(`UPDATE kanban_epics SET state = ?, agent_id = ? WHERE card_id = ?`).run(state, agentId, cardId);
+  }
+
   /** For some cards, the cards each waits for, with their title and column, in the order they were added. */
   listKanbanWaits(cardIds: string[]): Map<string, { id: string; title: string; columnId: string }[]> {
     const waits = new Map<string, { id: string; title: string; columnId: string }[]>();
@@ -1966,7 +2008,9 @@ export class WorkspaceData {
         for (const row of list) {
           if (!fresh.has(row.card_id as string)) continue;
           const { id: _id, ...rest } = row;
-          this.insertRow(table, table === "kanban_card_history" ? rest : row);
+          // An epic's agent stays in its own workspace, so a moved epic has none, and one that ran waits paused.
+          const epic = table === "kanban_epics" ? { ...row, agent_id: null, state: row.state === "running" ? "paused" : row.state } : row;
+          this.insertRow(table, table === "kanban_card_history" ? rest : epic);
         }
       }
       for (const row of rows.kanban_sub_cards ?? []) {

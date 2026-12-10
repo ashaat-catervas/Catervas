@@ -2,6 +2,7 @@ import {
   ArrowRight,
   Check,
   Hourglass,
+  Mountain,
   ChevronDown,
   ChevronUp,
   CornerLeftUp,
@@ -20,7 +21,7 @@ import type { AgentView, GroupView, KanbanBoard, KanbanCardDetail, KanbanCardVie
 import type { CardWork } from "@catervas/core";
 import { askLabel } from "./AnswerCard";
 import { cardWorkHint, cardWorkStatus, pullRequestName, stepsDone } from "./cardWork";
-import { CARD_LEVELS, cardLevel, cardsIn, cardsUnder, dueWords, finishedColumnOf, insideChoices, subCardsOf, timeline, waitChoices, today, type ShownPlace, type TimelineEntry } from "./kanbanBoard";
+import { CARD_LEVELS, cardLevel, cardsIn, cardsUnder, dueWords, finishedColumnOf, insideChoices, subCardsOf, timeline, waitChoices, epicStateWords, today, type ShownPlace, type TimelineEntry } from "./kanbanBoard";
 import { MoveCards } from "./MoveCards";
 import { PersonMark } from "./PersonMark";
 import { boardPeople, holderWords } from "./people";
@@ -144,7 +145,7 @@ export function CardWindow({
         ref={dialog}
         role="dialog"
         aria-modal="true"
-        aria-label={`${parent ? "Sub-card" : "Card"}: ${card.title}`}
+        aria-label={`${card.epic ? "Epic" : parent ? "Sub-card" : "Card"}: ${card.title}`}
         tabIndex={-1}
         className="sheet-in relative flex h-full w-full max-w-[1120px] flex-col overflow-hidden bg-panel shadow-[var(--shadow-pop)] focus:outline-none md:h-[min(90vh,880px)] md:rounded-xl md:border md:border-line"
       >
@@ -243,7 +244,22 @@ export function CardWindow({
           {/* The card itself. */}
           <div className="min-h-0 space-y-5 px-5 py-4 md:overflow-y-auto md:px-8 md:py-6">
             <p className="flex items-center gap-2 text-[12px] text-ink-3">
-              <span className="rounded border border-line px-1.5 py-0.5 font-medium text-ink-2">{parent ? "Sub-card" : "Card"}</span>
+              {card.epic ? (
+                <>
+                  <span className="flex items-center gap-1 rounded border border-line px-1.5 py-0.5 font-medium text-ink-2">
+                    <Mountain size={12} aria-hidden />
+                    Epic
+                  </span>
+                  <span title="Where the epic stands">{epicStateWords(card.epic.state)}</span>
+                  {card.epic.specPage && (
+                    <button className="truncate rounded px-1 text-ink-2 underline underline-offset-2 hover:bg-hover" onClick={() => store.showItem(group.id, card.epic!.specPage!.id)}>
+                      Open spec: {card.epic.specPage.name}
+                    </button>
+                  )}
+                </>
+              ) : (
+                <span className="rounded border border-line px-1.5 py-0.5 font-medium text-ink-2">{parent ? "Sub-card" : "Card"}</span>
+              )}
               {card.subCards && (
                 <span className="flex items-center gap-1" title="Sub-cards">
                   <ListChecks size={13} aria-hidden />
@@ -517,6 +533,7 @@ function InsidePicker({ board, card, onChange }: { board: KanbanBoard; card: Kan
       </Button>
     );
   }
+  if (card.epic) return <span className="text-[12px] text-ink-3">An epic always stays on the board.</span>;
   const choices = insideChoices(board, card);
   if (choices.length === 0 && card.subCards) return <span className="text-[12px] text-ink-3">Its sub-cards hold sub-cards of their own, so it stays on the board.</span>;
   return (
@@ -570,6 +587,7 @@ function WaitsPicker({
           </button>
         </span>
       ))}
+      {choices.length === 0 && card.waitsFor.length === 0 && <span className="text-[12px] text-ink-3">Nothing</span>}
       {choices.length > 0 && (
         <select aria-label="Make it wait for another card" className={`${FIELD} h-8 w-full`} value="" onChange={(event) => event.target.value && onChange([...ids, event.target.value])}>
           <option value="">{card.waitsFor.length > 0 ? "Wait for another card" : "Nothing"}</option>
