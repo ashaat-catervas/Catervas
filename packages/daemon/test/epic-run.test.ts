@@ -83,6 +83,7 @@ describe("the run of an epic", () => {
     const words = client.daemon.manager.kanban.epicTaskWords(shop.id, await readCard(shop.id, made.keys.d)).join("\n");
     expect(words).toContain(`the page "Shop app: spec"`);
     expect(words).toContain(epicBranch("Shop app", made.id));
+    expect(words).toContain("Work in a git worktree of your own");
     expect(words).toContain(`Hand-over note of "Task A"`);
     expect(words).toContain("Built src/a. Call a() to use it.");
     expect(words).not.toContain("Built src/b.");
@@ -137,6 +138,23 @@ describe("the run of an epic", () => {
     // A task outside a running epic needs no note: a person or an agent moves it as before.
     const plain = await tool("create_board_card", { title: "A plain card" });
     expect((await tool("move_board_card", { card: plain.id, column: "Done" })).column).toBe("Done");
+  });
+});
+
+describe("jobs that wake on a column", () => {
+  it("hear of an epic card of the board, but not of its parts and tasks", async () => {
+    const heard: { cardId: string; parentId: string | null }[] = [];
+    const listen = (landing: { cardId: string; parentId: string | null }) => heard.push(landing);
+    client.daemon.manager.kanban.on("landed", listen);
+    try {
+      const made = await tool("create_epic", { title: "Quiet epic", spec_page: "Shop app: spec", cards: [{ key: "a", title: "Only", done_when: ["x"] }] });
+      await start(made.id, agent.id);
+      await tool("finish_task", { card: made.keys.a, note: "Done." });
+      await tool("finish_task", { card: made.keys["check-the-whole-product"], note: "All passed." });
+      expect(heard.map((each) => each.cardId)).toEqual([made.id, made.id]);
+    } finally {
+      client.daemon.manager.kanban.off("landed", listen);
+    }
   });
 });
 
