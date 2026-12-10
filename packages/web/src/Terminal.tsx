@@ -31,15 +31,24 @@ export function Terminal({
   agent,
   signIn,
   onEnded,
+  session,
 }: {
   agent: AgentView;
   /** The harness's own setup to run, by the id of that way of signing in. */
   signIn?: string;
   /** Called once when the program in the terminal has ended by itself. */
   onEnded?: () => void;
+  /**
+   * The conversation open on the agent's page. In the cloud, where each conversation can have a computer of its own,
+   * the terminal opens in that conversation's computer. It is read when the terminal connects, so a change of
+   * conversation does not connect the open terminal again.
+   */
+  session?: string | null;
 }) {
   const ending = useRef(onEnded);
   ending.current = onEnded;
+  const conversation = useRef(session);
+  conversation.current = session;
   const holder = useRef<HTMLDivElement>(null);
   const [ended, setEnded] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -76,7 +85,7 @@ export function Terminal({
     const socket = new WebSocket(
       `${protocol}://${window.location.host}/api/agents/${agent.id}/terminal?cols=${terminal.cols}&rows=${terminal.rows}${
         signIn ? `&signIn=${encodeURIComponent(signIn)}` : ""
-      }`,
+      }${sleepsWhenIdle(agent) && conversation.current ? `&session=${encodeURIComponent(conversation.current)}` : ""}`,
     );
     // In the cloud, opening the terminal of a sleeping agent wakes it, which the line under its name says.
     const waking = sleepsWhenIdle(agent) && agent.state !== "running";
