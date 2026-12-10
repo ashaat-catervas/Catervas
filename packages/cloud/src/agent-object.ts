@@ -2054,8 +2054,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const asking = new Set(this.requests().map((each) => each.sessionId));
     const awake = this.box?.running === true && record.state === "running";
     const perConversation = this.perConversation();
+    // Each conversation's epoch, as `epochOf` gives it, read once for the whole list.
+    const chats = perConversation ? (this.get<Record<string, ChatState>>(K.chats) ?? {}) : {};
     return this.store.listSessions(record.spec.id).map((session) => {
-      const current = session.epoch === this.epochOf(session.id);
+      const current = session.epoch === (perConversation ? (chats[session.id]?.epoch ?? -1) : record.epoch);
       // With a container for each conversation, awake means that conversation's own runner is connected.
       const up = perConversation ? this.chatLinked(session.id) : awake;
       const working = busy.has(session.id);
