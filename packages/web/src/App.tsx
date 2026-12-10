@@ -1018,7 +1018,7 @@ function AgentPage({
               {noTerminal}
             </p>
           ) : tab === "terminal" ? (
-            <Terminal agent={agent} />
+            <Terminal agent={agent} session={sessionId} />
           ) : tab === "customize" ? (
             <CustomizePage agent={agent} restartWaiting={restartWaiting} onOpenSkills={() => setTab("skills")} />
           ) : tab === "connectors" ? (
