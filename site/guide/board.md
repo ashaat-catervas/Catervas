@@ -108,6 +108,19 @@ The card shows a tick beside each card it waits for that is done. When every one
 
 A card cannot wait for itself, for the card it sits inside, or for its own sub-cards. Cards cannot wait for each other in a circle, such as A waits for B and B waits for A. When you delete a card, the cards that waited for it stop waiting, and their history says so.
 
+## Epics: a whole project on one card
+
+An **epic** is one card that holds a whole project, so that when every card inside it is done, the product works. Ask an agent to build a project from scratch, and it makes the epic for you:
+
+1. Describe what you want in a few sentences.
+2. Answer the questions the agent asks on **Waiting on you**.
+3. Read the spec page that the agent writes, and change it if you want.
+4. Read the epic on the board. It shows a mountain symbol and **Draft**.
+
+Inside the epic are its **parts**, such as "Sign-in" or "Payments", and inside each part are its **tasks**. Each task says how to check that it is done, under **Done when**. Cards wait for the cards whose result they need. The last part, **Check the whole product**, waits for every other part and follows the check at the end of the spec.
+
+When every task of a part is in Done, Catervas moves the part to Done. When every part is in Done, the epic is done too. The card window of an epic has a link to its spec page.
+
 A board holds up to 10,000 cards, sub-cards included.
 
 ## Moving cards to another workspace

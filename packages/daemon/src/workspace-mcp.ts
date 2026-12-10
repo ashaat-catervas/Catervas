@@ -1214,6 +1214,11 @@ async function callTool(
   const { groupId, agentName } = caller;
   if (EMAIL_TOOL_NAMES.has(name)) return callEmailTool(mail, caller, name, args);
   if (KANBAN_TOOL_NAMES.has(name)) {
+    // An epic names its spec page; the page is found here, where the workspace's pages are known.
+    if (name === "create_epic") {
+      const spec = items.readPage(groupId, text(args, "spec_page")!);
+      args = { ...args, spec_page_id: spec.item.id, spec_page_name: spec.name };
+    }
     const answer = callKanbanTool(kanban, caller, name, args);
     // A card just finished is when a lesson is learned. Runs of jobs and loops are left as they are (owner, 29 November 2026).
     const column = (answer as { column?: unknown } | null)?.column;

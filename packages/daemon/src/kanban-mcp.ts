@@ -1,5 +1,5 @@
 import { CatervasError } from "./errors.js";
-import { KANBAN_LIMITS, priorityName, type Kanban, type KanbanAssignee, type KanbanCardDetail, type KanbanCardView, type KanbanPriority } from "./kanban.js";
+import { KANBAN_LIMITS, priorityName, type Kanban, type KanbanAssignee, type KanbanCardDetail, type KanbanCardView, type KanbanEpicNode, type KanbanPriority } from "./kanban.js";
 
 /*
  * The tools an agent uses on its workspace's board of cards. They are part of
@@ -84,6 +84,52 @@ export const KANBAN_TOOLS = [
     inputSchema: { type: "object", properties: {} },
   },
   {
+    name: "create_epic",
+    description: [
+      "Make an epic: one card that holds a whole project, with its parts and tasks inside it, so that when every card is done the product works. Use it to build a project or product from scratch, after you wrote its spec as a page (see spec_page).",
+      "An epic has three levels: the epic, its parts (cards with no \"parent\", such as \"Payments\"), and the tasks in each part (cards whose \"parent\" is a part's key). A task is small enough for one agent to finish in one conversation: about one pull request, page or check. A part with no tasks is a task itself. Give each piece of setup, such as a database, a task of its own.",
+      "Every card that holds no cards needs \"done_when\": one to three checks anyone can test, with at least one failure case. A part with tasks needs none: Catervas moves it to Done when its tasks are, and the epic when its parts are.",
+      "\"waits_for\": keys of cards that must be in Done first. Use it only where the work needs their result. A wait for a part is a wait for every task in it. No wait for itself, its own part or its own tasks, and no circle.",
+      "Catervas adds the last part, \"Check the whole product\", which waits for every other part. Leave it out.",
+      "Nothing is saved if a rule fails; the answer says what to change. The epic starts as a draft, and nothing starts until the person starts it.",
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "What the finished product is, in a few words, such as \"Booking website for the grooming shop\"." },
+        spec_page: {
+          type: "string",
+          description:
+            'The spec page, by its id, name or path. A spec page has these parts, in this order: Goal (what the finished product does, for whom); Users and their main tasks; In scope, and a list "Not in this epic"; How it is built (the parts, the technology, where data is kept); Decisions (each choice a task depends on, which you asked the person about with ask_the_person); The finished check (the steps a person follows to see the product work from start to end).',
+        },
+        description: { type: "string", description: "One or two sentences on the goal. Markdown is kept as written." },
+        cards: {
+          type: "array",
+          description: `The parts and tasks, at most ${KANBAN_LIMITS.epicCards}.`,
+          items: {
+            type: "object",
+            properties: {
+              key: { type: "string", description: 'A short name of your own, different for each card, such as "db-schema".' },
+              title: { type: "string" },
+              parent: { type: "string", description: "The key of the part it sits in. Left out, it is a part." },
+              description: { type: "string", description: "What to do, with the files, pages or links it needs." },
+              done_when: { type: "array", items: { type: "string" }, description: "One to three checks anyone can test, needed on every card that holds no cards." },
+              waits_for: { type: "array", items: { type: "string" }, description: "The keys of the cards that must be done first." },
+            },
+            required: ["key", "title"],
+          },
+        },
+      },
+      required: ["title", "spec_page", "cards"],
+    },
+  },
+  {
+    name: "read_epic",
+    description:
+      'Read an epic: its state, its spec page, how many of its tasks are done, its tree of parts and tasks with what each still waits for, and "readyNow": the tasks whose waits are all done and that nobody has yet.',
+    inputSchema: { type: "object", properties: { card: { ...card, description: `The epic: ${card.description}` } }, required: ["card"] },
+  },
+  {
     name: "read_board_card",
     description:
       "Read one card of the board in full: its column, title, description, who it is given to, start and due days, priority, labels, the card it sits inside if it is a sub-card, its sub-cards, its files, and its comments and history, oldest first.",
@@ -92,7 +138,7 @@ export const KANBAN_TOOLS = [
   {
     name: "create_board_card",
     description:
-      `Make a card on the board, for a piece of work to track. It goes at the bottom of the column you name, or of the first column (usually To do). Use it when the person asks you to track work, add a task or note something to do, rather than a list on a page. With "inside", it is a sub-card of that card instead: a smaller piece of its work, listed at the end of its sub-cards and not in the board's columns. A sub-card can hold sub-cards of its own, so cards go three levels deep at most: a card, its sub-cards and their sub-cards. Only the title is needed. Answers with the card as it was saved, including its id. Example: {"title": "Send the December invoices", "column": "To do", "given_to": "me", "due": "2026-12-05"}.`,
+      `Make a card on the board, for a piece of work to track. It goes at the bottom of the column you name, or of the first column (usually To do). Use it when the person asks you to track work, add a task or note something to do, rather than a list on a page. With "inside", it is a sub-card of that card instead: a smaller piece of its work, listed at the end of its sub-cards and not in the board's columns. A sub-card can hold sub-cards of its own, so cards go three levels deep at most: a card, its sub-cards and their sub-cards. Only the title is needed. For a whole project or product built from scratch, use create_epic instead. Answers with the card as it was saved, including its id. Example: {"title": "Send the December invoices", "column": "To do", "given_to": "me", "due": "2026-12-05"}.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -290,6 +336,32 @@ function askWords(card: KanbanCardView) {
   };
 }
 
+/** An epic in the words an agent reads: its state, spec page, progress, tree and the tasks that can start now. */
+function epicInFull(kanban: Kanban, caller: KanbanCaller, cardId: string) {
+  const read = kanban.readEpic(caller.groupId, cardId);
+  const columns = kanban.board(caller.groupId).columns;
+  const columnName = (id: string) => columns.find((each) => each.id === id)?.name ?? null;
+  const node = (each: KanbanEpicNode): Record<string, unknown> => ({
+    id: each.card.id,
+    title: each.card.title,
+    column: columnName(each.card.columnId),
+    givenTo: givenToWords(each.card.assignee, caller.agentId),
+    ...(each.card.waitsFor.some((wait) => !wait.done) && { waitsFor: each.card.waitsFor.filter((wait) => !wait.done).map((wait) => `${wait.title} (${wait.id})`) }),
+    ...(each.children.length === 0 && !each.done && { ready: each.ready }),
+    ...(each.children.length > 0 && { cards: each.children.map(node) }),
+  });
+  return {
+    id: read.card.id,
+    title: read.card.title,
+    state: read.card.epic?.state ?? null,
+    specPage: read.card.epic?.specPage?.name ?? null,
+    column: columnName(read.card.columnId),
+    tasksDone: `${read.tasks.done} of ${read.tasks.total}`,
+    parts: read.tree.map(node),
+    readyNow: read.readyNow.map((card) => ({ id: card.id, title: card.title })),
+  };
+}
+
 function cardInFull(kanban: Kanban, caller: KanbanCaller, detail: KanbanCardDetail) {
   const columns = kanban.board(caller.groupId).columns;
   const columnName = (id: string) => columns.find((each) => each.id === id)?.name ?? null;
@@ -383,6 +455,42 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
             })),
         })),
       };
+    }
+    case "create_epic": {
+      const list = args.cards;
+      if (!Array.isArray(list) || list.some((each) => typeof each !== "object" || each === null)) throw new CatervasError(400, '"cards" must be a list of cards, each with a "key" and a "title".');
+      const words = (value: unknown, field: string): string[] | undefined => {
+        if (value === undefined) return undefined;
+        if (!Array.isArray(value) || value.some((each) => typeof each !== "string")) throw new CatervasError(400, `"${field}" must be a list of text.`);
+        return value as string[];
+      };
+      const spec = args.spec_page_id && typeof args.spec_page_id === "string" ? { id: args.spec_page_id, name: String(args.spec_page_name ?? text(args, "spec_page")) } : null;
+      const { epic, keys } = kanban.createEpic(
+        groupId,
+        {
+          title: text(args, "title")!,
+          description: text(args, "description", true),
+          specPage: spec,
+          cards: (list as Record<string, unknown>[]).map((each) => ({
+            key: typeof each.key === "string" ? each.key : "",
+            title: typeof each.title === "string" ? each.title : "",
+            parent: typeof each.parent === "string" ? each.parent : undefined,
+            description: typeof each.description === "string" ? each.description : undefined,
+            doneWhen: words(each.done_when, "done_when"),
+            waitsFor: words(each.waits_for, "waits_for"),
+          })),
+        },
+        agentName,
+      );
+      return {
+        ...epicInFull(kanban, caller, epic.id),
+        keys,
+        next: "The epic is a draft. Tell the person it is ready for them to read on the board, and that nothing starts until they start it.",
+      };
+    }
+    case "read_epic": {
+      const found = kanban.findCard(groupId, text(args, "card")!);
+      return epicInFull(kanban, caller, found.id);
     }
     case "read_board_card": {
       const found = kanban.findCard(groupId, text(args, "card")!);

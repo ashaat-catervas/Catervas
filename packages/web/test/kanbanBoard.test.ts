@@ -19,6 +19,7 @@ function card(id: string, columnId: string, position: number, extra: Partial<Kan
     updatedAt: 0,
     updatedBy: null,
     waitsFor: [],
+    epic: null,
     ...extra,
   } as KanbanCardView;
 }

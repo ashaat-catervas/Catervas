@@ -8,6 +8,7 @@ import {
   CalendarDays,
   FolderOutput,
   Hourglass,
+  Mountain,
   ListChecks,
   Paperclip,
   ChevronsDown,
@@ -25,7 +26,7 @@ import { PersonMark } from "./PersonMark";
 import { boardPeople, heldBy, holderWords, type Whose } from "./people";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { AgentView, GroupView, KanbanBoard, KanbanCardDetail, KanbanCardView, KanbanColumnView } from "@catervas/daemon";
-import { cardMatches, cardsIn, dropIndex, dueWords, heldWords, isWaiting, pageOf, today, type ShownPlace } from "./kanbanBoard";
+import { cardMatches, cardsIn, dropIndex, dueWords, heldWords, epicStateWords, isWaiting, pageOf, today, type ShownPlace } from "./kanbanBoard";
 import { KanbanPager } from "./KanbanPager";
 import { FloatingMenu, MenuItem, MenuSeparator, anchorBelow, useDismiss } from "./Menu";
 import { ownerOnly } from "./cloudWords";
@@ -636,6 +637,7 @@ function CardRow({
     card.priority ? `${card.priority} priority` : null,
     card.subCards ? `${card.subCards.done} of ${card.subCards.total} sub-cards done` : null,
     isWaiting(card) ? "waiting for other cards" : null,
+    card.epic ? `epic, ${epicStateWords(card.epic.state).toLowerCase()}` : null,
     card.commentCount > 0 ? `${card.commentCount} ${card.commentCount === 1 ? "comment" : "comments"}` : null,
     card.fileCount > 0 ? `${card.fileCount} ${card.fileCount === 1 ? "file" : "files"}` : null,
   ]
@@ -677,7 +679,7 @@ function CardRow({
             </div>
           )}
           <p className="text-[13px] leading-snug font-medium break-words">{card.title}</p>
-          {(card.assignee || due || card.commentCount > 0 || card.priority || card.subCards || card.fileCount > 0 || isWaiting(card)) && (
+          {(card.assignee || due || card.commentCount > 0 || card.priority || card.subCards || card.fileCount > 0 || isWaiting(card) || card.epic) && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-2">
               {card.assignee?.kind === "agent" && (
                 <span className="flex min-w-0 items-center gap-1.5">
@@ -710,6 +712,12 @@ function CardRow({
                 <span className="flex items-center gap-1 tabular" title="Sub-cards done">
                   <ListChecks size={13} aria-hidden />
                   {card.subCards.done}/{card.subCards.total}
+                </span>
+              )}
+              {card.epic && (
+                <span className="flex items-center gap-1 font-medium" title="An epic: a whole project with its parts and tasks">
+                  <Mountain size={13} aria-hidden />
+                  Epic · {epicStateWords(card.epic.state)}
                 </span>
               )}
               {isWaiting(card) && (

@@ -1570,6 +1570,31 @@ const MIGRATIONS: string[] = [
      SELECT RAISE(ABORT, 'Cards cannot wait for each other in a circle.')
        WHERE NEW.card_id IN (WITH RECURSIVE ahead(id) AS (SELECT NEW.waits_for UNION SELECT w.waits_for FROM kanban_card_waits w JOIN ahead ON w.card_id = ahead.id) SELECT id FROM ahead);
    END;`,
+  // Epics (owner, 9 December 2026): a card of the board that holds a whole project, its parts and their tasks, linked
+  // to the page of its spec. Its state is draft until the person starts it, then running, paused or done. One agent
+  // does all its work (owner, 9 December 2026); agent_id is that agent once the person chose it. spec_name keeps the
+  // page's name, so the card can still say it if the page is deleted. An epic is always a card of the board: the
+  // database refuses one that is a sub-card, and refuses to put an epic inside another card.
+  `CREATE TABLE IF NOT EXISTS kanban_epics (
+     card_id TEXT PRIMARY KEY REFERENCES kanban_cards(id) ON DELETE CASCADE,
+     spec_page TEXT,
+     spec_name TEXT,
+     state TEXT NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'running', 'paused', 'done')),
+     agent_id TEXT,
+     created_at INTEGER NOT NULL
+   );
+   CREATE TRIGGER IF NOT EXISTS kanban_epic_made BEFORE INSERT ON kanban_epics
+   BEGIN
+     SELECT RAISE(ABORT, 'An epic is a card of the board, not a sub-card.') WHERE EXISTS (SELECT 1 FROM kanban_sub_cards WHERE card_id = NEW.card_id);
+   END;
+   CREATE TRIGGER IF NOT EXISTS kanban_epic_stays BEFORE INSERT ON kanban_sub_cards
+   BEGIN
+     SELECT RAISE(ABORT, 'An epic is a card of the board, not a sub-card.') WHERE EXISTS (SELECT 1 FROM kanban_epics WHERE card_id = NEW.card_id);
+   END;
+   CREATE TRIGGER IF NOT EXISTS kanban_epic_stays_changed BEFORE UPDATE ON kanban_sub_cards
+   BEGIN
+     SELECT RAISE(ABORT, 'An epic is a card of the board, not a sub-card.') WHERE EXISTS (SELECT 1 FROM kanban_epics WHERE card_id = NEW.card_id);
+   END;`,
 ];
 
 /** The number of the step that turned each workspace's one design system into the first of a library, for its test. */
@@ -2491,6 +2516,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   design_systems_comments: "workspace",
   kanban_sub_cards: "workspace",
   kanban_card_waits: "workspace",
+  kanban_epics: "workspace",
   page_blocks: "workspace",
   page_deleted: "workspace",
   page_filed: "workspace",
