@@ -15,7 +15,6 @@ import { KANBAN_LIMITS, priorityName, type Kanban, type KanbanAssignee, type Kan
  */
 export const KANBAN_INSTRUCTIONS = [
   '- Work to track, a task or something to do: a card on the board, with create_board_card. Give a card to yourself with given_to "me" when you take up its work. Move a card given to you with move_board_card, to "Doing" when you start and to "Done" when you finish, and say what you did on it with comment_on_board_card. A new column: create_board_column. read_task_board shows the board.',
-  "- A whole project or product to build from scratch: first write its spec as a page with create_page, asking the person each open question with ask_the_person; then make an epic with create_epic, which holds its parts and tasks in one card, and read it with read_epic.",
   "- Questions for the person go on Waiting on you, never inside a page. A decision, a question, or something only they can do: ask_the_person, one question per call, then end your reply. A quick question while they are talking with you in this chat: ask_in_chat. A connector sign-in: ask_to_sign_in.",
 ].join("\n");
 
@@ -87,19 +86,22 @@ export const KANBAN_TOOLS = [
   {
     name: "create_epic",
     description: [
-      "Make an epic: one card that holds a whole project, with its parts and tasks inside it, so that when every card is done the product works. Use it to build a project or product from scratch, after you wrote its spec as a page.",
-      "A spec page has these parts, in this order: Goal (what the finished product does, for whom); Users and their main tasks; In scope, and a list \"Not in this epic\"; How it is built (the parts, the technology, where data is kept); Decisions (each choice a task depends on, which you asked the person about with ask_the_person); The finished check (the steps a person follows to see the product work from start to end).",
-      "An epic has three levels: the epic itself, its parts (cards with no \"parent\", such as \"Sign-in\" or \"Payments\"), and the tasks inside each part (cards whose \"parent\" is a part's key). Each task is small enough for one agent to finish in one conversation: about one pull request, one page or one check. A part with no tasks is a task itself. Give each piece of setup, such as a database or an outside service, a task of its own.",
-      "Every card that holds no cards needs \"done_when\": one to three checks anyone can test, with at least one failure case, such as \"a file over 50 MB is refused with a clear message\". A part that holds tasks needs none: Catervas moves it to Done when all its tasks are done, and the epic when all its parts are.",
-      "\"waits_for\" lists the keys of cards that must be in Done before this card starts. Use it only where the work needs the other card's result; cards that wait for nothing can run at the same time. A card can wait for a task or for a part (then for every task in it), and a part can wait too (then every task in it waits). A card cannot wait for itself, its own part or its own tasks, and waits cannot form a circle.",
-      "Catervas adds the last part, \"Check the whole product\", by itself: it waits for every other part and follows the finished check of the spec. Leave it out.",
-      "Catervas checks the whole epic first and saves nothing if a rule fails, with what to change. The epic starts as a draft, and no card is given to anyone until the person starts it. Answers with the epic and the id of each key.",
+      "Make an epic: one card that holds a whole project, with its parts and tasks inside it, so that when every card is done the product works. Use it to build a project or product from scratch, after you wrote its spec as a page (see spec_page).",
+      "An epic has three levels: the epic, its parts (cards with no \"parent\", such as \"Payments\"), and the tasks in each part (cards whose \"parent\" is a part's key). A task is small enough for one agent to finish in one conversation: about one pull request, page or check. A part with no tasks is a task itself. Give each piece of setup, such as a database, a task of its own.",
+      "Every card that holds no cards needs \"done_when\": one to three checks anyone can test, with at least one failure case. A part with tasks needs none: Catervas moves it to Done when its tasks are, and the epic when its parts are.",
+      "\"waits_for\": keys of cards that must be in Done first. Use it only where the work needs their result. A wait for a part is a wait for every task in it. No wait for itself, its own part or its own tasks, and no circle.",
+      "Catervas adds the last part, \"Check the whole product\", which waits for every other part. Leave it out.",
+      "Nothing is saved if a rule fails; the answer says what to change. The epic starts as a draft, and nothing starts until the person starts it.",
     ].join(" "),
     inputSchema: {
       type: "object",
       properties: {
         title: { type: "string", description: "What the finished product is, in a few words, such as \"Booking website for the grooming shop\"." },
-        spec_page: { type: "string", description: "The spec page, by its id, name or path." },
+        spec_page: {
+          type: "string",
+          description:
+            'The spec page, by its id, name or path. A spec page has these parts, in this order: Goal (what the finished product does, for whom); Users and their main tasks; In scope, and a list "Not in this epic"; How it is built (the parts, the technology, where data is kept); Decisions (each choice a task depends on, which you asked the person about with ask_the_person); The finished check (the steps a person follows to see the product work from start to end).',
+        },
         description: { type: "string", description: "One or two sentences on the goal. Markdown is kept as written." },
         cards: {
           type: "array",
@@ -136,7 +138,7 @@ export const KANBAN_TOOLS = [
   {
     name: "create_board_card",
     description:
-      `Make a card on the board, for a piece of work to track. It goes at the bottom of the column you name, or of the first column (usually To do). Use it when the person asks you to track work, add a task or note something to do, rather than a list on a page. With "inside", it is a sub-card of that card instead: a smaller piece of its work, listed at the end of its sub-cards and not in the board's columns. A sub-card can hold sub-cards of its own, so cards go three levels deep at most: a card, its sub-cards and their sub-cards. Only the title is needed. Answers with the card as it was saved, including its id. Example: {"title": "Send the December invoices", "column": "To do", "given_to": "me", "due": "2026-12-05"}.`,
+      `Make a card on the board, for a piece of work to track. It goes at the bottom of the column you name, or of the first column (usually To do). Use it when the person asks you to track work, add a task or note something to do, rather than a list on a page. With "inside", it is a sub-card of that card instead: a smaller piece of its work, listed at the end of its sub-cards and not in the board's columns. A sub-card can hold sub-cards of its own, so cards go three levels deep at most: a card, its sub-cards and their sub-cards. Only the title is needed. For a whole project or product built from scratch, use create_epic instead. Answers with the card as it was saved, including its id. Example: {"title": "Send the December invoices", "column": "To do", "given_to": "me", "due": "2026-12-05"}.`,
     inputSchema: {
       type: "object",
       properties: {
