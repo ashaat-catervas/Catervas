@@ -2096,6 +2096,11 @@ export interface JobRunProgress {
    */
   placeWaitSince?: number;
   /**
+   * True while the run's conversation was opened but its first message waits for a place to wake, in the cloud with a
+   * container for each conversation. That message is then sent with the run's opening words, as a new one is.
+   */
+  firstWaits?: boolean;
+  /**
    * How hard the agent thinks in this run: the job's effort when the run was made, where the agent's harness
    * offers it, or null to run as the agent is set. Runs made before efforts could be chosen have none, and
    * were run at low effort.

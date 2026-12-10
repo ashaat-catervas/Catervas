@@ -664,6 +664,12 @@ export class Notices extends EventEmitter<{ goal: [view: GoalView] }> {
         if (waitsToWake(error)) {
           // The agent fell asleep meanwhile and waits for a place to wake: no failed try, as above.
           for (const message of messages) this.sending.delete(message.id);
+          // An agent that is still running waits only for the place of the conversation just opened, as in the cloud
+          // with a container for each conversation. That conversation keeps the card's notices, so that the next try
+          // goes into it and does not open another one beside it.
+          if (sessionId !== null && sessionId !== target && opens !== "" && this.host.agent(agentId)?.state === "running") {
+            this.store.setTeamConversation(agentId, opens, sessionId);
+          }
           this.waitingForPlace.set(agentId, this.now());
           return;
         }

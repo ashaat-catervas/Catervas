@@ -1382,6 +1382,8 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
         return this.end(run, "failed", `${agent.spec.name} was not running and could not be started: ${(error as Error).message}`);
       }
     }
+    // Kept for a step that waits again for its conversation's place, so that the wait's limit counts from the first refusal.
+    const placeSince = progress.placeWaitSince;
     if (progress.placeWaitSince !== undefined) {
       delete progress.placeWaitSince;
       run.reason = null;
@@ -1415,7 +1417,12 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
         memory.turnStartedAt = this.now();
         memory.lastError = null;
         this.store.saveRun(run);
-        await this.host.prompt(agentId, progress.sessionId, opened ? `${this.preamble(run)}\n\n${progress.message ?? body}` : body);
+        const first = opened || progress.firstWaits === true;
+        await this.host.prompt(agentId, progress.sessionId, first ? `${this.preamble(run)}\n\n${progress.message ?? body}` : body);
+        if (progress.firstWaits) {
+          delete progress.firstWaits;
+          this.store.saveRun(run);
+        }
         this.armWorkTimer(run);
         this.changed();
         return;
@@ -1437,7 +1444,9 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
         // waits for a place to wake, because as many containers are awake as allowed. The step goes when it wakes,
         // which the host tells with `onStarted`, for as long as a run waits for a busy agent, as when a start waits.
         if (waitsToWake(error) && progress.code !== null) {
-          progress.placeWaitSince ??= this.now();
+          progress.placeWaitSince = placeSince ?? this.now();
+          // A conversation opened for this step that has not had its first message yet gets the opening words later.
+          if (opened) progress.firstWaits = true;
           if (this.now() - progress.placeWaitSince < this.limits.busyWaitMs) {
             run.reason = `${this.agentName(agentId)} waits for a place to wake, because as many agents are awake as allowed. The step goes when it wakes.`;
             this.store.saveRun(run);
@@ -1546,6 +1555,8 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
     if (agent && agent.state !== "running" && agent.stoppedBy === "person") {
       return this.end(run, "stopped", `${agent.spec.name} was stopped while the run was going.`);
     }
+    // The step never reached the run's new conversation, which waited for a place: it is sent as it was, not carried on.
+    if (progress.firstWaits) return this.deliver(run, progress.message);
     progress.carriedOn += 1;
     if (progress.carriedOn > this.limits.carryOns) {
       return this.end(run, "stopped", `${this.agentName(run.agentId!)} was cut short ${progress.carriedOn} times while working on "${stepLabel(step)}", so the run did not try again.`);

@@ -150,9 +150,10 @@ describe("a conversation that a cap keeps asleep", () => {
   });
 
   it("leaves the list of those waiting when the message is taken back, and stays asleep when a place frees", async () => {
-    const { id, first, second, agent, workspace } = await crowded();
+    const { id, first, second, chatId, agent, workspace } = await crowded();
     expect((await send(id, second, "hello two")).status).toBe(202);
     await until(async () => (await errors(id, second)).length > 0);
+    expect(await workspace.containersWaiting()).toEqual([chatId]);
     expect((await call("ada", "POST", `/api/agents/${id}/sessions/${second}/cancel`)).status).toBeLessThan(300);
     await until(async () => (await workspace.containersWaiting()).length === 0);
     expect(await agent.sleepConversation(first)).toEqual({ slept: true });
@@ -182,7 +183,37 @@ describe("a conversation that a cap keeps asleep", () => {
     expect(done[0]!.reports.map((report) => report.result)).toEqual(["done"]);
     const boxes = (await agent.conversationBoxes()).filter((each) => each.sessionId !== first);
     expect(boxes).toHaveLength(1);
-    expect(boxOf(id, boxes[0]!.sessionId).prompted.some((text) => text.includes("Do the waiting part."))).toBe(true);
+    // The step reached the run's conversation once, with the run's opening words, as a step in a new conversation does.
+    const given = boxOf(id, boxes[0]!.sessionId).prompted.filter((text) => text.includes("Do the waiting part."));
+    expect(given).toHaveLength(1);
+    expect(given[0]).toContain('This conversation is a run of the job "Evening notes"');
+    expect(given[0]).not.toContain("cut short");
+    expect(await workspace.containersWaiting()).toEqual([]);
+    await call("ada", "POST", `/api/agents/${id}/stop`);
+  });
+
+  it("keeps one conversation for a card's notice while it waits, and gives the notice there when a place frees", async () => {
+    const { id, groupId, first, agent, workspace } = await crowded();
+    const sessionCount = async () => ((await call("ada", "GET", `/api/agents/${id}/sessions`)).body as unknown[]).length;
+    expect(await sessionCount()).toBe(2);
+    const card = await call("ada", "POST", `/api/groups/${groupId}/kanban/cards`, { title: "Plan the winter sale", assignee: id });
+    expect(card.status, JSON.stringify(card.body)).toBeLessThan(300);
+    await until(async () => (await workspace.containersWaiting()).length === 1);
+    // Each reply that ends in the first conversation makes the notices try again, while the place is still taken.
+    for (const text of ["once more", "and again"]) {
+      expect((await send(id, first, text)).status).toBe(202);
+      await until(async () => (await said(id, first)).includes(`echo: ${text}`));
+    }
+    await pause(300);
+    expect(await sessionCount()).toBe(3);
+    expect((await workspace.containersWaiting()).length).toBe(1);
+    expect(await agent.sleepConversation(first)).toEqual({ slept: true });
+    const opened = await until(async () => {
+      const all = await agent.conversationBoxes();
+      return all.find((each) => each.sessionId !== first && boxOf(id, each.sessionId).prompted.some((text) => text.includes("Plan the winter sale")));
+    });
+    expect(boxOf(id, opened.sessionId).starts).toHaveLength(1);
+    expect(await sessionCount()).toBe(3);
     expect(await workspace.containersWaiting()).toEqual([]);
     await call("ada", "POST", `/api/agents/${id}/stop`);
   });

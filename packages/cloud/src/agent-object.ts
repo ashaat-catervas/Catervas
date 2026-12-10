@@ -2693,6 +2693,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
         if (lent.model || (lent.connectors?.length ?? 0) > 0) await this.keepLent(id, lent);
         const session: SessionRecord = { id, agentId: record.spec.id, harnessSessionId: "", title: null, epoch: record.epoch, createdAt: Date.now() };
         this.store.insertSession(session, record.spec.ownerId);
+        // The workspace learns of the conversation at once, so that Catervas's notices can go into it while it waits
+        // for a place to wake, before its container ever starts.
+        await this.tellWorkspace();
         return { id: session.id, title: null, createdAt: session.createdAt, lastActiveAt: session.createdAt, busy: false };
       }
       await this.wake("a new conversation");
