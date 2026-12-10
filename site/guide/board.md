@@ -95,7 +95,7 @@ A card can hold smaller cards inside it, called **sub-cards**, for the steps of 
 - **To open a sub-card**, press its title. It opens in the same window, and the path at the top names the card that holds it.
 - **To put an existing card inside another**, open it and choose the card under **Put inside**. This list shows the cards on the pages that the board shows. To remove a sub-card from its card, open it and press **Make it a card of the board**. Its comments and history stay with it.
 
-Sub-cards go one level deep. A sub-card cannot hold sub-cards of its own, and a card that holds sub-cards cannot go inside another card. Catervas keeps every sub-card together with its card, so the two always stay in the same workspace.
+A sub-card can hold sub-cards of its own, so cards go three levels deep: a card, its sub-cards and their sub-cards. Open a sub-card and add sub-cards to it in the same way. A card cannot go inside one of its own sub-cards. Catervas keeps every sub-card together with its card, so they always stay in the same workspace. When you delete or move a card, every card under it goes with it.
 
 A board holds up to 10,000 cards, sub-cards included.
 

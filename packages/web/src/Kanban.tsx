@@ -766,7 +766,7 @@ function CardRow({
               danger
               onSelect={() => {
                 setMenuAt(null);
-                if (window.confirm(`Delete the card "${card.title}"? ${deleteWords(card)}`)) void store.deleteKanbanCard(group.id, card.id);
+                if (window.confirm(`Delete the card "${card.title}"? ${deleteWords(card, board)}`)) void store.deleteKanbanCard(group.id, card.id);
               }}
             >
               Delete card

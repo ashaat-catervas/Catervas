@@ -85,6 +85,27 @@ describe("moving cards to another workspace", () => {
     expect((await readCard(shop.id, card.id)).history.map((line) => line.what)).toContain(`moved the sub-card "Count the till" to the workspace Office`);
   });
 
+  it("moves a card with all three levels under it, and a sub-card on its own with the cards under it", async () => {
+    const card = await addCard(shop.id, { title: "Build the shop app" });
+    const part = await addCard(shop.id, { title: "Payments", parentId: card.id });
+    const task = await addCard(shop.id, { title: "Take a deposit", parentId: part.id });
+    const other = await addCard(shop.id, { title: "Emails", parentId: card.id });
+    const otherTask = await addCard(shop.id, { title: "Send the confirmation", parentId: other.id });
+    await move(shop.id, { toGroupId: office.id, cardIds: [card.id] });
+    for (const id of [card.id, part.id, task.id, other.id, otherTask.id]) {
+      await expect(readCard(shop.id, id)).rejects.toMatchObject({ status: 404 });
+    }
+    expect((await readCard(office.id, task.id)).parentId).toBe(part.id);
+    expect((await readCard(office.id, part.id)).parentId).toBe(card.id);
+    expect((await board(office.id)).cards.filter((each) => [part.id, task.id, other.id, otherTask.id].includes(each.id))).toHaveLength(4);
+    // A sub-card moved back on its own becomes a card of the board there, and the card under it comes with it.
+    await move(office.id, { toGroupId: shop.id, cardIds: [other.id] });
+    expect((await readCard(shop.id, other.id)).parentId).toBeNull();
+    expect((await readCard(shop.id, otherTask.id)).parentId).toBe(other.id);
+    await expect(readCard(office.id, otherTask.id)).rejects.toMatchObject({ status: 404 });
+    expect((await readCard(office.id, card.id)).subCardList.map((each) => each.id)).toEqual([part.id]);
+  });
+
   it("moves a whole board, every column and every card, in their order", async () => {
     const empty = await client.call<GroupView>("POST", "/api/groups", { name: "Archive" });
     const before = await board(shop.id);

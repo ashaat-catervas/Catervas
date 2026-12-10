@@ -73,7 +73,7 @@ export const KANBAN_TOOLS = [
   {
     name: "read_task_board",
     description:
-      "Read the workspace's board of cards: its columns from left to right, and in each column its cards from top to bottom, with each card's id, title, who it is given to, due day, priority, labels and number of comments. A card that holds sub-cards lists them under it, with how many are done. A new board has the columns To do, Doing and Done. The board is not a whiteboard; whiteboards are in the catervas-whiteboard connection. When the person gives you a card, Catervas tells you in a message that opens a new conversation named after the card, and what others write on the card later comes to that conversation. Make a new column with create_board_column. Only the person can delete a card or a column.",
+      "Read the workspace's board of cards: its columns from left to right, and in each column its cards from top to bottom, with each card's id, title, who it is given to, due day, priority, labels and number of comments. A card that holds sub-cards lists them under it, with how many are done, and a sub-card lists its own sub-cards the same way. A new board has the columns To do, Doing and Done. The board is not a whiteboard; whiteboards are in the catervas-whiteboard connection. When the person gives you a card, Catervas tells you in a message that opens a new conversation named after the card, and what others write on the card later comes to that conversation. Make a new column with create_board_column. Only the person can delete a card or a column.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -85,7 +85,7 @@ export const KANBAN_TOOLS = [
   {
     name: "create_board_card",
     description:
-      `Make a card on the board, for a piece of work to track. It goes at the bottom of the column you name, or of the first column (usually To do). Use it when the person asks you to track work, add a task or note something to do, rather than a list on a page. With "inside", it is a sub-card of that card instead: a smaller piece of its work, one level deep, listed at the end of its sub-cards and not in the board's columns. Only the title is needed. Answers with the card as it was saved, including its id. Example: {"title": "Send the December invoices", "column": "To do", "given_to": "me", "due": "2026-12-05"}.`,
+      `Make a card on the board, for a piece of work to track. It goes at the bottom of the column you name, or of the first column (usually To do). Use it when the person asks you to track work, add a task or note something to do, rather than a list on a page. With "inside", it is a sub-card of that card instead: a smaller piece of its work, listed at the end of its sub-cards and not in the board's columns. A sub-card can hold sub-cards of its own, so cards go three levels deep at most: a card, its sub-cards and their sub-cards. Only the title is needed. Answers with the card as it was saved, including its id. Example: {"title": "Send the December invoices", "column": "To do", "given_to": "me", "due": "2026-12-05"}.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -97,7 +97,7 @@ export const KANBAN_TOOLS = [
         start,
         priority,
         labels,
-        inside: { ...card, description: `The card this one is a sub-card of: ${card.description} A sub-card cannot hold sub-cards of its own. Left out, a card of the board.` },
+        inside: { ...card, description: `The card this one is a sub-card of: ${card.description} It can be a sub-card itself, but not one of the third level. Left out, a card of the board.` },
       },
       required: ["title"],
     },
@@ -120,7 +120,7 @@ export const KANBAN_TOOLS = [
         inside: {
           type: "string",
           description:
-            'The card to put it inside, by id or exact title, which makes it a sub-card; or "the board" to take a sub-card out and make it a card of the board again. A card that holds sub-cards cannot go inside another.',
+            'The card to put it inside, by id or exact title, which makes it a sub-card; or "the board" to take a sub-card out and make it a card of the board again. A card cannot go inside one of its own sub-cards, and the cards under it must stay within three levels.',
         },
       },
       required: ["card"],
@@ -216,9 +216,24 @@ function cardSummary(card: KanbanCardView, self: string) {
   };
 }
 
-/** A sub-card in a list under its card: enough to name it and see where it stands. */
-function subCardSummary(card: KanbanCardView, self: string, columnName: (id: string) => string | null) {
-  return { id: card.id, title: card.title, column: columnName(card.columnId), givenTo: givenToWords(card.assignee, self), due: card.dueDate, ...(card.priority && { priority: priorityName(card.priority) }) };
+/**
+ * A sub-card in a list under its card: enough to name it and see where it stands. Given `subsOf`, a sub-card that
+ * holds sub-cards of its own lists them under it in the same way.
+ */
+function subCardSummary(card: KanbanCardView, self: string, columnName: (id: string) => string | null, subsOf?: (id: string) => KanbanCardView[]): Record<string, unknown> {
+  return {
+    id: card.id,
+    title: card.title,
+    column: columnName(card.columnId),
+    givenTo: givenToWords(card.assignee, self),
+    due: card.dueDate,
+    ...(card.priority && { priority: priorityName(card.priority) }),
+    ...(card.subCards && {
+      subCards: subsOf
+        ? { done: `${card.subCards.done} of ${card.subCards.total}`, cards: subsOf(card.id).map((sub) => subCardSummary(sub, self, columnName, subsOf)) }
+        : { done: `${card.subCards.done} of ${card.subCards.total}` },
+    }),
+  };
 }
 
 /** A priority from an agent's words; "none" or empty for none. */
@@ -336,7 +351,7 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
             .map((card) => ({
               ...cardSummary(card, agentId),
               ...(card.subCards && {
-                subCards: { done: `${card.subCards.done} of ${card.subCards.total}`, cards: subsOf(card.id).map((sub) => subCardSummary(sub, agentId, columnName)) },
+                subCards: { done: `${card.subCards.done} of ${card.subCards.total}`, cards: subsOf(card.id).map((sub) => subCardSummary(sub, agentId, columnName, subsOf)) },
               }),
             })),
         })),

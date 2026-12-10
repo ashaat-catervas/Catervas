@@ -1480,6 +1480,40 @@ export class WorkspaceData {
     return this.db.prepare(`SELECT 1 AS one FROM kanban_sub_cards WHERE parent_id = ? LIMIT 1`).get(cardId) !== undefined;
   }
 
+  /** A card's level: 1 for a card of the board, 2 for its sub-card, 3 for a sub-card of that. */
+  kanbanCardLevel(cardId: string): number {
+    const row = this.db
+      .prepare(
+        `WITH RECURSIVE up(id, n) AS (SELECT ?, 1 UNION ALL SELECT s.parent_id, up.n + 1 FROM kanban_sub_cards s JOIN up ON s.card_id = up.id WHERE up.n < 8)
+         SELECT MAX(n) AS n FROM up`,
+      )
+      .get(cardId) as { n: number };
+    return row.n;
+  }
+
+  /** Every card under a card, at every level, its sub-cards first. */
+  kanbanCardsUnder(cardId: string): string[] {
+    return (
+      this.db
+        .prepare(
+          `WITH RECURSIVE down(id, n) AS (SELECT card_id, 1 FROM kanban_sub_cards WHERE parent_id = ? UNION ALL SELECT s.card_id, down.n + 1 FROM kanban_sub_cards s JOIN down ON s.parent_id = down.id WHERE down.n < 8)
+           SELECT id FROM down ORDER BY n`,
+        )
+        .all(cardId) as { id: string }[]
+    ).map((row) => row.id);
+  }
+
+  /** How many levels a card and the cards under it take: 1 for a card with no sub-cards, 2 when its sub-cards hold none, and so on. */
+  kanbanCardDepth(cardId: string): number {
+    const row = this.db
+      .prepare(
+        `WITH RECURSIVE down(id, n) AS (SELECT ?, 1 UNION ALL SELECT s.card_id, down.n + 1 FROM kanban_sub_cards s JOIN down ON s.parent_id = down.id WHERE down.n < 8)
+         SELECT MAX(n) AS n FROM down`,
+      )
+      .get(cardId) as { n: number };
+    return row.n;
+  }
+
   /** The sub-cards of some cards, in their order. */
   listKanbanSubCardsOf(parentIds: string[]): KanbanCardRecord[] {
     return inChunks(parentIds, (ids, marks) =>

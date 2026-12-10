@@ -200,10 +200,12 @@ export function boardText(board: KanbanBoard, pack: CardPack | null): string {
     lines.push(`## ${column.name}`, "");
     const top = board.cards.filter((card) => card.columnId === column.id && card.parentId === null);
     if (top.length === 0) lines.push("No cards.");
-    for (const card of top) {
-      describe(card, 0);
-      for (const sub of board.cards.filter((each) => each.parentId === card.id)) describe(sub, 1);
-    }
+    // Each card with the cards under it, every level one step further in.
+    const withSubs = (card: KanbanBoard["cards"][number], depth: number) => {
+      describe(card, depth);
+      if (depth < 8) for (const sub of board.cards.filter((each) => each.parentId === card.id)) withSubs(sub, depth + 1);
+    };
+    for (const card of top) withSubs(card, 0);
     lines.push("");
   }
   return lines.join("\n");

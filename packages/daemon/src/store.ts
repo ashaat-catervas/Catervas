@@ -1504,6 +1504,54 @@ const MIGRATIONS: string[] = [
      created_at INTEGER NOT NULL,
      PRIMARY KEY (group_id, account_id)
    );`,
+  // Sub-cards inside sub-cards, for epics (owner, 9 December 2026): a card, its sub-cards and their sub-cards, three
+  // levels at most. Each card still stores only its parent. The rules of the step for sub-cards are made again:
+  // a parent may now be a sub-card, but the card must not end up inside one of its own sub-cards, and the deepest
+  // card under it must stay on the third level or above. Deleting a card and moving it to another workspace must
+  // reach every level. SQLite does not run a trigger again from inside itself while `recursive_triggers` is off, as it
+  // is here, so the old triggers reached one level only and left a third level behind. A delete now finds every card
+  // under the card with one recursive query. A move runs one level at a time, sub-cards and then theirs, because the
+  // rule `kanban_sub_card_stays` checks each sub-card against its parent, which must have moved first. Each trigger is
+  // dropped and made again, so that the step can be applied twice safely.
+  `DROP TRIGGER IF EXISTS kanban_sub_card_made;
+   CREATE TRIGGER kanban_sub_card_made BEFORE INSERT ON kanban_sub_cards
+   BEGIN
+     SELECT RAISE(ABORT, 'A card cannot sit inside itself.') WHERE NEW.parent_id = NEW.card_id;
+     SELECT RAISE(ABORT, 'A sub-card must sit inside a card of the same workspace.')
+       WHERE NOT EXISTS (SELECT 1 FROM kanban_cards c JOIN kanban_cards p ON p.group_id = c.group_id WHERE c.id = NEW.card_id AND p.id = NEW.parent_id);
+     SELECT RAISE(ABORT, 'A card cannot sit inside one of its own sub-cards.')
+       WHERE NEW.card_id IN (WITH RECURSIVE up(id) AS (SELECT NEW.parent_id UNION SELECT s.parent_id FROM kanban_sub_cards s JOIN up ON s.card_id = up.id) SELECT id FROM up);
+     SELECT RAISE(ABORT, 'Cards go three levels deep at most: a card, its sub-cards and their sub-cards.')
+       WHERE (WITH RECURSIVE up(id, n) AS (SELECT NEW.parent_id, 1 UNION ALL SELECT s.parent_id, up.n + 1 FROM kanban_sub_cards s JOIN up ON s.card_id = up.id WHERE up.n < 8) SELECT MAX(n) FROM up)
+           + (WITH RECURSIVE down(id, n) AS (SELECT NEW.card_id, 1 UNION ALL SELECT s.card_id, down.n + 1 FROM kanban_sub_cards s JOIN down ON s.parent_id = down.id WHERE down.n < 8) SELECT MAX(n) FROM down) > 3;
+   END;
+   DROP TRIGGER IF EXISTS kanban_sub_card_changed;
+   CREATE TRIGGER kanban_sub_card_changed BEFORE UPDATE ON kanban_sub_cards
+   BEGIN
+     SELECT RAISE(ABORT, 'A card cannot sit inside itself.') WHERE NEW.parent_id = NEW.card_id;
+     SELECT RAISE(ABORT, 'A sub-card must sit inside a card of the same workspace.')
+       WHERE NOT EXISTS (SELECT 1 FROM kanban_cards c JOIN kanban_cards p ON p.group_id = c.group_id WHERE c.id = NEW.card_id AND p.id = NEW.parent_id);
+     SELECT RAISE(ABORT, 'A card cannot sit inside one of its own sub-cards.')
+       WHERE NEW.card_id IN (WITH RECURSIVE up(id) AS (SELECT NEW.parent_id UNION SELECT s.parent_id FROM kanban_sub_cards s JOIN up ON s.card_id = up.id) SELECT id FROM up);
+     SELECT RAISE(ABORT, 'Cards go three levels deep at most: a card, its sub-cards and their sub-cards.')
+       WHERE (WITH RECURSIVE up(id, n) AS (SELECT NEW.parent_id, 1 UNION ALL SELECT s.parent_id, up.n + 1 FROM kanban_sub_cards s JOIN up ON s.card_id = up.id WHERE up.n < 8) SELECT MAX(n) FROM up)
+           + (WITH RECURSIVE down(id, n) AS (SELECT NEW.card_id, 1 UNION ALL SELECT s.card_id, down.n + 1 FROM kanban_sub_cards s JOIN down ON s.parent_id = down.id WHERE down.n < 8) SELECT MAX(n) FROM down) > 3;
+   END;
+   DROP TRIGGER IF EXISTS kanban_sub_cards_deleted;
+   CREATE TRIGGER kanban_sub_cards_deleted BEFORE DELETE ON kanban_cards
+   BEGIN
+     DELETE FROM kanban_cards WHERE id IN (
+       WITH RECURSIVE down(id) AS (SELECT card_id FROM kanban_sub_cards WHERE parent_id = OLD.id UNION SELECT s.card_id FROM kanban_sub_cards s JOIN down ON s.parent_id = down.id)
+       SELECT id FROM down
+     );
+   END;
+   DROP TRIGGER IF EXISTS kanban_sub_cards_follow;
+   CREATE TRIGGER kanban_sub_cards_follow AFTER UPDATE OF group_id ON kanban_cards WHEN NEW.group_id <> OLD.group_id
+   BEGIN
+     UPDATE kanban_cards SET group_id = NEW.group_id WHERE id IN (SELECT card_id FROM kanban_sub_cards WHERE parent_id = NEW.id);
+     UPDATE kanban_cards SET group_id = NEW.group_id
+       WHERE id IN (SELECT b.card_id FROM kanban_sub_cards a JOIN kanban_sub_cards b ON b.parent_id = a.card_id WHERE a.parent_id = NEW.id);
+   END;`,
 ];
 
 /** The number of the step that turned each workspace's one design system into the first of a library, for its test. */
