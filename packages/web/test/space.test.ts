@@ -55,10 +55,10 @@ describe("the place of the rail that is open", () => {
   it("counts Discord as part of Settings, where it moved", () => {
     expect(placeOf({ page: "discord", workspaceTab: "overview" })).toBe("settings");
     expect(placeOf({ page: "board", workspaceTab: "overview" })).toBe("whiteboards");
-    expect(placeOf({ page: "item", workspaceTab: "overview" })).toBe("pages");
+    expect(placeOf({ page: "item", workspaceTab: "overview" })).toBe("home");
   });
 
-  it("counts an open spreadsheet, slides or creative as Sheets and slides, and an open page as Pages", () => {
+  it("counts a spreadsheet, slides or creative opened from Pages or Sheets and slides as Sheets and slides, and a page as Pages", () => {
     const groups = [
       {
         id: "grp_1",
@@ -69,10 +69,12 @@ describe("the place of the rail that is open", () => {
         ],
       },
     ] as unknown as GroupView[];
-    const open = (itemId: string) => placeOf({ page: "item", workspaceTab: "overview", selectedItem: { groupId: "grp_1", itemId }, groups });
-    expect(open("page_1")).toBe("pages");
-    expect(open("tbl_1")).toBe("files");
-    expect(open("dsn_1")).toBe("files");
+    for (const tab of ["pages", "files"]) {
+      const open = (itemId: string) => itemPlaceFor({ page: "groups", workspaceTab: tab, groups }, { groupId: "grp_1", itemId });
+      expect(open("page_1")).toBe("pages");
+      expect(open("tbl_1")).toBe("files");
+      expect(open("dsn_1")).toBe("files");
+    }
     expect(placeOf({ page: "groups", workspaceTab: "files" })).toBe("files");
   });
 });
@@ -84,7 +86,8 @@ describe("a page or slides opened from a place stays in that place (owner, 9 Dec
   it("keeps the agent's place, so that its sidebar of agents stays", () => {
     expect(itemPlaceFor({ page: "agents", workspaceTab: "overview" })).toBe("agents");
     expect(placeOf({ page: "item", workspaceTab: "overview", itemPlace: "agents" })).toBe("agents");
-    expect(placeOf({ page: "item", workspaceTab: "overview", selectedItem: open, groups: [slides], itemPlace: "agents" })).toBe("agents");
+    expect(placeOf({ page: "item", workspaceTab: "overview", groups: [slides], itemPlace: "agents" })).toBe("agents");
+    expect(itemPlaceFor({ page: "agents", workspaceTab: "overview", groups: [slides] }, open)).toBe("agents");
   });
 
   it("keeps Home, the board and Waiting on you too", () => {
@@ -97,11 +100,27 @@ describe("a page or slides opened from a place stays in that place (owner, 9 Dec
     expect(itemPlaceFor({ page: "item", workspaceTab: "overview", itemPlace: "agents" })).toBe("agents");
   });
 
-  it("counts an item opened from Pages, or from Sheets and slides, by its kind, as before", () => {
-    expect(itemPlaceFor({ page: "groups", workspaceTab: "pages" })).toBeNull();
-    expect(itemPlaceFor({ page: "groups", workspaceTab: "files" })).toBeNull();
-    expect(itemPlaceFor({ page: "item", workspaceTab: "overview" })).toBeNull();
-    expect(placeOf({ page: "item", workspaceTab: "overview", selectedItem: open, groups: [slides], itemPlace: null })).toBe("files");
-    expect(placeOf({ page: "item", workspaceTab: "overview", itemPlace: null })).toBe("pages");
+  it("keeps Pages, or Sheets and slides, only for an item opened there, by its kind", () => {
+    expect(itemPlaceFor({ page: "groups", workspaceTab: "pages", groups: [slides] }, open)).toBe("files");
+    expect(itemPlaceFor({ page: "groups", workspaceTab: "files", groups: [slides] }, open)).toBe("files");
+    expect(itemPlaceFor({ page: "groups", workspaceTab: "pages" }, { groupId: "grp_a", itemId: "page_1" })).toBe("pages");
+    expect(placeOf({ page: "item", workspaceTab: "overview", itemPlace: "files" })).toBe("files");
+    expect(placeOf({ page: "item", workspaceTab: "overview", itemPlace: "pages" })).toBe("pages");
+  });
+
+  it("shows the workspace's sidebar, with its agents, for an item opened with nothing remembered (owner, 10 December 2026)", () => {
+    // Such as an address opened in a new tab, a bookmark, or a tab whose kept place is older than 9 December 2026.
+    expect(placeOf({ page: "item", workspaceTab: "overview", itemPlace: null })).toBe("home");
+    expect(placeOf({ page: "item", workspaceTab: "overview", groups: [slides] })).toBe("home");
+    // The next page opened from that sidebar keeps it, rather than staying in Pages.
+    expect(itemPlaceFor({ page: "item", workspaceTab: "overview", itemPlace: null })).toBe("home");
+  });
+
+  it("opens the Deleted list in the place the person is in, as a page opens", () => {
+    expect(itemPlaceFor({ page: "agents", workspaceTab: "overview" })).toBe("agents");
+    expect(placeOf({ page: "deleted", workspaceTab: "overview", itemPlace: "agents" })).toBe("agents");
+    expect(itemPlaceFor({ page: "groups", workspaceTab: "pages" })).toBe("pages");
+    expect(placeOf({ page: "deleted", workspaceTab: "overview", itemPlace: "pages" })).toBe("pages");
+    expect(placeOf({ page: "deleted", workspaceTab: "overview" })).toBe("home");
   });
 });

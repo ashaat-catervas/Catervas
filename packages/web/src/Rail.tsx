@@ -118,12 +118,12 @@ export function Rail({
   onPick: (agentId: string) => void;
   className?: string;
 }) {
-  const { offers, workspaceTab, selectedItem, itemPlace } = useCatervas();
+  const { offers, workspaceTab, itemPlace } = useCatervas();
   const [closed, setClosed] = useClosedWorkspaces();
   const inNone = agents.filter((agent) => !groups.some((group) => group.members.includes(agent.id)));
   // One workspace at a time (2026-11-22): the side list holds only the workspace on screen.
   const shownGroup = space !== null && space !== LOOSE_SPACE ? groups.find((group) => group.id === space) : undefined;
-  const place = placeOf({ page, workspaceTab, selectedItem, groups, itemPlace });
+  const place = placeOf({ page, workspaceTab, itemPlace });
   const heading = place ? PLACE_HEADINGS[place] : "Home";
   // Pages, Sheets and slides, and Whiteboards each open a column of their own kind only (the owner's wish of 22
   // November; Sheets and slides since 25 November, so that an open spreadsheet is listed beside it).

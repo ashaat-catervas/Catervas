@@ -546,7 +546,14 @@ class Store {
     } else {
       const { askingFirstUse: _asking, ...rest } = back;
       // A page the person opens from a link, such as one in a chat, stays in the place they are in, as `showItem` does.
-      const stays = place.page === "item" && this.byItself === 0 ? { itemPlace: itemPlaceFor(this.state) } : {};
+      const stays =
+        this.byItself !== 0
+          ? {}
+          : place.page === "item"
+            ? { itemPlace: itemPlaceFor(this.state, place) }
+            : place.page === "deleted"
+              ? { itemPlace: itemPlaceFor(this.state) }
+              : {};
       this.set({ ...leaving, ...(rest as Partial<State>), ...stays });
     }
     return true;
@@ -3555,7 +3562,7 @@ class Store {
 
   /** Open a page, spreadsheet or design of a workspace. */
   showItem(groupId: string, itemId: string): void {
-    this.set({ page: "item", selectedItem: { groupId, itemId }, itemPlace: itemPlaceFor(this.state), selectedGroupId: groupId, settingsPanel: null, viewingVersion: null });
+    this.set({ page: "item", selectedItem: { groupId, itemId }, itemPlace: itemPlaceFor(this.state, { groupId, itemId }), selectedGroupId: groupId, settingsPanel: null, viewingVersion: null });
   }
 
   /**
@@ -3692,9 +3699,9 @@ class Store {
     return call("POST", `/api/items/${pageId}/seen`);
   }
 
-  /** Open a workspace's Deleted list. */
+  /** Open a workspace's Deleted list, in the place the person is in, as a page opens. */
   showDeleted(groupId: string): void {
-    this.set({ page: "deleted", selectedGroupId: groupId, selectedItem: null, settingsPanel: null });
+    this.set({ page: "deleted", selectedGroupId: groupId, selectedItem: null, itemPlace: itemPlaceFor(this.state), settingsPanel: null });
     void call("POST", `/api/groups/${groupId}/deleted-pages/seen`).catch(() => undefined);
   }
 

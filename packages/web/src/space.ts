@@ -17,18 +17,18 @@ interface SpaceState {
 interface PageState {
   page: string;
   workspaceTab: string;
-  /** The page, spreadsheet or design that is open, so that a spreadsheet, slides or a creative counts as Sheets and slides. */
-  selectedItem?: { groupId: string; itemId: string } | null;
+  /** The workspaces, so that an item opened from Pages or from Sheets and slides counts by its kind. */
   groups?: GroupView[];
-  /** The place the person was in when the open page, spreadsheet or design was opened, which it stays in. */
+  /**
+   * The place the person was in when the open page, spreadsheet, design or Deleted list was opened, which it stays in.
+   * Null when nothing was remembered, such as for an address opened in a new tab.
+   */
   itemPlace?: Place | null;
 }
 
-/** Whether the open item is a spreadsheet, slides or a creative rather than a page. */
-function openItemIsFile(state: PageState): boolean {
-  const open = state.selectedItem;
-  if (!open || !state.groups) return false;
-  const group = state.groups.find((each) => each.id === open.groupId);
+/** Whether an item is a spreadsheet, slides or a creative rather than a page. */
+function isFile(groups: GroupView[] | undefined, open: { groupId: string; itemId: string }): boolean {
+  const group = groups?.find((each) => each.id === open.groupId);
   const item = group ? itemsOf(group)?.find((each) => each.id === open.itemId) : undefined;
   return item !== undefined && item.kind !== "page";
 }
@@ -65,13 +65,15 @@ export function agentsOn(space: string | null, agents: AgentView[], groups: Grou
 }
 
 /**
- * The place a page, spreadsheet or design opens in: the place the person is in. In the Pages or the Sheets and slides
- * place, and where the state names no place, it is null, so that the item counts as Pages or Sheets and slides by its
- * kind, as an item opened from those lists always did.
+ * The place a page, spreadsheet, design or Deleted list opens in: the place the person is in. In the Pages or the
+ * Sheets and slides place, an item counts by its kind, so that a spreadsheet opened from Pages is listed in Sheets and
+ * slides, and the Deleted list counts as Pages. The place is always named, so that only these two places show their
+ * own column (owner, 10 December 2026).
  */
-export function itemPlaceFor(state: PageState): Place | null {
+export function itemPlaceFor(state: PageState, opening?: { groupId: string; itemId: string }): Place | null {
   const here = placeOf(state);
-  return here === "pages" || here === "files" ? null : here;
+  if (here !== "pages" && here !== "files") return here;
+  return opening && isFile(state.groups, opening) ? "files" : "pages";
 }
 
 /** Which place on the rail the open page belongs to. */
@@ -84,12 +86,13 @@ export function placeOf(state: PageState): Place | null {
     case "agents":
       return "agents";
     case "item":
-      // A page or slides opened from a list beside an agent, from a chat or from a card stays in the place it was
-      // opened from, so that the agents stay in the sidebar (owner, 9 December 2026). Only one opened with nothing
-      // remembered, such as from a link or a bookmark, counts as Pages or as Sheets and slides.
-      return state.itemPlace ?? (openItemIsFile(state) ? "files" : "pages");
     case "deleted":
-      return "pages";
+      // A page, slides or the Deleted list opened from a list beside an agent, from a chat or from a card stays in the
+      // place it was opened from, so that the agents stay in the sidebar (owner, 9 December 2026). One opened with
+      // nothing remembered, such as from a bookmark or in a new tab, counts as the workspace's Home, whose sidebar
+      // also lists the agents (owner, 10 December 2026). Only the Pages and the Sheets and slides places show their
+      // own column.
+      return state.itemPlace ?? "home";
     case "board":
       return "whiteboards";
     case "library":
