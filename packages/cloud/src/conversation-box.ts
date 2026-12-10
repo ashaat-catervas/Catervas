@@ -225,13 +225,15 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
 
   /**
    * Take a place in the counts and start the container, from the conversation's own saves when it has some. A refusal
-   * for a cap is given back as `refused`, and the container stays asleep.
+   * for a cap is given back as `refused`, and the container stays asleep. With `wait`, something waits for this
+   * container, such as a message or a job's step, so a refusal for a full cap keeps it on the list of the count that
+   * refused it, and that count tells it when a place frees (`placeFreed`). Without, it leaves the list at once.
    */
-  async wake(given: ConversationStart): Promise<ConversationWake> {
-    return this.serial(() => this.wakeNow(given));
+  async wake(given: ConversationStart, options: { wait?: boolean } = {}): Promise<ConversationWake> {
+    return this.serial(() => this.wakeNow(given, options.wait === true));
   }
 
-  private async wakeNow(given: ConversationStart): Promise<ConversationWake> {
+  private async wakeNow(given: ConversationStart, wait: boolean): Promise<ConversationWake> {
     if (!this.box) throw new Error("This deployment gives conversations no containers.");
     const owner: Owner = { agentId: given.agentId, sessionId: given.sessionId, groupId: given.groupId };
     this.ctx.storage.kv.put(KEY.owner, owner);
@@ -244,9 +246,9 @@ export class ConversationBoxObject extends DurableObject<ConversationBoxEnv> {
     const counts = this.counts(owner);
     const verdict = counts ? await counts.mayWake(id) : { allowed: true as const };
     if (!verdict.allowed) {
-      // Nothing waits for this container yet, so it leaves the lists the refusal put it on. Kept there, it was told of
-      // every freed place and never took one. Waiting for a place comes with the step that sends it messages.
-      if (verdict.full) await counts?.stopWaiting(id).catch(() => undefined);
+      // Nothing waits for this container, as for a terminal, so it leaves the lists the refusal put it on. Kept there,
+      // it was told of every freed place and never took one.
+      if (verdict.full && !wait) await counts?.stopWaiting(id).catch(() => undefined);
       return { refused: { reason: verdict.reason, ...(verdict.full && { full: verdict.full }) } };
     }
     const started = Date.now();

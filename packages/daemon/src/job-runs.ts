@@ -1433,6 +1433,19 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
         if (!this.runs.has(run.id)) return;
         const after = this.host.agent(agentId);
         if (after && after.state !== "running" && progress.code !== null) return this.resume(run);
+        // In the cloud, with a container for each conversation, the agent stays running and the run's conversation
+        // waits for a place to wake, because as many containers are awake as allowed. The step goes when it wakes,
+        // which the host tells with `onStarted`, for as long as a run waits for a busy agent, as when a start waits.
+        if (waitsToWake(error) && progress.code !== null) {
+          progress.placeWaitSince ??= this.now();
+          if (this.now() - progress.placeWaitSince < this.limits.busyWaitMs) {
+            run.reason = `${this.agentName(agentId)} waits for a place to wake, because as many agents are awake as allowed. The step goes when it wakes.`;
+            this.store.saveRun(run);
+            this.changed();
+            this.wakeups.set(`restart:${run.id}`, progress.placeWaitSince + this.limits.busyWaitMs);
+            return;
+          }
+        }
         return this.end(run, "failed", `The step could not be sent to ${this.agentName(agentId)}: ${(error as Error).message}`);
       }
     }
