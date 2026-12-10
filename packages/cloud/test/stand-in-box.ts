@@ -97,6 +97,7 @@ export class StandInBox implements AgentBox {
     // 2026). The stand-in refuses such a start, so that no path of Catervas can leave the model out again.
     if (options.env.GOOSE_PROVIDER && !options.env.GOOSE_MODEL) throw new Error("Configuration value not found: GOOSE_MODEL");
     this.starts.push(options);
+    this.startedFor = { agentId: options.env.CATERVAS_AGENT ?? null, sessionId: options.env.CATERVAS_CONVERSATION ?? null };
     this.startKey = options.env[BOX_KEY_ENV] ?? "";
     this.size = options.size;
     if (options.snapshot) {
@@ -183,7 +184,7 @@ export class StandInBox implements AgentBox {
       case "/save":
         return Response.json(await this.save(url.searchParams.get("kind") as SaveKind, url.searchParams.get("ifChanged") === "1"));
       case "/restore": {
-        const saves = new AgentSaves(this.bucket, this.agentId());
+        const saves = this.saves();
         for (const name of body.names as string[]) {
           const found = await saves.get(name);
           if (!found) return Response.json({ error: `no save ${name}` }, { status: 500 });
@@ -273,7 +274,7 @@ export class StandInBox implements AgentBox {
     // As the box program does: the sign-in to Claude never leaves the container.
     const files = [...source].filter(([file]) => (kind !== "project-light" || !file.startsWith("node_modules/")) && !(kind === "home" && file === CLAUDE_SIGN_IN));
     const bytes = new TextEncoder().encode(JSON.stringify(files));
-    await new AgentSaves(this.bucket, this.agentId()).put(name, new Blob([bytes]).stream());
+    await this.saves().put(name, new Blob([bytes]).stream());
     this.saved.push(name);
     return { kind, name, bytes: bytes.length };
   }
@@ -386,8 +387,19 @@ export class StandInBox implements AgentBox {
   }
 
   agentId(): string {
-    return this.runner?.launch.agentId ?? this.lastAgent ?? "unknown";
+    return this.runner?.launch.agentId ?? this.lastAgent ?? this.startedFor?.agentId ?? "unknown";
   }
+
+  /**
+   * Where this container's saves go, as the files code outside it decides from what its object handed it: a
+   * conversation's own container (`CATERVAS_CONVERSATION` at start) keeps its saves apart from the agent's.
+   */
+  saves(): AgentSaves {
+    return new AgentSaves(this.bucket, this.agentId(), this.startedFor?.sessionId ?? undefined);
+  }
+
+  /** The agent and the conversation named at the last start, for a container started before any runner. */
+  startedFor: { agentId: string | null; sessionId: string | null } | null = null;
 
   lastAgent: string | null = null;
   /** The settings each conversation was opened or picked up again with, in order, across every waking. */

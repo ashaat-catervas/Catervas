@@ -29,6 +29,11 @@ export const SAVE_CLOCK_SLACK_MS = 10 * 60 * 1000;
 /** What the files code outside each container is given, by the agent's object that hands it the calls. */
 export interface AgentFilesProps {
   agentId: string;
+  /**
+   * The conversation whose own container sends the saves, where each conversation has a container of its own
+   * (`CHAT_CONTAINERS`). Its saves are kept apart from the agent's, under `agents/<agent id>/chats/<conversation>/`.
+   */
+  sessionId?: string;
 }
 
 /**
@@ -36,14 +41,20 @@ export interface AgentFilesProps {
  * last few of each kind are kept, and older ones deleted.
  */
 export class AgentSaves {
+  private readonly prefix: string;
+
   constructor(
     private readonly bucket: R2Bucket,
-    private readonly agentId: string,
-  ) {}
+    agentId: string,
+    /** A conversation with a container of its own keeps its saves apart, under the agent's folder. */
+    sessionId?: string,
+  ) {
+    this.prefix = sessionId ? `agents/${agentId}/chats/${sessionId}/saves/` : `agents/${agentId}/saves/`;
+  }
 
   key(name: string): string {
     if (!NAME.test(name)) throw new Error(`"${name}" is not the name of a save.`);
-    return `agents/${this.agentId}/saves/${name}.tar.zst`;
+    return `${this.prefix}${name}.tar.zst`;
   }
 
   /** Every save kept, newest first. */
@@ -51,7 +62,7 @@ export class AgentSaves {
     const found: SaveEntry[] = [];
     let cursor: string | undefined;
     do {
-      const page = await this.bucket.list({ prefix: `agents/${this.agentId}/saves/`, ...(cursor && { cursor }) });
+      const page = await this.bucket.list({ prefix: this.prefix, ...(cursor && { cursor }) });
       for (const object of page.objects) {
         const name = object.key.slice(object.key.lastIndexOf("/") + 1).replace(/\.tar\.zst$/, "");
         const match = NAME.exec(name);
@@ -147,7 +158,7 @@ export class AgentFiles extends WorkerEntrypoint<{ FILES: R2Bucket }, AgentFiles
     const url = new URL(request.url);
     const match = /^\/save\/([a-z-]+-\d+)$/.exec(url.pathname);
     if (!match) return new Response("There is nothing at this address.", { status: 404 });
-    const saves = new AgentSaves(this.env.FILES, this.ctx.props.agentId);
+    const saves = new AgentSaves(this.env.FILES, this.ctx.props.agentId, this.ctx.props.sessionId);
     const name = match[1]!;
     try {
       if (request.method === "GET") {
