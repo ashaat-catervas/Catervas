@@ -1502,11 +1502,12 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     const groupId = () => this.workspace.spec().id;
     // An agent in the cloud names a file in its own container, which its object reads through the box program.
     const agents = this.env.AGENTS;
-    const folderOf = (agentId: string): ProjectFolder =>
+    // With a container for each conversation, the file is in the container of the conversation the call came from.
+    const folderOf = (agentId: string, conversation?: string): ProjectFolder =>
       agents
         ? {
             read: async (file, { most, tooLarge: over, what }) => {
-              const answer = await agents.get(agents.idFromName(agentId)).projectFile(file, most, what);
+              const answer = await agents.get(agents.idFromName(agentId)).projectFile(file, most, what, conversation);
               if ("refused" in answer) throw new CatervasError(answer.refused.status, answer.refused.message);
               if ("tooLarge" in answer.value) throw over();
               return { name: answer.value.name, bytes: answer.value.bytes };
@@ -1523,7 +1524,7 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         groupId: groupId(),
         agentId,
         agentName: found.name,
-        folder: folderOf(agentId),
+        folder: folderOf(agentId, known ? conversation : undefined),
         handOver:
           known && agents
             ? (file, note) => {
