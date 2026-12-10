@@ -97,7 +97,11 @@ describe("a workspace's object", () => {
       tried(card, "kcard_raw3", id, parent.columnId);
       tried(card, "kcard_raw4", id, parent.columnId);
       tried(inside, "kcard_raw4", "kcard_raw3");
+      const wait = `INSERT INTO kanban_card_waits (card_id, waits_for) VALUES (?, ?)`;
+      tried(wait, "kcard_raw2", parent.id);
+      const waitCircle = tried(wait, parent.id, "kcard_raw2");
       const refused = {
+        waitCircle,
         otherWorkspace: tried(inside, "kcard_raw1", parent.id),
         fourthLevel: tried(inside, "kcard_raw2", third.body!.id),
         itself: tried(inside, parent.id, parent.id),
@@ -113,6 +117,7 @@ describe("a workspace's object", () => {
     expect(refusals.itself).toContain("inside itself");
     expect(refusals.circle).toContain("one of its own sub-cards");
     expect(refusals.left).toBe(0);
+    expect(refusals.waitCircle).toContain("in a circle");
     // A file attached to a card, sent as it is.
     const attached = await stub.fetch(`https://workspace/api/groups/${id}/kanban/cards/${parent.id}/files?name=notes.txt`, {
       method: "POST",

@@ -34,6 +34,13 @@ const labels = {
   description: 'Short labels, such as ["Bug", "Website"]. At most 10, each at most 32 characters.',
 };
 
+const waitsFor = {
+  type: "array",
+  items: { type: "string" },
+  description:
+    "The cards this one waits for, each by id or exact title: it is ready to start when every one of them is in the board's finished column, such as Done. Use it only where the work needs the other card's result. A card cannot wait for itself, for the card it sits inside or for its own sub-cards, and waits cannot form a circle.",
+};
+
 export const KANBAN_TOOLS = [
   {
     name: "ask_the_person",
@@ -98,6 +105,7 @@ export const KANBAN_TOOLS = [
         priority,
         labels,
         inside: { ...card, description: `The card this one is a sub-card of: ${card.description} It can be a sub-card itself, but not one of the third level. Left out, a card of the board.` },
+        waits_for: waitsFor,
       },
       required: ["title"],
     },
@@ -117,6 +125,7 @@ export const KANBAN_TOOLS = [
         start,
         priority,
         labels: { ...labels, description: `${labels.description} The list replaces the card's labels.` },
+        waits_for: { ...waitsFor, description: `${waitsFor.description} The list replaces the cards it waited for; an empty list makes it wait for none.` },
         inside: {
           type: "string",
           description:
@@ -213,7 +222,15 @@ function cardSummary(card: KanbanCardView, self: string) {
     labels: card.labels,
     comments: card.commentCount,
     ...(card.ask && card.ask.kind !== "none" && { question: card.ask.answer ? "answered" : "waiting for the person's answer" }),
+    ...waitWords(card),
   };
+}
+
+/** What a card waits for, in the words an agent reads: the cards not done yet, or that it is ready. Nothing when it waits for none. */
+function waitWords(card: KanbanCardView): { waitsFor?: string[]; ready?: boolean } {
+  if (card.waitsFor.length === 0) return {};
+  const open = card.waitsFor.filter((wait) => !wait.done);
+  return open.length === 0 ? { ready: true } : { waitsFor: open.map((wait) => `${wait.title} (${wait.id})`), ready: false };
 }
 
 /**
@@ -228,6 +245,7 @@ function subCardSummary(card: KanbanCardView, self: string, columnName: (id: str
     givenTo: givenToWords(card.assignee, self),
     due: card.dueDate,
     ...(card.priority && { priority: priorityName(card.priority) }),
+    ...waitWords(card),
     ...(card.subCards && {
       subCards: subsOf
         ? { done: `${card.subCards.done} of ${card.subCards.total}`, cards: subsOf(card.id).map((sub) => subCardSummary(sub, self, columnName, subsOf)) }
@@ -287,6 +305,10 @@ function cardInFull(kanban: Kanban, caller: KanbanCaller, detail: KanbanCardDeta
     priority: detail.priority ? priorityName(detail.priority) : null,
     labels: detail.labels,
     ...(detail.parent && { insideCard: { id: detail.parent.id, title: detail.parent.title } }),
+    ...(detail.waitsFor.length > 0 && {
+      waitsFor: detail.waitsFor.map((wait) => ({ id: wait.id, title: wait.title, done: wait.done })),
+      ready: detail.waitsFor.every((wait) => wait.done),
+    }),
     ...(detail.subCardList.length > 0 && {
       subCards: {
         done: `${detail.subCards?.done ?? 0} of ${detail.subCardList.length}`,
@@ -324,6 +346,11 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
   const dueDay = (name = "due") => {
     const value = text(args, name, true);
     return value === undefined ? undefined : value.trim() === "" ? null : value;
+  };
+  /** The cards named in "waits_for", by id, or undefined when left out. */
+  const waits = () => {
+    const list = textList(args, "waits_for");
+    return list === undefined ? undefined : list.map((words) => kanban.findCard(groupId, words).id);
   };
   /** The card named in "inside": its id, null for "the board", or undefined when left out. */
   const inside = () => {
@@ -375,6 +402,7 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
           priority: priorityWords(args) ?? null,
           labels: textList(args, "labels"),
           parentId: inside() ?? null,
+          waitsFor: waits(),
         },
         agentName,
         earlier(),
@@ -434,6 +462,7 @@ export function callKanbanTool(kanban: Kanban, caller: KanbanCaller, name: strin
           priority: priorityWords(args),
           labels: textList(args, "labels"),
           parentId: inside(),
+          waitsFor: waits(),
         },
         agentName,
         undefined,

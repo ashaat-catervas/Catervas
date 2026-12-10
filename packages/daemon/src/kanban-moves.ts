@@ -109,6 +109,8 @@ export class CardMoves {
     const rows = this.store.packKanbanRows(list);
     // A sub-card moved without its card becomes an ordinary card, so its row naming the card is left out.
     rows.kanban_sub_cards = (rows.kanban_sub_cards ?? []).filter((row) => ids.has(row.parent_id as string));
+    // A wait for a card that stays behind is left out too, so a moved card waits only for cards that move with it.
+    rows.kanban_card_waits = (rows.kanban_card_waits ?? []).filter((row) => ids.has(row.waits_for as string));
     const used = new Set(records.map((card) => columnName.get(card.columnId)!));
     return {
       version: 1,

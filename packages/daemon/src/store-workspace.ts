@@ -283,7 +283,7 @@ function inChunks<T>(ids: string[], query: (ids: string[], marks: string) => T[]
  * The tables that hold something of one card, by its id in "card_id", apart from its comments and files, which are
  * packed on their own. A card whose row in calendar_pending_writes or email_pending_sends waits is never moved.
  */
-export const KANBAN_CARD_TABLES = ["kanban_card_people", "kanban_card_asks", "kanban_card_extras", "kanban_card_history", "kanban_sub_cards"] as const;
+export const KANBAN_CARD_TABLES = ["kanban_card_people", "kanban_card_asks", "kanban_card_extras", "kanban_card_history", "kanban_sub_cards", "kanban_card_waits"] as const;
 
 /** Every table a packed card's rows are written into. */
 const KANBAN_PACK_TABLES: ReadonlySet<string> = new Set<string>(["kanban_cards", "kanban_comments", "kanban_comment_people", "kanban_card_files", ...KANBAN_CARD_TABLES]);
@@ -1514,6 +1514,36 @@ export class WorkspaceData {
     return row.n;
   }
 
+  /** For some cards, the cards each waits for, with their title and column, in the order they were added. */
+  listKanbanWaits(cardIds: string[]): Map<string, { id: string; title: string; columnId: string }[]> {
+    const waits = new Map<string, { id: string; title: string; columnId: string }[]>();
+    for (const row of inChunks(cardIds, (ids, marks) =>
+      this.db
+        .prepare(`SELECT w.card_id AS card, k.id, k.title, k.column_id AS col FROM kanban_card_waits w JOIN kanban_cards k ON k.id = w.waits_for WHERE w.card_id IN (${marks}) ORDER BY w.rowid`)
+        .all(...ids) as { card: string; id: string; title: string; col: string }[],
+    )) {
+      const list = waits.get(row.card) ?? [];
+      list.push({ id: row.id, title: row.title, columnId: row.col });
+      waits.set(row.card, list);
+    }
+    return waits;
+  }
+
+  /** The cards that wait for any of some cards. */
+  listKanbanWaiters(cardIds: string[]): { cardId: string; waitsFor: string }[] {
+    return inChunks(cardIds, (ids, marks) =>
+      this.db.prepare(`SELECT card_id AS cardId, waits_for AS waitsFor FROM kanban_card_waits WHERE waits_for IN (${marks})`).all(...ids) as { cardId: string; waitsFor: string }[],
+    );
+  }
+
+  /** Replace the cards a card waits for. */
+  setKanbanWaits(cardId: string, waitsFor: string[]): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM kanban_card_waits WHERE card_id = ?`).run(cardId);
+      for (const id of waitsFor) this.db.prepare(`INSERT INTO kanban_card_waits (card_id, waits_for) VALUES (?, ?)`).run(cardId, id);
+    });
+  }
+
   /** The sub-cards of some cards, in their order. */
   listKanbanSubCardsOf(parentIds: string[]): KanbanCardRecord[] {
     return inChunks(parentIds, (ids, marks) =>
@@ -1931,8 +1961,8 @@ export class WorkspaceData {
       for (const person of rows.commentPeople) if (fresh.has(commentCards.get(person.comment_id as string) ?? "")) this.insertRow("kanban_comment_people", person);
       for (const table of KANBAN_CARD_TABLES) {
         const list = rows[table] ?? [];
-        // The sub-card rows go last, once every card they name is written.
-        if (table === "kanban_sub_cards") continue;
+        // The sub-card and wait rows go last, once every card they name is written.
+        if (table === "kanban_sub_cards" || table === "kanban_card_waits") continue;
         for (const row of list) {
           if (!fresh.has(row.card_id as string)) continue;
           const { id: _id, ...rest } = row;
@@ -1941,6 +1971,9 @@ export class WorkspaceData {
       }
       for (const row of rows.kanban_sub_cards ?? []) {
         if (fresh.has(row.card_id as string) && fresh.has(row.parent_id as string)) this.insertRow("kanban_sub_cards", row);
+      }
+      for (const row of rows.kanban_card_waits ?? []) {
+        if (fresh.has(row.card_id as string) && fresh.has(row.waits_for as string)) this.insertRow("kanban_card_waits", row);
       }
       for (const row of rows.files) {
         const file = fileIds.get(row.file_id as string);

@@ -57,6 +57,28 @@ export function insideChoices(board: KanbanBoard, card: KanbanCardView): KanbanC
   return board.cards.filter((each) => each.id !== card.id && !under.has(each.id) && cardLevel(board, each) + depth <= CARD_LEVELS);
 }
 
+/** Whether a card waits for a card that is not done yet. */
+export function isWaiting(card: KanbanCardView): boolean {
+  return card.waitsFor.some((wait) => !wait.done);
+}
+
+/**
+ * The cards a card can be made to wait for: not the card itself, not a card above or under it, and not one it waits
+ * for already. A circle of waits is refused by Catervas when it is saved.
+ */
+export function waitChoices(board: KanbanBoard, card: KanbanCardView): KanbanCardView[] {
+  const under = new Set(cardsUnder(board, card.id).map((each) => each.id));
+  const above = new Set<string>();
+  for (let at = card; at.parentId && above.size < 8; ) {
+    above.add(at.parentId);
+    const up = board.cards.find((each) => each.id === at.parentId);
+    if (!up) break;
+    at = up;
+  }
+  const taken = new Set(card.waitsFor.map((wait) => wait.id));
+  return board.cards.filter((each) => each.id !== card.id && !under.has(each.id) && !above.has(each.id) && !taken.has(each.id));
+}
+
 /** The column a finished card goes to, as Catervas finds it: the first called "Done", "Finished" or "Complete(d)". */
 export function finishedColumnOf(board: KanbanBoard): KanbanBoard["columns"][number] | null {
   return board.columns.find((column) => /^(done|finished|complete(d)?)$/i.test(column.name.trim())) ?? null;

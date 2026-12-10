@@ -3435,6 +3435,8 @@ class Store {
       priority?: "urgent" | "high" | "normal" | "low" | null;
       /** The card to put it inside, or null to make a sub-card a card of the board. */
       parentId?: string | null;
+      /** The cards it waits for, by id; the list replaces the old one. */
+      waitsFor?: string[];
     },
   ): Promise<KanbanCardDetail | undefined> {
     const changed = await this.attempt(() => call<KanbanCardDetail>("PATCH", `/api/groups/${groupId}/kanban/cards/${cardId}`, change));

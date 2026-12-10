@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KanbanBoard, KanbanCardView } from "@catervas/daemon";
-import { cardDepth, cardLevel, cardMatches, cardsIn, cardsUnder, insideChoices, dropIndex, dueWords, finishedColumnOf, heldWords, moveCardLocally, pageOf, placeToSend, subCardsOf, timeline } from "../src/kanbanBoard";
+import { cardDepth, cardLevel, cardMatches, cardsIn, cardsUnder, insideChoices, isWaiting, waitChoices, dropIndex, dueWords, finishedColumnOf, heldWords, moveCardLocally, pageOf, placeToSend, subCardsOf, timeline } from "../src/kanbanBoard";
 
 function card(id: string, columnId: string, position: number, extra: Partial<KanbanCardView> = {}): KanbanCardView {
   return {
@@ -18,8 +18,9 @@ function card(id: string, columnId: string, position: number, extra: Partial<Kan
     createdBy: null,
     updatedAt: 0,
     updatedBy: null,
+    waitsFor: [],
     ...extra,
-  };
+  } as KanbanCardView;
 }
 
 const board: KanbanBoard = {
@@ -153,6 +154,20 @@ describe("sub-cards on the page", () => {
     // "a" has two levels under it, so it fits nowhere; "b" fits anywhere but the third level.
     expect(insideChoices(deep, byId("a"))).toEqual([]);
     expect(insideChoices(deep, byId("b")).map((each) => each.id).sort()).toEqual(["a", "c", "d", "s1", "s2"]);
+  });
+
+  it("knows when a card waits, and offers only cards it can wait for", () => {
+    const deep: KanbanBoard = {
+      ...withSubs,
+      cards: [...withSubs.cards, card("t1", "todo", 0, { parentId: "s1", waitsFor: [{ id: "b", title: "b", done: false }] })],
+    };
+    const t1 = deep.cards.find((each) => each.id === "t1")!;
+    expect(isWaiting(t1)).toBe(true);
+    expect(isWaiting({ ...t1, waitsFor: [{ id: "b", title: "b", done: true }] })).toBe(false);
+    // Not itself, not the cards above it ("s1", "a"), and not "b", which it waits for already.
+    expect(waitChoices(deep, t1).map((each) => each.id).sort()).toEqual(["c", "d", "s2"]);
+    // A card cannot wait for the cards under it.
+    expect(waitChoices(deep, deep.cards.find((each) => each.id === "a")!).map((each) => each.id).sort()).toEqual(["b", "c", "d"]);
   });
 
   it("counts only the cards of the board in a column after a move", () => {

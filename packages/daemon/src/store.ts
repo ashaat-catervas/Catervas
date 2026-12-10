@@ -1552,6 +1552,24 @@ const MIGRATIONS: string[] = [
      UPDATE kanban_cards SET group_id = NEW.group_id
        WHERE id IN (SELECT b.card_id FROM kanban_sub_cards a JOIN kanban_sub_cards b ON b.parent_id = a.card_id WHERE a.parent_id = NEW.id);
    END;`,
+  // Cards that wait for other cards, for epics (owner, 9 December 2026): one row for each card a card waits for. A
+  // card is ready when every card it waits for is in the board's finished column. The database refuses a wait for
+  // the card itself, a wait for a card of another workspace and a circle of waits, such as A waits for B and B for
+  // A. Deleting either card deletes the row.
+  `CREATE TABLE IF NOT EXISTS kanban_card_waits (
+     card_id TEXT NOT NULL REFERENCES kanban_cards(id) ON DELETE CASCADE,
+     waits_for TEXT NOT NULL REFERENCES kanban_cards(id) ON DELETE CASCADE,
+     PRIMARY KEY (card_id, waits_for)
+   );
+   CREATE INDEX IF NOT EXISTS kanban_card_waits_for ON kanban_card_waits(waits_for);
+   CREATE TRIGGER IF NOT EXISTS kanban_card_wait_made BEFORE INSERT ON kanban_card_waits
+   BEGIN
+     SELECT RAISE(ABORT, 'A card cannot wait for itself.') WHERE NEW.waits_for = NEW.card_id;
+     SELECT RAISE(ABORT, 'A card can only wait for a card of the same workspace.')
+       WHERE NOT EXISTS (SELECT 1 FROM kanban_cards c JOIN kanban_cards w ON w.group_id = c.group_id WHERE c.id = NEW.card_id AND w.id = NEW.waits_for);
+     SELECT RAISE(ABORT, 'Cards cannot wait for each other in a circle.')
+       WHERE NEW.card_id IN (WITH RECURSIVE ahead(id) AS (SELECT NEW.waits_for UNION SELECT w.waits_for FROM kanban_card_waits w JOIN ahead ON w.card_id = ahead.id) SELECT id FROM ahead);
+   END;`,
 ];
 
 /** The number of the step that turned each workspace's one design system into the first of a library, for its test. */
@@ -2472,6 +2490,7 @@ export const TABLE_KINDS: Readonly<Record<string, TableKind>> = {
   design_systems_entries: "workspace",
   design_systems_comments: "workspace",
   kanban_sub_cards: "workspace",
+  kanban_card_waits: "workspace",
   page_blocks: "workspace",
   page_deleted: "workspace",
   page_filed: "workspace",

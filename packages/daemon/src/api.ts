@@ -194,6 +194,8 @@ const KanbanNewCardBody = z.object({
   parentId: z.string().max(100).nullable().optional(),
   startDate: z.string().max(40).nullable().optional(),
   priority: z.enum(["urgent", "high", "normal", "low"]).nullable().optional(),
+  /** The cards it waits for, by id: it is ready when every one of them is in the finished column. The list replaces the old one. */
+  waitsFor: z.array(z.string().max(100)).max(50).optional(),
   index: z.number().int().min(0).optional(),
 });
 const KanbanCardChangeBody = z.object({
@@ -206,6 +208,8 @@ const KanbanCardChangeBody = z.object({
   parentId: z.string().max(100).nullable().optional(),
   startDate: z.string().max(40).nullable().optional(),
   priority: z.enum(["urgent", "high", "normal", "low"]).nullable().optional(),
+  /** The cards it waits for, by id: it is ready when every one of them is in the finished column. The list replaces the old one. */
+  waitsFor: z.array(z.string().max(100)).max(50).optional(),
   /** The revision the change was made on, so that a change made on an old copy is refused. */
   revision: z.number().int().min(1).optional(),
 });
