@@ -23,6 +23,20 @@ export interface BoxStats {
 }
 
 /**
+ * The share of the container's memory that its programs hold when it counts as full. A container whose programs hold
+ * this much for `memoryFullMs` moves up a size, though no program was killed: on 9 December 2026 an agent's tests held
+ * the whole 1 GiB of the smallest size for more than 45 minutes, the container grew too slow to answer, and nothing was
+ * ever killed, so the agent never moved up.
+ */
+export const MEMORY_FULL_SHARE = 0.85;
+
+/** Whether the programs in a container hold nearly all its memory, from its own figures. */
+export function memoryIsFull(stats: BoxStats): boolean {
+  const { programsBytes, limitBytes } = stats.memory;
+  return programsBytes !== null && !!limitBytes && programsBytes / limitBytes >= MEMORY_FULL_SHARE;
+}
+
+/**
  * Where an agent's processes run on Cloudflare: a container of its own, held by the program `container/box.mjs`.
  * It is the third `RuntimeDriver`, beside `local.ts` and `docker.ts` in `packages/runtimes`. It runs inside the
  * agent's object, which owns the container, so there is one driver for each agent and it is given the agent's
