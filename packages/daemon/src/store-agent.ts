@@ -446,7 +446,7 @@ export class AgentData {
             .all(agentId, after, limit)
         : this.db
             .prepare(
-              `SELECT seq, session_id, ts, payload FROM events
+              `SELECT seq, session_id, ts, payload FROM events INDEXED BY events_session
                WHERE agent_id = ? AND session_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
             )
             .all(agentId, sessionId, after, limit);
@@ -479,7 +479,7 @@ export class AgentData {
         .all(agentId, sessionId, end, turns) as { seq: number }[]
     ).map((row) => row.seq);
     const count = this.db.prepare(
-      `SELECT COUNT(*) AS n FROM events WHERE agent_id = ? AND session_id = ? AND seq >= ? AND seq < ?`,
+      `SELECT COUNT(*) AS n FROM events INDEXED BY events_session WHERE agent_id = ? AND session_id = ? AND seq >= ? AND seq < ?`,
     );
     // Go back one turn at a time for as long as the events still fit.
     let from = 0;
@@ -497,7 +497,7 @@ export class AgentData {
       // The person's message is recorded just before the turn it starts.
       const earlier = this.db
         .prepare(
-          `SELECT seq, type, payload FROM events
+          `SELECT seq, type, payload FROM events INDEXED BY events_session
            WHERE agent_id = ? AND session_id = ? AND seq < ? ORDER BY seq DESC LIMIT 20`,
         )
         .all(agentId, sessionId, from) as { seq: number; type: string; payload: string }[];
@@ -508,12 +508,12 @@ export class AgentData {
     }
     const rows = this.db
       .prepare(
-        `SELECT seq, session_id, ts, payload FROM events
+        `SELECT seq, session_id, ts, payload FROM events INDEXED BY events_session
          WHERE agent_id = ? AND session_id = ? AND seq >= ? AND seq < ? ORDER BY seq`,
       )
       .all(agentId, sessionId, from, end) as EventRow[];
     const older = this.db
-      .prepare(`SELECT 1 FROM events WHERE agent_id = ? AND session_id = ? AND seq < ? LIMIT 1`)
+      .prepare(`SELECT 1 FROM events INDEXED BY events_session WHERE agent_id = ? AND session_id = ? AND seq < ? LIMIT 1`)
       .get(agentId, sessionId, from);
     return { events: rows.map(toEvent), more: older !== undefined };
   }
@@ -678,7 +678,8 @@ export class AgentData {
   lastPromptAuthor(agentId: string, sessionId: string): string | null {
     const users = this.db
       .prepare(
-        `SELECT seq FROM events WHERE agent_id = ? AND session_id = ? AND type = 'message.delta' AND json_extract(payload, '$.role') = 'user'
+        `SELECT seq FROM events INDEXED BY events_session_type
+          WHERE agent_id = ? AND session_id = ? AND type = 'message.delta' AND json_extract(payload, '$.role') = 'user'
          ORDER BY seq DESC LIMIT 2`,
       )
       .all(agentId, sessionId) as { seq: number }[];
@@ -687,7 +688,8 @@ export class AgentData {
     const before = users[1]?.seq ?? 0;
     const author = this.db
       .prepare(
-        `SELECT payload FROM events WHERE agent_id = ? AND session_id = ? AND type = 'message.author' AND seq > ? AND seq < ?
+        `SELECT payload FROM events INDEXED BY events_session_type
+          WHERE agent_id = ? AND session_id = ? AND type = 'message.author' AND seq > ? AND seq < ?
          ORDER BY seq DESC LIMIT 1`,
       )
       .get(agentId, sessionId, before, last) as { payload: string } | undefined;
@@ -699,7 +701,8 @@ export class AgentData {
     return (
       this.db
         .prepare(
-          `SELECT 1 FROM events WHERE agent_id = ? AND session_id = ? AND seq > ? AND type = 'message.delta' AND json_extract(payload, '$.role') = 'user' LIMIT 1`,
+          `SELECT 1 FROM events INDEXED BY events_session_type
+            WHERE agent_id = ? AND session_id = ? AND type = 'message.delta' AND seq > ? AND json_extract(payload, '$.role') = 'user' LIMIT 1`,
         )
         .get(agentId, sessionId, seq) !== undefined
     );
@@ -710,7 +713,8 @@ export class AgentData {
     return (
       this.db
         .prepare(
-          `SELECT 1 FROM events WHERE agent_id = ? AND session_id = ? AND type = 'message.delta' AND json_extract(payload, '$.role') = 'user' LIMIT 1`,
+          `SELECT 1 FROM events INDEXED BY events_session_type
+            WHERE agent_id = ? AND session_id = ? AND type = 'message.delta' AND json_extract(payload, '$.role') = 'user' LIMIT 1`,
         )
         .get(agentId, sessionId) !== undefined
     );

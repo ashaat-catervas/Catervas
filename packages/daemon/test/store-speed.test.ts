@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openSqliteFile } from "../src/sql.js";
+import { openSqliteFile, type SqlDatabase } from "../src/sql.js";
+import { AgentData } from "../src/store-agent.js";
 import { Store } from "../src/store.js";
 import { tempHome } from "./helpers.js";
 
@@ -37,6 +38,40 @@ describe("the database of an installed Catervas", () => {
     expect(names).toEqual(expect.arrayContaining(["events_type", "events_session_type"]));
     const plan = (sql: string) => (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("a", "s", 1, 1) as { detail: string }[]).map((row) => row.detail).join(" ");
     expect(plan("SELECT seq FROM events WHERE agent_id = ? AND session_id = ? AND seq < ? AND type = 'turn.start' ORDER BY seq DESC LIMIT ?")).toContain("events_session_type");
+    db.close();
+  });
+
+  // 10 December 2026: SQLite has no statistics about the events table, so for a question about one conversation it
+  // chose the table's own order (agent, event number) over the conversation's index. It then read every event the
+  // agent ever had from the first event number in the question. For an agent with 450,000 events, opening a
+  // conversation and each message sent took about 270 ms apiece, during which the daemon answered nothing else.
+  it("reads one conversation's events through the conversation's index, never through the whole agent", () => {
+    const at = file();
+    new Store(at).close();
+    const db = openSqliteFile(at);
+    const asked: string[] = [];
+    const watching: SqlDatabase = { ...db, prepare: (sql) => (asked.push(sql), db.prepare(sql)) };
+    const agents = new AgentData(watching);
+    // Two turns, so that reading the last one also asks for the person's message before it.
+    db.exec("PRAGMA foreign_keys = OFF");
+    const add = db.prepare("INSERT INTO events (agent_id, seq, session_id, ts, type, payload) VALUES ('a', ?, 's', 0, ?, ?)");
+    add.run(1, "message.delta", JSON.stringify({ type: "message.delta", role: "user", text: "hi" }));
+    add.run(2, "turn.start", JSON.stringify({ type: "turn.start" }));
+    add.run(3, "message.delta", JSON.stringify({ type: "message.delta", role: "user", text: "again" }));
+    add.run(4, "turn.start", JSON.stringify({ type: "turn.start" }));
+    agents.eventsAfter("a", 0, 10, "s");
+    expect(agents.historyBefore("a", "s", null, 1, 1500).events.map((stored) => stored.seq)).toEqual([3, 4]);
+    agents.lastPromptAuthor("a", "s");
+    agents.userMessageAfter("a", "s", 0);
+    agents.hasUserMessage("a", "s");
+    const ofOneConversation = [...new Set(asked)].filter((sql) => /FROM events\b/.test(sql) && /session_id = \?/.test(sql));
+    expect(ofOneConversation.length).toBeGreaterThanOrEqual(8);
+    for (const sql of ofOneConversation) {
+      const values = Array.from({ length: (sql.match(/\?/g) ?? []).length }, () => 1);
+      const plan = (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...values) as { detail: string }[]).map((row) => row.detail).join(" ");
+      expect(plan, sql).toMatch(/events_session/);
+      expect(plan, sql).not.toContain("PRIMARY KEY");
+    }
     db.close();
   });
 });
