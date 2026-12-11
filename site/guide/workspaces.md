@@ -425,7 +425,7 @@ To add a code step yourself, choose **Run code** under **Add a step**. Then writ
 - The code runs with `sh` in the project folder of the agent that runs the job, with that agent's own settings and sign-ins. An agent in a container gets a short-lived container that sees the same folders.
 - If the code ends without an error (exit code 0), the run goes on to the next step. Any other exit code ends the run as **Failed**.
 - The code may run for 10 minutes. To change this limit, set **Stop the code after** on the step, up to 240 minutes. When the code runs longer, Catervas stops it, and the run fails.
-- **Earlier runs** keeps the end of what the code printed, under the step.
+- **Earlier runs** keeps the end of what the code printed. A run of code steps has no conversation, so press the run to see the output below it.
 - **Stop the run** also stops the code.
 
 A job made only of code steps has these differences from other jobs:

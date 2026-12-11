@@ -68,6 +68,11 @@ const KIND_HELP: Record<EditKind, string> = {
   code: "Run code: Catervas runs a piece of code in the agent's project folder by itself, with no AI model, so it works with no credit left.",
 };
 
+/** Whether a draft is made only of Run code steps, besides notes, so that it calls no AI model. */
+function codeOnlyDraft(draft: Draft): boolean {
+  return draft.steps.some((step) => step.kind === "code") && draft.steps.every((step) => step.kind === "code" || step.kind === "note");
+}
+
 /** How often a job made only of Run code steps can wake, as the Wakes up drop-down offers it. */
 const EVERY_CHOICES = [1, 5, 10, 15, 30, 60, 120, 360];
 
@@ -428,6 +433,11 @@ function JobEditor({ owner, agents, jobId }: { owner: JobsOwner; agents: AgentVi
       )}
       {detail?.agent && detail.accessNeeds.length > 0 && <AccessNeeds agentId={detail.agent.id} needs={detail.accessNeeds} />}
       <WakesUp draft={draft} onChange={update} problems={problems.wake} inWorkspace={owner.kind === "group"} groupId={owner.kind === "group" ? owner.id : null} />
+      {codeOnlyDraft(draft) ? (
+        // A job made only of code steps calls no AI model, so the model's settings mean nothing for it.
+        <p className="text-[12px] text-ink-2">This job only runs code, so it uses no AI model, effort or connectors. It runs even when no model credit is left.</p>
+      ) : (
+      <>
       <div className="space-y-1">
         {efforts && efforts.length > 0 ? (
           <>
@@ -462,6 +472,8 @@ function JobEditor({ owner, agents, jobId }: { owner: JobsOwner; agents: AgentVi
         runner={owner.kind === "agent" ? agents.find((agent) => agent.id === owner.id) : runner}
         onDetail={setDetail}
       />
+      </>
+      )}
     </section>
   );
   const runsPanel = jobId === null ? null : <EarlierRuns jobId={jobId} stamp={`${detail?.run?.id ?? ""}/${detail?.run?.state ?? ""}/${detail?.lastRun.runId ?? ""}`} />;
@@ -762,7 +774,7 @@ function WakesUp({
   const onCard = !onEmail && !onComment && draft.cardColumn != null;
   const onSchedule = !onCard && !onComment && !onEmail;
   // Only a job made only of Run code steps may wake every few minutes, because it calls no AI model.
-  const codeOnly = draft.steps.some((step) => step.kind === "code") && draft.steps.every((step) => step.kind === "code" || step.kind === "note");
+  const codeOnly = codeOnlyDraft(draft);
   // The addresses of the workspace's own domains, for a job that wakes for each email (card kcard_716c18fa97).
   const [addresses, setAddresses] = useState<string[] | null>(null);
   useEffect(() => {
@@ -1265,6 +1277,7 @@ function StepCard({
             className={`${FIELD} w-full resize-y leading-relaxed ${step.kind === "code" ? "font-mono text-[12.5px]" : ""}`}
           />
           {step.kind === "code" && (
+            <div className="space-y-1">
             <label className="flex flex-wrap items-center gap-2 text-[12.5px] text-ink-2">
               Stop the code after
               <input
@@ -1279,8 +1292,12 @@ function StepCard({
                   if (minutes >= 1 && minutes <= 240) onChange(changeStep(draft, step.key, { timeoutMinutes: minutes }));
                 }}
               />
-              minutes. Catervas runs it with no AI model and keeps the end of what it prints in the run&apos;s history.
+              minutes
             </label>
+            <p className="text-[12px] text-ink-3">
+              Catervas runs this code in the agent&apos;s project folder, with no AI model. Earlier runs keeps the end of what it prints.
+            </p>
+            </div>
           )}
           {step.kind === "ask" && (
             <label className="flex items-center gap-2 text-[12px] text-ink-2">
@@ -1380,8 +1397,14 @@ function EarlierRuns({ jobId, stamp }: { jobId: string; stamp: string }) {
       current = false;
     };
   }, [jobId, stamp]);
+  // A run of code steps has no conversation to open, so it opens in place, with what each step's code printed.
+  const [shown, setShown] = useState<string | null>(null);
   const open = (run: JobRunEntry) => {
-    if (!run.agentId || !run.sessionId) return;
+    if (!run.agentId) return;
+    if (!run.sessionId) {
+      setShown((before) => (before === run.id ? null : run.id));
+      return;
+    }
     void store.selectAgent(run.agentId);
     store.selectSession(run.agentId, run.sessionId);
   };
@@ -1397,7 +1420,8 @@ function EarlierRuns({ jobId, stamp }: { jobId: string; stamp: string }) {
           {runs.map((run) => (
             <li key={run.id}>
               <button
-                disabled={!run.sessionId}
+                disabled={!run.sessionId && run.reports.length === 0}
+                aria-expanded={!run.sessionId && run.reports.length > 0 ? shown === run.id : undefined}
                 onClick={() => open(run)}
                 className="block w-full rounded-md p-1.5 text-left hover:bg-hover disabled:hover:bg-transparent"
               >
@@ -1409,6 +1433,20 @@ function EarlierRuns({ jobId, stamp }: { jobId: string; stamp: string }) {
                 {run.atStep && run.result !== "done" && <span className="block text-[12px] text-ink-2">Ended at step {run.atStep.number}</span>}
                 {run.reason && <span className="line-clamp-2 block text-[12px] text-ink-2">{run.reason}</span>}
               </button>
+              {shown === run.id && (
+                <ol className="mt-1 space-y-2 pl-1.5">
+                  {run.reports.map((report, index) => (
+                    <li key={index} className="space-y-1">
+                      <span className="block text-[12px] font-medium">
+                        {report.label}: {report.result === "done" ? "done" : report.result}
+                      </span>
+                      {report.summary && (
+                        <pre className="max-h-48 overflow-auto rounded-md bg-sunken p-2 font-mono text-[11.5px] whitespace-pre-wrap text-ink-2">{report.summary}</pre>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              )}
             </li>
           ))}
         </ul>
