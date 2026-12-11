@@ -14,7 +14,7 @@ import { EmailJobs, emailWakeProblem } from "../../daemon/src/email-jobs.js";
 import { CatervasError } from "../../daemon/src/errors.js";
 import { WorkspaceFiles, type FileBytes } from "../../daemon/src/files.js";
 import { WorkspaceItems } from "../../daemon/src/items.js";
-import { JobBook, type ModelChoices } from "../../daemon/src/job-book.js";
+import { JobBook, type JobAccessNeed, type ModelChoices } from "../../daemon/src/job-book.js";
 import { JobRunner, type JobHost, type JobStatus } from "../../daemon/src/job-runs.js";
 import { Kanban, type KanbanPerson } from "../../daemon/src/kanban.js";
 import { CardMoves } from "../../daemon/src/kanban-moves.js";
@@ -75,6 +75,11 @@ export interface WorkspaceOptions {
    * its connectors, sealed in the workspace's vault. Left out, a job keeps its agent's model and gets no connectors.
    */
   jobExtras?: JobExtrasHost;
+  /**
+   * The categories at Ask that runs of a job had to ask about and that its agent would still ask about now, for the
+   * line under Runs as on the job's screen. The agent's levels are kept in its own object, which reports them.
+   */
+  accessNeeds?: (jobId: string, runnerId: string) => JobAccessNeed[];
 }
 
 /** The workspace object's part in a job's own model and connectors. */
@@ -138,6 +143,7 @@ export class Workspace {
       efforts: () => null,
       // A job may wake for each email sent to an address of the own domains; the cloud has no Outlook mailbox.
       emailWakeProblem: (groupId, wake, runnerId) => this.emailWakeProblem(groupId, wake, runnerId),
+      ...(options.accessNeeds && { accessNeeds: options.accessNeeds }),
       ...(options.jobExtras && {
         models: (agentId: string) => options.jobExtras!.models(agentId),
         shelf: () => cloudJobShelf(),

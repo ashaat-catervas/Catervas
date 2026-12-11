@@ -174,4 +174,64 @@ describe("levels of access to connectors in the cloud", () => {
     await call("ada", "POST", `/api/agents/${id}/connectors`, { name: "docs", kind: "web", url: "https://levels.test/mcp", open: true });
     expect((await serversNow()).find((each) => each.name === "docs")!.url).toBe("https://levels.test/mcp");
   });
+
+  it("shows on a job's screen that its runs wait for a category at Ask, until the category leaves Ask", async () => {
+    const { id, groupId, proxy, listed, waiting } = await agentWithMemory();
+    await listed();
+    const job = await call("ada", "POST", `/api/groups/${groupId}/jobs`, {
+      name: "Morning notes",
+      schedule: { days: "every day", time: "07:00" },
+      runner: id,
+      steps: [{ key: "a", kind: "task", title: "Write the notes", instructions: "Write the morning notes.\nhang" }],
+    });
+    expect(job.status, JSON.stringify(job.body)).toBe(201);
+    const needs = async () => (await call("ada", "GET", `/api/jobs/${job.body.id}`)).body.accessNeeds as { connector: string; title: string; category: string }[];
+    expect(await needs()).toEqual([]);
+
+    // A question in an ordinary chat is not kept with any job.
+    const chat = (await call("ada", "POST", `/api/agents/${id}/sessions`)).body.id as string;
+    const toolIn = (conversation: string, name: string) =>
+      proxy.fetch("http://catervas.internal/mcp/memory", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-catervas-conversation": conversation },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name, arguments: { names: ["x"] } } }),
+      });
+    const answer = async (conversation: string) => {
+      const pending = toolIn(conversation, "create_entities");
+      const question = await questionOpen(waiting);
+      expect((await call("ada", "POST", `/api/agents/${id}/permissions/${question.id}`, { optionId: "allow" })).status).toBe(200);
+      await pending;
+    };
+    await answer(chat);
+    expect(await needs()).toEqual([]);
+
+    // A run of the job asks about Write memory, so the job's screen names it.
+    expect((await call("ada", "POST", `/api/jobs/${job.body.id}/run`)).status).toBe(202);
+    const run = await until(async () => {
+      const [newest] = (await call("ada", "GET", `/api/jobs/${job.body.id}/runs`)).body as { state: string; sessionIds: string[] }[];
+      return newest?.state === "running" && newest.sessionIds.length > 0 ? newest : null;
+    });
+    await answer(run.sessionIds[0]!);
+    expect(await needs()).toEqual([{ connector: "memory", title: expect.any(String), category: "Write memory" }]);
+
+    // The line goes when the category leaves Ask, and comes back when it is at Ask again.
+    expect((await call("ada", "PUT", `/api/agents/${id}/access/memory`, { levels: { "Write memory": "allow" } })).status).toBe(200);
+    await until(async () => ((await needs()).length === 0 ? true : null));
+    expect((await call("ada", "PUT", `/api/agents/${id}/access/memory`, { levels: { "Write memory": "ask" } })).status).toBe(200);
+    await until(async () => ((await needs()).length === 1 ? true : null));
+    // An agent set to Allow everything is never asked, so the line goes too.
+    expect((await call("ada", "PATCH", `/api/agents/${id}`, { approvals: "auto-all" })).status).toBe(200);
+    await until(async () => ((await needs()).length === 0 ? true : null));
+    await call("ada", "POST", `/api/agents/${id}/stop`);
+  });
 });
+
+async function until<T>(check: () => Promise<T | null>, ms = 10_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const found = await check();
+    if (found !== null) return found;
+    if (Date.now() > end) throw new Error("Timed out.");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}

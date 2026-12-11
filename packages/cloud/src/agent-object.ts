@@ -1,5 +1,6 @@
 import { WORKSPACE_KNOWLEDGE_GUIDE, workspaceToolGuide } from "../../daemon/src/briefing.js";
 import type { CardConversationFacts } from "./card-work-cloud.js";
+import type { AgentMirror } from "./agents-door.js";
 import { ActivityNotes, type ActivityDraft } from "../../daemon/src/activity-notes.js";
 import { DurableObject } from "cloudflare:workers";
 import type { AgentEvent, AgentSpec, GroupSpec, HarnessOption, McpServerSpec, PermissionOption, SlashCommand, StoredEvent, ToolKind } from "@catervas/core";
@@ -39,7 +40,7 @@ import { withDeploymentEffort } from "./deployment-choices.js";
 import { CATALOG, addableBySignIn } from "../../daemon/src/catalog.js";
 import { CLOUD_SKILL_CATALOG, cloudConnectorOf, cloudPartsOf } from "./ecosystems.js";
 import { ConnectorGate, refusalAnswer, rpcMessages, toolCallOf, withTools, withToolsInStream, type GateAnswer, type GateQuestion, type ListedTool } from "../../daemon/src/connector-gate.js";
-import { AccessChange, applyAccessChange, categoriesOf, ConnectorAccess, connectorAccessView, EMPTY_ACCESS, type AccessView } from "@catervas/core";
+import { AccessChange, applyAccessChange, categoriesOf, ConnectorAccess, connectorAccessView, decide, EMPTY_ACCESS, levelFor, type AccessView } from "@catervas/core";
 
 /** How a harness is started inside the shared image. */
 export interface CloudHarness {
@@ -1480,7 +1481,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
   }
 
   async removeConnector(name: string): Promise<Answer<ConnectorView[]>> {
-    return guarded(() => this.connections.remove(name));
+    const done = await guarded(() => this.connections.remove(name));
+    if (!("refused" in done)) this.tellIfAtAskChanged();
+    return done;
   }
 
   async beginConnectorSignIn(name: string, origin: string): Promise<Answer<{ url: string }>> {
@@ -1573,6 +1576,27 @@ export class AgentObject extends DurableObject<CloudEnv> {
   private saveAccess(connector: string, change: (access: ConnectorAccess) => ConnectorAccess): void {
     const spec = this.record().spec;
     this.store.updateSpec({ ...spec, access: { ...spec.access, [connector]: ConnectorAccess.parse(change(spec.access[connector] ?? EMPTY_ACCESS)) } });
+    this.tellIfAtAskChanged();
+  }
+
+  /** The categories of its connectors the agent would ask a person about now, for the line on a job's screen. */
+  private categoriesAtAsk(): NonNullable<AgentMirror["atAsk"]> {
+    const spec = this.record().spec;
+    return this.connections.list().flatMap(({ name }) => {
+      const own = spec.access[name];
+      return categoriesOf(name, own ?? EMPTY_ACCESS).flatMap((category) =>
+        decide(levelFor(category, own, undefined).level, spec.approvals) === "ask" ? [{ connector: name, title: connectorTitle(name), category: category.name }] : [],
+      );
+    });
+  }
+
+  /** The categories at Ask the workspace's object was last told of, so that it is told again only when they change. */
+  private atAskTold: string | null = null;
+
+  /** Tell the workspace's object how the agent stands when its categories at Ask changed. */
+  private tellIfAtAskChanged(): void {
+    if (JSON.stringify(this.categoriesAtAsk()) === this.atAskTold) return;
+    this.ctx.waitUntil(this.tellWorkspace().catch(() => undefined));
   }
 
   /** The conversation a question goes in: the one the call named, or else the one the agent is replying in now. */
@@ -1586,9 +1610,12 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const name = this.record().spec.name;
     const id = `${GATE_QUESTION}${newId("gate")}`;
     const answered = new Promise<string | null>((resolve) => this.gateWaits.set(id, resolve));
+    const sessionId = this.questionSession(question.conversation);
+    // A question from a run of a job is kept with the job, for the line on its screen. It never stops the question.
+    if (sessionId !== null) await this.workspace()?.jobAccessAsk(this.agentId(), sessionId, question.connector, question.category).catch(() => undefined);
     await this.askPerson({
       id,
-      sessionId: this.questionSession(question.conversation),
+      sessionId,
       question: [`${name} wants to use "${question.tool}" (${question.category}) in ${question.title}.`, ...(question.details ? [question.details] : [])].join("\n"),
       kind: question.kind,
       options: [
@@ -4870,6 +4897,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const stub = this.workspace();
     if (!stub) return;
     const view = await this.view();
+    const atAsk = this.categoriesAtAsk();
     // The requests people answered lately go with the view, so that the Inbox reads them from the workspace.
     const answered = answeredFrom(
       { id: view.id, name: view.name },
@@ -4894,7 +4922,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
         questions: this.requests().filter((each) => each.own).map((each) => each.id),
         sessions: this.store.listSessions(view.id).map((session) => session.id).slice(-200),
         jobsOnly: view.jobsOnly,
+        atAsk,
       }, view, answered)
+      .then(() => (this.atAskTold = JSON.stringify(atAsk)))
       .catch(() => undefined);
   }
 }

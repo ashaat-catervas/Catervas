@@ -392,6 +392,13 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         },
       },
       people: () => ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? [],
+      // The categories runs of the job asked about, as far as its agent's object last said they are still at Ask.
+      accessNeeds: (jobId, runnerId) => {
+        const atAsk = this.mirrors()[runnerId]?.atAsk ?? [];
+        return this.workspace.store
+          .jobAccessAsks(jobId)
+          .flatMap(({ connector, category }) => atAsk.filter((each) => each.connector === connector && each.category === category));
+      },
       tell: (news) => this.tell(news),
       made: (places) => this.note(places),
       keepAlive: (work) => ctx.waitUntil(work),
@@ -930,6 +937,18 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       groupId,
     );
     this.tell({ type: "activity", groupId });
+  }
+
+  /**
+   * Called by an agent's object: it asks a person about a connector tool at Ask in this conversation. When the
+   * conversation belongs to a run of a job, the connector and category are kept with the job, so that the job's
+   * screen can say that a run waits for the person there. A loop is kept as a job too, but has no job screen.
+   */
+  async jobAccessAsk(agentId: string, sessionId: string, connector: string, category: string): Promise<void> {
+    if (!this.workspace.specOrNull()) return;
+    const jobId = this.workspace.jobs.jobOfSession(agentId, sessionId);
+    if (jobId === null || this.workspace.store.getJob(jobId)?.loop !== null) return;
+    this.workspace.store.noteJobAccessAsk(jobId, connector, category, Date.now());
   }
 
   /** Called by an agent's object: a reply began or ended, or the agent waits for a person. */
