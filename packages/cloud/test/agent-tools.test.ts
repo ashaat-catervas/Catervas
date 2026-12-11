@@ -275,6 +275,25 @@ describe("a new workspace on the cloud host", () => {
     expect(pages).toEqual(["Welcome", "Knowledge base", "Marketing brief", "Brand voice"]);
     const board = (await call("ada", "GET", `/api/groups/${made.body.id}/kanban`)).body as { columns: { name: string }[] };
     expect(board.columns.map((column) => column.name)).toEqual(["To do", "Doing", "Waiting for approval", "Done"]);
+    // Card kcard_6da2991e81: the first agent gets the core part of the space's ecosystem, and the space's job is
+    // saved switched off, run by that agent, as on a person's computer.
+    const groupId = made.body.id as string;
+    const agent = ((await call("ada", "GET", "/api/agents")).body as { id: string; group: { id: string } | null; ecosystems?: string[]; skills: string[] }[]).find(
+      (each) => each.group?.id === groupId,
+    )!;
+    expect(agent.ecosystems).toEqual(["marketing"]);
+    const connectors = ((await call("ada", "GET", `/api/agents/${agent.id}/connectors`)).body as { name: string }[]).map((each) => each.name);
+    expect(connectors).toEqual(expect.arrayContaining(["exa", "fetch"]));
+    const jobs = (await call("ada", "GET", `/api/groups/${groupId}/jobs`)).body as { name: string; on: boolean; agent: { id: string } | null }[];
+    expect(jobs.map((each) => [each.name, each.on, each.agent?.id])).toEqual([["Weekly content plan", false, agent.id]]);
+  });
+
+  it("gives a ready-made space's columns and pages but no job when the workspace has no first agent", async () => {
+    const made = await call("ada", "POST", "/api/groups", { name: `Agentless ${++made_}`, welcomePage: true, space: "software" });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const board = (await call("ada", "GET", `/api/groups/${made.body.id}/kanban`)).body as { columns: { name: string }[] };
+    expect(board.columns.map((column) => column.name)).toEqual(["To do", "Doing", "In review", "Done"]);
+    expect((await call("ada", "GET", `/api/groups/${made.body.id}/jobs`)).body).toEqual([]);
   });
 
   it("comes with a knowledge base its agents write in, and a Decisions page Catervas fills from answers", async () => {

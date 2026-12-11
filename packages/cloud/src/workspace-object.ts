@@ -52,6 +52,7 @@ import { cloudVisibility, usesVisibility, VISIBILITY_TICK_MS } from "./visibilit
 import { WELCOME_PAGE_EMOJI, WELCOME_PAGE_NAME, welcomePageMarkdown } from "../../daemon/src/welcome-page.js";
 import { createKnowledgeBase } from "../../daemon/src/knowledge-base.js";
 import { layOutSpace, readyMadeSpace, type ReadyMadeSpaceId } from "../../daemon/src/ready-made-spaces.js";
+import { parseJobSave } from "../../daemon/src/job-book.js";
 import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
 
 /** What the cloud host's Worker and objects are given by Cloudflare, under these names. */
@@ -594,11 +595,22 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
 
   /**
    * Give the new workspace a ready-made space's board columns and starter pages, as Catervas on a person's computer
-   * does (card kcard_f85a081cd1). The ecosystem and the job of a space are not given in the cloud yet.
+   * does (card kcard_f85a081cd1), and its jobs, saved switched off and run by the workspace's first agent (card
+   * kcard_6da2991e81). Without a first agent the jobs are left out. A job that is refused is only logged.
    */
-  async layOutSpace(spaceId: ReadyMadeSpaceId): Promise<GroupView> {
+  async layOutSpace(spaceId: ReadyMadeSpaceId, runnerId: string | null = null): Promise<GroupView> {
     const spec = this.workspace.spec();
-    layOutSpace(this.workspace.items, this.workspace.kanban, spec.id, readyMadeSpace(spaceId));
+    const space = readyMadeSpace(spaceId);
+    layOutSpace(this.workspace.items, this.workspace.kanban, spec.id, space);
+    if (runnerId !== null) {
+      for (const job of space.jobs) {
+        try {
+          this.workspace.jobBook.create({ groupId: spec.id }, parseJobSave({ ...job, runner: runnerId }), { on: false });
+        } catch (error) {
+          console.error(JSON.stringify({ workspace: "space-job-not-saved", job: job.name, message: String(error) }));
+        }
+      }
+    }
     this.workspace.changed();
     await this.settle();
     return this.workspace.view();

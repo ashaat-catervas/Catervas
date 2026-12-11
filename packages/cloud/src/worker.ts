@@ -22,6 +22,8 @@ import {
 import { ROUTE_ACCESS, type Access } from "../../daemon/src/access.js";
 import type { HarnessView } from "../../daemon/src/manager-shared.js";
 import { CatervasError } from "../../daemon/src/errors.js";
+import { ECOSYSTEMS } from "../../daemon/src/ecosystems.js";
+import { readyMadeSpace } from "../../daemon/src/ready-made-spaces.js";
 import { tooLarge } from "../../daemon/src/files.js";
 import { newId } from "../../daemon/src/names.js";
 import { answerFetch } from "../../daemon/src/routes-fetch.js";
@@ -599,17 +601,34 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     // asked for, or else the first the deployment offers (Goose). An agent that cannot be made is only logged, and the
     // workspace is made all the same.
     let agentName: string | null = null;
+    let agentId: string | null = null;
     if (input.firstAgent && makeAgent) {
       try {
         const program = input.agentHarness ?? cloudHarnesses(env)[0]?.id ?? "goose";
-        agentName = (await makeAgent(spec.id, { name: workspaceAgentName(spec.name), harness: { id: program } })).name;
+        const made = await makeAgent(spec.id, { name: workspaceAgentName(spec.name), harness: { id: program } });
+        agentName = made.name;
+        agentId = made.id;
       } catch (error) {
         console.error(JSON.stringify({ workspace: "first-agent-not-made", message: String(error) }));
       }
     }
+    // A ready-made space gives the first agent the core part of its ecosystem, as on a person's computer (card
+    // kcard_6da2991e81): the connectors and skills that need no key or sign-in. One that is refused is only logged, and
+    // the person can give it from the agent's Ecosystems tab.
+    if (input.space && agentId && env.AGENTS) {
+      const ecosystem = ECOSYSTEMS.find((each) => each.id === readyMadeSpace(input.space!).ecosystem);
+      if (ecosystem) {
+        const given = await env.AGENTS.get(env.AGENTS.idFromName(agentId)).addEcosystem(
+          { id: ecosystem.id, connectors: ecosystem.connectors.core, skills: ecosystem.skills.core },
+          person.id,
+        );
+        if ("refused" in given) console.error(JSON.stringify({ workspace: "space-ecosystem-not-given", message: given.refused.message }));
+      }
+    }
     if (input.welcomePage) view = await stubOf(spec.id).addWelcomePage(agentName);
-    // A ready-made space's columns and pages, after the Welcome page so that it stays first.
-    if (input.space) view = await stubOf(spec.id).layOutSpace(input.space);
+    // A ready-made space's columns, pages and job, after the Welcome page so that it stays first. The job needs the
+    // first agent to run it, so a workspace without one goes without it.
+    if (input.space) view = await stubOf(spec.id).layOutSpace(input.space, agentId);
     return reply.code(201).send(agentName ? await stubOf(spec.id).view() : view);
   });
   table.delete<{ Params: { id: string } }>("/api/groups/:id", async (call, reply) => {
