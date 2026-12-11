@@ -113,7 +113,7 @@ This page lists the tools, so that a person knows what an agent can do and an ag
 | --- | --- |
 | `list_jobs` | Lists the workspace's jobs and their schedules. |
 | `read_job` | Reads one job and its steps. |
-| `create_job` | Makes a job from steps and a schedule. |
+| `create_job` | Makes a job from steps and a schedule. A step can be code that Catervas runs by itself, with no AI model. |
 | `update_job` | Changes a job. |
 | `delete_job` | Deletes a job. |
 

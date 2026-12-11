@@ -21,6 +21,7 @@ import {
   UserRound,
   Workflow as WorkflowIcon,
   X,
+  SquareTerminal,
 } from "lucide-react";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import {
@@ -117,6 +118,7 @@ const STEP_ICONS: Record<StepKind, ReactNode> = {
   ask: <UserRound size={14} aria-hidden />,
   end: <CircleDot size={14} aria-hidden />,
   note: <StickyNote size={14} aria-hidden />,
+  code: <SquareTerminal size={14} aria-hidden />,
 };
 
 export function StepBox({ data, selected }: NodeProps<StepNode>) {
@@ -230,7 +232,7 @@ export function LinkLine(props: EdgeProps<LinkEdge>) {
 
 // ---- the bars for adding steps and for a selected workflow arrow ----------------
 
-const ADDABLE: StepKind[] = ["task", "check", "ask", "end", "note"];
+const ADDABLE: StepKind[] = ["task", "check", "ask", "code", "end", "note"];
 
 export function StepPalette({ onAdd, after }: { onAdd: (kind: StepKind) => void; after: boolean }) {
   return (
@@ -309,6 +311,7 @@ const INSTRUCTION_LABELS: Partial<Record<StepKind, { label: string; hint: string
   check: { label: "The yes-or-no question", hint: "For example: Is there an open ticket assigned to you that has not been handled in this run?" },
   ask: { label: "What the person is asked", hint: "For example: Please review the pull request. Approve to merge it." },
   note: { label: "Note", hint: "A comment for people reading the board. Catervas never runs a note." },
+  code: { label: "The code Catervas runs", hint: "For example: python3 scripts/backup.py. It runs in the agent's project folder with no AI model." },
 };
 
 export function WorkflowPanel({

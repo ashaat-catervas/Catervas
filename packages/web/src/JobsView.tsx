@@ -52,7 +52,7 @@ import {
   type EditKind,
 } from "./jobEdit";
 import { JobExtrasSettings } from "./JobExtras";
-import { BackToJobs, EFFORT_HELP, KindLabel, Label, showJob, wakesWords, type JobsOwner } from "./JobParts";
+import { BackToJobs, EFFORT_HELP, everyWords, KindLabel, Label, showJob, wakesWords, type JobsOwner } from "./JobParts";
 import { NewJobChat } from "./NewJobChat";
 import { FloatingMenu, MenuItem, MenuSeparator, anchorBelow } from "./Menu";
 import { ago, wakeWords } from "./overview";
@@ -65,9 +65,13 @@ const KIND_HELP: Record<EditKind, string> = {
   check: "A yes-or-no check: the agent answers a question, and each answer leads somewhere.",
   ask: "A question for you: the run waits until you approve or reject.",
   note: "A note: guidance the agent reads on every run. It is not a step.",
+  code: "Run code: Catervas runs a piece of code in the agent's project folder by itself, with no AI model, so it works with no credit left.",
 };
 
-const ADD_WORDS: Record<EditKind, string> = { task: "A task", check: "A yes-or-no check", ask: "A question for you", note: "A note" };
+/** How often a job made only of Run code steps can wake, as the Wakes up drop-down offers it. */
+const EVERY_CHOICES = [1, 5, 10, 15, 30, 60, 120, 360];
+
+const ADD_WORDS: Record<EditKind, string> = { task: "A task", check: "A yes-or-no check", ask: "A question for you", note: "A note", code: "Run code" };
 
 const RESULT_TONE: Record<string, string> = {
   done: "bg-run-soft text-run-ink",
@@ -579,7 +583,7 @@ function JobHeader({
           </span>
         )}
       </div>
-      {detail && jobId !== null && <p className="px-1 text-[13px] text-ink-2">{jobLine(detail, wakesWords({ days: draft.days, time: draft.time }, draft.cardColumn ? { column: draft.cardColumn } : null, draft.pullRequestComment ?? null, draft.email ?? null))}</p>}
+      {detail && jobId !== null && <p className="px-1 text-[13px] text-ink-2">{jobLine(detail, wakesWords({ days: draft.days, time: draft.time, everyMinutes: draft.everyMinutes ?? null }, draft.cardColumn ? { column: draft.cardColumn } : null, draft.pullRequestComment ?? null, draft.email ?? null))}</p>}
       {detail && !detail.ready && detail.problems.length > 0 && jobId !== null && (
         <p className="text-[12px] text-fail-ink">It cannot run until this is fixed: {detail.problems[0]}</p>
       )}
@@ -757,6 +761,8 @@ function WakesUp({
   const onComment = !onEmail && draft.pullRequestComment != null;
   const onCard = !onEmail && !onComment && draft.cardColumn != null;
   const onSchedule = !onCard && !onComment && !onEmail;
+  // Only a job made only of Run code steps may wake every few minutes, because it calls no AI model.
+  const codeOnly = draft.steps.some((step) => step.kind === "code") && draft.steps.every((step) => step.kind === "code" || step.kind === "note");
   // The addresses of the workspace's own domains, for a job that wakes for each email (card kcard_716c18fa97).
   const [addresses, setAddresses] = useState<string[] | null>(null);
   useEffect(() => {
@@ -922,13 +928,32 @@ function WakesUp({
           ))}
           <option value="chosen">Days I choose</option>
         </select>
-        <input
-          type="time"
-          aria-label="At what time"
-          className={`${FIELD} w-28 max-sm:h-11 pointer-coarse:h-11`}
-          value={draft.time}
-          onChange={(event) => event.target.value && onChange({ ...draft, time: event.target.value })}
-        />
+        {(draft.everyMinutes || codeOnly) && (
+          <select
+            aria-label="How often"
+            className={`${FIELD} w-40 max-sm:h-11 pointer-coarse:h-11`}
+            value={draft.everyMinutes ? String(draft.everyMinutes) : "at"}
+            onChange={(event) => onChange({ ...draft, everyMinutes: event.target.value === "at" ? null : Number(event.target.value) })}
+          >
+            <option value="at">At a time</option>
+            {[...new Set([...EVERY_CHOICES, ...(draft.everyMinutes ? [draft.everyMinutes] : [])])]
+              .sort((a, b) => a - b)
+              .map((minutes) => (
+                <option key={minutes} value={String(minutes)}>
+                  {everyWords(minutes)}
+                </option>
+              ))}
+          </select>
+        )}
+        {!draft.everyMinutes && (
+          <input
+            type="time"
+            aria-label="At what time"
+            className={`${FIELD} w-28 max-sm:h-11 pointer-coarse:h-11`}
+            value={draft.time}
+            onChange={(event) => event.target.value && onChange({ ...draft, time: event.target.value })}
+          />
+        )}
       </div>
       {own && (
         <div className="flex flex-wrap gap-1 pt-1">
@@ -996,7 +1021,7 @@ function StepList({
       <div className="flex items-center gap-2.5 rounded-lg border border-line bg-sunken px-3.5 py-2.5 text-[13px]">
         <CalendarClock size={15} aria-hidden className="text-ink-3" />
         <span className="font-medium">Wakes up</span>
-        <span className="text-ink-2">{wakesWords({ days: draft.days, time: draft.time }, draft.cardColumn ? { column: draft.cardColumn } : null, draft.pullRequestComment ?? null, draft.email ?? null)}</span>
+        <span className="text-ink-2">{wakesWords({ days: draft.days, time: draft.time, everyMinutes: draft.everyMinutes ?? null }, draft.cardColumn ? { column: draft.cardColumn } : null, draft.pullRequestComment ?? null, draft.email ?? null)}</span>
       </div>
       {draft.steps.map((step, index) => (
         <div key={step.key}>
@@ -1059,7 +1084,7 @@ function AddStep({ index, draft, onChange, last = false }: { index: number; draf
       </button>
       {open && (
         <FloatingMenu at={anchorBelow(opener.current, 300)} width={300} label="Add a step" opener={opener} onClose={() => setOpen(false)}>
-          {(["task", "check", "ask", "note"] as const).map((kind) => (
+          {(["task", "check", "ask", "note", "code"] as const).map((kind) => (
             <button
               key={kind}
               role="menuitem"
@@ -1219,9 +1244,10 @@ function StepCard({
       {open && (
         <div id={fieldsId} className="space-y-3 border-t border-line px-3 pt-3 pb-3.5 sm:pl-[4.25rem]">
           <textarea
-            aria-label={number === null ? "What the note says" : `What step ${number} tells the agent`}
+            aria-label={number === null ? "What the note says" : step.kind === "code" ? `The code step ${number} runs` : `What step ${number} tells the agent`}
             value={step.instructions}
-            rows={3}
+            rows={step.kind === "code" ? 4 : 3}
+            spellCheck={step.kind !== "code"}
             placeholder={
               step.kind === "task"
                 ? index === 0
@@ -1231,11 +1257,31 @@ function StepCard({
                   ? "The yes-or-no question the agent answers"
                   : step.kind === "ask"
                     ? "What you are asked"
-                    : "Guidance the agent reads on every run"
+                    : step.kind === "code"
+                      ? "The code to run in the project folder, such as: python3 scripts/backup.py"
+                      : "Guidance the agent reads on every run"
             }
             onChange={(event) => onChange(changeStep(draft, step.key, { instructions: event.target.value }))}
-            className={`${FIELD} w-full resize-y leading-relaxed`}
+            className={`${FIELD} w-full resize-y leading-relaxed ${step.kind === "code" ? "font-mono text-[12.5px]" : ""}`}
           />
+          {step.kind === "code" && (
+            <label className="flex flex-wrap items-center gap-2 text-[12.5px] text-ink-2">
+              Stop the code after
+              <input
+                type="number"
+                min={1}
+                max={240}
+                aria-label="Most minutes the code may run"
+                className={`${FIELD} w-20 max-sm:h-11 pointer-coarse:h-11`}
+                value={step.timeoutMinutes ?? 10}
+                onChange={(event) => {
+                  const minutes = Math.round(Number(event.target.value));
+                  if (minutes >= 1 && minutes <= 240) onChange(changeStep(draft, step.key, { timeoutMinutes: minutes }));
+                }}
+              />
+              minutes. Catervas runs it with no AI model and keeps the end of what it prints in the run&apos;s history.
+            </label>
+          )}
           {step.kind === "ask" && (
             <label className="flex items-center gap-2 text-[12px] text-ink-2">
               <input
