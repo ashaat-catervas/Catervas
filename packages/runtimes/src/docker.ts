@@ -13,7 +13,7 @@ import {
   type RunnerLaunch,
 } from "@catervas/core";
 import { runnerBundlePath } from "@catervas/runner";
-import type { AgentTerminal, AgentUsage, RuntimeDriver, StartOptions, TerminalOptions } from "./types.js";
+import { keepTail, type AgentTerminal, type AgentUsage, type RunOptions, type RunResult, type RuntimeDriver, type StartOptions, type TerminalOptions } from "./types.js";
 
 /** Where things are inside an agent's container. The same for every agent. */
 const HOME = "/home/agent";
@@ -34,6 +34,8 @@ interface Result {
   code: number | null;
   stdout: string;
   stderr: string;
+  /** True when the command was stopped because it ran longer than its time limit. */
+  timedOut?: boolean;
 }
 
 /** How many bytes one unit of memory is, as Docker writes units ("MiB") and as limits are given ("m"). */
@@ -46,7 +48,8 @@ function docker(args: string[], timeout = 60_000): Promise<Result> {
   return new Promise((resolve) => {
     execFile("docker", args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
       const code = error ? ((error as { code?: number | string }).code ?? null) : 0;
-      resolve({ code: typeof code === "number" ? code : null, stdout, stderr });
+      const timedOut = error !== null && (error as { killed?: boolean }).killed === true;
+      resolve({ code: typeof code === "number" ? code : null, stdout, stderr, ...(timedOut && { timedOut }) });
     });
   });
 }
@@ -555,16 +558,25 @@ export class DockerRuntime implements RuntimeDriver {
     return WORKSPACE;
   }
 
-  async run(
-    agent: AgentSpec,
-    command: string,
-    args: string[],
-    options: { cwd: string; env?: Record<string, string> },
-  ): Promise<{ code: number | null; output: string }> {
+  async run(agent: AgentSpec, command: string, args: string[], options: RunOptions): Promise<RunResult> {
     const base = await this.oneOff(agent, options.env ?? {}, this.inside(agent, options.cwd));
-    const result = await docker([...base, command, ...args], 10 * 60_000);
-    return { code: result.code, output: result.stdout + result.stderr };
+    // Named, so that a command that runs too long can be stopped: stopping the docker command alone leaves the
+    // container running.
+    const name = `catervas-run-${agent.id.toLowerCase().replace(/[^a-z0-9_.-]/g, "")}-${randomBytes(4).toString("hex")}`;
+    const limit = options.timeoutMs ?? 10 * 60_000;
+    const remove = () => void docker(["rm", "-f", name], 30_000);
+    options.signal?.addEventListener("abort", remove, { once: true });
+    const result = await docker([base[0]!, "--name", name, ...base.slice(1), command, ...args], limit);
+    options.signal?.removeEventListener("abort", remove);
+    const timedOut = result.code === null && result.timedOut === true;
+    if (timedOut) await docker(["rm", "-f", name], 30_000);
+    return {
+      code: timedOut ? null : result.code,
+      output: keepTail(result.stdout + result.stderr, options.outputLimit),
+      ...(timedOut && { timedOut }),
+    };
   }
+
 
   /**
    * A command line inside the agent's container if it is running, or inside a
