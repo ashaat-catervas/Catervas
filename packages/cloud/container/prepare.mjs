@@ -12,6 +12,9 @@ if (!fs.existsSync(bundle)) {
 }
 fs.copyFileSync(bundle, `${here}/runner.cjs`);
 console.log(`Copied the runner's bundle to ${here}runner.cjs`);
+// The program that stands between the agent program and a connector's program, as on a person's own computer.
+fs.copyFileSync(fileURLToPath(new URL("../../daemon/assets/connector-gate.mjs", import.meta.url)), `${here}/connector-gate.mjs`);
+console.log(`Copied the connector gate to ${here}connector-gate.mjs`);
 // Every ready-made skill, so that an agent in the cloud can be given any of them, as an ecosystem does.
 const skills = fileURLToPath(new URL("../../daemon/assets/skill-catalog/skills", import.meta.url));
 fs.rmSync(`${here}/skills`, { recursive: true, force: true });

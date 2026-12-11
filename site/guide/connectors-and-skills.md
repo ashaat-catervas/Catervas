@@ -145,7 +145,13 @@ A job can also stop at a category at **Ask**. Then its run waits on **Waiting on
 
 An agent with the Safety setting **Allow everything** never asks about connector tools. A category at **Ask** runs as if it were at **Always allow**. A category at **Denied** still refuses.
 
-The levels are not yet available for agents in the cloud.
+### Levels of access in the cloud
+
+The levels work the same way for an agent in the cloud, with these differences:
+
+- Each connector in the cloud belongs to one agent, so you set its levels on that agent's **Settings**. The workspace has no levels of its own.
+- A job's screen does not yet show the line under **Runs as**. A run still waits on **Waiting on you** when it reaches a category at **Ask**.
+- A service that needs no sign-in shows levels only after Catervas sees its tools. Until then, the agent reaches the service directly, and Catervas does not check its calls.
 
 ## Adding your own connector
 

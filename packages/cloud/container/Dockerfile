@@ -56,7 +56,8 @@ RUN case "$(dpkg --print-architecture)" in \
 # The helper through which Catervas speaks to Claude Code, where the agent object's launch looks for it.
 RUN mkdir -p /opt/catervas/bridges/claude-agent-acp && cd /opt/catervas/bridges/claude-agent-acp \
  && npm init -y >/dev/null && npm install --no-audit --no-fund "@agentclientprotocol/claude-agent-acp@${CLAUDE_ACP_VERSION}" && npm cache clean --force
-COPY runner.cjs box.mjs /opt/catervas/
+# connector-gate.mjs asks Catervas before each tool call of a connector that runs as a program here.
+COPY runner.cjs box.mjs connector-gate.mjs /opt/catervas/
 # The box program copies the skills an agent has from here into its own skills folder at each start.
 COPY skills /opt/catervas/skills
 ARG IMAGE_VERSION=dev

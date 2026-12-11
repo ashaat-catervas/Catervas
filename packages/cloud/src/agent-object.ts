@@ -36,6 +36,8 @@ import { chosenEcosystem, ECOSYSTEMS, ecosystemHeading } from "../../daemon/src/
 import { withDeploymentEffort } from "./deployment-choices.js";
 import { CATALOG } from "../../daemon/src/catalog.js";
 import { CLOUD_SKILL_CATALOG, cloudConnectorOf, cloudPartsOf } from "./ecosystems.js";
+import { ConnectorGate, refusalAnswer, rpcMessages, toolCallOf, withTools, withToolsInStream, type GateAnswer, type GateQuestion, type ListedTool } from "../../daemon/src/connector-gate.js";
+import { AccessChange, applyAccessChange, categoriesOf, ConnectorAccess, connectorAccessView, decide, EMPTY_ACCESS, levelFor, type AccessView } from "@catervas/core";
 
 /** How a harness is started inside the shared image. */
 export interface CloudHarness {
@@ -489,6 +491,16 @@ export function chatGptFailureWords(error: string): string {
     return "OpenAI did not accept this sign-in. Each address works only once, and only for the sign-in page that was opened last. Start the sign-in again, and paste the new address within 5 minutes.";
   }
   return `The ChatGPT sign-in did not finish: ${error.slice(0, 300)} Start it again.`;
+}
+
+/** The header in which the agent program gives the conversation a connector call comes from. */
+const CONVERSATION_HEADER = "x-catervas-conversation";
+/** How the id of a question about one connector tool call begins. */
+const GATE_QUESTION = "catervas-gate-";
+
+/** A connector's title for the person, from Catervas's list, or its own name. */
+function connectorTitle(name: string): string {
+  return CATALOG.find((entry) => entry.name === name)?.title ?? name;
 }
 
 const K = {
@@ -1463,10 +1475,158 @@ export class AgentObject extends DurableObject<CloudEnv> {
 
   /** A call from the container to a web connector, passed on by the proxy. */
   async connectorCall(name: string, method: string, headers: Record<string, string>, body: string | null): Promise<Response> {
+    const conversation = headers[CONVERSATION_HEADER];
+    // The conversation's id is Catervas's own and never reaches the service.
+    const outgoing = Object.fromEntries(Object.entries(headers).filter(([each]) => each.toLowerCase() !== CONVERSATION_HEADER));
     // A service that needs no sign-in, lent by a job to one of its run's conversations, is called as it is.
-    const lent = this.connections.list().some((each) => each.name === name) ? null : this.lentWeb(name);
-    if (lent?.open) return this.sendOut(lent.url, { method, headers: { "user-agent": "Catervas", ...headers }, body });
-    return this.connections.call(name, method, headers, body);
+    const own = this.connections.list().some((each) => each.name === name);
+    const lent = own ? null : this.lentWeb(name);
+    if (lent?.open) return this.sendOut(lent.url, { method, headers: { "user-agent": "Catervas", ...outgoing }, body });
+    if (!own) return this.connections.call(name, method, outgoing, body);
+    // Every tool call is checked against the person's levels of access before it is passed on, as on a person's own computer.
+    const messages = method === "POST" ? rpcMessages(body ?? undefined) : null;
+    const calls = (messages ?? []).map(toolCallOf).filter((call) => call !== null);
+    if (calls.length > 0) {
+      if (messages!.length > 1) return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Catervas passes on one tool call at a time." } }, { status: 400 });
+      const call = calls[0]!;
+      const checked = await this.gate.call(this.agentId(), name, call.name, call.args, { conversation });
+      if (!checked.allowed) return Response.json(refusalAnswer(call.id, checked.message));
+    }
+    const answer = await this.connections.call(name, method, outgoing, body);
+    // A list of tools is read whole, so that Catervas keeps it and leaves out the tools of a Denied category.
+    if (!(messages?.length === 1 && messages[0]!.method === "tools/list") || !answer.ok || !answer.body) return answer;
+    const text = await answer.text();
+    const change = (tools: ListedTool[]) => this.gate.list(this.agentId(), name, tools);
+    const kept = new Headers(answer.headers);
+    kept.delete("content-length");
+    kept.delete("content-encoding");
+    let changed = text;
+    if ((answer.headers.get("content-type") ?? "").includes("text/event-stream")) changed = withToolsInStream(text, change);
+    else {
+      try {
+        changed = JSON.stringify(withTools(JSON.parse(text), change));
+      } catch {
+        // Not JSON: passed on as it came.
+      }
+    }
+    return new Response(changed, { status: answer.status, headers: kept });
+  }
+
+  /**
+   * A connector's program inside the container asks, through connector-gate.mjs, whether one tool call may go on, or
+   * tells Catervas the tools it lists and is given those to show. Answered as the daemon's gate route answers.
+   */
+  async connectorGateAsk(name: string, body: string): Promise<Response> {
+    if (!this.connections.list().some((each) => each.name === name)) return Response.json({ error: `This agent has no connector named "${name}".` }, { status: 404 });
+    const [message] = rpcMessages(body) ?? [];
+    const asked = message as { call?: { name?: unknown; arguments?: unknown }; list?: { tools?: unknown } } | undefined;
+    if (asked?.call && typeof asked.call.name === "string") {
+      const checked = await this.gate.call(this.agentId(), name, asked.call.name, asked.call.arguments);
+      return Response.json(checked.allowed ? { allow: true } : { allow: false, message: checked.message });
+    }
+    if (asked?.list && Array.isArray(asked.list.tools)) return Response.json({ tools: this.gate.list(this.agentId(), name, asked.list.tools as ListedTool[]) });
+    return Response.json({ error: "Catervas expected a tool call or a list of tools." }, { status: 400 });
+  }
+
+  // ---- Levels of access to connectors -----------------------------------
+
+  /** Catervas's own check of every connector tool call, the same as on a person's own computer. */
+  private gateMade: ConnectorGate | null = null;
+  /** Questions about one tool call waiting for a person's answer, by request id. Lost when the object starts again. */
+  private readonly gateWaits = new Map<string, (choice: string | null) => void>();
+
+  private get gate(): ConnectorGate {
+    this.gateMade ??= new ConnectorGate({
+      subject: (_agentId, connector) => {
+        if (!this.connections.list().some((each) => each.name === connector)) return null;
+        const spec = this.record().spec;
+        const own = spec.access[connector];
+        // In the cloud each connector is the agent's own: there are no workspace connectors to inherit.
+        return { spec, connector, title: connectorTitle(connector), own, workspace: undefined, held: own ?? EMPTY_ACCESS };
+      },
+      saveTools: (_agentId, connector, tools) => this.saveAccess(connector, (access) => ({ ...access, tools })),
+      setOwnLevel: (_agentId, connector, category, level) => this.saveAccess(connector, (access) => ({ ...access, levels: { ...access.levels, [category]: level } })),
+      ask: (question) => this.askAboutTool(question),
+      refused: (_agentId, conversation, line) => this.append(this.questionSession(conversation), { type: "access.refused", ...line }),
+    });
+    return this.gateMade;
+  }
+
+  private saveAccess(connector: string, change: (access: ConnectorAccess) => ConnectorAccess): void {
+    const spec = this.record().spec;
+    this.store.updateSpec({ ...spec, access: { ...spec.access, [connector]: ConnectorAccess.parse(change(spec.access[connector] ?? EMPTY_ACCESS)) } });
+  }
+
+  /** The conversation a question goes in: the one the call named, or else the one the agent is replying in now. */
+  private questionSession(conversation: string | undefined): string | null {
+    if (conversation && this.store.getSession(this.agentId(), conversation)) return conversation;
+    return this.busy().at(-1) ?? null;
+  }
+
+  /** Ask the person about one tool call at Ask, in the chat and the Inbox, and wait for the answer. */
+  private async askAboutTool(question: GateQuestion): Promise<GateAnswer> {
+    const name = this.record().spec.name;
+    const id = `${GATE_QUESTION}${newId("gate")}`;
+    const answered = new Promise<string | null>((resolve) => this.gateWaits.set(id, resolve));
+    await this.askPerson({
+      id,
+      sessionId: this.questionSession(question.conversation),
+      question: [`${name} wants to use "${question.tool}" (${question.category}) in ${question.title}.`, ...(question.details ? [question.details] : [])].join("\n"),
+      kind: question.kind,
+      options: [
+        { id: "allow", label: "Allow once", kind: "allow_once" },
+        { id: "reject", label: "Refuse", kind: "reject_once" },
+        { id: "always", label: `Always allow ${question.category} for ${name}`, kind: "allow_always" },
+      ],
+    });
+    const choice = await answered;
+    if (choice === null) return "withdrawn";
+    return choice === "always" ? "always" : choice === "allow" ? "once" : "refuse";
+  }
+
+  /**
+   * Whether a service that needs no sign-in may be reached directly, unchecked: while every category of it is
+   * allowed for this agent, and while Catervas knows none of its tools. Some such services, Exa among them, turn
+   * away calls that come through Cloudflare's Workers, so their tools are never seen through the proxy; with no tool
+   * seen, the Access screen shows no level for them, and none is promised.
+   */
+  private allAllowed(connector: string): boolean {
+    const spec = this.record().spec;
+    const access = spec.access[connector] ?? EMPTY_ACCESS;
+    const categories = categoriesOf(connector, access);
+    return categories.every((category) => decide(levelFor(category, access, undefined).level, spec.approvals) === "allow");
+  }
+
+  /** The Access screen of the agent: each of its connectors with its categories and their levels. */
+  async accessView(): Promise<Answer<AccessView>> {
+    return guarded(async () => {
+      const spec = this.record().spec;
+      return {
+        allowsEverything: spec.approvals === "auto-all",
+        connectors: this.connections.list().map((connector) =>
+          connectorAccessView({
+            connector: connector.name,
+            title: connectorTitle(connector.name),
+            inherited: false,
+            held: spec.access[connector.name] ?? EMPTY_ACCESS,
+            own: spec.access[connector.name],
+            workspace: undefined,
+          }),
+        ),
+      };
+    });
+  }
+
+  /** Change the levels, moved tools or looked-at tools of one connector. A change counts on the next tool call. */
+  async setAccess(connector: string, body: unknown): Promise<Answer<AccessView>> {
+    const done = await guarded(async () => {
+      if (!this.connections.list().some((each) => each.name === connector)) throw new CatervasError(404, `${this.record().spec.name} has no connector named "${connector}".`);
+      const parsed = AccessChange.safeParse(body);
+      if (!parsed.success) throw new CatervasError(400, "Catervas did not understand that change of the levels of access.");
+      this.saveAccess(connector, (access) => applyAccessChange(access, parsed.data));
+      return true;
+    });
+    return "refused" in done ? done : this.accessView();
   }
 
   async beginGitHub(): Promise<Answer<unknown>> {
@@ -3138,6 +3298,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
       // Catervas's own question: the workspace's object acts on the answer, whether or not the agent is awake.
       this.kv(K.requests, this.requests().filter((each) => each.id !== open.id));
       this.append(open.sessionId, { type: "permission.resolved", id: open.id, choice: optionId });
+      // A question about a connector tool call is waited for here, by the call itself.
+      if (open.id.startsWith(GATE_QUESTION)) {
+        const waiting = this.gateWaits.get(open.id);
+        this.gateWaits.delete(open.id);
+        if (waiting) waiting(optionId);
+        else this.note("error", { message: "That question was no longer waiting, so the answer changed nothing. Ask the agent again if it is still needed." }, open.sessionId);
+        await this.tellWorkspace();
+        return;
+      }
       const told = await this.workspace()?.questionAnswered(this.agentId(), open.id, optionId).catch(() => ({ known: false }));
       if (!told?.known) this.note("error", { message: "That question was no longer waiting, so the answer changed nothing. Ask the agent again if it is still needed." }, open.sessionId);
       await this.tellWorkspace();
@@ -3193,6 +3362,15 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // The runner that asked: the conversation's own, with a container for each conversation.
     const link = stored.sessionId === null ? this.link : this.linkFor(stored.sessionId);
     if (ownTool && harmless && once && link && this.get<string | null>(K.groupId)) {
+      await link.request("permission.resolve", { id: asked, optionId: once.id }).catch(() => undefined);
+      return;
+    }
+    // A harness set to ask does so before it uses a connector's tool. Catervas checks that same call against the
+    // person's levels of access, and asks there when the level says Ask, so the harness's own question is answered
+    // yes here, once, and the person is asked at most once. Only the tool's own name counts, and only for a
+    // connector this agent has: each of them reaches the agent program through Catervas's check.
+    const connectorTool = typeof event.toolName === "string" ? /^mcp__([a-z0-9-]+)__([A-Za-z0-9_.-]+)$/.exec(event.toolName) : null;
+    if (connectorTool && once && link && this.connections.list().some((each) => each.name === connectorTool[1])) {
       await link.request("permission.resolve", { id: asked, optionId: once.id }).catch(() => undefined);
       return;
     }
@@ -3566,7 +3744,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
           headers: [{ name: "X-Catervas-Conversation", value: CONVERSATION_PLACEHOLDER }],
         }))
       : [];
-    return [...(await this.connections.servers(!(await this.internet()).locked)), ...catervas];
+    // A service that needs no sign-in is reached directly only by an agent whose internet is open, and only while
+    // Catervas's check would allow every call to it anyway.
+    const open = !(await this.internet()).locked;
+    return [...(await this.connections.servers((name) => open && this.allAllowed(name))), ...catervas];
   }
 
   /** Connect to the runner and ask for every event after the last one kept, as after the object started again. */
