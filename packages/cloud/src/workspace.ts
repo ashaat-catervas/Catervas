@@ -36,6 +36,8 @@ export type WorkspaceNews =
   | { type: "board"; board: BoardView }
   | { type: "itemChanged"; groupId: string; id: string; revision: number }
   | { type: "kanban"; groupId: string }
+  /** What an agent does with a card changed: an open card and the board's marks read it again (card kcard_0ca36d0a96). */
+  | { type: "cardWork"; groupId: string; cardId: string }
   | { type: "goal"; goal: unknown }
   | { type: "jobs"; jobs: JobStatus[] }
   /** An agent of the workspace changed: awake or asleep, busy, or waiting for a person. */

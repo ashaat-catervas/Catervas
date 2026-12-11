@@ -3332,7 +3332,7 @@ class Store {
 
   /**
    * Read what the agent does with each card of a board, for the marks on its tiles (card kcard_669f08a4a7). A host that
-   * does not offer the marks, such as the cloud, is not asked. A read that fails leaves the marks as they were.
+   * does not offer the marks, such as a cloud deployment without agents, is not asked. A read that fails leaves the marks as they were.
    */
   async loadCardWorkMarks(groupId: string): Promise<void> {
     if (!this.state.offers.cardWorkMarks) return;
