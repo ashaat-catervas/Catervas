@@ -61,7 +61,7 @@ export function workspaceInstructions(offers: WorkspaceOffers): string {
     "- Slides, a deck, a presentation, a creative, an advert or a social post: a design, with create_design and add_slide.",
     "- A file the person asked for, or sent and asked you to change: save it in your project folder and hand it over with give_file.",
     KANBAN_INSTRUCTIONS,
-    "- Anything that should happen on a schedule: a job, with create_job. Change one with read_job and update_job.",
+    "- Anything that should happen on a schedule, cron jobs too: a job, with create_job. Change one with update_job.",
     ...(offers.mail ? [EMAIL_INSTRUCTIONS] : []),
     ...(offers.domainMail ? [DOMAIN_MAIL_INSTRUCTIONS] : []),
     ...(offers.goal ? ["- The goal the person set for the workspace: read_goal, and report_goal to say how it stands."] : []),

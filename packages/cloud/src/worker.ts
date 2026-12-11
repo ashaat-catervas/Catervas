@@ -117,6 +117,8 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     discord: false,
     voice: false,
     jobs: true,
+    // Run code steps need a way to run code in an agent's container with no model; the cloud has none yet.
+    codeJobs: false,
     // Loops are kept and run by each workspace's object, beside its jobs. The limits every loop has unless it has its
     // own are not offered, as the rest of Settings is not: a loop has 20 rounds or 2 hours unless given its own.
     loops: Boolean(env.AGENTS),

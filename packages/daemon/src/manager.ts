@@ -581,6 +581,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         jobAccessNeeds: (jobId, runnerId) => this.jobAccessNeeds(jobId, runnerId),
         lendJobSkills: (agentId, runId, names) => this.lendJobSkills(agentId, runId, names),
         takeBackJobSkills: (agentId, runId) => this.takeBackJobSkills(agentId, runId),
+        runJobCode: (agentId, code, options) => this.runJobCode(agentId, code, options),
         forgetJobKeys: (jobId) => this.vault.removePrefix(`agent/${jobId}/`),
         emailWakeProblem: (groupId, wake, runnerId) => this.emailWakeProblem(groupId, wake, runnerId),
       },
@@ -2546,6 +2547,24 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       this.writeGitIdentity(updated);
       this.changed(spec.id);
     }
+  }
+
+  /**
+   * Run a job's Run code step: a shell runs the code in the agent's project folder, in the agent's own environment
+   * (its own process on this computer, or a short-lived container with the same folders for an agent in Docker),
+   * with the same settings an agent's own commands have. No harness is started and no model is called, so the code
+   * runs even when the person has no model credit left.
+   */
+  async runJobCode(
+    agentId: string,
+    code: string,
+    options: { timeoutMs: number; outputLimit: number; signal: AbortSignal },
+  ): Promise<{ code: number | null; output: string; timedOut?: boolean }> {
+    const { spec } = this.record(agentId);
+    const paths = agentPaths(agentId, this.catervasHome);
+    fs.mkdirSync(paths.workspace, { recursive: true });
+    this.writeGitIdentity(spec);
+    return this.runtime(spec).run(spec, "sh", ["-c", code], { cwd: paths.workspace, env: this.agentEnv(spec), ...options });
   }
 
   /** Clone one of the agent's GitHub repositories into its workspace. */

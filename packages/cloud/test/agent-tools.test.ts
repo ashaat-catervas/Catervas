@@ -227,6 +227,17 @@ describe("Catervas's own tools for a cloud agent", () => {
     const stranger = await proxyFor({ agentId: "ag_stranger", groupId, to: "tools" }).fetch("http://catervas.internal/workspace", { method: "POST", body: "{}" });
     expect(stranger.status).toBe(403);
   });
+
+  it("refuses a job with Run code steps, which the cloud cannot run yet", async () => {
+    const { agentId } = await workspace();
+    const answer = await StandInRunner.callTool!(agentId, "workspace", "create_job", {
+      name: "Price check",
+      schedule: { days: "every day", everyMinutes: 5 },
+      steps: [{ key: "run", kind: "code", instructions: "date" }],
+    });
+    expect(answer).toContain("Run code steps work only in Catervas on a person's own computer for now");
+    expect((await call("ada", "GET", "/api/host")).body).toMatchObject({ codeJobs: false });
+  });
 });
 
 describe("loops on the cloud host", () => {

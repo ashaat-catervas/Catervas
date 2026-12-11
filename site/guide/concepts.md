@@ -52,7 +52,7 @@ A **page** is a written page in the workspace, such as notes, a plan or a report
 
 ### Job
 
-A **job** is work that starts by itself on a schedule, such as a check of a website every weekday at 09:00. A job goes through its steps in order, and it asks you on Waiting on you where a step needs your answer. You find jobs under **Schedule**. Read more in [Workspaces](/guide/workspaces).
+A **job** is work that starts by itself on a schedule, such as a check of a website every weekday at 09:00. A job goes through its steps in order, and it asks you on Waiting on you where a step needs your answer. A job can also run a piece of code by itself, with no AI model, as a cron job does. You find jobs under **Schedule**. Read more in [Workspaces](/guide/workspaces).
 
 ### Loop
 
