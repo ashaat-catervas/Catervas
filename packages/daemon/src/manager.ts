@@ -115,7 +115,7 @@ import { JOB_QUESTION, JOB_RUN_EFFORT, JOBS_CONNECTOR, JobRunner, type JobLimits
 import { Notices, chatAgentOf, turnNews, type NoticeCaller, type NoticeLimits } from "./notices.js";
 import { JobBook, parseJobSave, type JobAccessNeed, type JobOwner } from "./job-book.js";
 import { syncSkills, type Library } from "./library.js";
-import { CATALOG } from "./catalog.js";
+import { CATALOG, addableBySignIn } from "./catalog.js";
 import { ConnectorGate, type GateAnswer, type GateQuestion } from "./connector-gate.js";
 import { chosenEcosystem, ECOSYSTEMS, ecosystemHeading, type Ecosystem } from "./ecosystems.js";
 import { layOutSpace, readyMadeSpace, type ReadyMadeSpace } from "./ready-made-spaces.js";
@@ -2806,11 +2806,24 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       const held = this.uses(record.spec).connectors;
       const used = held.find((each) => each.config.name === name);
       if (!used) {
-        const names = held.map((each) => each.config.name);
-        throw new CatervasError(
-          404,
-          `You hold no connector named "${name}"${names.length > 0 ? `; yours are ${names.join(", ")}` : ""}. To use a new service, ask the person to add it in your Connectors tab.`,
-        );
+        // A library service that signs in through the browser and needs no key: the card adds it, then signs in
+        // (card kcard_8d973d82e8). Anything else still goes through the Connectors tab.
+        const entry = addableBySignIn(name);
+        if (!entry) {
+          const names = held.map((each) => each.config.name);
+          throw new CatervasError(
+            404,
+            `You hold no connector named "${name}"${names.length > 0 ? `; yours are ${names.join(", ")}` : ""}, and the library has no service of that name that signs in through the browser without a key. To use it, ask the person to add it in your Connectors tab.`,
+          );
+        }
+        let question: ChatQuestion;
+        try {
+          question = signInQuestion({ name, title: entry.title, workspace: false, add: true }, reason);
+        } catch (error) {
+          throw new CatervasError(400, (error as Error).message);
+        }
+        asker([question]);
+        return entry.title;
       }
       const title = connectorTitle(name);
       if (used.config.kind !== "http" || !used.config.signIn) {

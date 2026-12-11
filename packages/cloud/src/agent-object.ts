@@ -36,7 +36,7 @@ import { answeredFrom, withFirstReaders, type AnsweredApproval } from "./inbox.j
 import { newTurnId, trace, TURN_HEADER, turnIdFrom } from "./trace.js";
 import { chosenEcosystem, ECOSYSTEMS, ecosystemHeading } from "../../daemon/src/ecosystems.js";
 import { withDeploymentEffort } from "./deployment-choices.js";
-import { CATALOG } from "../../daemon/src/catalog.js";
+import { CATALOG, addableBySignIn } from "../../daemon/src/catalog.js";
 import { CLOUD_SKILL_CATALOG, cloudConnectorOf, cloudPartsOf } from "./ecosystems.js";
 import { ConnectorGate, refusalAnswer, rpcMessages, toolCallOf, withTools, withToolsInStream, type GateAnswer, type GateQuestion, type ListedTool } from "../../daemon/src/connector-gate.js";
 import { AccessChange, applyAccessChange, categoriesOf, ConnectorAccess, connectorAccessView, EMPTY_ACCESS, type AccessView } from "@catervas/core";
@@ -1289,11 +1289,25 @@ export class AgentObject extends DurableObject<CloudEnv> {
       const views = await this.connections.views();
       const held = views.find((each) => each.name === name);
       if (!held) {
-        const names = views.map((each) => each.name);
-        throw new CatervasError(
-          404,
-          `You hold no connector named "${name}"${names.length > 0 ? `; yours are ${names.join(", ")}` : ""}. To use a new service, ask the person to add it in your Connectors tab.`,
-        );
+        // A library service that signs in through the browser, needs no key and can run in the cloud: the card adds
+        // it, then signs in (card kcard_8d973d82e8). Anything else still goes through the Connectors tab.
+        const entry = addableBySignIn(name);
+        if (!entry || "why" in cloudConnectorOf(entry, {})) {
+          const names = views.map((each) => each.name);
+          throw new CatervasError(
+            404,
+            `You hold no connector named "${name}"${names.length > 0 ? `; yours are ${names.join(", ")}` : ""}, and the library has no service of that name that signs in through the browser without a key. To use it, ask the person to add it in your Connectors tab.`,
+          );
+        }
+        let question: ChatQuestion;
+        try {
+          question = signInQuestion({ name, title: entry.title, workspace: false, add: true }, reason);
+        } catch (error) {
+          throw new CatervasError(400, (error as Error).message);
+        }
+        this.append(sessionId, { type: "question.asked", id, questions: [question] });
+        await this.tellWorkspace();
+        return { title: entry.title };
       }
       const title = CATALOG.find((entry) => entry.name === name)?.title ?? name;
       if (held.kind !== "web" || held.open || held.keyed) {

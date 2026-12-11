@@ -1016,9 +1016,16 @@ describe("files into and out of an agent's container", () => {
       const all = (await call("ada", "GET", `/api/agents/${agentId}/events?session=${asked.sessionId}&limit=2000`)).body as { event: { type: string; role?: string; text?: string } }[];
       return all.some((each) => each.event.type === "message.delta" && each.event.role === "user" && each.event.text === "Sign in to Notion (connector notion): I signed in") ? all : null;
     });
-    const refused = await say(agentId, "asksignin linear Sign in.", "ask_to_sign_in");
-    expect(refused.words).toContain('no connector named "linear"; yours are notion');
+    const refused = await say(agentId, "asksignin nosuch Sign in.", "ask_to_sign_in");
+    expect(refused.words).toContain('no connector named "nosuch"; yours are notion');
     expect(refused.events.some((each) => each.sessionId === refused.sessionId && each.event.type === "question.asked")).toBe(false);
+    // Card kcard_8d973d82e8: a library service with a browser sign-in and no key gets a card that adds it first.
+    const adding = await say(agentId, "asksignin linear Add Linear so that I can read your issues.", "ask_to_sign_in");
+    expect(adding.words).toContain("button to sign in to Linear");
+    const addCard = adding.events.find((each) => each.sessionId === adding.sessionId && each.event.type === "question.asked");
+    expect(addCard?.event).toMatchObject({ questions: [{ kind: "sign-in", connector: { name: "linear", title: "Linear", workspace: false, add: true } }] });
+    const held = (await call("ada", "GET", `/api/agents/${agentId}/connectors`)).body as { name: string }[];
+    expect(held.map((each) => each.name)).toEqual(["notion"]);
   });
 
   it("shows a question put on Waiting on you as its card in the chat it was asked from", async () => {
