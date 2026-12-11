@@ -134,8 +134,8 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     // The handover is offered: its zip file is sent as it is made, one file at a time, so it needs no storage of its
     // own, and the close deletes each agent and then the workspace, as their own deletions do.
     handover: true,
-    // Levels of access to connectors are checked by the installed Catervas only; the cloud's check is not built yet.
-    connectorAccess: false,
+    // Levels of access to connectors: the agent's object checks each connector tool call, as the daemon does.
+    connectorAccess: true,
     // Visibility runs in each workspace's object (visibility-cloud.ts). Google's Search Console is signed in through
     // Catervas's sign-in relay, and the route to Claude through the workspace's agent is not offered.
     visibility: true,
@@ -847,6 +847,12 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     table.delete<{ Params: { id: string; name: string } }>("/api/agents/:id/skills/:name", async (call) =>
       unwrap(await (await agentIn(call.params.id, "manage-agents")).removeSkill(call.params.name)),
     );
+    // The levels of access to the agent's connectors: anyone in the workspace reads them, and only someone who may
+    // change the agent's connectors changes them. A change counts on the agent's next tool call.
+    table.get<{ Params: { id: string } }>("/api/agents/:id/access", async (call) => unwrap(await (await agentIn(call.params.id, "converse")).accessView()));
+    table.put<{ Params: { id: string; name: string } }>("/api/agents/:id/access/:name", async (call) =>
+      unwrap(await (await agentIn(call.params.id, "manage-connections")).setAccess(call.params.name, call.body)),
+    );
     table.delete<{ Params: { id: string; name: string } }>("/api/agents/:id/connectors/:name", async (call) =>
       unwrap(await (await agentIn(call.params.id, "manage-connections")).removeConnector(call.params.name)),
     );
@@ -909,6 +915,11 @@ async function ownAnswer(person: Person, request: Request, env: CloudEnv, accoun
     });
   }
   // The workspace's model key: an Owner saves or removes it; anyone in the workspace sees only whether one is kept.
+  // In the cloud each connector is an agent's own, so a workspace's own Access screen has no connectors to list.
+  table.get<{ Params: { id: string } }>("/api/groups/:id/access", async (call) => {
+    await role(call.params.id, "converse");
+    return { allowsEverything: false, connectors: [] };
+  });
   table.get<{ Params: { id: string } }>("/api/groups/:id/model-key", async (call) => {
     await role(call.params.id, "converse");
     return stubOf(call.params.id).modelKeyStatus();
