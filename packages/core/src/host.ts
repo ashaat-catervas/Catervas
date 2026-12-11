@@ -21,6 +21,11 @@ export interface HostOffers {
   voice: boolean;
   /** Jobs that wake up on a schedule. */
   jobs: boolean;
+  /**
+   * Run code steps in jobs: code that Catervas runs by itself in an agent's environment, with no model (card
+   * kcard_00634ff13a). Only a person's own computer has them for now; the cloud follows on a card of its own.
+   */
+  codeJobs: boolean;
   /** Loops on an agent's Loops tab, which repeat a piece of work round after round, and their limits in Settings. */
   loops: boolean;
   /**
@@ -105,6 +110,7 @@ export const EVERYTHING_OFFERED: HostOffers = {
   discord: true,
   voice: true,
   jobs: true,
+  codeJobs: true,
   loops: true,
   monthSpending: true,
   activity: true,

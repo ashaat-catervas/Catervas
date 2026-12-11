@@ -416,6 +416,10 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
   close(): void {
     this.closed = true;
     this.wakeups.close();
+    // Code that a run started stops with Catervas, so that it does not run on unwatched, without its time limit. The
+    // run is noted as failed when Catervas is back (see boot), and its code is not run again.
+    for (const stop of this.codeGoing.values()) stop.abort();
+    this.codeGoing.clear();
   }
 
   /** A wake-up the runner asked for has come. */
@@ -1423,6 +1427,11 @@ export class JobRunner extends EventEmitter<{ jobs: [statuses: JobStatus[]] }> {
     if (run.progress.pass > 1 || earlier.length > 0) {
       lines.push("", `This is pass ${run.progress.pass} of the run. Earlier in this run:`);
       for (const report of earlier.slice(-40)) {
+        if (run.workflow.steps.find((step) => step.id === report.stepId)?.kind === "code") {
+          // Code that Catervas ran: what it printed is information for the agent, not a report of its own.
+          lines.push(`- Pass ${report.pass}, "${report.label}": code that Catervas ran ${report.result === "done" ? "succeeded" : "failed"}. ${clip(report.summary, 1200)}`);
+          continue;
+        }
         const who = report.result === "approved" || report.result === "rejected" || report.result === "changes" ? "the person" : "you";
         const what = report.result === "changes" ? "asked for changes" : report.result;
         lines.push(`- Pass ${report.pass}, "${report.label}": ${who} ${who === "you" ? "reported" : "answered"} ${what}${report.summary ? `. ${clip(report.summary, 600)}` : ""}`);

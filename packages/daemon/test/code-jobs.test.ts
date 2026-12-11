@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agentPaths, buildWorkflow, JobInput, type BoardScope } from "@catervas/core";
 import { startDaemon, type AgentView, type BoardView, type JobRunView, type SessionView } from "../src/index.js";
 import { Client, sleep, tempHome } from "./helpers.js";
+import { callJobTool } from "../src/workspace-jobs.js";
 
 /**
  * Code jobs (card kcard_00634ff13a): a job made of Run code steps, whose code Catervas runs by itself in the agent's
@@ -164,4 +165,37 @@ describe("a job of Run code steps", () => {
     ]);
     expect(run.sessionIds).toHaveLength(1);
   });
+});
+
+describe("who may run a job's code", () => {
+  it("lets an agent set code to run only as itself, not as another agent of the workspace", async () => {
+    const group = await client.call<{ id: string }>("POST", "/api/groups", { name: "Code hand-over" });
+    const helper = await client.jobsAgent({ name: "helper", groupId: group.id, approvals: "auto-all" });
+    const me = await client.createAgent({ name: "me", groupId: group.id, approvals: "auto-all", start: false });
+    const caller = { agentId: me.id, agentName: "me", groupId: group.id, fullAccess: false, book: client.daemon.manager.jobBook, ask: async () => false, waitMs: 10 };
+    const steps = [{ key: "run", kind: "code", instructions: "date" }];
+    const schedule = { days: "every day", everyMinutes: 5 };
+    await expect(callJobTool(caller, "create_job", { name: "As helper", schedule, steps, runner: "helper" })).rejects.toThrow(/only set it to run as yourself/);
+    const made = (await callJobTool(caller, "create_job", { name: "As me", schedule, steps })) as { id: string; on: boolean; runBy: string };
+    expect(made).toMatchObject({ on: true, runBy: "me" });
+    await expect(callJobTool(caller, "update_job", { job: made.id, runner: helper.id })).rejects.toThrow(/only set it to run as yourself/);
+  });
+});
+
+describe("code that runs when Catervas stops", () => {
+  it("is stopped with Catervas, and its run is noted as failed when Catervas is back", async () => {
+    const job = await draw([code("slow", "sleep 3; touch late.txt")]);
+    await runNow(job);
+    await waitRun(job, (run) => run.state === "running");
+    await sleep(300);
+    const port = client.daemon.port;
+    await client.daemon.close();
+    await sleep(3500);
+    expect(fs.existsSync(path.join(agentPaths(job.agent.id, home).workspace, "late.txt"))).toBe(false);
+    client = new Client(await startDaemon({ home, port, jobs: { now } }));
+    const run = await waitRun(job, ended);
+    expect(run.state).toBe("failed");
+    expect(run.reason).toContain("Catervas stopped while the code was running");
+    expect(fs.existsSync(path.join(agentPaths(job.agent.id, home).workspace, "late.txt"))).toBe(false);
+  }, 30_000);
 });

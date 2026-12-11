@@ -427,6 +427,8 @@ To add a code step yourself, choose **Run code** under **Add a step**. Then writ
 - The code may run for 10 minutes. To change this limit, set **Stop the code after** on the step, up to 240 minutes. When the code runs longer, Catervas stops it, and the run fails.
 - **Earlier runs** keeps the end of what the code printed. A run of code steps has no conversation, so press the run to see the output below it.
 - **Stop the run** also stops the code.
+- When the code ends, Catervas also stops any program that the code left running in the background.
+- An agent can set code to run only as itself. To run the code as another agent, choose that agent under **Runs as** yourself.
 
 A job made only of code steps has these differences from other jobs:
 

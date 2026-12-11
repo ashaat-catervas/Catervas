@@ -345,6 +345,7 @@ export class WorkspaceManager {
         ...(agents.emailWakeProblem && {
           emailWakeProblem: (groupId: string, wake: EmailWake, runnerId: string | null) => agents.emailWakeProblem!(groupId, wake, runnerId),
         }),
+        runsCode: agents.runJobCode !== undefined,
         pullRequestRepositories: (groupId: string) => {
           const spec = this.store.listGroups().find((group) => group.spec.id === groupId)?.spec;
           return spec?.github ? (spec.repositories ?? null) : null;

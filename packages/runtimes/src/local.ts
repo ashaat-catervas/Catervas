@@ -543,6 +543,9 @@ export class LocalRuntime implements RuntimeDriver {
               timedOut = true;
               kill();
             }, options.timeoutMs);
+      // A command run with a limit or a stop is a job's code: when it ends, whatever it left running in the background
+      // is stopped too, a moment later, so that nothing outlives it and the step does not wait for its output.
+      if (options.timeoutMs !== undefined || options.signal !== undefined) child.on("exit", () => setTimeout(kill, 1000).unref());
       options.signal?.addEventListener("abort", kill, { once: true });
       if (options.signal?.aborted) kill();
       const finish = (result: RunResult) => {

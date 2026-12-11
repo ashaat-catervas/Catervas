@@ -317,6 +317,7 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
     case "create_job": {
       const wantedRunner = runnerArg(args);
       if (wantedRunner !== undefined) book.refuseHandOver(caller.groupId, wantedRunner, caller.agentId);
+      if (wantedRunner !== undefined && hasCode(args.steps)) book.refuseCodeHandOver(caller.groupId, wantedRunner, caller.agentId);
       const input = parseJobSave({
         name: args.name,
         schedule: args.schedule,
@@ -346,6 +347,9 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
         args.steps !== undefined;
       const runner = runnerArg(args);
       if (runner !== undefined) book.refuseHandOver(caller.groupId, runner, caller.agentId);
+      // A job keeps the agent it had when only its steps change, so code given to another agent's job is refused too.
+      const runsAs = runner ?? book.detail(found.id, mine).agent?.id ?? caller.agentId;
+      if (hasCode(args.steps ?? book.detail(found.id, mine).steps)) book.refuseCodeHandOver(caller.groupId, runsAs, caller.agentId);
       const effortWanted = text(args, "effort", true);
       if (replacing) {
         const input = parseJobSave({
@@ -420,6 +424,11 @@ export async function callJobTool(caller: JobCaller, name: string, args: Args): 
 }
 
 export { scheduleWords };
+
+/** Whether a job's steps, as a tool call gives them, hold a Run code step. */
+function hasCode(steps: unknown): boolean {
+  return Array.isArray(steps) && steps.some((step) => typeof step === "object" && step !== null && (step as { kind?: unknown }).kind === "code");
+}
 
 /** How a job read back wakes up, in the form a save takes: one of its schedule, its column, its pull request comments or its emails. */
 function wakeOfSummary(found: {

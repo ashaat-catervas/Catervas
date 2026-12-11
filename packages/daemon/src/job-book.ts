@@ -75,6 +75,11 @@ export interface JobBookHost {
    * runs it. A host without levels of access, such as the cloud for now, leaves this out.
    */
   accessNeeds?(jobId: string, runnerId: string): JobAccessNeed[];
+  /**
+   * True where Catervas can run a job's Run code steps (card kcard_00634ff13a). A host that cannot yet, such as the
+   * cloud, leaves this out, and a job with such a step is refused.
+   */
+  runsCode?: boolean;
 }
 
 /** A category of a connector that a job's runs ask about, as the job's screen names it. */
@@ -611,6 +616,20 @@ export class JobBook {
     );
   }
 
+  /**
+   * Refuse when an agent gives a job with Run code steps to another agent, even one that only runs jobs. Code runs
+   * with the runner's own sign-ins and outside its approval setting, so an agent may set code to run only as itself.
+   */
+  refuseCodeHandOver(groupId: string, wanted: string, callerId: string): void {
+    const members = this.host.members(groupId);
+    const member = members.find((each) => each.id === wanted) ?? members.find((each) => each.name === wanted);
+    if (!member || member.id === callerId) return;
+    throw new CatervasError(
+      403,
+      `A job with Run code steps runs its code with the sign-ins of the agent that runs it, so you can only set it to run as yourself. Ask the person to choose ${member.name} as the runner in Catervas.`,
+    );
+  }
+
   /** The agent chosen to run a job. A workspace's job is run by one of its agents; an agent's own job by that agent. */
   private chooseRunner(owner: JobOwner, wanted: string | null): string | null {
     if ("agentId" in owner) return null;
@@ -708,6 +727,9 @@ export class JobBook {
       if (named && !chosen.some((each) => each.toLowerCase() === named.toLowerCase())) {
         throw new CatervasError(400, `${named} is not one of the workspace's repositories. Name one of these, or none for all of them: ${chosen.join(", ")}.`);
       }
+    }
+    if (input.steps.some((step) => step.kind === "code") && this.host.runsCode !== true) {
+      throw new CatervasError(400, "Run code steps work only in Catervas on a person's own computer for now. Make the job with agent steps instead.");
     }
     if (input.email) {
       if (!this.host.emailWakeProblem) {

@@ -1078,6 +1078,8 @@ function StepList({
  */
 function AddStep({ index, draft, onChange, last = false }: { index: number; draft: Draft; onChange: (draft: Draft) => void; last?: boolean }) {
   const [open, setOpen] = useState(false);
+  // Run code is offered only where Catervas can run code (HostOffers.codeJobs).
+  const { offers } = useCatervas();
   const opener = useRef<HTMLButtonElement>(null);
   return (
     <div className="group relative flex h-7 items-center justify-center pointer-coarse:h-11">
@@ -1096,7 +1098,7 @@ function AddStep({ index, draft, onChange, last = false }: { index: number; draf
       </button>
       {open && (
         <FloatingMenu at={anchorBelow(opener.current, 300)} width={300} label="Add a step" opener={opener} onClose={() => setOpen(false)}>
-          {(["task", "check", "ask", "note", "code"] as const).map((kind) => (
+          {(["task", "check", "ask", "note", ...(offers.codeJobs ? (["code"] as const) : [])] as const).map((kind) => (
             <button
               key={kind}
               role="menuitem"
