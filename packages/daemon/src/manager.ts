@@ -82,8 +82,6 @@ import {
   conversationOverview,
   type ConversationOverview,
   writesNotion,
-  catervasToolSentence,
-  connectorTool,
   type ActivityPage,
   type WorkspaceActivity,
   cardWorkState,
@@ -93,6 +91,7 @@ import {
 } from "@catervas/core";
 import type { AgentTerminal, AgentUsage, RuntimeDriver } from "@catervas/runtimes";
 import { CatervasError } from "./errors.js";
+import { ActivityNotes } from "./activity-notes.js";
 import { OpenRouterSignIn } from "./openrouter.js";
 import { FolderAttachments, Uploads, attachmentNote, type AttachmentDrop } from "./attachments.js";
 import { People } from "./people.js";
@@ -929,53 +928,17 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
 
   // ---- the record of what a workspace's agents did (card kcard_0ccf1ad774) ----
 
-  /** Tool calls under way, by agent and the harness's id for the call: the name and input the record needs at the end. */
-  private readonly callsUnderWay = new Map<string, Map<string, { name: string; input: unknown }>>();
+  /** What each agent's events add to the record, with its tool calls under way between their start and end. */
+  private readonly activityNotes = new Map<string, ActivityNotes>();
 
-  /**
-   * Note in the workspace's record what an agent did: a page, spreadsheet or design it made or changed (from Catervas's
-   * own note of the change), what one of Catervas's tools that changes something did once it succeeded, and each use of
-   * an outside service's tool. Tools that only read Catervas are left out, so the record stays about actions.
-   */
+  /** Note in the workspace's record what an agent did, as `ActivityNotes` reads it from the agent's events. */
   private noteActivity(agentId: string, stored: StoredEvent): void {
-    const { event, sessionId } = stored;
-    if (event.type === "item.changed") {
-      this.addActivity(agentId, sessionId, {
-        kind: "item",
-        what: `${event.made ? "Made" : "Changed"} the ${event.kind === "page" ? "page" : event.kind === "spreadsheet" ? "spreadsheet" : event.kind} "${event.name}"`,
-        itemId: event.itemId,
-        versionBefore: event.versionBefore ?? null,
-      });
-      return;
-    }
-    if (event.type !== "tool.call" && event.type !== "tool.update") return;
-    let calls = this.callsUnderWay.get(agentId);
-    if (!calls) this.callsUnderWay.set(agentId, (calls = new Map()));
-    const known = calls.get(event.id);
-    const name = event.name ?? known?.name ?? "";
-    const input = event.input ?? known?.input;
-    if (event.type === "tool.call" || event.status === "running") {
-      calls.set(event.id, { name, input });
-      // A harness that never ends a call leaves it here; the oldest go first.
-      if (calls.size > 200) calls.delete(calls.keys().next().value!);
-      return;
-    }
-    calls.delete(event.id);
-    if (event.status !== "ok") return;
-    const tool = toolOfName(name);
-    if (!tool) return;
-    const args = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
-    if (tool.connector.startsWith("catervas-")) {
-      const said = catervasToolSentence(tool.tool, args);
-      if (said) this.addActivity(agentId, sessionId, said);
-      return;
-    }
-    this.addActivity(agentId, sessionId, {
-      kind: "service",
-      what: `Used ${tool.connector}: ${tool.tool.replaceAll(/[_-]+/g, " ")}`,
-      service: tool.connector,
-      account: this.connectorAccountOf(agentId, tool.connector),
-    });
+    let notes = this.activityNotes.get(agentId);
+    if (!notes) this.activityNotes.set(agentId, (notes = new ActivityNotes()));
+    const draft = notes.read(stored);
+    if (!draft) return;
+    const { connector, ...entry } = draft;
+    this.addActivity(agentId, stored.sessionId, connector ? { ...entry, account: this.connectorAccountOf(agentId, connector) } : entry);
   }
 
   /**
@@ -5187,13 +5150,3 @@ export interface WorkspaceSpending {
 /** How many entries of a workspace's record one read gives. */
 const ACTIVITY_PAGE = 100;
 
-/**
- * The connector and tool of a tool call's name, as each harness writes it: Claude Code's "mcp__notion__create-pages",
- * "notion.create-pages", or Goose's title "catervas-workspace: move board card".
- */
-function toolOfName(name: string): { connector: string; tool: string } | null {
-  const named = connectorTool(name);
-  if (named) return named;
-  const titled = /^([\w-]+):\s+(.+)$/.exec(name.trim());
-  return titled ? { connector: titled[1]!, tool: titled[2]!.trim().toLowerCase().replaceAll(/\s+/g, "_") } : null;
-}

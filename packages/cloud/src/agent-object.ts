@@ -1,5 +1,6 @@
 import { WORKSPACE_KNOWLEDGE_GUIDE, workspaceToolGuide } from "../../daemon/src/briefing.js";
 import type { CardConversationFacts } from "./card-work-cloud.js";
+import { ActivityNotes, type ActivityDraft } from "../../daemon/src/activity-notes.js";
 import { DurableObject } from "cloudflare:workers";
 import type { AgentEvent, AgentSpec, GroupSpec, HarnessOption, McpServerSpec, PermissionOption, SlashCommand, StoredEvent, ToolKind } from "@catervas/core";
 import { attachmentBytesProblem, attachmentKind, CONVERSATION_PLACEHOLDER, DEFAULT_PR_TEMPLATE, MAX_ATTACHMENTS, PR_SIGNATURE, MAX_ATTACHMENT_BYTES, SOUL, safeAttachmentName, tooManySentence, UpdateAgentInput } from "@catervas/core";
@@ -3500,6 +3501,9 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // A job's run also reads a reply's error line, to tell a refused model call from a reply that was cut short.
     if (event.type === "error" && groupId) this.ctx.waitUntil(this.workspace()!.jobNews(this.agentId(), stored).catch(() => undefined));
     if (news && groupId) this.ctx.waitUntil(this.workspace()!.agentTurnNews(this.agentId(), news).catch(() => undefined));
+    // What the agent did goes in its workspace's record of its agents' actions (card kcard_d62c7a2659).
+    const did = groupId ? this.activityNotes.read(stored) : null;
+    if (did) this.ctx.waitUntil(this.tellActivity(did, stored.sessionId).catch(() => undefined));
     // New steps in a conversation: if it is a card's, an open card shows them (card kcard_0ca36d0a96).
     if (event.type === "plan.update" && stored.sessionId !== null && groupId) {
       this.ctx.waitUntil(this.workspace()!.agentStepsChanged(this.agentId(), stored.sessionId).catch(() => undefined));
@@ -4824,6 +4828,23 @@ export class AgentObject extends DurableObject<CloudEnv> {
       lastTs: events.lastTs,
       pullTexts: events.pullTexts,
     };
+  }
+
+  /** What the agent's events add to its workspace's record, with its tool calls under way between their start and end. */
+  private readonly activityNotes = new ActivityNotes();
+
+  /**
+   * Send one entry of the record to the workspace's object, with the account of the outside service where the person's
+   * sign-in named one. The record must never stop the agent's work, so a failure is only written in the log.
+   */
+  private async tellActivity(draft: ActivityDraft, sessionId: string | null): Promise<void> {
+    const { connector, ...entry } = draft;
+    const account = connector ? await this.connections.accountOf(connector).catch(() => null) : null;
+    try {
+      await this.workspace()!.agentActivity(this.agentId(), { ...entry, ...(connector && { account }), sessionId });
+    } catch (error) {
+      console.error(`The workspace's record could not be written: ${(error as Error).message}`);
+    }
   }
 
   /** Tell the workspace's object how the agent stands, for its list of agents and its notices. */

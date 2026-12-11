@@ -13,7 +13,7 @@ import { registerWhiteboardMcp, type WhiteboardHost } from "../../daemon/src/whi
 import { registerJobsMcp } from "../../daemon/src/jobs-mcp.js";
 import { JOB_QUESTION, type JobStatus } from "../../daemon/src/job-runs.js";
 import { UnreachableProjectFolder, type ProjectFolder } from "../../daemon/src/project-folder.js";
-import type { HarnessOption, StoredEvent, ToolKind } from "@catervas/core";
+import type { HarnessOption, StoredEvent, ToolKind, WorkspaceActivity } from "@catervas/core";
 import { BoardDoc, EMPTY_BOARD, MAX_ATTACHMENT_BYTES } from "@catervas/core";
 import { CatervasError } from "../../daemon/src/errors.js";
 import type { Usage, Verdict } from "../../daemon/src/sockets.js";
@@ -914,6 +914,22 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       console.error(`Could not write the workspace note for ${agentId}: ${(error as Error).message}`);
       return "";
     }
+  }
+
+  /**
+   * Called by an agent's object: the agent did something the workspace's record of its agents' actions keeps (card
+   * kcard_d62c7a2659), as `ActivityNotes` read it from the agent's events. The agent's name is the one the workspace
+   * knows now, and open dashboards read the record again.
+   */
+  async agentActivity(agentId: string, entry: Partial<Omit<WorkspaceActivity, "id" | "agent" | "at">> & Pick<WorkspaceActivity, "kind" | "what">): Promise<void> {
+    const groupId = this.workspace.specOrNull()?.id;
+    const agent = this.mirrors()[agentId];
+    if (!groupId || !agent) return;
+    this.workspace.store.addActivity(
+      { at: Date.now(), agent: { id: agentId, name: agent.name }, service: null, account: null, itemId: null, versionBefore: null, link: null, sessionId: null, ...entry },
+      groupId,
+    );
+    this.tell({ type: "activity", groupId });
   }
 
   /** Called by an agent's object: a reply began or ended, or the agent waits for a person. */
