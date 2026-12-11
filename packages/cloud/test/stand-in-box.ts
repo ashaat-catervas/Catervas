@@ -90,13 +90,29 @@ export class StandInBox implements AgentBox {
     this.usedKey = key;
   }
 
+  /** Set by a test to make the next starts fail with these words, as a container that cannot be started. */
+  startFails: string | null = null;
+  /** Set by a test to make each start take this long, as a container that is slow to come up. */
+  bootDelayMs = 0;
+  /** Set by a test to make each save take this long, and the saves going on now, so a test can act during a sleep. */
+  saveDelayMs = 0;
+  saving = 0;
+
   async start(options: BoxStart): Promise<void> {
     if (this.running) return;
+    if (this.startFails) throw new Error(this.startFails);
+    if (this.bootDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.bootDelayMs));
     // The real goose-acp 1.62.0 refuses every conversation when GOOSE_PROVIDER is set and GOOSE_MODEL is not, with
     // "Failed to resolve provider and model: Configuration value not found: GOOSE_MODEL" (production, 7 December
     // 2026). The stand-in refuses such a start, so that no path of Catervas can leave the model out again.
     if (options.env.GOOSE_PROVIDER && !options.env.GOOSE_MODEL) throw new Error("Configuration value not found: GOOSE_MODEL");
+    // Cloudflare refuses a container whose label name is longer than 16 bytes, with "Label names cannot exceed 16 bytes
+    // (index 1)" (test copy, 10 December 2026). The stand-in refuses it too.
+    Object.keys(options.labels ?? {}).forEach((name, index) => {
+      if (new TextEncoder().encode(name).length > 16) throw new Error(`Label names cannot exceed 16 bytes (index ${index})`);
+    });
     this.starts.push(options);
+    this.startedFor = { agentId: options.env.CATERVAS_AGENT ?? null, sessionId: options.env.CATERVAS_CONVERSATION ?? null };
     this.startKey = options.env[BOX_KEY_ENV] ?? "";
     this.size = options.size;
     if (options.snapshot) {
@@ -131,7 +147,9 @@ export class StandInBox implements AgentBox {
       this.refusedForKey += 1;
       return Response.json({ error: "This call does not carry the box key." }, { status: 403 });
     }
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+    // A call that came through a conversation's own object (`ConversationBoxObject.fetch`) carries its body as bytes.
+    const json = new Headers(init?.headers).get("content-type")?.startsWith("application/json") === true;
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : json && init?.body instanceof ArrayBuffer ? JSON.parse(new TextDecoder().decode(init.body)) : {};
     switch (url.pathname) {
       case "/attach": {
         // As the box program does: the bytes at attachments/<folder>/<name>, never over a file already there.
@@ -180,10 +198,17 @@ export class StandInBox implements AgentBox {
         this.launches.push({ skills: (body.skills as string[] | undefined) ?? null, launch: body.launch as RunnerLaunch });
         this.runner = new StandInRunner(this, body.launch as RunnerLaunch);
         return Response.json({ pid: 2 });
-      case "/save":
-        return Response.json(await this.save(url.searchParams.get("kind") as SaveKind, url.searchParams.get("ifChanged") === "1"));
+      case "/save": {
+        this.saving += 1;
+        try {
+          if (this.saveDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.saveDelayMs));
+          return Response.json(await this.save(url.searchParams.get("kind") as SaveKind, url.searchParams.get("ifChanged") === "1"));
+        } finally {
+          this.saving -= 1;
+        }
+      }
       case "/restore": {
-        const saves = new AgentSaves(this.bucket, this.agentId());
+        const saves = this.saves();
         for (const name of body.names as string[]) {
           const found = await saves.get(name);
           if (!found) return Response.json({ error: `no save ${name}` }, { status: 500 });
@@ -273,7 +298,7 @@ export class StandInBox implements AgentBox {
     // As the box program does: the sign-in to Claude never leaves the container.
     const files = [...source].filter(([file]) => (kind !== "project-light" || !file.startsWith("node_modules/")) && !(kind === "home" && file === CLAUDE_SIGN_IN));
     const bytes = new TextEncoder().encode(JSON.stringify(files));
-    await new AgentSaves(this.bucket, this.agentId()).put(name, new Blob([bytes]).stream());
+    await this.saves().put(name, new Blob([bytes]).stream());
     this.saved.push(name);
     return { kind, name, bytes: bytes.length };
   }
@@ -386,8 +411,19 @@ export class StandInBox implements AgentBox {
   }
 
   agentId(): string {
-    return this.runner?.launch.agentId ?? this.lastAgent ?? "unknown";
+    return this.runner?.launch.agentId ?? this.lastAgent ?? this.startedFor?.agentId ?? "unknown";
   }
+
+  /**
+   * Where this container's saves go, as the files code outside it decides from what its object handed it: a
+   * conversation's own container (`CATERVAS_CONVERSATION` at start) keeps its saves apart from the agent's.
+   */
+  saves(): AgentSaves {
+    return new AgentSaves(this.bucket, this.agentId(), this.startedFor?.sessionId ?? undefined);
+  }
+
+  /** The agent and the conversation named at the last start, for a container started before any runner. */
+  startedFor: { agentId: string | null; sessionId: string | null } | null = null;
 
   lastAgent: string | null = null;
   /** The settings each conversation was opened or picked up again with, in order, across every waking. */

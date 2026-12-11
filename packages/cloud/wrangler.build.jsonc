@@ -14,12 +14,14 @@
       { "name": "WORKSPACES", "class_name": "WorkspaceObject" },
       { "name": "CEILING_WORKSPACES", "class_name": "CeilingWorkspaceObject" },
       { "name": "AGENTS", "class_name": "TestAgentObject" },
-      { "name": "CONTAINER_COUNT", "class_name": "ContainerCountObject" }
+      { "name": "CONTAINER_COUNT", "class_name": "ContainerCountObject" },
+      { "name": "CONVERSATION_BOXES", "class_name": "TestConversationBoxObject" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["HostTestObject", "WorkspaceObject", "CeilingWorkspaceObject"] },
-    { "tag": "v2", "new_sqlite_classes": ["TestAgentObject", "ContainerCountObject"] }
+    { "tag": "v2", "new_sqlite_classes": ["TestAgentObject", "ContainerCountObject"] },
+    { "tag": "v3", "new_sqlite_classes": ["TestConversationBoxObject"] }
   ],
   "vars": { "CONTAINER_CEILING": "50" }
 }

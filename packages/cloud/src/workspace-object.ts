@@ -17,6 +17,7 @@ import type { HarnessOption, StoredEvent, ToolKind } from "@catervas/core";
 import { BoardDoc, EMPTY_BOARD, MAX_ATTACHMENT_BYTES } from "@catervas/core";
 import { CatervasError } from "../../daemon/src/errors.js";
 import type { Usage, Verdict } from "../../daemon/src/sockets.js";
+import { holderOf, type ConversationBoxObject } from "./conversation-box.js";
 import type { GoalView, TurnNews } from "../../daemon/src/notices.js";
 import { Accounts, type PlaceKind } from "./accounts.js";
 import { agentsFromMirror, mirrorSpec, type AgentMirror, type AgentsDoor } from "./agents-door.js";
@@ -63,6 +64,12 @@ export interface CloudEnv {
   WORKSPACES: DurableObjectNamespace<WorkspaceObject>;
   /** One object for each agent, with its container. A deployment without agents leaves it out. */
   AGENTS?: DurableObjectNamespace<AgentObject>;
+  /**
+   * One object for each conversation that has a container of its own, and "on" to give every new conversation one
+   * (owner, 9 December 2026). Left out, an agent's conversations share the container of its object, as before.
+   */
+  CONVERSATION_BOXES?: DurableObjectNamespace<ConversationBoxObject>;
+  CHAT_CONTAINERS?: string;
   /** The one count of awake containers for the whole deployment, and the most that may be awake at once. */
   CONTAINER_COUNT?: DurableObjectNamespace<ContainerCountObject>;
   CONTAINER_CEILING?: string;
@@ -962,21 +969,19 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
 
   /** Tell the first agents waiting for a place in this workspace that one is free, without waiting for them to wake. */
   private tellWaiting(): void {
-    const agents = this.env.AGENTS;
-    if (!agents) return;
     for (const id of this.waitingList().slice(0, TOLD_OF_A_PLACE)) {
-      this.ctx.waitUntil(agents.get(agents.idFromName(id)).placeFreed().catch(() => undefined));
+      const holder = holderOf(this.env, id);
+      if (holder) this.ctx.waitUntil(holder.placeFreed().catch(() => undefined));
     }
   }
 
   /** Give back the place of each agent counted as running whose container does not run. One that cannot be asked keeps it. */
   private async healRunning(running: string[]): Promise<string[]> {
-    const agents = this.env.AGENTS;
-    if (!agents) return running;
     const asleep = new Set<string>();
     await Promise.all(
       running.map(async (id) => {
-        if (!(await agents.get(agents.idFromName(id)).containerAwake().catch(() => true))) asleep.add(id);
+        const holder = holderOf(this.env, id);
+        if (holder && !(await holder.containerAwake().catch(() => true))) asleep.add(id);
       }),
     );
     if (asleep.size === 0) return running;
@@ -1497,11 +1502,12 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     const groupId = () => this.workspace.spec().id;
     // An agent in the cloud names a file in its own container, which its object reads through the box program.
     const agents = this.env.AGENTS;
-    const folderOf = (agentId: string): ProjectFolder =>
+    // With a container for each conversation, the file is in the container of the conversation the call came from.
+    const folderOf = (agentId: string, conversation?: string): ProjectFolder =>
       agents
         ? {
             read: async (file, { most, tooLarge: over, what }) => {
-              const answer = await agents.get(agents.idFromName(agentId)).projectFile(file, most, what);
+              const answer = await agents.get(agents.idFromName(agentId)).projectFile(file, most, what, conversation);
               if ("refused" in answer) throw new CatervasError(answer.refused.status, answer.refused.message);
               if ("tooLarge" in answer.value) throw over();
               return { name: answer.value.name, bytes: answer.value.bytes };
@@ -1518,7 +1524,7 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
         groupId: groupId(),
         agentId,
         agentName: found.name,
-        folder: folderOf(agentId),
+        folder: folderOf(agentId, conversation),
         handOver:
           known && agents
             ? (file, note) => {

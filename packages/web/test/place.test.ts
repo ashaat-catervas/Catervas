@@ -116,6 +116,14 @@ describe("a reload keeps the place a page was opened from", () => {
     expect(placeToOpen(item, known)).toEqual({ page: "item", selectedGroupId: "grp_1", selectedItem: { groupId: "grp_1", itemId: "page_1" }, itemPlace: "agents" });
   });
 
+  it("keeps it beside the Deleted list too", () => {
+    const deleted = shownPlace(shown({ page: "deleted", selectedGroupId: "grp_1", itemPlace: "agents" }));
+    expect(deleted).toEqual({ page: "deleted", groupId: "grp_1", from: "agents" });
+    expect(placeToOpen(deleted, known)).toEqual({ page: "deleted", selectedGroupId: "grp_1", itemPlace: "agents" });
+    expect(namedOrKept({ page: "deleted", groupId: "grp_1" }, deleted)).toEqual(deleted);
+    expect(namedOrKept({ page: "deleted", groupId: "grp_2" }, deleted)).toEqual({ page: "deleted", groupId: "grp_2" });
+  });
+
   it("takes it from the kept place when the address names the same page, and never for another page", () => {
     const kept = { page: "item" as const, groupId: "grp_1", itemId: "page_1", from: "agents" as const };
     expect(namedOrKept({ page: "item", groupId: "grp_1", itemId: "page_1" }, kept)).toEqual(kept);
