@@ -52,7 +52,7 @@ Fill in the starter pages with the agent first, because the agent reads them bef
 
 The job is switched off. It does nothing until you switch it on in **Schedule**. You can change its time and its words first. A workspace with no agent gets the columns and the pages, but no ready-made set and no job.
 
-In the cloud Catervas, a ready-made space gives the board columns and the starter pages only.
+In the cloud Catervas, a ready-made space gives the same columns, pages and switched-off job. The agent gets the parts of the ready-made set that the cloud can run.
 
 Open the workspace's **Shared access** tab to connect GitHub, add connectors and add skills for everything inside it.
 
