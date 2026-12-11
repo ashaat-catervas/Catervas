@@ -37,4 +37,9 @@ describe("the reading of an agent's events for the workspace's record", () => {
       notes.read(stored({ type: "item.changed", itemId: "itm_1", groupId: "grp_1", kind: "page", name: "Plan", made: false, versionBefore: 3 } as AgentEvent)),
     ).toEqual({ kind: "item", what: 'Changed the page "Plan"', itemId: "itm_1", versionBefore: 3 });
   });
+
+  it("reads a call's start from the kept events when it is not in memory, as after a cloud agent's object was put away", () => {
+    const notes = new ActivityNotes((callId) => (callId === "c9" ? { name: "mcp__catervas-workspace__create_board_card", input: { title: "Ship" } } : null));
+    expect(notes.read(stored({ type: "tool.update", id: "c9", status: "ok" }))).toEqual({ kind: "card", what: 'Made the card "Ship"' });
+  });
 });

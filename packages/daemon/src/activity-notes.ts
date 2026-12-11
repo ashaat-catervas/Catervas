@@ -19,6 +19,12 @@ export class ActivityNotes {
   /** Tool calls under way, by the harness's id for the call: the name and input the record needs at the end. */
   private readonly calls = new Map<string, { name: string; input: unknown }>();
 
+  /**
+   * `lookUp` finds a call's start in the agent's kept events when it is not in memory, as for a cloud agent's object
+   * that was put away while the call ran. Harnesses often send the name and input only at the start.
+   */
+  constructor(private readonly lookUp?: (callId: string) => { name: string; input: unknown } | null) {}
+
   /** What one event adds to the record, if anything. */
   read(stored: StoredEvent): ActivityDraft | null {
     const { event } = stored;
@@ -31,7 +37,8 @@ export class ActivityNotes {
       };
     }
     if (event.type !== "tool.call" && event.type !== "tool.update") return null;
-    const known = this.calls.get(event.id);
+    const ended = event.type === "tool.update" && event.status !== "running";
+    const known = this.calls.get(event.id) ?? (ended && (!event.name || event.input === undefined) ? (this.lookUp?.(event.id) ?? undefined) : undefined);
     const name = event.name ?? known?.name ?? "";
     const input = event.input ?? known?.input;
     if (event.type === "tool.call" || event.status === "running") {

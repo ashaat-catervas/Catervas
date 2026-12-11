@@ -4831,7 +4831,11 @@ export class AgentObject extends DurableObject<CloudEnv> {
   }
 
   /** What the agent's events add to its workspace's record, with its tool calls under way between their start and end. */
-  private readonly activityNotes = new ActivityNotes();
+  private readonly activityNotes = new ActivityNotes((callId) => {
+    // The object may have been put away while the call ran, so its start is read from the newest calls kept.
+    const found = this.store.recentEventsOfType(this.agentId(), "tool.call", 100).find((each) => each.event.type === "tool.call" && each.event.id === callId);
+    return found?.event.type === "tool.call" ? { name: found.event.name, input: found.event.input } : null;
+  });
 
   /**
    * Send one entry of the record to the workspace's object, with the account of the outside service where the person's

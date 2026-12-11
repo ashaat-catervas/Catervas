@@ -109,7 +109,7 @@ describe("Catervas's own tools for a cloud agent", () => {
     const record = async () => (await call("ada", "GET", `/api/groups/${groupId}/activity`)).body as { entries: Record<string, unknown>[]; more: boolean };
     const madePage = await until(async () => (await record()).entries.find((entry) => entry.kind === "item"));
     expect(madePage).toMatchObject({ what: 'Made the page "Diary"', itemId: page.id, agent: { id: agentId, name: "Ann" }, sessionId: session, service: null, account: null });
-    // A tool that changes something is noted once it succeeded; one the person refused is not.
+    // A tool that changes something is noted once it succeeded.
     expect((await call("ada", "POST", `/api/agents/${agentId}/sessions/${session}/prompt`, { text: "askperson Ship it?" })).status).toBe(202);
     await allow(agentId, "ask_the_person");
     const asked = await until(async () => (await record()).entries.find((entry) => entry.kind === "question"));
