@@ -124,8 +124,9 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     monthSpending: false,
     // The record of a workspace's agents' actions is kept by the installed Catervas only, for now.
     activity: false,
-    // What an agent does with each card, as a mark on the board, needs each agent object to tell the workspace object (card kcard_669f08a4a7).
-    cardWorkMarks: false,
+    // What an agent does with each card, as a mark on the board: the workspace's object answers it from what each agent's
+    // object tells it (card kcard_0ca36d0a96). Without agents' objects, no card has an agent's work.
+    cardWorkMarks: Boolean(env.AGENTS),
     // The Email place with the workspace's own domains, in the person's own Cloudflare account, whose receiving program
     // sends each new email's notice to the Worker (owner, 6 December 2026). No Outlook mailbox is offered here.
     email: true,

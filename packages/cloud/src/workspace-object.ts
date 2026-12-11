@@ -36,6 +36,7 @@ import { ObjectVault, type VaultEntry } from "./vault.js";
 import { AgentConnections, gitHubConfigOf, type Send } from "./agent-connections.js";
 import { Workspace, type WorkspaceNews } from "./workspace.js";
 import { workspaceRoutes } from "./workspace-routes.js";
+import { cardsTouched, cloudCardWork, cloudCardWorkMarks, type CardWorkSource, type KeptEnd } from "./card-work-cloud.js";
 import { ConnectorSignIn, type PendingSignIn, type PendingSignIns } from "../../daemon/src/oauth.js";
 import { SIGN_IN_RELAY_URL, SignInRelay } from "../../daemon/src/sign-in-relay.js";
 import { GoogleApp } from "../../daemon/src/google.js";
@@ -260,6 +261,8 @@ const ANSWERED_KEY = "catervas.answered.";
  * in one value would pass what one stored value may hold.
  */
 const VIEW_KEY = "catervas.agent-view:";
+/** How the newest reply ended in each card conversation of an agent, one key per agent, for the cards' work (card kcard_0ca36d0a96). */
+const CARD_ENDS_KEY = "catervas.card-ends:";
 const PLACE_KEY = (id: string) => `catervas.place.${id}`;
 /** Why a workspace's notices are held when its spending limit is reached, so that raising the limit lets only that hold go. Kept as it was worded before, so that a hold made then is still known. */
 const LIMIT_HOLD = "The workspace has used its spending limit for the month. An Owner can raise it.";
@@ -393,7 +396,17 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
       made: (places) => this.note(places),
       keepAlive: (work) => ctx.waitUntil(work),
     });
-    this.routes = workspaceRoutes(this.workspace);
+    this.routes = workspaceRoutes(this.workspace, {
+      marks: (groupId) => cloudCardWorkMarks(this.cardSource(), groupId, this.workspace.kanban.finishedColumnId(groupId)),
+      work: (groupId, card) =>
+        cloudCardWork(
+          this.cardSource(),
+          card,
+          this.workspace.kanban.isFinishedColumn(groupId, card.columnId),
+          async (agentId, sessionId) => (env.AGENTS ? env.AGENTS.get(env.AGENTS.idFromName(agentId)).cardConversationFacts(sessionId) : null),
+          (agentId, sessionId, end) => this.keepCardEnd(agentId, sessionId, end),
+        ),
+    });
     // The Design System app (design-system.ts), in the workspace's own database. A suggestion goes to the workspace's
     // agent you talk to, as a card given to it.
     this.designSystem = new DesignSystem(this.workspace.store, this.workspace.kanban, (groupId) => {
@@ -755,12 +768,17 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
    */
   async agentChanged(agentId: string, mirror: AgentMirror | null, view?: CloudAgentView, answered?: AnsweredApproval[]): Promise<void> {
     const all = { ...(this.ctx.storage.kv.get<Record<string, AgentMirror>>(AGENTS_KEY) ?? {}) };
+    const before = all[agentId] ?? null;
+    const chatBefore = this.chatAsking(agentId);
     if (mirror === null) delete all[agentId];
     else all[agentId] = mirror;
     this.ctx.storage.kv.put(AGENTS_KEY, all);
+    // The cards whose work looks different now, worked out before the agent's row may go.
+    const touched = this.workspace.specOrNull() ? cardsTouched(this.cardSource(), agentId, before, mirror, chatBefore, mirror && view ? chatSessions(view) : chatBefore) : [];
     if (mirror === null) {
       this.ctx.storage.kv.delete(VIEW_KEY + agentId);
       this.ctx.storage.kv.delete(ANSWERED_KEY + agentId);
+      this.ctx.storage.kv.delete(CARD_ENDS_KEY + agentId);
     } else if (view) this.ctx.storage.kv.put(VIEW_KEY + agentId, view);
     if (mirror !== null && answered) this.ctx.storage.kv.put(ANSWERED_KEY + agentId, answered);
     // The notices' own rows name the agent, so the workspace's database keeps a row for each agent too:
@@ -777,6 +795,51 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
     if (this.workspace.specOrNull()) this.workspace.changed();
     // Open dashboards see the agent change at once: awake or asleep, and what it waits on, for the Inbox.
     if (view) this.tell({ type: "agent", agent: withFirstReaders(view, this.ctx.storage.kv.get<KanbanPerson[]>(PEOPLE_KEY) ?? []) });
+    for (const cardId of touched) this.tellCardWork(cardId);
+  }
+
+  /** What the workspace knows of its agents, for what each does with its card (card kcard_0ca36d0a96). */
+  private cardSource(): CardWorkSource {
+    return {
+      store: this.workspace.store,
+      mirror: (agentId) => this.mirrors()[agentId] ?? null,
+      chatAsking: (agentId) => this.chatAsking(agentId),
+      ends: (agentId) => this.ctx.storage.kv.get<Record<string, KeptEnd>>(CARD_ENDS_KEY + agentId) ?? {},
+    };
+  }
+
+  /** The conversations of an agent in which a question asked with ask_in_chat still waits, from its last view. */
+  private chatAsking(agentId: string): string[] {
+    const view = this.ctx.storage.kv.get<CloudAgentView>(VIEW_KEY + agentId);
+    return view ? chatSessions(view) : [];
+  }
+
+  /** Keep how the newest reply in a card conversation ended. Only the agent's newest 200 card conversations are kept. */
+  private keepCardEnd(agentId: string, sessionId: string, end: KeptEnd): void {
+    const ends = { ...(this.ctx.storage.kv.get<Record<string, KeptEnd>>(CARD_ENDS_KEY + agentId) ?? {}), [sessionId]: end };
+    const newest = Object.entries(ends)
+      .sort(([, a], [, b]) => b.at - a.at)
+      .slice(0, 200);
+    this.ctx.storage.kv.put(CARD_ENDS_KEY + agentId, Object.fromEntries(newest));
+  }
+
+  /** The card a conversation of an agent belongs to, or null. */
+  private cardOf(agentId: string, sessionId: string | null): string | null {
+    if (sessionId === null || !this.workspace.specOrNull()) return null;
+    const peer = this.workspace.store.teamPeerOf(agentId, sessionId);
+    return peer !== null && peer.startsWith("card:") ? peer.slice("card:".length) : null;
+  }
+
+  /** Tell open dashboards that what an agent does with a card changed, so that an open card and the marks read it again. */
+  private tellCardWork(cardId: string): void {
+    const groupId = this.workspace.specOrNull()?.id;
+    if (groupId) this.tell({ type: "cardWork", groupId, cardId });
+  }
+
+  /** Called by an agent's object when the agent listed its steps in a conversation anew, which an open card shows. */
+  async agentStepsChanged(agentId: string, sessionId: string): Promise<void> {
+    const cardId = this.cardOf(agentId, sessionId);
+    if (cardId !== null) this.tellCardWork(cardId);
   }
 
   /**
@@ -856,6 +919,12 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   /** Called by an agent's object: a reply began or ended, or the agent waits for a person. */
   async agentTurnNews(agentId: string, news: TurnNews): Promise<void> {
     this.workspace.notices.onEvent(agentId, news);
+    // A card's conversation: its newest end is kept, and open cards and the marks read its work again.
+    const cardId = this.cardOf(agentId, news.sessionId);
+    if (cardId !== null) {
+      if (news.kind === "ended") this.keepCardEnd(agentId, news.sessionId, { reason: news.reason, at: Date.now() });
+      this.tellCardWork(cardId);
+    }
     // The onboarding's checklist ticks a step when an agent finished a reply, as a person's own computer records it.
     if (news.kind === "ended" && news.reason === "done") this.ctx.storage.kv.put(`${REPLIED}${agentId}`, Date.now());
   }
@@ -1840,4 +1909,9 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
   private async settle(): Promise<void> {
     while (this.notes.length > 0) await Promise.all(this.notes.splice(0));
   }
+}
+
+/** The conversations of an agent's view in which a question asked with ask_in_chat still waits. */
+function chatSessions(view: CloudAgentView): string[] {
+  return [...new Set((view.chatQuestions ?? []).map((question) => question.sessionId))];
 }

@@ -1,4 +1,5 @@
 import { WORKSPACE_KNOWLEDGE_GUIDE, workspaceToolGuide } from "../../daemon/src/briefing.js";
+import type { CardConversationFacts } from "./card-work-cloud.js";
 import { DurableObject } from "cloudflare:workers";
 import type { AgentEvent, AgentSpec, GroupSpec, HarnessOption, McpServerSpec, PermissionOption, SlashCommand, StoredEvent, ToolKind } from "@catervas/core";
 import { attachmentBytesProblem, attachmentKind, CONVERSATION_PLACEHOLDER, DEFAULT_PR_TEMPLATE, MAX_ATTACHMENTS, PR_SIGNATURE, MAX_ATTACHMENT_BYTES, SOUL, safeAttachmentName, tooManySentence, UpdateAgentInput } from "@catervas/core";
@@ -3499,6 +3500,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // A job's run also reads a reply's error line, to tell a refused model call from a reply that was cut short.
     if (event.type === "error" && groupId) this.ctx.waitUntil(this.workspace()!.jobNews(this.agentId(), stored).catch(() => undefined));
     if (news && groupId) this.ctx.waitUntil(this.workspace()!.agentTurnNews(this.agentId(), news).catch(() => undefined));
+    // New steps in a conversation: if it is a card's, an open card shows them (card kcard_0ca36d0a96).
+    if (event.type === "plan.update" && stored.sessionId !== null && groupId) {
+      this.ctx.waitUntil(this.workspace()!.agentStepsChanged(this.agentId(), stored.sessionId).catch(() => undefined));
+    }
     // A tool call still waiting for the person when its reply ends was given up: it is never passed on.
     if (event.type === "turn.end") this.withdrawGateQuestions(stored.sessionId);
     if (event.type === "turn.start" || event.type === "turn.end") {
@@ -4801,6 +4806,24 @@ export class AgentObject extends DurableObject<CloudEnv> {
     });
     this.forwarding = sending;
     this.ctx.waitUntil(sending);
+  }
+
+  /**
+   * What one conversation says about the work on a card, for the opened card (card kcard_0ca36d0a96): its newest steps,
+   * how its newest reply ended, when it last changed, and the texts that name a pull request. Read from the chat record
+   * alone, so the agent's container is never woken for it. Null for a conversation the agent does not have.
+   */
+  async cardConversationFacts(sessionId: string): Promise<CardConversationFacts | null> {
+    const agentId = this.agentIdOrNull();
+    if (agentId === null || !this.store.getSession(agentId, sessionId)) return null;
+    const events = this.store.cardWorkEvents(agentId, sessionId);
+    const end = events.lastEnd?.event.type === "turn.end" ? { reason: events.lastEnd.event.reason, at: events.lastEnd.ts } : null;
+    return {
+      steps: events.steps?.event.type === "plan.update" ? events.steps.event.steps : [],
+      lastEnd: end,
+      lastTs: events.lastTs,
+      pullTexts: events.pullTexts,
+    };
   }
 
   /** Tell the workspace's object how the agent stands, for its list of agents and its notices. */

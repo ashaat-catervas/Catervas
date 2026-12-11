@@ -35,8 +35,8 @@ export interface HostOffers {
   activity: boolean;
   /**
    * A small mark on each card of the board that says what the card's agent does with it: works on it, waits for the
-   * person's answer, or is stuck (card kcard_669f08a4a7). The cloud keeps each agent's conversations in the agent's
-   * own object, so it does not offer the marks yet.
+   * person's answer, or is stuck (card kcard_669f08a4a7). The cloud offers them where it has agents' objects, which
+   * tell the workspace's object how each card conversation stands (card kcard_0ca36d0a96).
    */
   cardWorkMarks: boolean;
   /**
