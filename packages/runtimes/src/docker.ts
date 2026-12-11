@@ -568,7 +568,9 @@ export class DockerRuntime implements RuntimeDriver {
     options.signal?.addEventListener("abort", remove, { once: true });
     const result = await docker([base[0]!, "--name", name, ...base.slice(1), command, ...args], limit);
     options.signal?.removeEventListener("abort", remove);
-    const timedOut = result.code === null && result.timedOut === true;
+    // Docker passes the stop on to the container, so the command may end with the signal's own code (143) rather
+    // than none; the time limit decides either way.
+    const timedOut = result.timedOut === true;
     if (timedOut) await docker(["rm", "-f", name], 30_000);
     return {
       code: timedOut ? null : result.code,
