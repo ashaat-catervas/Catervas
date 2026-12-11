@@ -749,7 +749,7 @@ const VISIBILITY_TOOLS = [
   {
     name: "add_visibility_fix",
     description:
-      "Add a fix you found yourself to Visibility, so that its draft or outreach note is written in Visibility and never in a page. page: a change to a page or file of the workspace's site, such as /faq or /llms.txt; it shows on the Fixes tab. link: a page of another site that could mention or link to the site, such as a list of tools or a page with a broken link; it shows on the Links tab. Then start the draft with start_visibility_draft and the fix id this answers with: kind change for a page, note for a link. Adding the same fix again changes nothing.",
+      "Add a fix you found yourself to Visibility, so that its draft or outreach note is written in Visibility and never in a page. page: a change to a page or file of the workspace's site, such as /faq or /llms.txt; it shows on the Fixes tab. link: a page of another site that could mention or link to the site, such as a list of tools or a page with a broken link; it shows on the Links tab. Then start the draft with start_visibility_draft and the fix id this answers with: kind change for a page, note for a link. Adding the same fix again changes nothing. Never add again, in other words, a fix that read_visibility lists under \"rejectedFixes\": where a person rejected a fix for the same page in the last weeks, Visibility refuses until you give newIdea true for a different idea.",
     inputSchema: {
       type: "object",
       properties: {
@@ -757,6 +757,7 @@ const VISIBILITY_TOOLS = [
         page: { type: "string", description: "For page: the page's address or path, such as /faq. For link: the other site's page, its whole address starting with https://." },
         fix: { type: "string", description: "What to do, in a few words, such as \"Answer 'Does it run on my computer?' near the top of /faq\"; at most 120 characters." },
         why: { type: "string", description: "Why, in one or two sentences with the evidence; at most 400 characters." },
+        newIdea: { type: "boolean", description: "Only where a person rejected a fix for the same page in the last weeks: true when this fix is a different idea, not the rejected one in other words." },
       },
       required: ["kind", "page", "fix", "why"],
     },
