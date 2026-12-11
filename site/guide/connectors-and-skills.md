@@ -150,7 +150,6 @@ An agent with the Safety setting **Allow everything** never asks about connector
 The levels work the same way for an agent in the cloud, with these differences:
 
 - Each connector in the cloud belongs to one agent, so you set its levels on that agent's **Settings**. The workspace has no levels of its own.
-- A job's screen does not yet show the line under **Runs as**. A run still waits on **Waiting on you** when it reaches a category at **Ask**.
 - Some services that need no sign-in, such as Exa, refuse calls that come through Catervas. So when the agent's internet is open, it reaches such a service directly, unless Catervas knows the service's tools in advance. Catervas does not check those direct calls, and it shows no levels for that service.
 
 ## Adding your own connector
