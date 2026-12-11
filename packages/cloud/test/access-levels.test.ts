@@ -115,6 +115,21 @@ describe("levels of access to connectors in the cloud", () => {
     expect((await call("ada", "PUT", `/api/agents/${id}/access/nothing`, { levels: {} })).status).toBe(404);
   });
 
+  it("never passes on a call whose question the object gave up, and answers a late answer in words", async () => {
+    const { id, tool, waiting } = await agentWithMemory();
+    services.levelsCalls.length = 0;
+    const pending = tool("create_entities");
+    const question = await questionOpen(waiting);
+    const stub = env.AGENTS.get(env.AGENTS.idFromName(id));
+    await runInDurableObject(stub, async (object) => (object as unknown as { withdrawGateQuestions(session: undefined): void }).withdrawGateQuestions(undefined));
+    const given = await pending;
+    expect(given.result.isError).toBe(true);
+    expect(given.result.content[0]!.text).toMatch(/stopped waiting/);
+    expect(await waiting()).toEqual([]);
+    expect((await call("ada", "POST", `/api/agents/${id}/permissions/${question.id}`, { optionId: "allow" })).status).toBe(404);
+    expect(services.levelsCalls).toEqual([]);
+  });
+
   it("asks nothing of an agent set to Allow everything, and still refuses a Denied category", async () => {
     const { id, tool, waiting } = await agentWithMemory();
     await call("ada", "PUT", `/api/agents/${id}/access/memory`, { levels: { "Delete from memory": "denied" } });
@@ -151,9 +166,12 @@ describe("levels of access to connectors in the cloud", () => {
     expect(notes.command).toBe("node");
     expect(notes.args).toEqual(["/opt/catervas/connector-gate.mjs", "notes-mcp", "--fast"]);
     expect(notes.env).toContainEqual({ name: "CATERVAS_GATE_URL", value: "http://catervas.internal/gate/notes" });
-    // Memory has categories at Ask, so it is reached through Catervas, where each call is checked.
+    // Catervas knows Memory's tools, so it is reached through Catervas, where each call is checked, whatever the Safety setting.
     expect(servers.find((each) => each.name === "memory")!.url).toBe("http://catervas.internal/mcp/memory");
     await call("ada", "PATCH", `/api/agents/${id}`, { approvals: "auto-all" });
-    expect((await serversNow()).find((each) => each.name === "memory")!.url).toBe("https://levels.test/mcp");
+    expect((await serversNow()).find((each) => each.name === "memory")!.url).toBe("http://catervas.internal/mcp/memory");
+    // A service whose tools Catervas does not know goes direct, as some turn away calls through Cloudflare's Workers.
+    await call("ada", "POST", `/api/agents/${id}/connectors`, { name: "docs", kind: "web", url: "https://levels.test/mcp", open: true });
+    expect((await serversNow()).find((each) => each.name === "docs")!.url).toBe("https://levels.test/mcp");
   });
 });

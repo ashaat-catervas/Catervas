@@ -37,7 +37,7 @@ import { withDeploymentEffort } from "./deployment-choices.js";
 import { CATALOG } from "../../daemon/src/catalog.js";
 import { CLOUD_SKILL_CATALOG, cloudConnectorOf, cloudPartsOf } from "./ecosystems.js";
 import { ConnectorGate, refusalAnswer, rpcMessages, toolCallOf, withTools, withToolsInStream, type GateAnswer, type GateQuestion, type ListedTool } from "../../daemon/src/connector-gate.js";
-import { AccessChange, applyAccessChange, categoriesOf, ConnectorAccess, connectorAccessView, decide, EMPTY_ACCESS, levelFor, type AccessView } from "@catervas/core";
+import { AccessChange, applyAccessChange, categoriesOf, ConnectorAccess, connectorAccessView, EMPTY_ACCESS, type AccessView } from "@catervas/core";
 
 /** How a harness is started inside the shared image. */
 export interface CloudHarness {
@@ -819,6 +819,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
     const left = this.agentIdOrNull() ? this.store.getAgent(this.agentId())?.state : undefined;
     if (this.box && !this.box.running && (left === "starting" || left === "stopping")) this.store.setState(this.agentId(), "stopped");
     if (this.box && !this.box.running && left !== undefined && left !== "stopped") ctx.waitUntil(this.giveBackPlace());
+    // Questions about tool calls left by an object that is gone wait for nobody: their calls ended with it.
+    if (left !== undefined) ctx.waitUntil(Promise.resolve().then(() => this.withdrawGateQuestions(undefined)).catch(() => undefined));
     // A reply left going by a container that stopped while no object watched it is ended, or the conversation shows
     // as working for good and takes no message (production, 9 December 2026).
     if (this.box && !this.box.running && this.agentIdOrNull()) {
@@ -1585,16 +1587,28 @@ export class AgentObject extends DurableObject<CloudEnv> {
   }
 
   /**
-   * Whether a service that needs no sign-in may be reached directly, unchecked: while every category of it is
-   * allowed for this agent, and while Catervas knows none of its tools. Some such services, Exa among them, turn
-   * away calls that come through Cloudflare's Workers, so their tools are never seen through the proxy; with no tool
-   * seen, the Access screen shows no level for them, and none is promised.
+   * Whether a service that needs no sign-in is reached directly, unchecked, by an agent whose internet is open: only
+   * while Catervas knows none of its tools. Some such services, Exa among them, turn away calls that come through
+   * Cloudflare's Workers, so their tools are never seen through the proxy. With no tool known, the Access screen
+   * shows no level for them, and none is promised. Once a tool is known, every call goes through Catervas's check.
    */
-  private allAllowed(connector: string): boolean {
-    const spec = this.record().spec;
-    const access = spec.access[connector] ?? EMPTY_ACCESS;
-    const categories = categoriesOf(connector, access);
-    return categories.every((category) => decide(levelFor(category, access, undefined).level, spec.approvals) === "allow");
+  private async goesDirect(name: string): Promise<boolean> {
+    const connector = this.connections.list().find((each) => each.name === name);
+    if (connector?.kind !== "web" || !connector.open) return false;
+    if (categoriesOf(name, this.record().spec.access[name] ?? EMPTY_ACCESS).length > 0) return false;
+    return !(await this.internet()).locked;
+  }
+
+  /** Give up the questions about tool calls of one conversation, or of all, so that no call goes on after the person answers. */
+  private withdrawGateQuestions(sessionId: string | null | undefined): void {
+    const left = this.requests().filter((each) => each.id.startsWith(GATE_QUESTION) && (sessionId === undefined || each.sessionId === sessionId));
+    if (left.length === 0) return;
+    this.kv(K.requests, this.requests().filter((each) => !left.includes(each)));
+    for (const open of left) {
+      this.gateWaits.get(open.id)?.(null);
+      this.gateWaits.delete(open.id);
+      this.append(open.sessionId, { type: "permission.resolved", id: open.id, choice: null });
+    }
   }
 
   /** The Access screen of the agent: each of its connectors with its categories and their levels. */
@@ -3370,7 +3384,7 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // yes here, once, and the person is asked at most once. Only the tool's own name counts, and only for a
     // connector this agent has: each of them reaches the agent program through Catervas's check.
     const connectorTool = typeof event.toolName === "string" ? /^mcp__([a-z0-9-]+)__([A-Za-z0-9_.-]+)$/.exec(event.toolName) : null;
-    if (connectorTool && once && link && this.connections.list().some((each) => each.name === connectorTool[1])) {
+    if (connectorTool && once && link && this.connections.list().some((each) => each.name === connectorTool[1]) && !(await this.goesDirect(connectorTool[1]!))) {
       await link.request("permission.resolve", { id: asked, optionId: once.id }).catch(() => undefined);
       return;
     }
@@ -3485,6 +3499,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
     // A job's run also reads a reply's error line, to tell a refused model call from a reply that was cut short.
     if (event.type === "error" && groupId) this.ctx.waitUntil(this.workspace()!.jobNews(this.agentId(), stored).catch(() => undefined));
     if (news && groupId) this.ctx.waitUntil(this.workspace()!.agentTurnNews(this.agentId(), news).catch(() => undefined));
+    // A tool call still waiting for the person when its reply ends was given up: it is never passed on.
+    if (event.type === "turn.end") this.withdrawGateQuestions(stored.sessionId);
     if (event.type === "turn.start" || event.type === "turn.end") {
       const turns = this.get<Record<string, string>>(K.turns) ?? {};
       const turn = stored.sessionId ? turns[stored.sessionId] : undefined;
@@ -3745,9 +3761,10 @@ export class AgentObject extends DurableObject<CloudEnv> {
         }))
       : [];
     // A service that needs no sign-in is reached directly only by an agent whose internet is open, and only while
-    // Catervas's check would allow every call to it anyway.
-    const open = !(await this.internet()).locked;
-    return [...(await this.connections.servers((name) => open && this.allAllowed(name))), ...catervas];
+    // Catervas knows none of its tools.
+    const direct = new Set<string>();
+    for (const connector of this.connections.list()) if (await this.goesDirect(connector.name)) direct.add(connector.name);
+    return [...(await this.connections.servers((name) => direct.has(name))), ...catervas];
   }
 
   /** Connect to the runner and ask for every event after the last one kept, as after the object started again. */
