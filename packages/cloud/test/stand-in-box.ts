@@ -750,6 +750,13 @@ export class StandInRunner {
       // "goal <state> <summary>": report on the workspace's goal, asking first in the asking mode as for any tool.
       const done = await this.useTool(sessionId, "workspace", "report_goal", { state: words[1], summary: words.slice(2).join(" ") });
       say(done ?? "was not allowed");
+    } else if (words[0] === "shell" || words[0] === "shell-fails") {
+      // "shell <command> => <what it prints>": a command run in a terminal without asking, as Claude Code reports one.
+      const [line, printed = ""] = text.trim().slice(words[0].length).trim().split(" => ");
+      const callId = `call-${++this.asks}`;
+      this.emit(sessionId, { type: "tool.call", id: callId, name: "Terminal", kind: "execute", input: { command: line } });
+      this.emit(sessionId, { type: "tool.update", id: callId, status: words[0] === "shell" ? "ok" : "failed", output: printed });
+      say("ran it");
     } else if (words[0] === "oom") {
       this.box.oomKills++;
       say("a program was killed for lack of memory");

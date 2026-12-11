@@ -1,4 +1,5 @@
-import { catervasToolSentence, connectorTool, type StoredEvent, type WorkspaceActivity } from "@catervas/core";
+import { catervasToolSentence, connectorTool, type StoredEvent, type ToolKind, type WorkspaceActivity } from "@catervas/core";
+import { pullRequestIn, readCommand } from "./remote.js";
 
 /**
  * One entry for a workspace's record of its agents' actions, as read from one of an agent's events, before the
@@ -17,13 +18,18 @@ export type ActivityDraft = Partial<Omit<WorkspaceActivity, "id" | "agent" | "at
  */
 export class ActivityNotes {
   /** Tool calls under way, by the harness's id for the call: the name and input the record needs at the end. */
-  private readonly calls = new Map<string, { name: string; input: unknown }>();
+  private readonly calls = new Map<string, { name: string; kind?: ToolKind; input: unknown }>();
 
   /**
    * `lookUp` finds a call's start in the agent's kept events when it is not in memory, as for a cloud agent's object
-   * that was put away while the call ran. Harnesses often send the name and input only at the start.
+   * that was put away while the call ran. Harnesses often send the name and input only at the start. With `gitHub`,
+   * a command that pushed to GitHub or opened a pull request is noted too, with the kind "github" and no account, which
+   * the host adds (card kcard_35795d81b2). The daemon's manager notes those itself, with its marks on the conversation.
    */
-  constructor(private readonly lookUp?: (callId: string) => { name: string; input: unknown } | null) {}
+  constructor(
+    private readonly lookUp?: (callId: string) => { name: string; kind?: ToolKind; input: unknown } | null,
+    private readonly options: { gitHub?: boolean } = {},
+  ) {}
 
   /** What one event adds to the record, if anything. */
   read(stored: StoredEvent): ActivityDraft | null {
@@ -41,14 +47,27 @@ export class ActivityNotes {
     const known = this.calls.get(event.id) ?? (ended && (!event.name || event.input === undefined) ? (this.lookUp?.(event.id) ?? undefined) : undefined);
     const name = event.name ?? known?.name ?? "";
     const input = event.input ?? known?.input;
+    const kind = event.type === "tool.call" ? event.kind : known?.kind;
     if (event.type === "tool.call" || event.status === "running") {
-      this.calls.set(event.id, { name, input });
+      this.calls.set(event.id, { name, kind, input });
       // A harness that never ends a call leaves it here; the oldest go first.
       if (this.calls.size > 200) this.calls.delete(this.calls.keys().next().value!);
       return null;
     }
     this.calls.delete(event.id);
     if (event.status !== "ok") return null;
+    if (this.options.gitHub) {
+      const command = readCommand({ type: "tool.call", id: event.id, name, kind: kind ?? "other", input });
+      if (command?.pushes) {
+        const opened = command.opens ? pullRequestIn(event.output) : null;
+        return {
+          kind: "github",
+          what: opened ? "Opened a pull request on GitHub" : "Pushed commits to GitHub",
+          service: "GitHub",
+          link: opened?.url ?? null,
+        };
+      }
+    }
     const tool = toolOfName(name);
     if (!tool) return null;
     const args = input && typeof input === "object" ? (input as Record<string, unknown>) : {};

@@ -125,6 +125,31 @@ describe("Catervas's own tools for a cloud agent", () => {
     expect((await call("bo", "GET", `/api/groups/${groupId}/activity`)).status).toBe(403);
   });
 
+  it("notes in the record each push to GitHub and each pull request the agent opened, with the workspace's GitHub account", async () => {
+    // Card kcard_35795d81b2: the agent's object reads the end of each "git push" and "gh pr create" it ran.
+    const { groupId, agentId } = await workspace();
+    const record = async () => (await call("ada", "GET", `/api/groups/${groupId}/activity`)).body as { entries: Record<string, unknown>[] };
+    const session = (await call("ada", "POST", `/api/agents/${agentId}/sessions`)).body.id as string;
+    expect((await call("ada", "POST", `/api/agents/${agentId}/sessions/${session}/prompt`, { text: "shell git push origin main => done" })).status).toBe(202);
+    const pushed = await until(async () => (await record()).entries.find((entry) => entry.kind === "github"));
+    expect(pushed).toMatchObject({ what: "Pushed commits to GitHub", service: "GitHub", account: null, link: null, sessionId: session });
+
+    // Signed in on the workspace, the entry names the account the agent acted as.
+    const begun = await call("ada", "POST", `/api/groups/${groupId}/github/sign-in`);
+    services.tokenAsks = 0;
+    await call("ada", "GET", `/api/groups/${groupId}/github/sign-in/${begun.body.id}`);
+    expect((await call("ada", "GET", `/api/groups/${groupId}/github/sign-in/${begun.body.id}`)).body).toMatchObject({ status: "done", login: "ada-on-github" });
+    await until(async () => (await call("ada", "GET", `/api/agents/${agentId}`)).body.activity !== "busy" || undefined);
+    const text = "shell gh pr create --fill => https://github.com/acme/site/pull/7";
+    expect((await call("ada", "POST", `/api/agents/${agentId}/sessions/${session}/prompt`, { text })).status).toBe(202);
+    const opened = await until(async () => (await record()).entries.find((entry) => entry.what === "Opened a pull request on GitHub"));
+    expect(opened).toMatchObject({ kind: "github", account: "ada-on-github", link: "https://github.com/acme/site/pull/7" });
+    // A command that failed is not noted.
+    expect((await call("ada", "POST", `/api/agents/${agentId}/sessions/${session}/prompt`, { text: "shell-fails git push => rejected" })).status).toBe(202);
+    await until(async () => (await call("ada", "GET", `/api/agents/${agentId}`)).body.activity !== "busy" || undefined);
+    expect((await record()).entries.filter((entry) => entry.kind === "github")).toHaveLength(2);
+  });
+
   // Since 2026-11-27 the cloud's chat shows a card for each page the agent made, and its side panel reads the whole record.
   it("shows a page the agent made as a card in the same conversation, and lists it in the conversation's overview", async () => {
     const { groupId, agentId } = await workspace();
