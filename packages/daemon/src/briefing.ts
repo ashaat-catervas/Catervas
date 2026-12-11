@@ -95,7 +95,8 @@ export function workspaceToolGuide(offers: { mail?: boolean; designSystem?: bool
     "  question while they are talking with you in a chat: ask_in_chat. End your reply after asking; the",
     "  answer comes back in the same conversation.",
     "- A connector you hold that needs a sign-in, or whose sign-in ended: ask_to_sign_in, which puts a",
-    "  Sign in button for the person in the chat. End your reply after asking.",
+    "  Sign in button for the person in the chat. End your reply after asking. It also adds a library",
+    "  service that you lack, if that service signs in through the browser and needs no key.",
   ];
 }
 
