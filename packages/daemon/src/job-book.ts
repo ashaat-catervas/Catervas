@@ -141,7 +141,7 @@ export interface JobSummary {
   on: boolean;
   /** The agent that runs it, or null when none is chosen. */
   agent: { id: string; name: string } | null;
-  schedule: { days: number[]; time: string } | null;
+  schedule: { days: number[]; time: string; everyMinutes?: number } | null;
   /** For a job that wakes each time a card lands in a column, that column and its limit of runs in an hour (card kcard_716c18fa97). */
   card: { column: string; perHour: number } | null;
   /** For a job that wakes each time someone comments on a pull request, the repository (null for every connected one) and its limit of runs in an hour. */
@@ -229,7 +229,7 @@ export function emailWakeWords(wake: EmailWake): string {
 }
 
 /** A schedule in words, such as "on weekdays at 09:00". */
-export function scheduleWords(schedule: Pick<Schedule, "days" | "time"> | undefined | null): string {
+export function scheduleWords(schedule: (Pick<Schedule, "days" | "time"> & { everyMinutes?: number | undefined }) | undefined | null): string {
   if (!schedule) return "no schedule";
   const days = [...new Set(schedule.days)].sort();
   const which =
@@ -242,6 +242,10 @@ export function scheduleWords(schedule: Pick<Schedule, "days" | "time"> | undefi
           : days.length === 0
             ? "on no day"
             : `on ${days.map((day) => DAY_NAMES[day]).join(", ")}`;
+  if (schedule.everyMinutes) {
+    const every = schedule.everyMinutes === 1 ? "every minute" : `every ${schedule.everyMinutes} minutes`;
+    return days.length === 7 ? every : `${every}, ${which}`;
+  }
   return `${which} at ${schedule.time}`;
 }
 
@@ -362,7 +366,9 @@ export class JobBook {
       name: job.workflow.name,
       on: job.enabled,
       agent: runnerId !== null && runnerName !== null ? { id: runnerId, name: runnerName } : null,
-      schedule: wake?.schedule ? { days: wake.schedule.days, time: wake.schedule.time } : null,
+      schedule: wake?.schedule
+        ? { days: wake.schedule.days, time: wake.schedule.time, ...(wake.schedule.everyMinutes !== undefined && { everyMinutes: wake.schedule.everyMinutes }) }
+        : null,
       card: wake?.card ? { column: wake.card.column, perHour: wake.card.perHour } : null,
       pullRequestComment: wake?.pullRequestComment ? { repository: wake.pullRequestComment.repository ?? null, perHour: wake.pullRequestComment.perHour } : null,
       email: wake?.email ?? null,

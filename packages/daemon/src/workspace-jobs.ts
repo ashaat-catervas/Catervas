@@ -12,7 +12,7 @@ import { type JobBook, parseJobSave, scheduleWords, type JobDetail, type JobSumm
  */
 
 export const HOW_JOBS_RUN =
-  "A job that is switched on wakes up on its schedule, in the time of the computer Catervas runs on, and Catervas takes the agent that runs it through its steps, starting that agent first if it is stopped. A job you set up is switched on unless you say otherwise. Catervas must be running at the time: a wake-up missed by less than twelve hours is caught up on when Catervas is back. The person can switch a job off, run it now, change it or stop a run in Catervas.";
+  "A job that is switched on wakes up on its schedule, in the time of the computer Catervas runs on, and Catervas takes the agent that runs it through its steps, starting that agent first if it is stopped. A job you set up is switched on unless you say otherwise. A Run code step is different: Catervas runs its code by itself, in a shell in your project folder and with your own environment, without a conversation and without a model, so it runs even when the person has no model credit left. A job made only of Run code steps does not start you or wait for you, and it can wake every few minutes, as a cron job does. Catervas must be running at the time: a wake-up missed by less than twelve hours is caught up on when Catervas is back. The person can switch a job off, run it now, change it or stop a run in Catervas.";
 
 const job = { type: "string", description: "The job's id, or its exact name." };
 const target = { type: "string", description: 'The key of the step to go to, or "end" for an End that Catervas adds.' };
@@ -46,15 +46,21 @@ const jobSchema = {
   name: { type: "string", description: "The job's name, such as \"Morning ticket check\"." },
   schedule: {
     type: "object",
-    description: 'When the job wakes up, in the time of the computer Catervas runs on, such as {"days": "weekdays", "time": "09:00"}.',
+    description:
+      'When the job wakes up, in the time of the computer Catervas runs on, such as {"days": "weekdays", "time": "09:00"}, or, for a job made only of Run code steps, every few minutes, such as {"days": "every day", "everyMinutes": 5}.',
     properties: {
       days: {
         description:
           'Days of the week: a list of names such as ["monday", "thursday"] or of numbers (0 is Sunday), or one of the words "every day", "weekdays" or "weekends".',
       },
       time: { type: "string", description: "Hours and minutes on a 24-hour clock, such as 07:00." },
+      everyMinutes: {
+        type: "number",
+        description:
+          "Instead of a time: wake every this many minutes on those days, counted from midnight, so 5 wakes at 10:00, 10:05 and so on. From 1 to 720. Only for a job made only of Run code steps.",
+      },
     },
-    required: ["days", "time"],
+    required: ["days"],
   },
   card: {
     type: "object",
@@ -97,15 +103,17 @@ const jobSchema = {
         key: { type: "string", description: "A short name of your own for the step, used to point at it, such as \"fix\"." },
         kind: {
           type: "string",
-          enum: ["task", "check", "ask", "end", "note"],
+          enum: ["task", "check", "ask", "end", "note", "code"],
           description:
-            "task: the agent does something. check: the agent answers a yes-or-no question. ask: a person approves, rejects or asks for changes. end: the run finishes. note: a comment on the board with no arrows.",
+            "task: the agent does something. check: the agent answers a yes-or-no question. ask: a person approves, rejects or asks for changes. end: the run finishes. note: a comment on the board with no arrows. code: Run code, a piece of code that Catervas runs by itself with sh in the agent's project folder, with no conversation and no model; exit code 0 goes on to the next step, any other exit code fails the run.",
         },
         title: { type: "string", description: "A few words shown in the box." },
         instructions: {
           type: "string",
-          description: "For a task, what the agent is told to do; for a check, the yes-or-no question; for an ask, what the person is asked; for a note, its text.",
+          description:
+            "For a task, what the agent is told to do; for a check, the yes-or-no question; for an ask, what the person is asked; for a note, its text; for code, the shell code to run, such as \"python3 scripts/backup.py\". Put longer code in a file in the project folder and run that file.",
         },
+        timeoutMinutes: { type: "number", description: "For code: the most minutes the code may run before Catervas stops it, from 1 to 240. 10 if left out." },
         allowChanges: { type: "boolean", description: "For an ask: whether the person can also ask for changes." },
         next: target,
         yes: target,
@@ -144,7 +152,7 @@ export const JOB_TOOLS = [
   {
     name: "create_job",
     description:
-      `Set up a new job of the workspace, described as steps; Catervas keeps it and switches it on, so that it wakes up on its schedule. Use it whenever the person asks for something to happen on a schedule, never a scheduler of your own or of this computer, because the person sees and changes jobs in Catervas's list of jobs. If the person has not said when it should wake up or what a step should do, ask before you make it. Describe the steps and Catervas lays them out. It is saved only when it is ready to run; otherwise you are told what to fix. Its runs are at low effort unless the person asks for more. It is drawn on no whiteboard unless the person asks for that and you give draw_on. ${HOW_JOBS_RUN} Tell the person when it will first wake up. Example: {"name": "Morning ticket check", "schedule": {"days": "weekdays", "time": "09:00"}, "steps": [{"key": "fix", "kind": "task", "instructions": "Read the tickets opened since yesterday and fix the easy ones."}]}.`,
+      `Set up a new job of the workspace, described as steps; Catervas keeps it and switches it on, so that it wakes up on its schedule. Use it whenever the person asks for something to happen on a schedule, never a scheduler of your own or of this computer, because the person sees and changes jobs in Catervas's list of jobs. If the person has not said when it should wake up or what a step should do, ask before you make it. Describe the steps and Catervas lays them out. It is saved only when it is ready to run; otherwise you are told what to fix. Its runs are at low effort unless the person asks for more. It is drawn on no whiteboard unless the person asks for that and you give draw_on. ${HOW_JOBS_RUN} When the person asks for a cron job, or for code or a script to run on a schedule by itself, write the code into a file in the project folder, try it once yourself, and make a job of Run code steps that runs it. Tell the person when it will first wake up. Example: {"name": "Morning ticket check", "schedule": {"days": "weekdays", "time": "09:00"}, "steps": [{"key": "fix", "kind": "task", "instructions": "Read the tickets opened since yesterday and fix the easy ones."}]}. Example of a code job: {"name": "Price check", "schedule": {"days": "every day", "everyMinutes": 15}, "steps": [{"key": "check", "kind": "code", "instructions": "python3 scripts/check_prices.py"}]}.`,
     inputSchema: {
       type: "object",
       properties: {
