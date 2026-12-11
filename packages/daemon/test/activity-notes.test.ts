@@ -42,4 +42,28 @@ describe("the reading of an agent's events for the workspace's record", () => {
     const notes = new ActivityNotes((callId) => (callId === "c9" ? { name: "mcp__catervas-workspace__create_board_card", input: { title: "Ship" } } : null));
     expect(notes.read(stored({ type: "tool.update", id: "c9", status: "ok" }))).toEqual({ kind: "card", what: 'Made the card "Ship"' });
   });
+
+  it("notes a push and a pull request opened only when asked to, as the cloud's agent objects do (card kcard_35795d81b2)", () => {
+    const plain = new ActivityNotes();
+    plain.read(stored({ type: "tool.call", id: "p0", name: "Terminal", kind: "execute", input: { command: "git push origin main" } }));
+    expect(plain.read(stored({ type: "tool.update", id: "p0", status: "ok" }))).toBeNull();
+
+    const notes = new ActivityNotes(undefined, { gitHub: true });
+    notes.read(stored({ type: "tool.call", id: "p1", name: "Terminal", kind: "execute", input: { command: "git push -u origin fix" } }));
+    expect(notes.read(stored({ type: "tool.update", id: "p1", status: "ok" }))).toEqual({ kind: "github", what: "Pushed commits to GitHub", service: "GitHub", link: null });
+    notes.read(stored({ type: "tool.call", id: "p2", name: "Terminal", kind: "execute", input: { command: "gh pr create --fill" } }));
+    expect(notes.read(stored({ type: "tool.update", id: "p2", status: "ok", output: "https://github.com/acme/site/pull/7\n" }))).toEqual({
+      kind: "github",
+      what: "Opened a pull request on GitHub",
+      service: "GitHub",
+      link: "https://github.com/acme/site/pull/7",
+    });
+    // A refused push, "git stash push" and a command that only reads are left out.
+    notes.read(stored({ type: "tool.call", id: "p3", name: "Terminal", kind: "execute", input: { command: "git push" } }));
+    expect(notes.read(stored({ type: "tool.update", id: "p3", status: "failed" }))).toBeNull();
+    notes.read(stored({ type: "tool.call", id: "p4", name: "Terminal", kind: "execute", input: { command: "git stash push -m x" } }));
+    expect(notes.read(stored({ type: "tool.update", id: "p4", status: "ok" }))).toBeNull();
+    notes.read(stored({ type: "tool.call", id: "p5", name: "Terminal", kind: "read", input: { command: "git push" } }));
+    expect(notes.read(stored({ type: "tool.update", id: "p5", status: "ok" }))).toBeNull();
+  });
 });

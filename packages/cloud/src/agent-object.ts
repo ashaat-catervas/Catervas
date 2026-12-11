@@ -4875,8 +4875,8 @@ export class AgentObject extends DurableObject<CloudEnv> {
   private readonly activityNotes = new ActivityNotes((callId) => {
     // The object may have been put away while the call ran, so its start is read from the newest calls kept.
     const found = this.store.recentEventsOfType(this.agentId(), "tool.call", 100).find((each) => each.event.type === "tool.call" && each.event.id === callId);
-    return found?.event.type === "tool.call" ? { name: found.event.name, input: found.event.input } : null;
-  });
+    return found?.event.type === "tool.call" ? { name: found.event.name, kind: found.event.kind, input: found.event.input } : null;
+  }, { gitHub: true });
 
   /**
    * Send one entry of the record to the workspace's object, with the account of the outside service where the person's
@@ -4884,12 +4884,25 @@ export class AgentObject extends DurableObject<CloudEnv> {
    */
   private async tellActivity(draft: ActivityDraft, sessionId: string | null): Promise<void> {
     const { connector, ...entry } = draft;
-    const account = connector ? await this.connections.accountOf(connector).catch(() => null) : null;
+    const account = connector
+      ? await this.connections.accountOf(connector).catch(() => null)
+      : entry.kind === "github"
+        ? await this.gitHubLogin().catch(() => null)
+        : undefined;
     try {
-      await this.workspace()!.agentActivity(this.agentId(), { ...entry, ...(connector && { account }), sessionId });
+      await this.workspace()!.agentActivity(this.agentId(), { ...entry, ...(account !== undefined && { account }), sessionId });
     } catch (error) {
       console.error(`The workspace's record could not be written: ${(error as Error).message}`);
     }
+  }
+
+  /**
+   * The GitHub account the agent acts as, by its login: its own sign-in when it has one, otherwise its workspace's, as
+   * `gitHubToken` chooses. Null when GitHub did not say who signed in.
+   */
+  private async gitHubLogin(): Promise<string | null> {
+    if (this.vault.entry("github-token")) return this.connections.gitHubAccount()?.login ?? null;
+    return (await this.workspace()?.gitHubStatus())?.login ?? null;
   }
 
   /** Tell the workspace's object how the agent stands, for its list of agents and its notices. */
