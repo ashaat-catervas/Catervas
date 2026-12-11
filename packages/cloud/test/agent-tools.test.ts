@@ -98,6 +98,33 @@ describe("Catervas's own tools for a cloud agent", () => {
     expect(viewers.body).toMatchObject({ itemId: page.id, people: [], agents: expect.any(Array) });
   });
 
+  it("keeps what the agent did in the workspace's record, which the Activity tab reads", async () => {
+    // Card kcard_d62c7a2659: the agent's object reads its own events and sends each entry to the workspace's object.
+    const { groupId, agentId } = await workspace();
+    expect((await call("ada", "GET", "/api/host")).body.activity).toBe(true);
+    const session = (await call("ada", "POST", `/api/agents/${agentId}/sessions`)).body.id as string;
+    expect((await call("ada", "POST", `/api/agents/${agentId}/sessions/${session}/prompt`, { text: "page Diary First entry." })).status).toBe(202);
+    await allow(agentId, "create_page");
+    const page = await pageNamed(groupId, "Diary");
+    const record = async () => (await call("ada", "GET", `/api/groups/${groupId}/activity`)).body as { entries: Record<string, unknown>[]; more: boolean };
+    const madePage = await until(async () => (await record()).entries.find((entry) => entry.kind === "item"));
+    expect(madePage).toMatchObject({ what: 'Made the page "Diary"', itemId: page.id, agent: { id: agentId, name: "Ann" }, sessionId: session, service: null, account: null });
+    // A tool that changes something is noted once it succeeded.
+    expect((await call("ada", "POST", `/api/agents/${agentId}/sessions/${session}/prompt`, { text: "askperson Ship it?" })).status).toBe(202);
+    await allow(agentId, "ask_the_person");
+    const asked = await until(async () => (await record()).entries.find((entry) => entry.kind === "question"));
+    expect(asked).toMatchObject({ what: 'Asked you on Waiting on you: "Ship it?"', sessionId: session });
+    // Newest first, and the older entries are paged back with "before".
+    const { entries, more } = await record();
+    expect(entries[0]!.kind).toBe("question");
+    expect(more).toBe(false);
+    const older = (await call("ada", "GET", `/api/groups/${groupId}/activity?before=${entries[0]!.id}`)).body.entries as Record<string, unknown>[];
+    expect(older.some((entry) => entry.kind === "question")).toBe(false);
+    expect(older.some((entry) => entry.kind === "item")).toBe(true);
+    // Someone outside the workspace reads nothing of it.
+    expect((await call("bo", "GET", `/api/groups/${groupId}/activity`)).status).toBe(403);
+  });
+
   // Since 2026-11-27 the cloud's chat shows a card for each page the agent made, and its side panel reads the whole record.
   it("shows a page the agent made as a card in the same conversation, and lists it in the conversation's overview", async () => {
     const { groupId, agentId } = await workspace();

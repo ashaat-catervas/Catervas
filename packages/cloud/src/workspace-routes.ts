@@ -133,6 +133,9 @@ export interface CloudCardWorkRoutes {
   work(groupId: string, card: KanbanCardDetail): Promise<CardWork | null>;
 }
 
+/** How many entries of a workspace's record of its agents' actions one read gives, as on a person's own computer. */
+const ACTIVITY_PAGE = 100;
+
 /** The workspace's routes, answered over its object's own parts. */
 export function workspaceRoutes(workspace: Workspace, cards?: CloudCardWorkRoutes): RouteTable {
   const routes = new RouteTable();
@@ -345,6 +348,13 @@ export function workspaceRoutes(workspace: Workspace, cards?: CloudCardWorkRoute
 
   // The board of cards. What a person does here is done by them, so the agent is null and the person is named.
   // The dashboard reads one page of each column at a time, newest first.
+  // What the workspace's agents did, and as which account, newest first; "before" pages back through older entries.
+  // The agents' objects send each entry to the workspace's object (card kcard_d62c7a2659).
+  routes.get<{ Params: Params; Querystring: { before?: string } }>("/api/groups/:id/activity", async (request) => {
+    const groupId = mine(request.params.id);
+    const before = Number(request.query?.before);
+    return workspace.store.activity(groupId, Number.isInteger(before) && before > 0 ? before : null, ACTIVITY_PAGE);
+  });
   // The pages whose name or text holds the words, for the command bar's search (card kcard_c288074ce2).
   routes.get<{ Params: Params; Querystring: { words?: string } }>("/api/groups/:id/pages/search", async (request) =>
     pageTextAnswer(items.searchPages(mine(request.params.id), String(request.query?.words ?? "").slice(0, 200))),

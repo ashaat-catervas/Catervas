@@ -122,8 +122,9 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     loops: Boolean(env.AGENTS),
     // The cloud counts spending itself, through its proxy, on "Model and spending".
     monthSpending: false,
-    // The record of a workspace's agents' actions is kept by the installed Catervas only, for now.
-    activity: false,
+    // The record of a workspace's agents' actions: each agent's object reads its own events and sends each entry to
+    // the workspace's object, which keeps the record (card kcard_d62c7a2659). Without agents' objects, it stays empty.
+    activity: Boolean(env.AGENTS),
     // What an agent does with each card, as a mark on the board: the workspace's object answers it from what each agent's
     // object tells it (card kcard_0ca36d0a96). Without agents' objects, no card has an agent's work.
     cardWorkMarks: Boolean(env.AGENTS),

@@ -221,6 +221,15 @@ export class AgentConnections {
     return this.views();
   }
 
+  /**
+   * The account a connector acts as, as the service named it when the person signed in, for the workspace's record
+   * of the agent's actions. Null for a connector with a key or no sign-in, and for a service that did not say.
+   */
+  async accountOf(name: string): Promise<string | null> {
+    if (!this.list().some((each) => each.name === name)) return null;
+    return (await this.signInsOrNull())?.accountOf(this.agentId(), name) ?? null;
+  }
+
   async remove(name: string): Promise<ConnectorView[]> {
     this.kv.put(LIST, this.list().filter((each) => each.name !== name));
     for (const kept of this.vault.names(`connector/${name}/`)) this.vault.remove(kept);
