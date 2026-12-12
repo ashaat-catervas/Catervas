@@ -144,6 +144,8 @@ const INSTALLATION_KEY = "install/relay-installation";
 
 export interface DaemonOptions {
   home?: string;
+  /** A stand-in for the install of a program a kind of key needs, such as Claude Code for Cato, for tests. */
+  ensureHelper?: import("./manager.js").ManagerOptions["ensureHelper"];
   /** Stand-ins for Cloudflare and the Catervas mail Worker of email with a workspace's own domains, for tests. */
   domainMail?: import("./manager.js").ManagerOptions["domainMail"];
   /** 0 picks any free port. */
@@ -359,6 +361,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     callLimits,
     cloudflareOffered: async () => (signInRelay ? (await signInRelay.apps()).cloudflare : false),
     ...(options.domainMail && { domainMail: options.domainMail }),
+    ...(options.ensureHelper && { ensureHelper: options.ensureHelper }),
     catervasHome: home,
     store,
     runtimes: { local, ...(docker && { docker }) },

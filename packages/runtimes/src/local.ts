@@ -268,7 +268,7 @@ export class LocalRuntime implements RuntimeDriver {
       protocol: options.protocol,
       command: launch.command === NODE_COMMAND ? process.execPath : launch.command,
       args: launch.args,
-      env: { ...this.buildEnv(agent), ...launch.env },
+      env: pathFirst({ ...this.buildEnv(agent), ...launch.env }, launch.pathFirst),
       cwd: launch.cwd,
       listen: { kind: "unix", path: paths.socket },
       journal: paths.journal,
@@ -564,4 +564,11 @@ export class LocalRuntime implements RuntimeDriver {
     await this.stop(agent);
     fs.rmSync(this.paths(agent).root, { recursive: true, force: true });
   }
+}
+
+/** The environment with these folders first on PATH, each only once. */
+function pathFirst(env: Record<string, string>, dirs: string[] | undefined): Record<string, string> {
+  if (!dirs || dirs.length === 0) return env;
+  const rest = (env.PATH ?? "").split(":").filter((dir) => dir !== "" && !dirs.includes(dir));
+  return { ...env, PATH: [...dirs, ...rest].join(":") };
 }
