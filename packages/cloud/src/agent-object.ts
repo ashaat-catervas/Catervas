@@ -8,7 +8,7 @@ import { attachmentBytesProblem, attachmentKind, CONVERSATION_PLACEHOLDER, DEFAU
 import { ATTACHMENTS_FOLDER, attachmentNote, UPLOAD_LIFETIME_MS, type SavedAttachment, type UploadView } from "../../daemon/src/attachments.js";
 import type { HarnessFileView, OpenChatQuestion } from "../../daemon/src/manager-shared.js";
 import { answersMessage, conversationOverview, readChatAnswers, signInQuestion, takesWorkspaceNote, withWorkspaceNote, writesNotion, type ChatQuestion } from "@catervas/core";
-import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
+import type { ItemChange, ShownItem } from "../../daemon/src/workspace-mcp.js";
 import { CatervasError, WAITS_TO_WAKE, waitsToWake } from "../../daemon/src/errors.js";
 import { tooLarge } from "../../daemon/src/files.js";
 import { newId } from "../../daemon/src/names.js";
@@ -1330,10 +1330,22 @@ export class AgentObject extends DurableObject<CloudEnv> {
    * Show in a conversation a card for a page, spreadsheet, slides or creative the agent made or changed there with
    * the workspace's tools, called by the workspace's object, which checked the conversation, as on a person's computer.
    */
-  async itemChanged(sessionId: string, change: ItemChange): Promise<Answer<{ ok: true }>> {
+  async itemChanged(sessionId: string | null, change: ItemChange): Promise<Answer<{ ok: true }>> {
+    return guarded(async () => {
+      // A change that names no conversation, such as one from the agent's own script, goes to the one it replies in now.
+      const session = sessionId === null ? this.questionSession(undefined) : sessionId;
+      if (session === null) return { ok: true as const };
+      if (!this.store.getSession(this.agentId(), session)) throw new CatervasError(404, "There is no conversation with that id.");
+      this.append(session, { type: "item.changed", ...change });
+      return { ok: true as const };
+    });
+  }
+
+  /** Show in a conversation a page, spreadsheet, slides or creative the agent showed the person with show_in_chat. */
+  async itemShown(sessionId: string, item: ShownItem): Promise<Answer<{ ok: true }>> {
     return guarded(async () => {
       if (!this.store.getSession(this.agentId(), sessionId)) throw new CatervasError(404, "There is no conversation with that id.");
-      this.append(sessionId, { type: "item.changed", ...change });
+      this.append(sessionId, { type: "item.shown", ...item });
       return { ok: true as const };
     });
   }

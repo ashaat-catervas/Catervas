@@ -241,6 +241,18 @@ const BASE_TOOLS = [
     },
   },
   {
+    name: "show_in_chat",
+    description:
+      'Show the person a page, spreadsheet, slides or creative of the workspace in this chat, as a card under your reply with a button that opens it. Use it when the person asks to see or open one, or asks where it is. It changes nothing. A page, spreadsheet or design you make or change already shows in the chat and in the panel beside it by itself, so do not call this after a change. Example: {"item": "Launch plan"}.',
+    inputSchema: {
+      type: "object",
+      properties: {
+        item: { type: "string", description: "The page, spreadsheet, slides or creative: its id, its name when only one item has it, or a page's path, such as \"Board/Design\"." },
+      },
+      required: ["item"],
+    },
+  },
+  {
     name: "ask_in_chat",
     description:
       'Ask the person one to four short questions inside this chat, as a card they answer with a click: "choice" to pick one of a few choices (or several, with "multiple"), or "yes-no". Waiting on you lists the card too until it is answered, and an answer in either place closes both. The person can also write their own answer on the card. Their answers come back as their next message in this conversation, so end your reply after asking and do not ask the same thing again in words. Use it while the person is talking with you in this chat and you need a quick answer before you go on. In a run of a job, for a decision that can wait until the person comes back, or for a question in their own words, use ask_the_person instead.',
@@ -1032,6 +1044,11 @@ export interface WorkspaceCaller {
    * as a card that opens it. Left out where Catervas cannot tell that conversation; the tool works either way.
    */
   showItemChanged?: (change: ItemChange) => void;
+  /**
+   * Show a page, spreadsheet, slides or creative in the conversation this call came from, with show_in_chat, as a card
+   * that opens it. A sentence instead, telling the agent why that cannot be done. Left out where the host cannot.
+   */
+  showItem?: ((item: ShownItem) => void) | string;
   /** The jobs of Catervas, reached by the job tools only for this workspace. */
   book: JobBook;
   /** True when the owner lets this agent do everything without asking. */
@@ -1054,6 +1071,9 @@ export interface ItemChange {
   /** For a page that was there, its version just before the change, when the change made a new version. */
   versionBefore?: number;
 }
+
+/** A page, spreadsheet, slides or creative an agent showed the person with show_in_chat. */
+export type ShownItem = Omit<ItemChange, "made" | "versionBefore">;
 
 /**
  * The tools that make or change one page, spreadsheet or design, and so show it in the chat once they succeed.
@@ -1338,6 +1358,14 @@ async function callTool(
       const file = await files.giveFromPath(groupId, asked, caller.folder, agentName);
       handOver(file, note);
       return `The person can now download ${file.name} (${attachmentSize(file.bytes)}) from the chat, under your reply. Say in your reply what it is.`;
+    }
+    case "show_in_chat": {
+      const showItem = caller.showItem ?? "A card cannot be shown in the chat here. Name the item in your reply instead.";
+      if (typeof showItem === "string") throw new CatervasError(409, showItem);
+      const record = items.resolve(groupId, text(args, "item")!);
+      const kind = kindName(record) as ShownItem["kind"];
+      showItem({ groupId, itemId: record.id, name: record.name, kind });
+      return `The person sees a card for the ${kind} "${record.name}" in the chat, under your reply, with a button that opens it.`;
     }
     case "ask_in_chat": {
       const askInChat = caller.askInChat ?? "Questions in the chat cannot be shown here. Ask with ask_the_person instead.";

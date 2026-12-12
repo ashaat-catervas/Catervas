@@ -54,7 +54,7 @@ import { WELCOME_PAGE_EMOJI, WELCOME_PAGE_NAME, welcomePageMarkdown } from "../.
 import { createKnowledgeBase } from "../../daemon/src/knowledge-base.js";
 import { layOutSpace, readyMadeSpace, type ReadyMadeSpaceId } from "../../daemon/src/ready-made-spaces.js";
 import { parseJobSave } from "../../daemon/src/job-book.js";
-import type { ItemChange } from "../../daemon/src/workspace-mcp.js";
+import type { ItemChange, ShownItem } from "../../daemon/src/workspace-mcp.js";
 
 /** What the cloud host's Worker and objects are given by Cloudflare, under these names. */
 export interface CloudEnv {
@@ -1685,17 +1685,28 @@ export class WorkspaceObject extends DurableObject<CloudEnv> {
                 if ("refused" in answer) throw new CatervasError(answer.refused.status, answer.refused.message);
                 return answer.value.title;
               },
-        // A question put on Waiting on you with ask_the_person shows as its card in the chat it was asked from too, and
-        // a page, spreadsheet, slides or creative the agent made or changed shows as a card that opens it.
+        // A question put on Waiting on you with ask_the_person shows as its card in the chat it was asked from too.
         ...(known &&
           agents && {
             showAskedCard: (groupId: string, cardId: string) => {
               this.ctx.waitUntil(agents.get(agents.idFromName(agentId)).cardAsked(conversation, groupId, cardId).catch(() => undefined));
             },
-            showItemChanged: (change: ItemChange) => {
-              this.ctx.waitUntil(agents.get(agents.idFromName(agentId)).itemChanged(conversation, change).catch(() => undefined));
-            },
           }),
+        // A page, spreadsheet, slides or creative the agent made or changed shows as a card that opens it, and in the
+        // panel beside the chat, whatever way the agent made the change (owner, 11 December 2026): a call that names no
+        // conversation, such as one from the agent's own script, goes to the conversation it is replying in now.
+        ...(agents && {
+          showItemChanged: (change: ItemChange) => {
+            this.ctx.waitUntil(agents.get(agents.idFromName(agentId)).itemChanged(known ? conversation : null, change).catch(() => undefined));
+          },
+        }),
+        // show_in_chat: a card that opens an item, in the chat the person asked from, never guessed.
+        showItem:
+          known && agents
+            ? (item: ShownItem) => {
+                this.ctx.waitUntil(agents.get(agents.idFromName(agentId)).itemShown(conversation, item).catch(() => undefined));
+              }
+            : "Catervas cannot tell which conversation this call came from, so it cannot show a card in the chat. Name the item in your reply instead.",
       };
       // read_visibility and save_visibility_draft, where the deployment can open the vault that Visibility needs.
       // The Design System's tools need no vault, so every workspace has them.

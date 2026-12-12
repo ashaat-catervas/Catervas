@@ -338,6 +338,8 @@ export interface Live {
   changedByHarness: Map<string, string>;
   /** Commands that push or open a pull request, still running, by the harness's id for the call. */
   remoteCommands: Map<string, RemoteCommand>;
+  /** The number of the latest tool call each conversation began in this run, by conversation. */
+  lastToolCall: Map<string, number>;
 }
 
 /** Everything an agent can use: its own connections, and what it has from its workspace. */
