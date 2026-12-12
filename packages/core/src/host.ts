@@ -99,6 +99,11 @@ export interface HostOffers {
    * its own with those services; the cloud keeps Catervas's own instead, and offers none of this.
    */
   ownApps: boolean;
+  /**
+   * A notice when a newer release of Catervas exists, with its release note and the command that installs it. Only a
+   * Catervas on a person's own computer is updated by the person; the cloud is updated by whoever runs it.
+   */
+  updates: boolean;
 }
 
 /** What a Catervas on a person's own machine offers: everything. */
@@ -133,4 +138,5 @@ export const EVERYTHING_OFFERED: HostOffers = {
   signOut: false,
   workspaceStarter: true,
   ownApps: true,
+  updates: true,
 };
