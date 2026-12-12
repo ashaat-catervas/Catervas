@@ -269,14 +269,15 @@ export function isSaveDraftToolName(name: string | undefined): boolean {
 }
 
 /**
- * Whether a tool's own name is ask_in_chat or ask_to_sign_in of the workspace connection, which ask nobody either: they
- * only show the agent's questions, or a Sign in button, to the person in the agent's own chat. Asking first would put an approval on Waiting on you,
+ * Whether a tool's own name is ask_in_chat, ask_to_sign_in or show_in_chat of the workspace connection, which ask nobody
+ * either: they only show the agent's questions, a Sign in button or a card that opens an item, to the person in the
+ * agent's own chat. Asking first would put an approval on Waiting on you,
  * which questions in the chat are meant to stay off (owner, 26 November 2026).
  */
 export function isAskInChatToolName(name: string | undefined): boolean {
   if (typeof name !== "string") return false;
   const match = /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name);
-  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "ask_in_chat" || match[2] === "ask_to_sign_in");
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "ask_in_chat" || match[2] === "ask_to_sign_in" || match[2] === "show_in_chat");
 }
 
 /** How the id of an approval request begins when Catervas itself asks it, and not the harness. */
@@ -2745,6 +2746,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       askToSignIn: this.signInAsker(agentId, conversation),
       showAskedCard: this.askedCardShower(agentId, conversation),
       showItemChanged: this.itemChangeShower(agentId, conversation),
+      showItem: this.itemShower(agentId, conversation),
       book: this.jobBook,
       // "Allow everything" is the owner giving the agent full access; anything less asks first.
       fullAccess: spec.approvals === "auto-all",
@@ -2872,15 +2874,52 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   }
 
   /**
-   * How a page, spreadsheet, slides or creative the agent made or changed is shown in the conversation its call came
-   * from, as a card that opens it, checked as for give_file. Nothing is shown where Catervas cannot tell that
-   * conversation.
+   * How a page, spreadsheet, slides or creative the agent made or changed is shown in a conversation, as a card that
+   * opens it and a line in the panel beside the chat (owner, 11 December 2026: every change an agent makes shows there,
+   * whatever way it made it). It is the conversation the call came from, checked as for give_file. A call that names
+   * none, such as one an agent's own script sends over HTTP, goes to the conversation the agent is replying in now
+   * (`busyConversation`). Nothing is shown when the agent is replying in none.
    */
   private itemChangeShower(agentId: string, conversation: string | undefined): WorkspaceCaller["showItemChanged"] {
-    const record = this.record(agentId);
-    const session = conversation ? this.store.getSession(agentId, conversation) : undefined;
-    if (!session || session.epoch !== record.epoch) return undefined;
-    return (change) => this.append(agentId, session.id, { type: "item.changed", ...change });
+    const named = this.currentConversation(agentId, conversation);
+    return (change) => {
+      const sessionId = named ?? this.busyConversation(agentId);
+      if (sessionId !== null) this.append(agentId, sessionId, { type: "item.changed", ...change });
+    };
+  }
+
+  /**
+   * How show_in_chat shows a page, spreadsheet, slides or creative in the conversation its call came from, as a card
+   * that opens it. That conversation is checked as for give_file, and never guessed: the person asked in it.
+   */
+  private itemShower(agentId: string, conversation: string | undefined): WorkspaceCaller["showItem"] {
+    const sessionId = this.currentConversation(agentId, conversation);
+    if (sessionId === null) return "Catervas cannot tell which conversation this call came from, so it cannot show a card in the chat. Name the item in your reply instead.";
+    return (item) => this.append(agentId, sessionId, { type: "item.shown", ...item });
+  }
+
+  /** The conversation a call named, when it is one of this agent's, opened or picked up in its current run. */
+  private currentConversation(agentId: string, conversation: string | undefined): string | null {
+    if (!conversation) return null;
+    const session = this.store.getSession(agentId, conversation);
+    return session && session.epoch === this.record(agentId).epoch ? session.id : null;
+  }
+
+  /**
+   * The conversation an agent is most likely working in now, for a change that came without one: of the conversations
+   * of its current run whose reply is going, the one whose latest tool call began last, because the script that made
+   * the change runs inside such a call. With one such conversation, that one. Null when no reply is going.
+   */
+  private busyConversation(agentId: string): string | null {
+    if (this.store.getAgent(agentId)?.state !== "running") return null;
+    const live = this.liveState(agentId);
+    const epoch = this.record(agentId).epoch;
+    let best: string | null = null;
+    for (const sessionId of live.busy) {
+      if (this.store.getSession(agentId, sessionId)?.epoch !== epoch) continue;
+      if (best === null || (live.lastToolCall.get(sessionId) ?? 0) > (live.lastToolCall.get(best) ?? 0)) best = sessionId;
+    }
+    return best;
   }
 
   /** Cards of questions being answered right now, so that a second press cannot send the answers twice. */
@@ -4787,6 +4826,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       commands: [],
       changedByHarness: new Map(),
       remoteCommands: new Map(),
+      lastToolCall: new Map(),
     };
     // Replay recent approval requests and answers in order. Permission ids
     // restart with each run of the agent, so order is what tells which are open.
@@ -4854,6 +4894,10 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       case "commands.update":
         live.commands = event.commands;
         return true;
+      case "tool.call":
+        // Which conversation began a tool call last, for a change to an item that names no conversation.
+        if (sessionId !== null) live.lastToolCall.set(sessionId, stored.seq);
+        return false;
       default:
         return false;
     }

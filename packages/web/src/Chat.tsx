@@ -758,7 +758,7 @@ function Item({
     case "asked-card":
       return <ChatAskedCard agent={agent} groupId={item.groupId} cardId={item.cardId} shared={shared} />;
     case "item":
-      return <ChangedItemCard groupId={item.groupId} itemId={item.itemId} name={item.name} kind={item.itemKind} made={item.made} />;
+      return <ChangedItemCard groupId={item.groupId} itemId={item.itemId} name={item.name} kind={item.itemKind} made={item.made} shown={item.shown === true} />;
     case "outside":
       return <OutsideLinkCard link={item.link} />;
     case "file":
