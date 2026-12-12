@@ -763,7 +763,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         return {
           id: adapter.id,
           name: adapter.displayName,
-          description: adapter.description ?? null,
+          ...(adapter.description !== undefined && { description: adapter.description }),
           installed: found !== null,
           version: found?.version ?? null,
           supported: adapter.unsupported === undefined,

@@ -263,8 +263,8 @@ export interface HarnessFileView {
 export interface HarnessView {
   id: string;
   name: string;
-  /** One sentence on what the harness is, such as "Built on Goose", or null. */
-  description?: string | null;
+  /** One sentence on what the harness is, such as Cato's "built on Goose". Absent when it has none. */
+  description?: string;
   installed: boolean;
   version: string | null;
   /** False when agents cannot be created on it yet; `reason` says why. */
