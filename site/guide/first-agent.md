@@ -35,7 +35,7 @@ The first time you open the dashboard, it lists the agent programs that Catervas
 
 ## 1. Choose an agent program
 
-Press **Start an agent** next to the program that you want, such as Goose. Your first agent always goes into a workspace. This workspace is the one that you made on **Set up your first project**.
+Press **Start an agent** next to the program that you want, such as Cato. Your first agent always goes into a workspace. This workspace is the one that you made on **Set up your first project**.
 
 An agent made with a new workspace takes its name from the workspace, such as "My first workspace-agent". The new workspace starts with a page called **Welcome** that introduces the main places. When an agent program is installed, a workspace made on **Set up your first project** gets an agent on this computer at once. Catervas chooses Goose when it is installed. The checklist's step **Add an agent to it** then ticks itself.
 

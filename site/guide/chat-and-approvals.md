@@ -291,7 +291,7 @@ A new agent learns its modes when its first conversation opens. To choose a mode
 | --- | --- |
 | Claude Code | **Manual** asks before it makes changes. **Accept edits** changes files and does not ask, but still asks before it runs commands. **Plan** writes a plan and asks you to approve it before it changes anything. **Auto** lets Claude decide what needs a question. **Bypass permissions** never asks. |
 | Codex | **Read-only** asks before it changes a file or uses the internet. **Workspace access** changes files in the project folder and asks for anything outside it. **Auto review** asks only about actions that it thinks are unsafe. **Full access** never asks. |
-| Goose | **Approve** asks before every action. **Smart approve** asks only about actions that it thinks are risky. **Auto** never asks. An agent set to ask starts in **Approve**. |
+| Cato | **Approve** asks before every action. **Smart approve** asks only about actions that it thinks are risky. **Auto** never asks. An agent set to ask starts in **Approve**. |
 | Hermes | **Default** asks before it changes files. **Accept Edits** changes files in the project folder and does not ask. **Don't Ask** changes files and does not ask, except for files that it treats as sensitive. |
 
 The approvals setting above still applies in addition to the mode. A mode that never asks sends you nothing to answer. As a result, Catervas shows a warning under the message box when you choose such a mode.

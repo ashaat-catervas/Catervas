@@ -22,7 +22,7 @@ A workspace can have several agents that you talk to, and agents that only run i
 
 ### Agent program
 
-An **agent program** is the program that gives an AI model its tools, such as Goose, Claude Code, Codex or Hermes. Goose is the default. Catervas does not include an agent program. It runs the programs that are on your computer, and it offers to install a missing program with the command that its makers publish.
+An **agent program** is the program that gives an AI model its tools, such as Cato, Claude Code, Codex or Hermes. Cato is the default. Cato is Catervas's own agent program, built on the open-source program Goose. Catervas does not include an agent program. It runs the programs that are on your computer, and it offers to install a missing program with the command that its makers publish.
 
 An agent program needs an AI account or key of your own, from the company that makes the model. Catervas provides no AI model, and you pay that company directly. Read more in [Signing an agent in](/guide/signing-in).
 

@@ -19,6 +19,8 @@ import { NODE_COMMAND, type HarnessAdapter, type MaterializeContext } from "./ty
 export const HarnessManifest = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),
   displayName: z.string(),
+  /** One sentence on what the harness is, shown beside its name, such as "Cato is built on Goose". */
+  description: z.string().optional(),
   /** Program names to look for. */
   binaries: z.array(z.string()).min(1),
   versionArgs: z.array(z.string()).default(["--version"]),
@@ -74,7 +76,28 @@ export const HarnessManifest = z.object({
   /** The variable through which the harness accepts a key, for those who use one. */
   keyEnv: z.string().optional(),
   /** Other variables for other kinds of key, told apart by how the key begins. */
-  keyEnvFor: z.array(z.object({ prefix: z.string(), env: z.string() })).default([]),
+  keyEnvFor: z
+    .array(
+      z.object({
+        prefix: z.string(),
+        env: z.string(),
+        /** Variables set beside this kind of key, in place of keyExtraEnv. See HarnessKeyKind.extraEnv. */
+        extraEnv: z.record(z.string(), z.string()).optional(),
+        /** Programs this kind of key needs beside the harness. See HarnessKeyKind.helpers. */
+        helpers: z
+          .array(
+            z.object({
+              package: z.string(),
+              version: z.string(),
+              optional: z.boolean().optional(),
+              setup: z.string().optional(),
+              env: z.string().optional(),
+            }),
+          )
+          .optional(),
+      }),
+    )
+    .default([]),
   /** A sentence telling a person where to get a key for this harness. */
   keyHelp: z.string().optional(),
   /** Variables set beside a key. See HarnessAdapter.keyExtraEnv. */
@@ -226,6 +249,7 @@ export function manifestAdapter(input: HarnessManifestInput): HarnessAdapter {
   return {
     id: manifest.id,
     displayName: manifest.displayName,
+    ...(manifest.description !== undefined && { description: manifest.description }),
     protocol: manifest.protocol,
     unsupported: manifest.unsupported,
     install: installFor(manifest.install, `${process.platform}-${process.arch}`),

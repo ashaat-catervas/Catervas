@@ -16,8 +16,11 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  bridgeDir,
+  ensureBridge,
   getAdapter,
   listAdapters,
+  type BridgeSpec,
   type DetectedHarness,
   type HarnessAdapter,
   type HostInfo,
@@ -324,6 +327,11 @@ export interface EcosystemAdded {
 
 export interface ManagerOptions {
   catervasHome: string;
+  /**
+   * Installs a program a kind of key needs beside the harness, such as Claude Code for Cato on a Claude token, and
+   * gives the path of its program. A stand-in in the tests, so that they never run npm. Left out, `ensureBridge`.
+   */
+  ensureHelper?: (catervasHome: string, spec: BridgeSpec) => Promise<string>;
   /** Whether catervas.com offers Catervas's Cloudflare app now, for email with a workspace's own domains. */
   cloudflareOffered?: () => Promise<boolean>;
   /** Stand-ins for Cloudflare and the Catervas mail Worker, in the tests. */
@@ -430,6 +438,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   /** The one answer to "may this person do this in this workspace". */
   readonly rights: Rights;
   private readonly catervasHome: string;
+  private readonly ensureHelper: (catervasHome: string, spec: BridgeSpec) => Promise<string>;
   /** Files uploaded for messages not sent yet. */
   readonly uploads: Uploads;
   /** Where a message's files are saved for its agent. */
@@ -488,6 +497,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.people = new People(options.store);
     this.rights = new Rights(options.store);
     this.catervasHome = options.catervasHome;
+    this.ensureHelper = options.ensureHelper ?? ensureBridge;
     this.uploads = new Uploads(path.join(options.catervasHome, "uploads"));
     this.attachments = new FolderAttachments((agentId) => agentPaths(agentId, options.catervasHome).workspace);
     this.runtimes = options.runtimes;
@@ -753,6 +763,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         return {
           id: adapter.id,
           name: adapter.displayName,
+          ...(adapter.description !== undefined && { description: adapter.description }),
           installed: found !== null,
           version: found?.version ?? null,
           supported: adapter.unsupported === undefined,
@@ -3638,10 +3649,22 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         launch.env = { ...launch.env, ...this.agentEnv(spec) };
         const key = this.harnessKey(spec);
         if (key !== undefined && adapter.keyEnv) {
-          // A long-lived sign-in and a pay-as-you-go key can belong in different variables.
+          // A long-lived sign-in and a pay-as-you-go key can belong in different variables, and can go to different
+          // services of the harness: Cato sends an Anthropic key to Goose's "anthropic" and a Claude token to its
+          // "claude-acp", in place of the OpenRouter of any other key.
           const special = adapter.keyEnvFor?.find((kind) => key.startsWith(kind.prefix));
           launch.env[special?.env ?? adapter.keyEnv] = key;
-          Object.assign(launch.env, adapter.keyExtraEnv ?? {});
+          const extra = special?.extraEnv ?? adapter.keyExtraEnv ?? {};
+          for (const [name, value] of Object.entries(extra)) {
+            launch.env[name] = value.replaceAll("{{profile}}", view.home).replaceAll("{{workspace}}", view.workspace);
+          }
+          for (const helper of special?.helpers ?? []) {
+            // Installed once in Catervas's folder, then found there at each start.
+            const program = await this.ensureHelper(this.catervasHome, helper);
+            launch.pathFirst = [...(launch.pathFirst ?? []), path.join(bridgeDir(this.catervasHome, helper), "node_modules", ".bin")];
+            if (helper.env) launch.env[helper.env] = program;
+            launch.mounts = [...new Set([...(launch.mounts ?? []), path.join(this.catervasHome, "bridges")])];
+          }
         } else {
           // With no key, a sign-in the harness keeps itself, such as ChatGPT for Goose, says which service to use.
           Object.assign(launch.env, this.harnessSignedIn(id, adapter)?.env ?? {});

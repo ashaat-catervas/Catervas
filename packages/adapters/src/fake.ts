@@ -38,7 +38,18 @@ export const fakeAdapter: HarnessAdapter = {
   ],
   docker: { install: () => [], bin: "node" },
   keyEnv: "FAKE_API_KEY",
-  keyEnvFor: [{ prefix: "long-", env: "FAKE_LONG_SIGN_IN" }],
+  keyEnvFor: [
+    { prefix: "long-", env: "FAKE_LONG_SIGN_IN" },
+    // As Cato's Claude token: its own variable, its own service in place of keyExtraEnv's, and a helper program.
+    {
+      prefix: "routed-",
+      env: "FAKE_ROUTED_KEY",
+      extraEnv: { FAKE_SERVICE: "routed", FAKE_SERVICE_HOME: "{{profile}}/.routed" },
+      helpers: [{ package: "@catervas/fake-helper", version: "1.0.0", env: "FAKE_HELPER" }],
+    },
+  ],
+  // As Goose's GOOSE_PROVIDER for an OpenRouter key: set beside any key that no kind above takes.
+  keyExtraEnv: { FAKE_SERVICE: "plain" },
   keyHelp: "Any text will do.",
   // As its "effort" option offers them; "high" only with the large model, as Claude Code's levels follow its model.
   effort: [
