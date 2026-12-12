@@ -32,6 +32,7 @@ import { Store } from "./store.js";
 import { Vault } from "./vault.js";
 import { systemKeyStore, type KeyStore } from "./keychain.js";
 import { Voice } from "./voice.js";
+import { UpdateCheck, type UpdateCheckOptions } from "./update-check.js";
 import { FirstUse } from "./first-use.js";
 
 export { AgentManager, CatervasError } from "./manager.js";
@@ -106,6 +107,17 @@ export { FIRST_USES, type FirstUseChoice, type FirstUseView } from "./first-use.
 export { createBackup, listBackups, restoreBackup, type BackupInfo } from "./backup.js";
 export { systemKeyStore, type KeyStore } from "./keychain.js";
 export type { Finding } from "./doctor.js";
+export {
+  UpdateCheck,
+  compareVersions,
+  fetchLatestRelease,
+  ownInstall,
+  updateLine,
+  type Install,
+  type Release,
+  type UpdateCheckOptions,
+  type UpdateNews,
+} from "./update-check.js";
 export type { LibraryConnector, SkillInfo } from "./library.js";
 export type { GitHubAccount, SignInAttempt } from "./github.js";
 export type { AgentUsage } from "@catervas/runtimes";
@@ -189,6 +201,8 @@ export interface DaemonOptions {
   emailCheckMs?: number;
   /** False to leave old tool output whole, for tests that read it; Catervas shortens it after 30 days otherwise. */
   historyTrim?: boolean;
+  /** How Catervas asks whether a newer release exists. Tests give a stand-in for GitHub and a clock. */
+  updates?: Partial<UpdateCheckOptions>;
   /** The limits on handing Catervas's notices to agents. Tests change them. */
   notices?: { limits?: Partial<NoticeLimits>; now?: () => number };
   /**
@@ -383,8 +397,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   const token = loadOrCreateToken(paths.auth);
   const webDir =
     setting("WEB_DIR") ?? fileURLToPath(new URL("../../web/dist", import.meta.url));
+  // Whether a newer release of Catervas exists, asked of GitHub at most once a day and only told to the person.
+  const updates = new UpdateCheck({ home, ...options.updates });
   const { app, answer, routes } = await buildApi({
     manager,
+    updates,
     library,
     github,
     discord,
@@ -454,6 +471,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   if (options.historyTrim !== false) manager.historyTrim.start();
   // Notices that were waiting when Catervas went down are handed over now.
   manager.notices.boot();
+  updates.start();
 
   const info: DaemonInfo = { pid: process.pid, port, startedAt: Date.now() };
   fs.writeFileSync(paths.info, JSON.stringify(info));
@@ -469,6 +487,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     async close() {
       if (closed) return;
       closed = true;
+      updates.stop();
       // Closing stops new connections at once, then waits for open requests to end.
       // Those still open after the grace period are cut, so that closing always ends.
       const cut = setTimeout(() => {

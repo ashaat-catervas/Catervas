@@ -161,6 +161,8 @@ export function cloudOffers(env: Pick<CloudEnv, "AGENTS">): HostOffers {
     workspaceStarter: Boolean(env.AGENTS),
     // The cloud keeps Catervas's own apps with each service, as settings of the deployment.
     ownApps: false,
+    // Whoever runs the cloud updates it, so the people in it are told nothing about releases.
+    updates: false,
   };
 }
 
