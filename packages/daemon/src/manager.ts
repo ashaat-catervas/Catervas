@@ -16,8 +16,11 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  bridgeDir,
+  ensureBridge,
   getAdapter,
   listAdapters,
+  type BridgeSpec,
   type DetectedHarness,
   type HarnessAdapter,
   type HostInfo,
@@ -82,8 +85,6 @@ import {
   conversationOverview,
   type ConversationOverview,
   writesNotion,
-  catervasToolSentence,
-  connectorTool,
   type ActivityPage,
   type WorkspaceActivity,
   cardWorkState,
@@ -93,6 +94,7 @@ import {
 } from "@catervas/core";
 import type { AgentTerminal, AgentUsage, RuntimeDriver } from "@catervas/runtimes";
 import { CatervasError } from "./errors.js";
+import { ActivityNotes } from "./activity-notes.js";
 import { OpenRouterSignIn } from "./openrouter.js";
 import { FolderAttachments, Uploads, attachmentNote, type AttachmentDrop } from "./attachments.js";
 import { People } from "./people.js";
@@ -116,7 +118,7 @@ import { JOB_QUESTION, JOB_RUN_EFFORT, JOBS_CONNECTOR, JobRunner, type JobLimits
 import { Notices, chatAgentOf, turnNews, type NoticeCaller, type NoticeLimits } from "./notices.js";
 import { JobBook, parseJobSave, type JobAccessNeed, type JobOwner } from "./job-book.js";
 import { syncSkills, type Library } from "./library.js";
-import { CATALOG } from "./catalog.js";
+import { CATALOG, addableBySignIn } from "./catalog.js";
 import { ConnectorGate, type GateAnswer, type GateQuestion } from "./connector-gate.js";
 import { chosenEcosystem, ECOSYSTEMS, ecosystemHeading, type Ecosystem } from "./ecosystems.js";
 import { layOutSpace, readyMadeSpace, type ReadyMadeSpace } from "./ready-made-spaces.js";
@@ -270,14 +272,15 @@ export function isSaveDraftToolName(name: string | undefined): boolean {
 }
 
 /**
- * Whether a tool's own name is ask_in_chat or ask_to_sign_in of the workspace connection, which ask nobody either: they
- * only show the agent's questions, or a Sign in button, to the person in the agent's own chat. Asking first would put an approval on Waiting on you,
+ * Whether a tool's own name is ask_in_chat, ask_to_sign_in or show_in_chat of the workspace connection, which ask nobody
+ * either: they only show the agent's questions, a Sign in button or a card that opens an item, to the person in the
+ * agent's own chat. Asking first would put an approval on Waiting on you,
  * which questions in the chat are meant to stay off (owner, 26 November 2026).
  */
 export function isAskInChatToolName(name: string | undefined): boolean {
   if (typeof name !== "string") return false;
   const match = /^(?:mcp__)?([a-z0-9-]+)(?:__|[.:/])([a-z_]+)$/.exec(name);
-  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "ask_in_chat" || match[2] === "ask_to_sign_in");
+  return match !== null && match[1] === WORKSPACE_CONNECTOR && (match[2] === "ask_in_chat" || match[2] === "ask_to_sign_in" || match[2] === "show_in_chat");
 }
 
 /** How the id of an approval request begins when Catervas itself asks it, and not the harness. */
@@ -324,6 +327,11 @@ export interface EcosystemAdded {
 
 export interface ManagerOptions {
   catervasHome: string;
+  /**
+   * Installs a program a kind of key needs beside the harness, such as Claude Code for Cato on a Claude token, and
+   * gives the path of its program. A stand-in in the tests, so that they never run npm. Left out, `ensureBridge`.
+   */
+  ensureHelper?: (catervasHome: string, spec: BridgeSpec) => Promise<string>;
   /** Whether catervas.com offers Catervas's Cloudflare app now, for email with a workspace's own domains. */
   cloudflareOffered?: () => Promise<boolean>;
   /** Stand-ins for Cloudflare and the Catervas mail Worker, in the tests. */
@@ -430,6 +438,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   /** The one answer to "may this person do this in this workspace". */
   readonly rights: Rights;
   private readonly catervasHome: string;
+  private readonly ensureHelper: (catervasHome: string, spec: BridgeSpec) => Promise<string>;
   /** Files uploaded for messages not sent yet. */
   readonly uploads: Uploads;
   /** Where a message's files are saved for its agent. */
@@ -488,6 +497,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     this.people = new People(options.store);
     this.rights = new Rights(options.store);
     this.catervasHome = options.catervasHome;
+    this.ensureHelper = options.ensureHelper ?? ensureBridge;
     this.uploads = new Uploads(path.join(options.catervasHome, "uploads"));
     this.attachments = new FolderAttachments((agentId) => agentPaths(agentId, options.catervasHome).workspace);
     this.runtimes = options.runtimes;
@@ -582,6 +592,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         jobAccessNeeds: (jobId, runnerId) => this.jobAccessNeeds(jobId, runnerId),
         lendJobSkills: (agentId, runId, names) => this.lendJobSkills(agentId, runId, names),
         takeBackJobSkills: (agentId, runId) => this.takeBackJobSkills(agentId, runId),
+        runJobCode: (agentId, code, options) => this.runJobCode(agentId, code, options),
         forgetJobKeys: (jobId) => this.vault.removePrefix(`agent/${jobId}/`),
         emailWakeProblem: (groupId, wake, runnerId) => this.emailWakeProblem(groupId, wake, runnerId),
       },
@@ -752,6 +763,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         return {
           id: adapter.id,
           name: adapter.displayName,
+          ...(adapter.description !== undefined && { description: adapter.description }),
           installed: found !== null,
           version: found?.version ?? null,
           supported: adapter.unsupported === undefined,
@@ -929,53 +941,17 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
 
   // ---- the record of what a workspace's agents did (card kcard_0ccf1ad774) ----
 
-  /** Tool calls under way, by agent and the harness's id for the call: the name and input the record needs at the end. */
-  private readonly callsUnderWay = new Map<string, Map<string, { name: string; input: unknown }>>();
+  /** What each agent's events add to the record, with its tool calls under way between their start and end. */
+  private readonly activityNotes = new Map<string, ActivityNotes>();
 
-  /**
-   * Note in the workspace's record what an agent did: a page, spreadsheet or design it made or changed (from Catervas's
-   * own note of the change), what one of Catervas's tools that changes something did once it succeeded, and each use of
-   * an outside service's tool. Tools that only read Catervas are left out, so the record stays about actions.
-   */
+  /** Note in the workspace's record what an agent did, as `ActivityNotes` reads it from the agent's events. */
   private noteActivity(agentId: string, stored: StoredEvent): void {
-    const { event, sessionId } = stored;
-    if (event.type === "item.changed") {
-      this.addActivity(agentId, sessionId, {
-        kind: "item",
-        what: `${event.made ? "Made" : "Changed"} the ${event.kind === "page" ? "page" : event.kind === "spreadsheet" ? "spreadsheet" : event.kind} "${event.name}"`,
-        itemId: event.itemId,
-        versionBefore: event.versionBefore ?? null,
-      });
-      return;
-    }
-    if (event.type !== "tool.call" && event.type !== "tool.update") return;
-    let calls = this.callsUnderWay.get(agentId);
-    if (!calls) this.callsUnderWay.set(agentId, (calls = new Map()));
-    const known = calls.get(event.id);
-    const name = event.name ?? known?.name ?? "";
-    const input = event.input ?? known?.input;
-    if (event.type === "tool.call" || event.status === "running") {
-      calls.set(event.id, { name, input });
-      // A harness that never ends a call leaves it here; the oldest go first.
-      if (calls.size > 200) calls.delete(calls.keys().next().value!);
-      return;
-    }
-    calls.delete(event.id);
-    if (event.status !== "ok") return;
-    const tool = toolOfName(name);
-    if (!tool) return;
-    const args = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
-    if (tool.connector.startsWith("catervas-")) {
-      const said = catervasToolSentence(tool.tool, args);
-      if (said) this.addActivity(agentId, sessionId, said);
-      return;
-    }
-    this.addActivity(agentId, sessionId, {
-      kind: "service",
-      what: `Used ${tool.connector}: ${tool.tool.replaceAll(/[_-]+/g, " ")}`,
-      service: tool.connector,
-      account: this.connectorAccountOf(agentId, tool.connector),
-    });
+    let notes = this.activityNotes.get(agentId);
+    if (!notes) this.activityNotes.set(agentId, (notes = new ActivityNotes()));
+    const draft = notes.read(stored);
+    if (!draft) return;
+    const { connector, ...entry } = draft;
+    this.addActivity(agentId, stored.sessionId, connector ? { ...entry, account: this.connectorAccountOf(agentId, connector) } : entry);
   }
 
   /**
@@ -2585,6 +2561,24 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
     }
   }
 
+  /**
+   * Run a job's Run code step: a shell runs the code in the agent's project folder, in the agent's own environment
+   * (its own process on this computer, or a short-lived container with the same folders for an agent in Docker),
+   * with the same settings an agent's own commands have. No harness is started and no model is called, so the code
+   * runs even when the person has no model credit left.
+   */
+  async runJobCode(
+    agentId: string,
+    code: string,
+    options: { timeoutMs: number; outputLimit: number; signal: AbortSignal },
+  ): Promise<{ code: number | null; output: string; timedOut?: boolean }> {
+    const { spec } = this.record(agentId);
+    const paths = agentPaths(agentId, this.catervasHome);
+    fs.mkdirSync(paths.workspace, { recursive: true });
+    this.writeGitIdentity(spec);
+    return this.runtime(spec).run(spec, "sh", ["-c", code], { cwd: paths.workspace, env: this.agentEnv(spec), ...options });
+  }
+
   /** Clone one of the agent's GitHub repositories into its workspace. */
   async cloneRepository(agentId: string, fullName: string): Promise<AgentView> {
     const { spec } = this.record(agentId);
@@ -2763,6 +2757,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       askToSignIn: this.signInAsker(agentId, conversation),
       showAskedCard: this.askedCardShower(agentId, conversation),
       showItemChanged: this.itemChangeShower(agentId, conversation),
+      showItem: this.itemShower(agentId, conversation),
       book: this.jobBook,
       // "Allow everything" is the owner giving the agent full access; anything less asks first.
       fullAccess: spec.approvals === "auto-all",
@@ -2843,11 +2838,24 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       const held = this.uses(record.spec).connectors;
       const used = held.find((each) => each.config.name === name);
       if (!used) {
-        const names = held.map((each) => each.config.name);
-        throw new CatervasError(
-          404,
-          `You hold no connector named "${name}"${names.length > 0 ? `; yours are ${names.join(", ")}` : ""}. To use a new service, ask the person to add it in your Connectors tab.`,
-        );
+        // A library service that signs in through the browser and needs no key: the card adds it, then signs in
+        // (card kcard_8d973d82e8). Anything else still goes through the Connectors tab.
+        const entry = addableBySignIn(name);
+        if (!entry) {
+          const names = held.map((each) => each.config.name);
+          throw new CatervasError(
+            404,
+            `You hold no connector named "${name}"${names.length > 0 ? `; yours are ${names.join(", ")}` : ""}, and the library has no service of that name that signs in through the browser without a key. To use it, ask the person to add it in your Connectors tab.`,
+          );
+        }
+        let question: ChatQuestion;
+        try {
+          question = signInQuestion({ name, title: entry.title, workspace: false, add: true }, reason);
+        } catch (error) {
+          throw new CatervasError(400, (error as Error).message);
+        }
+        asker([question]);
+        return entry.title;
       }
       const title = connectorTitle(name);
       if (used.config.kind !== "http" || !used.config.signIn) {
@@ -2877,15 +2885,52 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
   }
 
   /**
-   * How a page, spreadsheet, slides or creative the agent made or changed is shown in the conversation its call came
-   * from, as a card that opens it, checked as for give_file. Nothing is shown where Catervas cannot tell that
-   * conversation.
+   * How a page, spreadsheet, slides or creative the agent made or changed is shown in a conversation, as a card that
+   * opens it and a line in the panel beside the chat (owner, 11 December 2026: every change an agent makes shows there,
+   * whatever way it made it). It is the conversation the call came from, checked as for give_file. A call that names
+   * none, such as one an agent's own script sends over HTTP, goes to the conversation the agent is replying in now
+   * (`busyConversation`). Nothing is shown when the agent is replying in none.
    */
   private itemChangeShower(agentId: string, conversation: string | undefined): WorkspaceCaller["showItemChanged"] {
-    const record = this.record(agentId);
-    const session = conversation ? this.store.getSession(agentId, conversation) : undefined;
-    if (!session || session.epoch !== record.epoch) return undefined;
-    return (change) => this.append(agentId, session.id, { type: "item.changed", ...change });
+    const named = this.currentConversation(agentId, conversation);
+    return (change) => {
+      const sessionId = named ?? this.busyConversation(agentId);
+      if (sessionId !== null) this.append(agentId, sessionId, { type: "item.changed", ...change });
+    };
+  }
+
+  /**
+   * How show_in_chat shows a page, spreadsheet, slides or creative in the conversation its call came from, as a card
+   * that opens it. That conversation is checked as for give_file, and never guessed: the person asked in it.
+   */
+  private itemShower(agentId: string, conversation: string | undefined): WorkspaceCaller["showItem"] {
+    const sessionId = this.currentConversation(agentId, conversation);
+    if (sessionId === null) return "Catervas cannot tell which conversation this call came from, so it cannot show a card in the chat. Name the item in your reply instead.";
+    return (item) => this.append(agentId, sessionId, { type: "item.shown", ...item });
+  }
+
+  /** The conversation a call named, when it is one of this agent's, opened or picked up in its current run. */
+  private currentConversation(agentId: string, conversation: string | undefined): string | null {
+    if (!conversation) return null;
+    const session = this.store.getSession(agentId, conversation);
+    return session && session.epoch === this.record(agentId).epoch ? session.id : null;
+  }
+
+  /**
+   * The conversation an agent is most likely working in now, for a change that came without one: of the conversations
+   * of its current run whose reply is going, the one whose latest tool call began last, because the script that made
+   * the change runs inside such a call. With one such conversation, that one. Null when no reply is going.
+   */
+  private busyConversation(agentId: string): string | null {
+    if (this.store.getAgent(agentId)?.state !== "running") return null;
+    const live = this.liveState(agentId);
+    const epoch = this.record(agentId).epoch;
+    let best: string | null = null;
+    for (const sessionId of live.busy) {
+      if (this.store.getSession(agentId, sessionId)?.epoch !== epoch) continue;
+      if (best === null || (live.lastToolCall.get(sessionId) ?? 0) > (live.lastToolCall.get(best) ?? 0)) best = sessionId;
+    }
+    return best;
   }
 
   /** Cards of questions being answered right now, so that a second press cannot send the answers twice. */
@@ -3604,10 +3649,22 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
         launch.env = { ...launch.env, ...this.agentEnv(spec) };
         const key = this.harnessKey(spec);
         if (key !== undefined && adapter.keyEnv) {
-          // A long-lived sign-in and a pay-as-you-go key can belong in different variables.
+          // A long-lived sign-in and a pay-as-you-go key can belong in different variables, and can go to different
+          // services of the harness: Cato sends an Anthropic key to Goose's "anthropic" and a Claude token to its
+          // "claude-acp", in place of the OpenRouter of any other key.
           const special = adapter.keyEnvFor?.find((kind) => key.startsWith(kind.prefix));
           launch.env[special?.env ?? adapter.keyEnv] = key;
-          Object.assign(launch.env, adapter.keyExtraEnv ?? {});
+          const extra = special?.extraEnv ?? adapter.keyExtraEnv ?? {};
+          for (const [name, value] of Object.entries(extra)) {
+            launch.env[name] = value.replaceAll("{{profile}}", view.home).replaceAll("{{workspace}}", view.workspace);
+          }
+          for (const helper of special?.helpers ?? []) {
+            // Installed once in Catervas's folder, then found there at each start.
+            const program = await this.ensureHelper(this.catervasHome, helper);
+            launch.pathFirst = [...(launch.pathFirst ?? []), path.join(bridgeDir(this.catervasHome, helper), "node_modules", ".bin")];
+            if (helper.env) launch.env[helper.env] = program;
+            launch.mounts = [...new Set([...(launch.mounts ?? []), path.join(this.catervasHome, "bridges")])];
+          }
         } else {
           // With no key, a sign-in the harness keeps itself, such as ChatGPT for Goose, says which service to use.
           Object.assign(launch.env, this.harnessSignedIn(id, adapter)?.env ?? {});
@@ -4792,6 +4849,7 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       commands: [],
       changedByHarness: new Map(),
       remoteCommands: new Map(),
+      lastToolCall: new Map(),
     };
     // Replay recent approval requests and answers in order. Permission ids
     // restart with each run of the agent, so order is what tells which are open.
@@ -4859,6 +4917,10 @@ export class AgentManager extends EventEmitter<ManagerEvents> {
       case "commands.update":
         live.commands = event.commands;
         return true;
+      case "tool.call":
+        // Which conversation began a tool call last, for a change to an item that names no conversation.
+        if (sessionId !== null) live.lastToolCall.set(sessionId, stored.seq);
+        return false;
       default:
         return false;
     }
@@ -5187,13 +5249,3 @@ export interface WorkspaceSpending {
 /** How many entries of a workspace's record one read gives. */
 const ACTIVITY_PAGE = 100;
 
-/**
- * The connector and tool of a tool call's name, as each harness writes it: Claude Code's "mcp__notion__create-pages",
- * "notion.create-pages", or Goose's title "catervas-workspace: move board card".
- */
-function toolOfName(name: string): { connector: string; tool: string } | null {
-  const named = connectorTool(name);
-  if (named) return named;
-  const titled = /^([\w-]+):\s+(.+)$/.exec(name.trim());
-  return titled ? { connector: titled[1]!, tool: titled[2]!.trim().toLowerCase().replaceAll(/\s+/g, "_") } : null;
-}

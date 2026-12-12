@@ -4,7 +4,7 @@ A **workspace** keeps the work for one project in a place of its own. It holds t
 
 ## Several agents in one workspace
 
-A workspace can hold several agents that you talk to. For example, you can add a Goose agent beside a Claude Code agent and talk to each one in its own chat. A workspace can also hold agents that only run jobs. The section "An agent that only runs jobs" below describes them. In Catervas in the cloud, a workspace can hold at most 10 agents of both kinds together.
+A workspace can hold several agents that you talk to. For example, you can add a Cato agent beside a Claude Code agent and talk to each one in its own chat. A workspace can also hold agents that only run jobs. The section "An agent that only runs jobs" below describes them. In Catervas in the cloud, a workspace can hold at most 10 agents of both kinds together.
 
 The agents of a workspace share its pages, board, knowledge base, whiteboards and files. Each agent can read, change, make and delete any of these items. Each agent also keeps its own skills, connectors, conversations and folder. The skills and connectors that you give to the whole workspace go to every agent in it.
 
@@ -52,7 +52,7 @@ Fill in the starter pages with the agent first, because the agent reads them bef
 
 The job is switched off. It does nothing until you switch it on in **Schedule**. You can change its time and its words first. A workspace with no agent gets the columns and the pages, but no ready-made set and no job.
 
-In the cloud Catervas, a ready-made space gives the board columns and the starter pages only.
+In the cloud Catervas, a ready-made space gives the same columns, pages and switched-off job. The agent gets the parts of the ready-made set that the cloud can run.
 
 Open the workspace's **Shared access** tab to connect GitHub, add connectors and add skills for everything inside it.
 
@@ -328,6 +328,7 @@ To open a card, press its title or the arrow on its right. Then you can change w
 - **The agent does**: a task. Under it, **Then** says where the run goes next, usually the next step.
 - **The agent checks**: a yes-or-no question. **If yes** and **If no** each say where the run goes.
 - **It asks you**: the run waits for your answer. **If you approve** and **If you reject** each say where the run goes. So does **If you ask for changes**, when you allow that answer.
+- **Catervas runs code**: a piece of code that Catervas runs by itself, with no AI model. **Then** says where the run goes when the code succeeds. Read more in [A job that runs code](#a-job-that-runs-code).
 
 Each of those has a drop-down with these choices:
 
@@ -338,7 +339,7 @@ Each of those has a drop-down with these choices:
 
 The list shows steps by number, but each answer stays with the step that it points to. So when you move steps, no answer goes somewhere else. Only a task's plain "the next step" follows the order of the list.
 
-**Add a step** is at the end, and a small **+** is on the line between any two steps. Each one offers a task, a yes-or-no check, a question for you, or a note. A note is guidance that the agent reads on every run. A note is not a step. To change the order, use one of these ways:
+**Add a step** is at the end, and a small **+** is on the line between any two steps. Each one offers a task, a yes-or-no check, a question for you, a note, or **Run code**. A note is guidance that the agent reads on every run. A note is not a step. To change the order, use one of these ways:
 
 - Drag a card by its handle.
 - Use **Move up** and **Move down** in the card's **⋯** menu.
@@ -351,7 +352,7 @@ Changes wait in a bar at the bottom, **You changed this job**, until you press *
 **Settings** has:
 
 - **Runs as**: the agent of the workspace that does the job.
-- **Wakes up**: every day, weekdays, weekends, one day of the week or days you choose, and a time. Times are on the clock of the computer that Catervas runs on.
+- **Wakes up**: every day, weekdays, weekends, one day of the week or days you choose, and a time. Times are on the clock of the computer that Catervas runs on. A job made only of code steps can also wake every few minutes.
 - **Effort**: how hard the agent thinks on each step, where its program offers a choice. The line under it says what the chosen level means. **Low** is the default and suits most jobs. A higher level thinks longer, so each run takes longer and costs more. This setting is for the job only, and the agent's own conversations keep their own setting. When the agent's program has no effort setting, the panel says so.
 - **Model**: which model the job's runs use. **Same as the agent** is the default. The other choices are the models that the agent's program offers. They appear after the agent's first conversation. Like the effort, the model is for the job only.
 - **Only for this job**: connectors and skills from the **Library** that the job's runs get, on top of the agent's own. Choose them from **Add a connector or skill…**. Each run gets them when it begins and loses them when it ends. So the agent's ordinary chats never see them. As a result, the cost of a paid connector, such as a search service, stays with this one job.
@@ -412,6 +413,34 @@ These rules keep the job safe:
 - A run that an email started cannot send an email without your yes, even where the workspace's agents may send email by themselves.
 
 This choice works only in Catervas on your own computer for now, because Catervas Cloud has no Email place yet.
+
+### A job that runs code
+
+A job can run a piece of code at a set time, as a cron job does on a server. Catervas runs the code by itself. It does not start the agent, open a conversation or call an AI model. As a result, a job of code steps runs even when your model credit is gone.
+
+The easiest way to make one is to ask an agent in a chat. For example: "Every 15 minutes, check the prices on our shop page and write any change to prices.csv." The agent writes the code into a file in its project folder, tries the code once, and makes the job. A job that you ask an agent for is switched on at once.
+
+To add a code step yourself, choose **Run code** under **Add a step**. Then write the code, such as `python3 scripts/backup.py`. Here is how Catervas runs it:
+
+- The code runs with `sh` in the project folder of the agent that runs the job, with that agent's own settings and sign-ins. An agent in a container gets a short-lived container that sees the same folders.
+- If the code ends without an error (exit code 0), the run goes on to the next step. Any other exit code ends the run as **Failed**.
+- The code may run for 10 minutes. To change this limit, set **Stop the code after** on the step, up to 240 minutes. When the code runs longer, Catervas stops it, and the run fails.
+- **Earlier runs** keeps the end of what the code printed. A run of code steps has no conversation, so press the run to see the output below it.
+- **Stop the run** also stops the code.
+- When the code ends, Catervas also stops any program that the code left running in the background.
+- An agent can set code to run only as itself. To run the code as another agent, choose that agent under **Runs as** yourself.
+
+A job made only of code steps has these differences from other jobs:
+
+- It can wake every few minutes. Under **Wakes up**, choose how often in the drop-down beside the days, such as **Every 5 minutes**. The wake-ups count from midnight, so every 5 minutes means 10:00, 10:05, 10:10 and so on.
+- It does not wait for the agent to be free, and it does not hold up the agent's other jobs.
+- It writes nothing in the agent's chat. Look in **Earlier runs** to see how each run went.
+
+A job can also mix code steps and agent steps, for example code that prepares a file and a task that reads it. The agent's steps still need the AI model and credit. Such a job wakes only at a time of day.
+
+If Catervas stops while code runs, the run ends as **Failed** when Catervas is back, and the code does not run again. Catervas Cloud cannot run code steps yet.
+
+Warning: Read the code of a code job before you leave it switched on. The code runs on its own with the agent's sign-ins, and nobody approves each run.
 
 ### An agent that only runs jobs
 
@@ -508,7 +537,7 @@ When an agent changes a page, the entry also shows **Before the change**. This b
 
 For an outside service, the record names the account that the service gave when you signed in, such as an email address. Some services, and connectors that use a key, do not say whose account it is. Their entries name the service but no account. A sign-in made before 6 December 2026 also names no account until you sign in again.
 
-When an agent only reads, the record notes nothing. You can show the record to a client, as proof that the workspace's agent worked only with this workspace's own pages, cards and accounts. Each workspace keeps its newest 5,000 entries. Catervas Cloud does not keep this record yet.
+When an agent only reads, the record notes nothing. You can show the record to a client, as proof that the workspace's agent worked only with this workspace's own pages, cards and accounts. Each workspace keeps its newest 5,000 entries. Catervas Cloud keeps the same record.
 
 ## Handing a workspace over to the client
 

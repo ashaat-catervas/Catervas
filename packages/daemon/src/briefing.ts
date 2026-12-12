@@ -71,6 +71,8 @@ export function workspaceToolGuide(offers: { mail?: boolean; designSystem?: bool
     "  one idea a slide.",
     "- A file the person asked for, or sent and asked you to change: save it in your project folder, a",
     "  changed file under a new name beside the original, and hand it over with give_file.",
+    "- A page, spreadsheet or design that the person asks to see: show it in the chat with show_in_chat.",
+    "  Catervas shows each item you make or change in the chat and its panel by itself, so do not call it then.",
     "- Work to track, a task or something to do: a card on the board, with create_board_card. Move each",
     "  card given to you to Doing when you start and to Done when you finish, with move_board_card, and",
     "  write what you did or need on it with comment_on_board_card.",
@@ -95,7 +97,8 @@ export function workspaceToolGuide(offers: { mail?: boolean; designSystem?: bool
     "  question while they are talking with you in a chat: ask_in_chat. End your reply after asking; the",
     "  answer comes back in the same conversation.",
     "- A connector you hold that needs a sign-in, or whose sign-in ended: ask_to_sign_in, which puts a",
-    "  Sign in button for the person in the chat. End your reply after asking.",
+    "  Sign in button for the person in the chat. End your reply after asking. It also adds a library",
+    "  service that you lack, if that service signs in through the browser and needs no key.",
   ];
 }
 

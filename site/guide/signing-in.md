@@ -1,6 +1,6 @@
 # Signing an agent in
 
-Each agent program needs an account to talk to its AI model. For example, Goose needs a ChatGPT plan or an OpenRouter account, Claude Code needs a Claude account, and Codex needs a ChatGPT account. Catervas does not provide that account or any model. The account is your own, and you pay its maker directly. Each agent keeps its own sign-in, so a sign-in to the program on your own computer does not sign in an agent.
+Each agent program needs an account to talk to its AI model. For example, Cato needs an Anthropic key, a Claude subscription, a ChatGPT plan or an OpenRouter account, Claude Code needs a Claude account, and Codex needs a ChatGPT account. Catervas does not provide that account or any model. The account is your own, and you pay its maker directly. Each agent keeps its own sign-in, so a sign-in to the program on your own computer does not sign in an agent.
 
 ## Ways to sign in
 
@@ -10,9 +10,20 @@ Open the agent's **Settings** and find the account section for its agent program
 - **Use a key.** Paste a key instead. Catervas keeps the key encrypted and saves it as a named account. The agent uses the key from its next start.
 - **The Terminal tab.** If a program shows no button, sign it in from the agent's Terminal tab. A sign-in there affects that agent only.
 
-## Signing in Goose
+## Signing in Cato
 
-Goose is the default agent program. It can use your ChatGPT plan or an OpenRouter account. OpenRouter is a service that reaches the AI models of many makers with one account. Open the agent's **Settings**, then **Agent program**.
+Cato is the default agent program. It is built on the open-source program Goose. Cato can use one of four accounts:
+
+- An Anthropic API key, which you pay for as you use it.
+- A Claude subscription.
+- A ChatGPT plan.
+- An OpenRouter account. OpenRouter is a service that reaches the AI models of many makers with one account.
+
+Open the agent's **Settings**, then **Agent program**.
+
+To use an Anthropic API key, paste a key from platform.claude.com into the key field. The key starts with `sk-ant-api`. The agent then uses the model Claude Sonnet 5.5.
+
+To use your Claude subscription, paste a Claude subscription token into the key field. The token starts with `sk-ant-oat`. The command `claude setup-token` prints it, as the part "Using a Claude subscription with Claude Code" below shows. With a token, Claude Code does the work inside Cato. Catervas installs Claude Code for Cato at the agent's next start. The install takes about 450 MB of disk space one time, so the first start takes longer.
 
 To use your ChatGPT plan:
 
@@ -21,7 +32,7 @@ To use your ChatGPT plan:
 3. Press **Open the sign-in page** when it shows.
 4. Sign in to ChatGPT on that page.
 
-The page returns to Goose on your computer. Catervas then starts the agent again, and the agent uses your ChatGPT plan. This sign-in belongs to this one agent. It works only for an agent on this computer, not for an agent in a container. **Sign out** removes it.
+The page returns to Cato on your computer. Catervas then starts the agent again, and the agent uses your ChatGPT plan. This sign-in belongs to this one agent. It works only for an agent on this computer, not for an agent in a container. **Sign out** removes it.
 
 On a ChatGPT plan, the agent starts on the model GPT-5.6 Sol. You can choose GPT-5.6 Terra or GPT-5.6 Luna in the chat instead. Catervas does not offer GPT-5.6, GPT-5.5 or GPT-5.4 on a ChatGPT plan, because OpenAI refuses them there.
 
@@ -30,7 +41,7 @@ To use an OpenRouter account:
 1. Press **Sign in with OpenRouter**. The agent does not have to run.
 2. Sign in to OpenRouter on the page that opens, and approve Catervas.
 
-OpenRouter returns you to Catervas with a key. Catervas keeps the key encrypted as a saved account named "OpenRouter account ending …", and the agent uses it. Your other Goose agents can use the same account with **Use this**. You can also paste a key from openrouter.ai/keys into the key field.
+OpenRouter returns you to Catervas with a key. Catervas keeps the key encrypted as a saved account named "OpenRouter account ending …", and the agent uses it. Your other Cato agents can use the same account with **Use this**. You can also paste a key from openrouter.ai/keys into the key field.
 
 When an agent has both, a key or saved account comes before the ChatGPT sign-in. Choose the model in the chat, under **Model**.
 

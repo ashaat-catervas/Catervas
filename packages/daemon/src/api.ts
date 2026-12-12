@@ -39,6 +39,7 @@ import type { SlackLinks } from "./slack-bridge.js";
 import { MAX_RECORDING_BYTES, type Voice } from "./voice.js";
 import { FIRST_USES, type FirstUse, type FirstUseView } from "./first-use.js";
 import { runChecks } from "./doctor.js";
+import { NO_UPDATE_NEWS, type UpdateCheck } from "./update-check.js";
 import { securityHeaders } from "./security-headers.js";
 import { RouteTable, answerError, type RouteReply, type RouteRequest } from "./routes.js";
 import { accessOf } from "./access.js";
@@ -89,6 +90,8 @@ export interface ApiOptions {
   vaultKey: Buffer;
   /** What this Catervas offers the dashboard. Left out, everything, as on a person's own machine. */
   offers?: HostOffers;
+  /** Whether a newer release of Catervas exists. Left out, nothing is said about updates. */
+  updates?: UpdateCheck;
   /**
    * True when Google's connectors are offered: this copy of Catervas has a Google app to sign in with, or the
    * person can register one first. Asked each time, because the person can register one while Catervas runs.
@@ -551,7 +554,9 @@ export async function buildApi(options: ApiOptions): Promise<Api> {
   );
   routes.get("/api/runtimes", async () => manager.runtimeTypes());
 
-  routes.get("/api/doctor", async () => runChecks(manager, github, options.discord, options.webDir !== null));
+  routes.get("/api/doctor", async () => runChecks(manager, github, options.discord, options.webDir !== null, options.updates?.news()));
+  // What Catervas last learned about a newer release. It never asks GitHub here: the daily check does.
+  routes.get("/api/update", async () => options.updates?.news() ?? NO_UPDATE_NEWS);
   routes.get("/api/backups", async () => listBackups(options.home));
   routes.post("/api/backups", async (_request, reply) =>
     reply.code(201).send(await createBackup(options.home, options.vaultKey)),

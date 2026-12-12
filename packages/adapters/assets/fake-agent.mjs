@@ -14,6 +14,8 @@
 //   tool-long             ask permission for a long command, with a very long answer label
 //                         such as real harnesses give ("Yes, and don't ask again for ...")
 //   tool-left-running     start a tool, never finish it, and end the reply
+//   tool-until-stopped    start a command and keep it and the reply going until the reply is stopped, as an
+//                         agent's own script does while it calls Catervas's tools over HTTP
 //   connectors            reply with the connectors this conversation was given
 //   skills                reply with the names of the skills in the profile
 //   whoami                reply with how the harness was signed in, if it was
@@ -828,6 +830,14 @@ async function runPrompt(sessionId, text) {
       update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, title: "run forever", status: "in_progress" });
       say(sessionId, "left it running");
       return "end_turn";
+    }
+    case "tool-until-stopped": {
+      const toolCallId = `call-${Date.now()}`;
+      update(sessionId, { sessionUpdate: "tool_call", toolCallId, title: "run a script", kind: "execute", status: "pending" });
+      update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "in_progress" });
+      while (!cancelled.has(sessionId)) await sleep(20);
+      update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+      return "cancelled";
     }
     case "late-input": {
       // "late-input <page id>": a connector's tool named before its input is known, with the input given by a later

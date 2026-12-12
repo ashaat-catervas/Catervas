@@ -12,7 +12,7 @@ You need these things:
 
 - A computer with Linux or macOS, or Windows with WSL2 (Windows Subsystem for Linux).
 - Node.js 22 or newer, and Git. [Install Catervas](/guide/getting-started#new-to-the-terminal-prepare-your-computer-first) shows how to get them.
-- An agent program, such as Goose, the default, or Claude Code. Catervas offers to install one if it is not there.
+- An agent program, such as Cato, the default, or Claude Code. Catervas offers to install one if it is not there.
 - Your own AI account or key, such as a Claude or ChatGPT account. Catervas provides no AI model, and you pay the model's maker directly.
 
 Docker is optional. You need it only to run an agent inside its own container.
@@ -39,7 +39,7 @@ A workspace holds the work for one project, such as one product or one client. I
 
 1. Under **What is the project called?**, type the name of one product or one client.
 2. Under **What kind of project is it?**, choose the closest kind, such as **Software product** or **Client work**.
-3. In the list beside the small agent figure, choose the agent program, such as Goose.
+3. In the list beside the small agent figure, choose the agent program, such as Cato.
 4. Press **Make the workspace**.
 5. Under **Connect**, with GitHub's logo, sign the workspace in to GitHub. If the project has no code, skip this step.
 6. Press **Open the workspace**.

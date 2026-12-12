@@ -63,6 +63,7 @@ import type {
   SkillInfo,
   SlackStatus,
   VoiceStatus,
+  UpdateNews,
 } from "@catervas/daemon";
 import type { GlobalSection } from "./globalSettings";
 import { historyKey, mergeEvents, type HistoryPart, type HistoryState } from "./history";
@@ -123,6 +124,8 @@ export interface State {
    * computer. Null until read, and where it does not ask.
    */
   ownApps: OwnAppView[] | null;
+  /** What Catervas last learned about a newer release of itself. Null until read, and where the host tells nothing. */
+  update: UpdateNews | null;
   /** The service whose numbered steps for registering an app are shown, or null. */
   appSetup: { provider: AppProvider; signsIn: boolean } | null;
   /** Keys and long-lived sign-ins for harnesses, saved once and usable by any number of agents. */
@@ -382,6 +385,7 @@ class Store {
     containers: false,
     github: { available: false, accounts: [] },
     ownApps: null,
+    update: null,
     appSetup: null,
     harnessAccounts: [],
     groups: [],
@@ -811,6 +815,7 @@ class Store {
     if (offers.workspaceLive) this.syncWorkspaceStreams();
     if (offers.workspaceKeys) void this.loadNotices();
     if (offers.ownApps) void this.loadOwnApps();
+    if (offers.updates) void this.loadUpdate();
     // The workspaces' goals are not needed to show the dashboard, and a host that keeps none leaves them empty.
     if (offered["/api/goals"]) void this.loadGoals();
     // Who is here, and who else is in each workspace. Neither is needed to show the dashboard.
@@ -2772,6 +2777,15 @@ class Store {
     if (apps) this.set({ ownApps: apps });
   }
 
+  /**
+   * Read whether a newer release of Catervas exists. Only the owner of the computer may read it, and a refusal
+   * or a failure leaves the dashboard without the notice.
+   */
+  async loadUpdate(): Promise<void> {
+    const update = await call<UpdateNews>("GET", "/api/update").catch(() => null);
+    if (update) this.set({ update });
+  }
+
   /** Read the apps again, waiting at most two seconds, so that a press still counts as the person's when the sign-in tab opens. */
   private async ownAppsAgain(): Promise<void> {
     await Promise.race([this.loadOwnApps(), new Promise((settle) => setTimeout(settle, 2000))]);
@@ -3332,7 +3346,7 @@ class Store {
 
   /**
    * Read what the agent does with each card of a board, for the marks on its tiles (card kcard_669f08a4a7). A host that
-   * does not offer the marks, such as the cloud, is not asked. A read that fails leaves the marks as they were.
+   * does not offer the marks, such as a cloud deployment without agents, is not asked. A read that fails leaves the marks as they were.
    */
   async loadCardWorkMarks(groupId: string): Promise<void> {
     if (!this.state.offers.cardWorkMarks) return;

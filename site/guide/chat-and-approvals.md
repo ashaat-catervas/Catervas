@@ -90,6 +90,10 @@ The agent can give the same kinds of file that you can attach, up to 20 MB. Cate
 
 When an agent makes or changes a page, a spreadsheet, slides or a creative in its workspace, a card under its reply names the item. The card also says whether the agent made the item or changed it. Press **Open** on the card to go directly to the item. Each item shows one time under a reply, however many times the agent changed it in that reply. If somebody deleted the item after that, the card says so and has no button.
 
+Catervas adds this card by itself, however the agent made the change. For example, an agent can change a page with a script of its own. Then the card shows in the conversation that the agent replies in at that moment. If the agent replies in no conversation at that moment, no card shows.
+
+You can also ask the agent to show you an item, for example "show me the launch plan". The agent then puts a card for the item under its reply. That card says only what the item is, because the agent did not make or change it.
+
 When an agent makes or changes a page in Notion through the Notion connector, a card with the Notion logo also shows under its reply. Press **Open in Notion** to open that page in Notion, in a new browser tab. The card shows when Notion tells the agent where the page is, or which page changed. When Notion does not tell the agent this, no card shows.
 
 An agent in the cloud shows these cards in the same way, for its workspace's pages, spreadsheets, slides and creatives and for Notion.
@@ -287,7 +291,7 @@ A new agent learns its modes when its first conversation opens. To choose a mode
 | --- | --- |
 | Claude Code | **Manual** asks before it makes changes. **Accept edits** changes files and does not ask, but still asks before it runs commands. **Plan** writes a plan and asks you to approve it before it changes anything. **Auto** lets Claude decide what needs a question. **Bypass permissions** never asks. |
 | Codex | **Read-only** asks before it changes a file or uses the internet. **Workspace access** changes files in the project folder and asks for anything outside it. **Auto review** asks only about actions that it thinks are unsafe. **Full access** never asks. |
-| Goose | **Approve** asks before every action. **Smart approve** asks only about actions that it thinks are risky. **Auto** never asks. An agent set to ask starts in **Approve**. |
+| Cato | **Approve** asks before every action. **Smart approve** asks only about actions that it thinks are risky. **Auto** never asks. An agent set to ask starts in **Approve**. |
 | Hermes | **Default** asks before it changes files. **Accept Edits** changes files in the project folder and does not ask. **Don't Ask** changes files and does not ask, except for files that it treats as sensitive. |
 
 The approvals setting above still applies in addition to the mode. A mode that never asks sends you nothing to answer. As a result, Catervas shows a warning under the message box when you choose such a mode.

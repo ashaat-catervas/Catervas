@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { getAdapter, manifestAdapter } from "../src/index.js";
+
+/** Which variable a key goes in, and what is set beside it, as the daemon's start decides. */
+function route(harnessId: string, key: string) {
+  const adapter = getAdapter(harnessId)!;
+  const kind = adapter.keyEnvFor?.find((each) => key.startsWith(each.prefix));
+  return { env: kind?.env ?? adapter.keyEnv, extra: kind?.extraEnv ?? adapter.keyExtraEnv ?? {}, helpers: kind?.helpers ?? [] };
+}
+
+describe("Cato, the built-in program goose", () => {
+  it("keeps the id goose and shows the name Cato, built on Goose", () => {
+    const cato = getAdapter("goose")!;
+    expect(cato.displayName).toBe("Cato");
+    expect(cato.description).toContain("built on Goose");
+  });
+
+  it("sends an Anthropic key to Goose's anthropic service", () => {
+    expect(route("goose", "sk-ant-api03-made-up")).toEqual({
+      env: "ANTHROPIC_API_KEY",
+      extra: { GOOSE_PROVIDER: "anthropic", GOOSE_MODEL: "claude-sonnet-5-5" },
+      helpers: [],
+    });
+  });
+
+  it("sends a Claude token to claude-acp, with Claude Code and its helper at checked versions", () => {
+    const { env, extra, helpers } = route("goose", "sk-ant-oat01-made-up");
+    expect(env).toBe("CLAUDE_CODE_OAUTH_TOKEN");
+    expect(extra).toMatchObject({ GOOSE_PROVIDER: "claude-acp", GOOSE_MODEL: "default", CLAUDE_CONFIG_DIR: "{{profile}}/.claude" });
+    expect(helpers.map((each) => `${each.package}@${each.version}`)).toEqual([
+      "@anthropic-ai/claude-code@2.1.329",
+      "@agentclientprotocol/claude-agent-acp@0.102.0",
+    ]);
+    expect(helpers[0]).toMatchObject({ optional: true, setup: "install.cjs", env: "CLAUDE_CODE_EXECUTABLE" });
+  });
+
+  it("keeps an OpenRouter key, and any other, on OpenRouter as before", () => {
+    for (const key of ["sk-or-v1-made-up", "something-else"]) {
+      expect(route("goose", key)).toEqual({
+        env: "OPENROUTER_API_KEY",
+        extra: { GOOSE_PROVIDER: "openrouter", GOOSE_MODEL: "anthropic/claude-sonnet-5.5" },
+        helpers: [],
+      });
+    }
+  });
+
+  it("keeps the ChatGPT and OpenRouter sign-ins", () => {
+    expect(getAdapter("goose")!.signIns?.map((each) => each.id)).toEqual(["chatgpt", "openrouter"]);
+  });
+});
+
+describe("a program file", () => {
+  it("takes extraEnv and helpers on a kind of key", () => {
+    const adapter = manifestAdapter({
+      id: "personal",
+      displayName: "Personal",
+      binaries: ["personal"],
+      launch: { kind: "binary", args: [] },
+      keyEnv: "KEY",
+      keyEnvFor: [{ prefix: "x-", env: "X_KEY", extraEnv: { SERVICE: "x" }, helpers: [{ package: "p", version: "1.0.0", env: "P" }] }],
+    });
+    expect(adapter.keyEnvFor).toEqual([{ prefix: "x-", env: "X_KEY", extraEnv: { SERVICE: "x" }, helpers: [{ package: "p", version: "1.0.0", env: "P" }] }]);
+  });
+});
